@@ -2135,13 +2135,15 @@ pub fn simulate(
                 game.player.x + PARAMS.half_width,
                 game.player.y + PARAMS.top,
             ];
-            let params = game.settings.cheats.params();
+            // The swing's own damage, as every other receiver reads it, rather than the composed nail
+            // record: a per-swing modifier (Fury of the Fallen) is in the hit and not in the record.
+            let slash = attacks.slash();
             let roller = blocker_roller::tick(
                 r.scene,
                 [game.player.x, game.player.y],
                 hero_body,
-                attacks.slash().map(HeroHit::points),
-                params.nail_damage,
+                slash.map(HeroHit::points),
+                slash.map_or(0, |hit| hit.damage),
                 room.counts[5],
                 game.state.edge_reader(r, room),
             );
