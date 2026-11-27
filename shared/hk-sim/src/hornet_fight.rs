@@ -589,6 +589,17 @@ fn body_step(w: &mut crate::fsm3_world::World, was: u8, recoil: Option<i32>, cou
             }
         };
         let (old_surface, surface) = (height(ox), height(nx));
+        // Depenetration, as Box2D's position solver does in the original: a collider set while the body rests
+        // (Hard Land's SetBoxCollider2DSizeVector to the Idle box, one tick after Land Y's SetPosition to Floor Y,
+        // which is the A Dash box's resting height) leaves the box's bottom inside the floor. The sweep below only
+        // holds a body that starts above the surface, so lift a body that straddles a floor edge by no more than
+        // half its height (a deeper overlap is a ceiling, not a floor).
+        if oy + bottom < old_surface - ONE / 20 && oy + bottom + bh / 2 >= old_surface && oy + top > old_surface {
+            ny = ny.max(surface - bottom);
+            vy = vy.max(0);
+            contacts |= 4;
+            continue;
+        }
         if ny < oy && oy + bottom >= old_surface - ONE / 20 && ny + bottom <= surface {
             ny = surface - bottom;
             vy = 0;
@@ -765,6 +776,32 @@ mod collider_tests {
     }
     fn hits(mirrored: bool, h: u8, body: [i32; 4]) -> bool {
         touches(&world(mirrored), h, fight::DATA.polys, body)
+    }
+
+    /// Land Y puts her pivot at Floor Y (27.55), where the A Dash box rests; Hard Land then sets the Idle box, whose bottom
+    /// is 0.98 inside Fungus1_04's floor (26.984: her standing pivot 28.531 less the Idle box's 1.547). The floor has to
+    /// lift her to the Idle standing height, not let her fall to the floor collider's lower edge.
+    #[test]
+    fn a_box_swap_inside_the_floor_lifts_her_onto_it() {
+        const FLOOR: i32 = 1768424; // 26.984
+        let floor = |_: usize| [0, FLOOR, 100 * ONE, FLOOR];
+        let mut w = world(false);
+        let e = &mut w.ent[0];
+        e.flags = (e.flags | flag::ACTIVE | flag::BODY) & !flag::KINEMATIC;
+        e.pos[1] = 1805517; // Floor Y
+        e.box_size = [58635, 168078]; // Box Size Idle
+        e.box_offset = [7868, -17337]; // Box Off Idle
+        e.vel = [0, 0];
+        let c = body_step(&mut w, 4, None, 1, &floor);
+        assert!(c & 4 != 0, "contacts {c}");
+        let standing = FLOOR - (-17337 - 168078 / 2);
+        assert!((w.ent[0].pos[1] - standing).abs() < ONE / 64, "y {} want {standing}", w.ent[0].pos[1]);
+        assert!((w.ent[0].pos[1] - 1869803).abs() < ONE / 32);
+        // And she stays there on the following ticks (Idle, at rest).
+        for _ in 0..30 {
+            body_step(&mut w, 4, None, 1, &floor);
+        }
+        assert!((w.ent[0].pos[1] - standing).abs() < ONE / 64, "y {} after 30 ticks", w.ent[0].pos[1]);
     }
 
     #[test]
