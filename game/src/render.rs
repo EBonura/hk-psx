@@ -891,7 +891,9 @@ fn collect_tile_coverage(camera: (i32, i32), coverage: CoverageView<'_>) {
             let (draw, cert) = TILE_DRAWS[candidate];
             let i = draw as usize;
             let d = draw_record(i);
-            if DRAW_FLAGS[i] & DRAW_ENABLED == 0 || OPACITIES[i] != 128 {
+            // A draw the pass skips (no visible texel, or a cover not read yet) must
+            // not claim tiles: what it would hide is then simply never drawn.
+            if DRAW_FLAGS[i] & (DRAW_ENABLED | EMPTY_TEXTURE) != DRAW_ENABLED || OPACITIES[i] != 128 {
                 continue;
             }
             let cx = psx_math::int32::mul_shr_i32(camera.0 >> 8, d.scale as i32, 12);
@@ -943,6 +945,7 @@ fn collect_tile_coverage(camera: (i32, i32), coverage: CoverageView<'_>) {
                 let d = draw_record(i);
                 let eligible = DRAW_FLAGS[i] & (DRAW_ENABLED | FRONT | SOLID_BLACK | BLACK_AVERAGE)
                     == (DRAW_ENABLED | FRONT | SOLID_BLACK | BLACK_AVERAGE)
+                    && DRAW_FLAGS[i] & EMPTY_TEXTURE == 0
                     && OPACITIES[i] == 128
                     && d.scale == first.scale
                     && STREAMED[d.texture() / 32] & (1 << (d.texture() % 32)) == 0;
