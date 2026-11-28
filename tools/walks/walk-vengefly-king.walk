@@ -1,0 +1,70 @@
+name walk-vengefly-king
+title Fungus1_20_v02's Vengefly King, the Zote rescue: the Knight climbs to the block under the hanging King, wakes it with a nail from below, Zote drops and lands, the Knight fights the King on the block until it dies, the rescue is written and the corpse goes
+max_ticks 40000
+sync poll
+# A seeded card (tools/seed_card.py from fungus1-31-bench.mcd: scene 65, region 1064, the floor at (44, 3.39) under the King at
+# (48.1, 20.09)) with Vengeful Spirit. It proves the fight and the rescue, not the way to it (the route crosses on the floor).
+card vk-rescue.mcd
+include title-continue.walk
+check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ENEMY_KILLS == 0 ; HK_VK_PHASE == 0 ; HK_VK_RESCUED == 0
+# Planned with hk-walkplan (Fungus1_20_v02 44.0 3.39 48.0 13.39): two hops west along the floor, up the steps at x 29.5 and
+# 35.3, onto the block (x 40 to 55, top y 12) and along it under the King.
+walk 43.17
+walk 43.60   # run-up
+walk 43.17   # take-off
+hold left+cross for 12
+hold left for 22
+wait until y between 3.24 3.54 timeout 240
+wait until HK_WALK_READY == 1 timeout 300
+walk 38.90   # run-up
+walk 38.47   # take-off
+hold left+cross for 12
+hold left for 22
+wait until y between 3.24 3.54 timeout 240
+wait until HK_WALK_READY == 1 timeout 300
+walk 34.19   # run-up
+walk 33.76   # take-off
+hold left+cross for 20
+hold left for 11
+wait until y between 7.28 7.58 timeout 240
+wait until HK_WALK_READY == 1 timeout 300
+walk 30.03
+walk 29.60   # run-up
+walk 30.03   # take-off
+hold right+cross for 20
+hold right for 18
+wait until y between 9.95 10.25 timeout 240
+wait until HK_WALK_READY == 1 timeout 300
+walk 34.86   # run-up
+walk 35.29   # take-off
+hold right+cross for 24
+hold right for 17
+wait until y between 13.24 13.54 timeout 240
+wait until HK_WALK_READY == 1 timeout 300
+walk 41.23
+walk 40.80   # run-up
+walk 41.23   # take-off
+hold right+cross for 20
+hold right for 27
+wait until y between 13.24 13.54 timeout 240
+wait until HK_WALK_READY == 1 timeout 300
+walk 48.10
+check under HK_DEATHS == 0 ; HK_VK_PHASE == 0 ; x between 47.6 48.6 ; y between 13.2 13.6
+# `Hanging` waits for TAKE DAMAGE alone: a full jump and an upward slash at its top reach the King's box.
+loop vk-wake until expr u32(HK_VK_PHASE) != 0 || u32(HK_DEATHS) > 0 max 8 timeout 1500
+hold cross for 26
+hold up+square for 4
+wait until HK_WALK_READY == 1 timeout 300
+end
+check woken HK_VK_PHASE >= 1 ; HK_DEATHS == 0 ; HK_VK_RESCUED == 0
+wait until HK_VK_ZOTE_LANDED == 1 timeout 600
+check zote-down HK_VK_ZOTE_LANDED == 1 ; HK_DEATHS == 0
+# The King hovers 13 units off and 5 above, so the block's fight meets it on its swoops (down to y 14.3) and its summons.
+loop vk-fight until expr u32(HK_VK_PHASE) >= 13 || u32(HK_DEATHS) > 0 max 4000 timeout 36000
+fight 1 40.30 54.70
+snipe
+wait 2
+end
+check killed HK_VK_PHASE >= 13 ; HK_VK_RESCUED == 1 ; HK_DEATHS == 0
+wait until HK_VK_PHASE == 14 timeout 600
+check blown HK_VK_PHASE == 14 ; HK_VK_ZOTE_LANDED == 1 ; HK_VK_RESCUED == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
