@@ -5026,6 +5026,30 @@ impl Actor {
         else {
             panic!("Blocker runtime with other metadata")
         };
+        {
+            use crate::scene_sfx as sfx;
+            use hk_sim::blocker::Clip;
+            // `Open` and `Close`/`Sleep 1` (the Close1 clip) play their one-shots; `Fire`, whichever branch, one of two spits.
+            for action in actions.iter() {
+                // Compares, not a `match`: a jump table cannot sit in a module (host/code_modules.py rule 2).
+                let event = if let Action::Play(a) = action {
+                    if a.clip == Clip::Open {
+                        sfx::BLOCKER_OPEN
+                    } else if a.clip == Clip::Close1 {
+                        sfx::BLOCKER_CLOSE
+                    } else {
+                        u8::MAX
+                    }
+                } else {
+                    u8::MAX - 1
+                };
+                if event == u8::MAX - 1 {
+                    sfx::play_any_at(&[sfx::BLOCKER_SPIT, sfx::BLOCKER_SPIT_B], [self.x, self.y]);
+                } else if event != u8::MAX {
+                    sfx::play_at(event, [self.x, self.y]);
+                }
+            }
+        }
         for action in actions.iter() {
             match action {
                 Action::Play(_) => blocker.animation_tick = 0,

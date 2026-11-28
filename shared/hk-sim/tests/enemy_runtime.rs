@@ -655,6 +655,10 @@ mod scene_sfx {
     pub const MOSS_CHARGER_CHARGING: u8 = 65;
     pub const MOSS_CHARGER_SMALL_RUN: u8 = 66;
     pub const MOSSY_VAGABONDS_INFECTED_THROB: u8 = 67;
+    pub const BLOCKER_OPEN: u8 = 68;
+    pub const BLOCKER_CLOSE: u8 = 69;
+    pub const BLOCKER_SPIT: u8 = 70;
+    pub const BLOCKER_SPIT_B: u8 = 71;
     pub fn loop_offer(_event: u8, _level: i32, _scale: u32) {}
     pub fn loop_near(_event: u8, _at: [i32; 2], _volume: i32, _scale: u32) {}
     pub fn play_at(_event: u8, _at: [i32; 2]) {}
