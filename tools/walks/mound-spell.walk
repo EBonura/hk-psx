@@ -18,3 +18,4 @@ press cross
 wait until HK_SHAMAN_PHASE == 8 timeout 900    # the fade back
 press right                                    # he rises
 wait until HK_SHAMAN_PHASE == 0 timeout 300
+wait until HK_BENCH_HOLDS == 0 timeout 300     # off the ground (Wake Up Ground's rising frames)

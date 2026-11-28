@@ -528,15 +528,21 @@ mod live {
     /// Once per rendered frame, whatever the dialogue panel draws.
     pub fn prepare_veil() {
         let shade = me().shade();
+        // The spell taken: the view whites out over the rumble's last fifth of a second, then goes black.
+        let flash = match me().phase {
+            Some(Phase::Absorb(t)) if t + FLASH_TICKS >= ABSORB_TICKS => ((t + FLASH_TICKS - ABSORB_TICKS) * 255 / FLASH_TICKS) as u8,
+            _ => 0,
+        };
         unsafe {
-            VEILED = shade != 0;
-            VEIL = QuadGouraudBlended::new(
-                [(0, 0), (320, 0), (0, 240), (320, 240)],
-                [(shade, shade, shade); 4],
-                BlendMode::Subtract,
-            );
+            VEILED = shade != 0 || flash != 0;
+            VEIL = if flash != 0 {
+                QuadGouraudBlended::new([(0, 0), (320, 0), (0, 240), (320, 240)], [(flash, flash, flash); 4], BlendMode::Add)
+            } else {
+                QuadGouraudBlended::new([(0, 0), (320, 0), (0, 240), (320, 240)], [(shade, shade, shade); 4], BlendMode::Subtract)
+            };
         }
     }
+    const FLASH_TICKS: u16 = 12;
     /// The `shaman` module's (dialogue::prepare asks only where it is resident): never inlined.
     #[inline(never)]
     pub fn prepare(camera: (i32, i32)) -> bool {

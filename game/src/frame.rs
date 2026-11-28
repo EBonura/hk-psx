@@ -773,8 +773,12 @@ pub fn interact(
     }
     // The Shaman's conversation and pickup are room logic in the `shaman` module his rooms carry.
     if crate::modules::loaded(crate::modules::SHAMAN) {
-        if shaman::tick(r.scene, body, can_inspect && !dialogue::open(), pad.bits()).wake {
+        let event = shaman::tick(r.scene, body, can_inspect && !dialogue::open(), pad.bits());
+        if event.wake {
             game.wake = true;
+        }
+        if event.risen {
+            game.bench.rise();
         }
     } else {
         shaman::idle(r.scene, pad.bits());
@@ -1095,6 +1099,8 @@ fn wake(game: &mut Game, scene: usize, cache: &disc::Cache) {
     focus_audio::interrupt();
     let hero = hero_params::get(game.settings.cheats);
     game.vitals.add_soul(hero.vitals, hero.reserve, shaman::WAKE_SOUL);
+    // He lies where he wakes until he gets up (the source's prostrate Knight).
+    game.bench.prone();
     if let Some(id) = cache.locate(scene, x, y) {
         game.respawn = Some((scene, [x, y], 1, id));
         game.safe = (x, y, id);
