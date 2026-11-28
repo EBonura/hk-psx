@@ -45,6 +45,7 @@ host/region_delta.py
 host/focus.py
 host/alpha_covers.py
 host/materials.py
+host/ramps.py
 host/tilemap_fill.py
 host/break_effects.py
 host/great_door.py

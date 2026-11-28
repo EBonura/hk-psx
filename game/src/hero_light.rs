@@ -107,6 +107,18 @@ fn interpolate(table: &[(i32, i32)], x: i32) -> i32 {
     table[table.len() - 1].1
 }
 
+/// The scene's alpha-ramp colours at full alpha (host/ramps.py): what the add
+/// pass draws (Sprites/Lit sheets, then unlit ones) and what the subtract pass
+/// takes away. Black for a scene without.
+pub fn scene_fog(scene: usize) -> ([[u8; 3]; 2], [u8; 3]) {
+    for &(s, add, sub) in SCENE_FOGS {
+        if s as usize == scene {
+            return (add, sub);
+        }
+    }
+    ([[0; 3]; 2], [0; 3])
+}
+
 fn scene_light(scene: usize) -> Option<SceneLight> {
     SCENE_LIGHTS.get(scene).copied()
 }

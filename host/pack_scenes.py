@@ -264,7 +264,7 @@ def manifest(report,metadata):
 
 def validate_geometry(bank,entry,metadata):
     """Recheck mandatory packet bounds through the actual serialized Scene view."""
-    from scenery_geometry import packet_bound,check_camera_arithmetic,CAP,ACTOR_RESERVE,CHILD_CAPACITY
+    from scenery_geometry import record_packets,check_camera_arithmetic,CAP,ACTOR_RESERVE,CHILD_CAPACITY
     regions={r['chunk_id']:r for r in metadata['regions']};sections=entry['sections'];proof=[]
     for local,source in enumerate(entry['source_rooms']):
         desc=struct.unpack_from('<10I',bank,sections['rooms']['offset']+local*40);chunk=desc[0]
@@ -276,7 +276,7 @@ def validate_geometry(bank,entry,metadata):
             coords=struct.unpack_from('<8i',bank,at+8);xy=list(zip(coords[::2],coords[1::2]))
             page,u,v,w,h=struct.unpack_from('<5H',bank,sections['textures']['offset']+texture*16)
             if u+w>256 or v+h>256:raise ValueError('Scene UV rectangle exceeds one page')
-            bound=packet_bound(xy,w,h)
+            bound=record_packets(bank[at:at+44],w,h)
             if bound['packets']>CHILD_CAPACITY:raise ValueError('Scene draw child capacity exceeded')
             extent,_=check_camera_arithmetic(xy,scale,regions[chunk]['camera_bounds'])
             largest=max(largest,extent);maximum=max(maximum,bound['packets']);packets.append(bound['packets'])
@@ -418,13 +418,15 @@ def pack_scenes(metadata=ROOT/'data/regions.json',output_dir=ROOT/'data/scenes',
     # bake them into the palette atlases the guest uploads (host/scene_grading.py).
     # Scene banks keep the source words, so flags, cores and certificates that
     # read the bank still see the exact cooked palettes.
-    grades=scene_grading.gradings(meta);means={}
+    grades=scene_grading.gradings(meta);means={};fogs={}
     for e in entries:
         raw=bodies[e['scene_id']][0];actors=scene_grading.streamed_palettes(raw,e);grade=grades.get(e['scene_id'])
         additive={int(p):k for p,k in e['additive_palettes'].items()}
         # A metadata file without scene records (the unit fixtures) has no grading.
         if grade:
             means[e['scene_id']]=scene_grading.scenery_mean(raw,e,grade,actors,additive)
+            fog=scene_grading.ramp_colours(e,grade,means[e['scene_id']])
+            if fog:fogs[e['scene_id']]=fog
             background=scene_grading.scenery_background(raw,e,grade,actors,additive)
         for spec,chunk in bootstrap_atlases(raw,e):
             if spec['kind']==1 and grade:chunk=scene_grading.grade_palette_chunk(chunk,spec['first'],grade,actors,additive,background)
@@ -434,7 +436,7 @@ def pack_scenes(metadata=ROOT/'data/regions.json',output_dir=ROOT/'data/scenes',
             atlases.append(spec|dict(scene_index=e['scene_index'],raw_len=len(chunk),raw_fnv=fnv(chunk),raw_sha256=sha(chunk),
                 stored_len=len(stored),stored_fnv=stored_hash(stored),stored_sha256=sha(stored),raw_path=rel(path)+'.raw',stored_path=rel(path)+'.hlzc',path=rel(path)+'.hlzc'))
             atlas_bodies.append((chunk,stored))
-    if grades:scene_grading.write_rust(meta,means)
+    if grades:scene_grading.write_rust(meta,means,fogs)
     report={'residency':residency,'format':'HKPACKEDSCENES02','source_format':'HKSCNE01','resident_format':'HKSCNE02','source_metadata_path':str(metadata),'source_metadata_sha256':sha(source),
       'code_sha256':{str(p.relative_to(ROOT)):sha(p.read_bytes())for p in (ROOT/'host/scene_bank.py',Path(__file__).resolve(),ROOT/'host/scene_grading.py',ROOT/'tools/audit_resident_bank.py',ROOT/'host/region_delta.py',ROOT/'host/scenery_geometry.py',ROOT/'game/src/scenery_geometry.rs')},
       'region_count':len(meta['regions']),'scene_arena_bytes':arena_bytes,'raw_bytes':sum(e['raw_len']for e in entries),'stored_bytes':sum(e['stored_len']for e in entries),

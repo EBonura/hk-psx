@@ -8,6 +8,7 @@ from audit_resident_bank import dense_pack,aligned
 from scene import Scene
 from combat import grass_sources,nail_sources,transformed_box,generated_params
 from scenery_geometry import packet_bound, CHILD_CAPACITY
+import ramps
 from breakables import breakable_sources,bind_breakables,battle_gates as arena_gates,SOFT_TERRAIN_LAYER
 from world_links import bit_enabled,tk2d_art
 from reveal_masks import reveal_mask_sources
@@ -825,6 +826,16 @@ def cook(source=None,scene=None,region=None,output=None,shared_pixels=None,share
             if w<0.5 or h<0.5:continue
             reason=native_draw_range(scale,points)
             if reason:raise ValueError(reason)
+            # A white sheet whose alpha changes only down its height (Greenpath's acid fog) is drawn as
+            # untextured gouraud bands, not as a texture (host/ramps.py).
+            ramp=None if i in forced_renderers or sc.sid(i) in reveal_members else ramps.sheet(s,sc.file,t,sp,sid,points)
+            if ramp:
+                base={'source':sc.sid(i),'sprite':sid,'name':sc.gos[gid]['m_Name'],'texture':ramps.transparent_texture(atlas),'scale':scale,'z':z,
+                      'order':t['m_SortingOrder'],'layer':t['m_SortingLayer'],'material':{'mode':ramps.RAMP},
+                      'ramp':{k:ramp[k] for k in ('kind','rgb','shading','error')}}
+                for band,a0,a1 in ramps.bands(points,ramp['knots']):
+                    draws.append(dict(base,points=band,tint=[a0,a1,ramp['kind']]))
+                rendered.append(i);continue
             # The native scenery grid repair must be able to bound this draw's
             # packets; an unrepresentable stretched sprite is an explicit
             # unsupported record, not a late pack failure.

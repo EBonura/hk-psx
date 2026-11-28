@@ -2101,10 +2101,14 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
             if TILE_MAX_RANK != 0 && (flags & FRONT != 0) == front {
                 (&*(&raw const TILE_EVENTS)).reach(i, front, &mut *Scratch::tile_rows(scratch));
             }
-            if flags & (EMPTY_TEXTURE | DRAW_ENABLED) != DRAW_ENABLED {
+            if flags & DRAW_ENABLED == 0 {
                 continue;
             }
             let d = draw_record(i);
+            // Nothing to draw, unless it is an alpha-ramp band (no texture).
+            if flags & EMPTY_TEXTURE != 0 && d.black != RAMP {
+                continue;
+            }
             // Distant parallax layers can overflow the pre-shift i32 product.
             // The cooker proves the shifted values/subtractions fit i32.
             let cx = psx_math::int32::mul_shr_i32(camera.0 >> 8, d.scale as i32, 12);
@@ -2121,6 +2125,14 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
                     160 + ((d.xy[k * 2] - cx) >> 8),
                     120 - ((d.xy[k * 2 + 1] - cy) >> 8),
                 );
+            }
+            if flags & EMPTY_TEXTURE != 0 {
+                #[cfg(feature = "hero-vignette")]
+                let f = if VIGNETTE_ON { VIGNETTE_FACTORS[i] as u32 } else { 256 };
+                #[cfg(not(feature = "hero-vignette"))]
+                let f = 256;
+                n += ramp_band(d, (OPACITIES[i] as u32).min(128) * f.min(256), v);
+                continue;
             }
             let t = &TEMPLATES[d.texture()];
             let uv = uv_rect(t);
@@ -2325,6 +2337,87 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
         kick_ready();
     }
     (n, next)
+}
+/// Material byte of an alpha-ramp band (host/ramps.py): an untextured
+/// gouraud band whose tint bytes are its alphas at its two edges and its
+/// colour kind (0 black, 1 the scene's Sprites/Lit sheet colour, 2 its unlit one).
+const RAMP: u8 = 2;
+/// The bound scene's sheet colours (lit, unlit) and mean scenery colour at full alpha.
+static mut RAMP_ADD: [[u8; 3]; 2] = [[0; 3]; 2];
+static mut RAMP_SUB: [u8; 3] = [0; 3];
+/// The scene's alpha-ramp colours (data/scene_grading.rs SCENE_FOGS).
+pub fn bind_ramps(scene: usize) {
+    // The table rides with the scene grading the hero light includes.
+    #[cfg(any(feature = "hero-light", feature = "hero-vignette"))]
+    let (add, sub) = crate::hero_light::scene_fog(scene);
+    #[cfg(not(any(feature = "hero-light", feature = "hero-vignette")))]
+    let (add, sub) = {
+        let _ = scene;
+        ([[0u8; 3]; 2], [0u8; 3])
+    };
+    unsafe {
+        RAMP_ADD = add;
+        RAMP_SUB = sub;
+    }
+}
+/// One alpha-ramp band at screen vertices `v`: the original's B*(1 - a) + T*a
+/// as two dithered gouraud passes, B - a*M (M the scene's mean scenery
+/// colour, the stand-in for B) and, for a coloured sheet, B + a*T. Alpha runs
+/// linearly from the band's first edge (vertices 0 and 1) to its second. The
+/// band is axis aligned (the cooker admits no other), so clipping it to the
+/// screen and taking the alpha at the clipped edges is exact. `scale` is the
+/// draw's opacity times the vignette's factor, 32768 for full. Returns the
+/// packets written: at most two, as the packet budget counts it.
+#[inline(never)]
+unsafe fn ramp_band(d: &Draw, scale: u32, v: [(i32, i32); 4]) -> u32 {
+    use psx_hw::gpu::gp0;
+    let (left, right) = (v[0].0.min(v[1].0).max(0), v[0].0.max(v[1].0).min(320));
+    let (y0, y1) = (v[0].1, v[2].1);
+    let (top, bottom) = (y0.min(y1).max(0), y0.max(y1).min(240));
+    if left >= right || top >= bottom || scale == 0 {
+        return 0;
+    }
+    let (a0, a1) = (d.tint[0] as i32, d.tint[1] as i32);
+    let alpha = |y: i32| (a0 + psx_math::int32::mul_div_i32(a1 - a0, y - y0, y1 - y0)).clamp(0, 255) as u32;
+    // The clipped edges, the one nearer the first edge first.
+    let (e0, e1) = if y0 <= y1 { (top, bottom) } else { (bottom, top) };
+    // Alpha times scale, in 1/(255 * 32768).
+    let (k0, k1) = (alpha(e0) * scale, alpha(e1) * scale);
+    let color = |c: [u8; 3], k: u32| {
+        let ch = |x: u8| (x as u32 * (k >> 7)) / (255 * 256);
+        ch(c[0]) | ch(c[1]) << 8 | ch(c[2]) << 16
+    };
+    let quad = [(left, e0), (right, e0), (left, e1), (right, e1)].map(|p| vertex((p.0 as i16, p.1 as i16)));
+    let coloured = d.tint[2] != 0;
+    let add = RAMP_ADD[(d.tint[2] as usize).wrapping_sub(1) & 1];
+    let full = 250 * 32768;
+    if k0 >= full && k1 >= full {
+        // Opaque: the sheet's own colour (black for a black sheet).
+        assert!(USED < CAP);
+        PACKETS[USED].write_flat(if coloured { color(add, 255 * 32768) } else { 0 }, quad);
+        USED += 1;
+        return 1;
+    }
+    let restore = gp0::draw_mode(0, 0, 0, 0, false, true);
+    assert!(USED + 2 <= CAP);
+    PACKETS[USED].write_ramp(
+        gp0::draw_mode(0, 0, 2, 0, true, true),
+        [color(RAMP_SUB, k0), color(RAMP_SUB, k1)],
+        quad,
+        (!coloured).then_some(restore),
+    );
+    USED += 1;
+    if !coloured {
+        return 1;
+    }
+    PACKETS[USED].write_ramp(
+        gp0::draw_mode(0, 0, 1, 0, true, true),
+        [color(add, k0), color(add, k1)],
+        quad,
+        Some(restore),
+    );
+    USED += 1;
+    2
 }
 // Repair output is copied into DMA-owned packets before returning. No DMA or
 // interrupt references this scratch; keeping it here avoids clearing1.5KiB

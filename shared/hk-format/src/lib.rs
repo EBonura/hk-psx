@@ -324,7 +324,7 @@ impl<'a> Room<'a> {
                 let d = room.draw(i);
                 if u16_at(d, 0) as usize >= counts[1]
                     || u16_at(d, 2) > 1
-                    || d[43] > 1
+                    || d[43] > 2
                     || room.texture(u16_at(d, 0) as usize).is_streamed()
                 {
                     return Err(Error::Reference);
@@ -776,11 +776,11 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn draw_material_legacy_and_black_average_are_bounded() {
+    fn draw_material_legacy_black_average_and_ramp_are_bounded() {
         let mut b = records_pack([1, 1, 1, 0, 0, 0]);
         for mode in 0..=255 {
             b[40 + 16 + 43] = mode;
-            let expected = if mode <= 1 {
+            let expected = if mode <= 2 {
                 Ok(())
             } else {
                 Err(Error::Reference)

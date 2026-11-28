@@ -1793,6 +1793,7 @@ fn bind_view(
     if render::bound_view() != view {
         let room = cache.room_for(view).expect("camera view resident");
         render::init(&room, bank, view, budget, cache.coverage());
+        render::bind_ramps(scene);
         unsafe {
             HK_VIEW_BINDS = HK_VIEW_BINDS.wrapping_add(1);
         }

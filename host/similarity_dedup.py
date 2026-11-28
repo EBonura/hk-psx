@@ -22,7 +22,7 @@ from cook import MAX_ROOM_TEXTURES
 from materials import binary_black_palette
 from quality import STATIC_PAGE_BUDGET,TEXTURE_BUDGET,ROOM_BYTE_BUDGET
 from constant_textures import constant_texture_replacements,verify_constant_replacement
-from scenery_geometry import texture_draws_safe,packet_bound,mandatory_packets,CAP,ACTOR_RESERVE
+from scenery_geometry import texture_draws_safe,record_packets,mandatory_packets,CAP,ACTOR_RESERVE
 THRESHOLD=95
 # One cooked view before the scene bank deduplicates it; the resident bank is
 # bounded separately by the scene arena.
@@ -109,9 +109,10 @@ def draw_packets(raw,replaced=None,groups=()):
     `groups` are the view's decor groups, which count their largest frame only."""
     c,_,_,_=layout(raw);at=40+c[1]*16;packets=[];replaced=replaced or {}
     for i in range(c[2]):
-        d=raw[at+i*44:at+(i+1)*44];tex=struct.unpack_from('<H',d)[0];co=struct.unpack_from('<8i',d,8)
+        d=raw[at+i*44:at+(i+1)*44];tex=struct.unpack_from('<H',d)[0]
         w,h=replaced.get(tex) or struct.unpack_from('<HH',raw,40+tex*16+6)
-        packets.append(packet_bound(list(zip(co[::2],co[1::2])),w,h)['packets'])
+        # A ramp band (material byte 2) is two packets whatever its size (scenery_geometry.record_packets).
+        packets.append(record_packets(d,w,h)['packets'])
     return mandatory_packets(packets,list(groups))
 
 

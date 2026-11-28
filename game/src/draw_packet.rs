@@ -27,6 +27,35 @@ impl Packet {
         self.words[0] = psx_hw::gpu::packet::FLAT_QUAD;
         self.words[1..5].copy_from_slice(&vertices);
     }
+    /// A flat untextured quad of one colour (`write_black` with a colour).
+    pub fn write_flat(&mut self, color: u32, vertices: [u32; 4]) {
+        self.tag = 5 << 24;
+        self.words[0] = psx_hw::gpu::packet::FLAT_QUAD | color;
+        self.words[1..5].copy_from_slice(&vertices);
+    }
+    /// One pass of an alpha-ramp band (render.rs `ramp_band`): GP0(E1) with the
+    /// pass's blend equation, then a semi-transparent gouraud quad whose
+    /// vertices 0 and 1 take `colors[0]` and 2 and 3 `colors[1]`, then, after
+    /// the band's last pass, `restore`.
+    pub fn write_ramp(&mut self, mode: u32, colors: [u32; 2], vertices: [u32; 4], restore: Option<u32>) {
+        self.words[0] = mode;
+        self.words[1] = gp0::polygon_opcode(true, true, false, true, false) | colors[0];
+        self.words[2] = vertices[0];
+        self.words[3] = colors[0];
+        self.words[4] = vertices[1];
+        self.words[5] = colors[1];
+        self.words[6] = vertices[2];
+        self.words[7] = colors[1];
+        self.words[8] = vertices[3];
+        let n = match restore {
+            Some(word) => {
+                self.words[9] = word;
+                10
+            }
+            None => 9,
+        };
+        self.tag = n << 24;
+    }
     pub fn scissored(quad: [u32; 9], rect: [i16; 4], framebuffer_y: u16) -> Self {
         let mut p = Self::ZERO;
         p.write_scissored(quad, rect, framebuffer_y);
@@ -70,6 +99,16 @@ mod tests {
             assert_eq!(p.words[11], 0xe300_0000 | ((y as u32) << 10));
             assert_eq!(p.words[12], 0xe400_0000 | 319 | ((y as u32 + 239) << 10));
         }
+    }
+    #[test]
+    fn a_ramp_pass_is_its_mode_a_gouraud_quad_and_the_restore() {
+        let mut p = Packet::ZERO;
+        p.write_ramp(0xe100_0240, [0x10_2030, 0x40_5060], [1, 2, 3, 4], None);
+        assert_eq!(p.word_count(), 9);
+        assert_eq!(p.words[..9], [0xe100_0240, 0x3a10_2030, 1, 0x10_2030, 2, 0x40_5060, 3, 0x40_5060, 4]);
+        p.write_ramp(0xe100_0220, [0, 0], [1, 2, 3, 4], Some(0xe100_0400));
+        assert_eq!(p.word_count(), 10);
+        assert_eq!(p.words[9], 0xe100_0400);
     }
     #[test]
     fn plain_length_excludes_unused_scissor_storage() {

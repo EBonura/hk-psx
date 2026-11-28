@@ -124,6 +124,20 @@ def packet_bound(xy: list[tuple[int, int]], width: int, height: int) -> dict:
     raise ValueError(f'no safe bounded grid for texture {width}x{height}, source bbox {projected_bbox}')
 
 
+#: A ramp band (host/ramps.py, material byte 2) is two untextured gouraud
+#: packets, the subtract and the add pass, clipped to the screen by the
+#: renderer (game/src/render.rs `ramp_band`), whatever its size.
+RAMP_PACKETS = 2
+
+
+def record_packets(record: bytes, width: int, height: int) -> dict:
+    """packet_bound for one 44-byte draw record of a texture width x height."""
+    if record[43] == 2:
+        return {'packets': Packets(RAMP_PACKETS, RAMP_PACKETS), 'divisions': 1, 'child_extent_bound': [0, 0]}
+    coords = struct.unpack_from('<8i', record, 8)
+    return packet_bound(list(zip(coords[::2], coords[1::2])), width, height)
+
+
 def texture_draws_safe(raw: bytes, texture: int, width: int, height: int) -> bool:
     """True when every draw of `texture` in a cooked HKROOM02 pack keeps a bounded
     packet grid if the texture became width×height (similarity/constant collapse)."""
@@ -131,7 +145,7 @@ def texture_draws_safe(raw: bytes, texture: int, width: int, height: int) -> boo
     draw_start = 40 + counts[1]*16
     for index in range(counts[2]):
         pos = draw_start + index*44
-        if struct.unpack_from('<H', raw, pos)[0] != texture:
+        if struct.unpack_from('<H', raw, pos)[0] != texture or raw[pos+43] == 2:
             continue
         coords = struct.unpack_from('<8i', raw, pos+8)
         try:
@@ -196,9 +210,8 @@ def view_packets(room: bytes, groups: list[list[int]]) -> dict:
     for index in range(counts[2]):
         pos = draw_start + index*44
         texture, = struct.unpack_from('<H', room, pos)
-        coords = struct.unpack_from('<8i', room, pos+8)
         w, h = struct.unpack_from('<2H', room, 40 + texture*16 + 6)
-        packets.append(packet_bound(list(zip(coords[::2], coords[1::2])), w, h)['packets'])
+        packets.append(record_packets(room[pos:pos+44], w, h)['packets'])
     return {'grid': mandatory_packets(packets, groups, grid=True),
             'on_screen': mandatory_packets(packets, groups)}
 
@@ -266,7 +279,7 @@ def generate(root: Path, metadata: Path | None = None) -> dict:
             page,u,v,w,h = struct.unpack_from('<5H',data,texpos)
             if u+w > 256 or v+h > 256:
                 raise ValueError('UV rectangle exceeds one page')
-            bound = packet_bound(xy,w,h)
+            bound = record_packets(data[pos:pos+44],w,h)
             if bound['packets'] > CHILD_CAPACITY:
                 raise ValueError(f"region {region['chunk_id']} draw {index} needs {bound['packets']} children > {CHILD_CAPACITY}")
             largest, product = check_camera_arithmetic(xy,scale,region['camera_bounds'])

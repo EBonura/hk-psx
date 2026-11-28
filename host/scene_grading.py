@@ -253,6 +253,36 @@ def scenery_mean(raw, entry, grade, actors, additive=()):
     return [t / count for t in total] if count else [0.0, 0.0, 0.0]
 
 
+def ramp_colours(entry, grade, mean):
+    """([lit add, unlit add], subtract) colours 0..255 of the scene's
+    alpha-ramp sheets (host/ramps.py), or None when it has none. A sheet blends
+    B*(1 - a) + T*a; the guest draws B - a*subtract, then B + a*add. `add` is
+    the sheets' tint through the scene's grade (ambient too for Sprites/Lit),
+    one per shader (the draw's kind picks it), `subtract` the scene's mean
+    graded scenery colour, the vignette's stand-in for B. The coloured sheets
+    of a scene that share a shader share one tint."""
+    colours, any_ramp = {1: set(), 2: set()}, False
+    for room in entry['source_rooms']:
+        draws = json.loads((ROOT / f"data/regions/region-{room['chunk_id']:03}/scene.json").read_text())['draws']
+        for d in draws:
+            r = d.get('ramp')
+            if r is None:
+                continue
+            any_ramp = True
+            if r['kind'] in colours:
+                colours[r['kind']].add(tuple(r['rgb']))
+    if not any_ramp:
+        return None
+    to8 = lambda rgb: [min(255, max(0, int(c * 255 + 0.5))) for c in rgb]
+    add = []
+    for kind, tints in sorted(colours.items()):
+        if len(tints) > 1:
+            raise ValueError(f"scene {entry['scene_id']}: kind {kind} ramp sheets with {len(tints)} tints, the guest holds one: {sorted(tints)}")
+        rgb = list(next(iter(tints))) if tints else [0.0, 0.0, 0.0]
+        add.append(to8(grade.scenery(rgb) if kind == 1 else grade.camera(rgb)))
+    return add, to8(mean)
+
+
 def cook(meta):
     """Read each scene's SceneManager from the Steam data (host/source.py)."""
     import source as S
@@ -329,7 +359,7 @@ def gradings(meta):
     return {int(k): Grade(v['scene_manager']) for k, v in report['scenes'].items()}
 
 
-def write_rust(meta, means=None):
+def write_rust(meta, means=None, fogs=None):
     """Per-scene hero light colour, vignette scale and vignette colour for the
     guest, by scene id. `means`: scene id -> scenery_mean, from the pack."""
     report = load(meta)
@@ -352,7 +382,13 @@ def write_rust(meta, means=None):
             '// vignette_q8: the hero vignette\'s scale for the scene darkness level (0: none).\n'
             '// vignette_rgb: what full vignette alpha subtracts (the scene\'s mean graded scenery colour).\n'
             '#[derive(Clone,Copy)]\npub struct SceneLight{pub rgb:[u8;3],pub vignette_q8:u16,pub vignette_rgb:[u8;3]}\n'
-            'pub const SCENE_LIGHTS:&[SceneLight]=&[\n' + '\n'.join(rows) + '\n];\n')
+            'pub const SCENE_LIGHTS:&[SceneLight]=&[\n' + '\n'.join(rows) + '\n];\n'
+            '// The scenes with alpha-ramp sheets (host/ramps.py): scene id, the graded sheet colours the add pass draws\n'
+            '// (Sprites/Lit sheets, then unlit ones) and the mean graded scenery colour the subtract pass takes away, all\n'
+            '// at full alpha (ramp_colours).\n'
+            'pub const SCENE_FOGS:&[(u8,[[u8;3];2],[u8;3])]=&[\n'
+            + ''.join(f'({k},[[{a[0][0]},{a[0][1]},{a[0][2]}],[{a[1][0]},{a[1][1]},{a[1][2]}]],[{m[0]},{m[1]},{m[2]}]), // {report["scenes"][str(k)]["scene_name"]}\n'
+                      for k, (a, m) in sorted((fogs or {}).items())) + '];\n')
     if not RUST.is_file() or RUST.read_text() != text:
         RUST.write_text(text)
     return RUST
