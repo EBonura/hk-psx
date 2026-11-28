@@ -561,15 +561,20 @@ const MYLA_ROLLOFF: (i32, i32) = (39, 56);
 fn myla_level(camera: (i32, i32), at: [i32; 2]) -> i32 {
     hk_sim::fixed::source_rolloff(at[0] - camera.0, at[1] - camera.1, MYLA_ROLLOFF.0, MYLA_ROLLOFF.1) * MYLA_VOLUME / 4096
 }
-/// The loudest looped source offered since the last `frame_loops`: (event, level, pitch scale / 4096).
-static mut OFFER: (u8, i32, u32) = (u8::MAX, 0, 4096);
+/// The loudest looped source offered since the last `frame_loops`: (event, level, pitch scale / 4096, the level it
+/// is compared at).
+static mut OFFER: (u8, i32, u32, i32) = (u8::MAX, 0, 4096, 0);
 /// A looped AudioSource of `event` sounds this tick: at `level`/4096 of its gain, its pitch scaled by `scale`/4096
-/// (applied when the loop starts). The scene has one loop voice, and the loudest offer of a frame keys it.
+/// (applied when the loop starts). The scene has one loop voice, and the loudest offer of a frame keys it; the loop
+/// already sounding is compared a third louder, so two sources at about the same distance do not take the voice
+/// from each other every few frames (each take restarts a loop).
 #[inline(never)]
 pub fn loop_offer(event: u8, level: i32, scale: u32) {
     unsafe {
-        if level > OFFER.1 && resident(event) {
-            OFFER = (event, level, scale);
+        let held = matches!(LOOPING, Some((e, _)) if e == event);
+        let compared = if held { level + level / 3 } else { level };
+        if compared > OFFER.3 && level > 0 && resident(event) {
+            OFFER = (event, level, scale, compared);
         }
     }
 }
@@ -586,7 +591,7 @@ pub fn frame_loops(camera: (i32, i32), myla: Option<[i32; 2]>) {
     if let Some(at) = myla {
         loop_offer(MINER_IDLE_HUM, myla_level(camera, at), 4096);
     }
-    let (event, level, scale) = unsafe { core::mem::replace(&mut *(&raw mut OFFER), (u8::MAX, 0, 4096)) };
+    let (event, level, scale, _) = unsafe { core::mem::replace(&mut *(&raw mut OFFER), (u8::MAX, 0, 4096, 0)) };
     if event == u8::MAX {
         loop_stop();
     } else {
