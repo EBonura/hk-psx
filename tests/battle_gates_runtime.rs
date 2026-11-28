@@ -221,11 +221,13 @@ fn main() {
     // What each gate shows, which is what the art draws (battle_gate_art.rs).
     // The clip tables are the source's: `BG Opened` and `BG Closed` hold one
     // sprite, `BG Close 1` hands over to `BG Close 2` when it finishes, and the
-    // open/close clips end on the pose the gate is left in.
-    let shown = |gate: usize| { let (clip, age) = pose(gate); (clip, clip_frame(clip, age)) };
-    let last = |clip: u8| *CLIP_FRAMES[clip as usize].last().unwrap() as usize;
-    assert_eq!(CLIP_FRAMES[CLIP_OPENED as usize].len(), 1);
-    assert_eq!(CLIP_FRAMES[CLIP_CLOSED as usize].len(), 1);
+    // open/close clips end on the pose the gate is left in. Family 0 (the
+    // `Battle Gate`'s `BG` clips): the scene below is the first with a gate
+    // that loads open, which is a `BG` gate (asserted).
+    let shown = |gate: usize| { let (clip, age) = pose(gate); (clip, clip_frame(gate, clip, age)) };
+    let last = |clip: u8| *CLIP_FRAMES[0][clip as usize].last().unwrap() as usize;
+    assert_eq!(CLIP_FRAMES[0][CLIP_OPENED as usize].len(), 1);
+    assert_eq!(CLIP_FRAMES[0][CLIP_CLOSED as usize].len(), 1);
     assert_eq!(last(CLIP_CLOSE_2), last(CLIP_CLOSED), "Close 2 ends on the closed pose");
     reset();
     for gate in 0..GATES {
@@ -237,7 +239,8 @@ fn main() {
     arena_entry(scene, false);
     close(scene);
     let open_gate = (0..GATES).find(|&g| mask & !PLACEMENT_CLOSED & (1 << g) != 0).unwrap();
-    assert_eq!(shown(open_gate), (CLIP_CLOSE_1, CLIP_FRAMES[CLIP_CLOSE_1 as usize][0] as usize));
+    assert_eq!(BONE >> open_gate & 1, 0, "the clip checks below are the BG family's");
+    assert_eq!(shown(open_gate), (CLIP_CLOSE_1, CLIP_FRAMES[0][CLIP_CLOSE_1 as usize][0] as usize));
     for gate in (0..GATES).filter(|&g| mask & PLACEMENT_CLOSED & (1 << g) != 0) {
         // `Quick Close` has no BG CLOSE transition: a gate placed closed stays put.
         assert_eq!(pose(gate).0, CLIP_CLOSED, "gate {gate} placed closed ignores BG CLOSE");
@@ -249,7 +252,7 @@ fn main() {
     assert_eq!(pose(open_gate).0, CLIP_CLOSE_2);
     let opened_in_scene = (mask & !PLACEMENT_CLOSED).count_ones();
     assert_eq!(camera::SHAKES.load(std::sync::atomic::Ordering::Relaxed) - shakes, opened_in_scene);
-    assert_eq!(sprites(open_gate).1, Some(CLIP_FRAMES[CLIP_EFFECT as usize][0] as usize));
+    assert_eq!(sprites(open_gate).1, Some(CLIP_FRAMES[0][CLIP_EFFECT as usize][0] as usize));
     for _ in 0..15 { tick(); }
     assert_eq!(sprites(open_gate).1, None, "the flash is over after its three frames");
     for _ in 0..30 { tick(); }
