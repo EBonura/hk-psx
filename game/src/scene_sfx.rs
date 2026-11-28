@@ -203,10 +203,23 @@ fn remember(claim: Claim) {
         }
     }
 }
-/// How much `event` matters when every pool voice is sounding: a boss's or an arena's sounds
-/// outweigh an enemy's, an enemy's the world's, and an enemy's footsteps go first, so a rustle
-/// or a step never cuts a roar.
-const fn weight(event: u8) -> Weight {
+/// How much `event` matters when every pool voice is sounding (`weight_of`), one byte per event:
+/// read from a table rather than the match, which compiled to three jump tables.
+static WEIGHTS: [Weight; EVENTS] = {
+    let mut table = [Weight::World; EVENTS];
+    let mut event = 0;
+    while event < EVENTS {
+        table[event] = weight_of(event as u8);
+        event += 1;
+    }
+    table
+};
+fn weight(event: u8) -> Weight {
+    WEIGHTS[event as usize]
+}
+/// A boss's or an arena's sounds outweigh an enemy's, an enemy's the world's, and an enemy's
+/// footsteps go first, so a rustle or a step never cuts a roar.
+const fn weight_of(event: u8) -> Weight {
     match event {
         ZOMBIE_GUARD_FOOTSTEP => Weight::Ambient,
         FALSE_KNIGHT_STRIKE_GROUND
