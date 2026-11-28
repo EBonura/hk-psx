@@ -224,6 +224,10 @@ pub fn tick(
             crate::scene_sfx::tink();
         } else if let Effect::Audio { clip, .. } = e {
             sound(tree, clip);
+        } else if let Effect::Music { .. } = e {
+            // `Control`'s `Music` state, after her leap back and landing: cue `BossHornet` (S45 HORNET-110), the only cue
+            // either tree applies.
+            crate::music::boss_track(crate::music::HORNET_TRACK);
         } else if let Effect::Snapshot { .. } = e {
             // The corpse's `Blow`: the mixer to `Silent` over 1 s. The fight's own snapshots (`Normal`) change nothing here.
             if tree == 1 {
@@ -241,7 +245,6 @@ pub fn tick(
             unsafe { super::HK_HORNET_HURT += 1 };
         } else if let Effect::GatesClose = e {
             crate::battle_gates::close(scene);
-            crate::music::boss(true);
         } else if let Effect::GatesOpen = e {
             crate::battle_gates::open(scene);
             crate::music::boss(false);

@@ -48,7 +48,8 @@ pub fn set_xa_file(lba: u32, size_bytes: u32) {
         }
     }
 }
-/// A song of the file as the player takes it: it ends where its own audio does.
+/// A song of the file as the player takes it: it starts at its own first sector (a song that follows another in its
+/// channel is the rest of the file from there) and ends where its own audio does.
 fn song(id: u8) -> Option<Song> {
     let lba = unsafe { XA_LBA };
     let s = XA_SONGS.get(id as usize)?;
@@ -56,7 +57,7 @@ fn song(id: u8) -> Option<Song> {
         return None;
     }
     Some(
-        File::new(lba, XA_SECTORS, XA_FILE_NUMBER, DriveSpeed::Single)
+        File::new(lba + s.start, XA_SECTORS - s.start, XA_FILE_NUMBER, DriveSpeed::Single)
             .song_with_span(s.channel, s.span),
     )
 }
@@ -243,7 +244,7 @@ pub static mut HK_MUSIC_LOOPS: u32 = 0;
 pub static mut HK_MUSIC_UNCOOKED: u32 = 0;
 #[no_mangle]
 pub static mut HK_MUSIC_BOSS: u32 = 0;
-/// The XA channel the last fight started: 1 the False Knight, 2 Brooding Mawlek, 3 the defeat sting.
+/// The XA song the last fight started: 1 the False Knight, 2 Brooding Mawlek, 3 the defeat sting, 4 Hornet.
 #[no_mangle]
 pub static mut HK_MUSIC_BOSS_TRACK: u32 = 0;
 #[no_mangle]
@@ -531,8 +532,8 @@ pub fn boss(active: bool) {
     }
 }
 /// A fight's own XA song starting: Boss1 for the False Knight, EnemyBattle
-/// (`MAWLEK_TRACK`) for Brooding Mawlek. Ended by `boss(false)` or faded out
-/// by `boss_silence`.
+/// (`MAWLEK_TRACK`) for Brooding Mawlek, `HORNET_TRACK` for Hornet. Ended by
+/// `boss(false)` or faded out by `boss_silence`.
 pub fn boss_track(track: u8) {
     // The fight reads nothing: what it carries (the Shade's art, the Death clip) is fetched first.
     crate::modules::hold_carry();
