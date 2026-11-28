@@ -83,7 +83,7 @@ heal
 walk 46.8
 wait until expr (u32(HK_ARENA_GATES) & 786432) == 786432 timeout 300
 loop c32-moss-knight until expr (u32(HK_ARENA_GATES) & 786432) == 0 || u32(HK_DEATHS) > 0 max 400 timeout 18000
-fight 1 19.0 54.0 noheal   # no Focus mid-fight: a Focus here held circle for 240 ticks with HK_FOCUS_LOCKED stuck at 1 (walk-fungus1-31-bench-to-hornet, 11-28)
+fight 1 19.0 54.0
 wait 2   # a pass with no foe left takes no time: the gates open 90 to 120 ticks after the kill, inside max 400
 end
 wait until HK_WALK_READY == 1 timeout 300

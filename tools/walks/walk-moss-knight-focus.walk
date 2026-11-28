@@ -1,0 +1,15 @@
+name walk-moss-knight-focus
+title Focus in both Moss Knight fights: from the Fungus1_31 bench save the Knight climbs, fights Moss Knight B in Fungus1_32's lock arena and the awake knight on Fungus1_21's tier, healing between rounds; a full vessel's three heals in one hold end with Focus released
+max_ticks 40000
+sync poll
+# fungus1-31-bench.mcd (the card walk-new-game-to-hornet writes at that bench). The heal step's hold covers a three-heal chain
+# (242 ticks measured); a 240-tick hold once ran out on the third heal's finish and read as a stuck Focus.
+card fungus1-31-bench.mcd
+include continue-title.walk
+check bench-loaded HK_SAVE_LOADED == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+include fungus1-31b-chain.walk
+include fungus1-32-chain.walk
+check f32-healed HK_FOCUS_COMPLETED >= 1 ; HK_FOCUS_LOCKED == 0 ; HK_DEATHS == 0
+include fungus1-20v02-chain.walk
+include fungus1-21-chain.walk
+check f21-healed HK_FOCUS_COMPLETED >= 4 ; HK_FOCUS_LOCKED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0

@@ -611,7 +611,10 @@ fn snipe(out: &mut String, label: &str) {
 fn heal(out: &mut String, label: &str, floor: Option<(f64, f64)>) {
     // Only on a known floor does a volley end the Focus (the step off its line follows); elsewhere there is no step.
     let fire = if floor.is_some() { " || $under_fire" } else { "" };
-    let _ = writeln!(out, "hold circle until expr !$focus{fire} timeout 240 # {label}: focus");
+    // A full vessel (99) pays for three heals in one hold: the 15-tick hold, then about 70 ticks a heal and the
+    // 14-tick finish, 242 ticks measured (Fungus1_21, 11-28). 240 ran out on the third heal's finish with SOUL 0 and
+    // Focus still locked, which read as a stuck Focus; 360 covers the chain with room to spare.
+    let _ = writeln!(out, "hold circle until expr !$focus{fire} timeout 360 # {label}: focus");
     // The heal's release still owns the Knight for a few ticks: a jump pressed in them is lost.
     let _ = writeln!(out, "wait until HK_FOCUS_LOCKED == 0 timeout 120 # {label}: focus over");
     dodge(out, label, floor);
