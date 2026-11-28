@@ -594,19 +594,23 @@ pub fn movement_tick(was_grounded: bool, grounded: bool, running: bool, hard: bo
             Some(clip) => {
                 play_on(VOICES[7], clip);
                 unsafe {
+                    VOICE7_SURFACE = true;
                     HK_SFX_EVENT_COUNTS[7] = HK_SFX_EVENT_COUNTS[7].saturating_add(1);
                     HK_FOOTSTEP_STARTS = HK_FOOTSTEP_STARTS.saturating_add(1);
                     HK_SURFACE_FOOTSTEPS = HK_SURFACE_FOOTSTEPS.saturating_add(1);
                 }
             }
-            None => {
+            // Voice 7 still holds the Dust clip `upload` gave it unless a surface clip replaced it.
+            None if unsafe { VOICE7_SURFACE } => {
                 let (address, rate, gain) = SAMPLES[7];
                 play_on(VOICES[7], (address, rate, sample_gain(7, gain)));
                 unsafe {
+                    VOICE7_SURFACE = false;
                     HK_SFX_EVENT_COUNTS[7] = HK_SFX_EVENT_COUNTS[7].saturating_add(1);
                     HK_FOOTSTEP_STARTS = HK_FOOTSTEP_STARTS.saturating_add(1);
                 }
             }
+            None => play(7),
         }
     }
 }
@@ -617,6 +621,7 @@ pub static mut HK_SURFACE_FOOTSTEPS: u32 = 0;
 /// The current scene's own run clip (SPU address, rate, gain), None on Dust: the scene bank
 /// sets it when it arrives (`scene_sfx`), and clears it when its bytes are given up.
 static mut SURFACE: Option<(u32, u32, i16)> = None;
+static mut VOICE7_SURFACE: bool = false;
 pub fn set_surface_footsteps(clip: Option<(u32, u32, i16)>) {
     unsafe {
         SURFACE = clip;
