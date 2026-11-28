@@ -4,7 +4,7 @@
 # Knight away. The cheats change no corpse rule.
 include title-continue.walk
 hold start until HK_PAUSED == 1 timeout 60
-repeat 2 press up rest 3                       # Resume wraps to Charms, then Cheats
+repeat 3 press up rest 3                       # Resume wraps to Quit to Menu, then Charms, then Cheats
 press cross rest 3                             # the Cheats page, cursor on Invincibility
 press cross rest 3                             # Invincibility on
 press down rest 3

@@ -115,6 +115,7 @@ mod mawlek_art;
 mod menu;
 mod modules;
 mod pause;
+mod quit;
 mod pickups;
 mod props;
 mod render;
@@ -1147,6 +1148,7 @@ fn main() {
         prev_pad: ButtonState::from_bits(0),
         save_ui: save_ui::Ui::Idle,
         save_requested: None,
+        quitting: false,
         respawn: None,
         safe: (SPAWN.0, SPAWN.1, 0usize),
         safe_facing: 1,
@@ -1660,7 +1662,7 @@ fn main() {
                 // so the sampler drops the polls it cannot take instead of faulting.
                 input::begin_scene_load(sim_clock);
                 input::begin_blocking_transfer();
-                game.save_ui.finish(match &s {
+                let written = match &s {
                     Some(s) => save::write(
                         profile,
                         s,
@@ -1669,7 +1671,22 @@ fn main() {
                         format,
                     ),
                     None => Err(save::Fault::Other),
-                });
+                };
+                if game.quitting {
+                    // Quit to Menu: written, or no card to write to (nothing to keep, as on a
+                    // console without one), and the program starts again at its title. Any
+                    // other fault is shown and the game goes on, so a bad card never costs
+                    // the player the run they meant to keep.
+                    game.quitting = false;
+                    // The failure notice is drawn and closed outside the pause list.
+                    game.paused = false;
+                    match written {
+                        Ok(()) | Err(save::Fault::NoCard) => quit::to_title(),
+                        Err(fault) => game.save_ui.fail(fault),
+                    }
+                } else {
+                    game.save_ui.finish(written);
+                }
                 sim_clock = input::end_scene_load();
                 hk_clock.realign(sim_clock.wrapping_add(1));
                 input::seed_latency();

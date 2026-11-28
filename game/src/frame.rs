@@ -57,6 +57,9 @@ pub struct Game {
     // Pending Save Game record, written at the frame boundary once the player
     // accepts the bench prompt. Nothing else ever writes the card.
     pub save_requested: Option<save::Save>,
+    /// Quit to Menu chose to leave: the record above is the quit's, and once it is written the
+    /// program starts again at the title (`main.rs`, `quit::to_title`).
+    pub quitting: bool,
     // Bench respawn marker: scene, seat, facing, catalogue slot. None means the
     // new-game spawn.
     pub respawn: Option<(usize, [i32; 2], i32, usize)>,
@@ -671,7 +674,8 @@ pub fn render(
     dialogue::prepare(
         camera,
         game.geo.wallet(),
-        game.paused.then_some((&game.pause_menu, &game.settings)),
+        // The quit's "Saving" notice in place of the pause list it was chosen from.
+        (game.paused && !game.quitting).then_some((&game.pause_menu, &game.settings)),
         vitals.max_health.saturating_add(game.vitals.blue_health),
         game.save_ui,
     );
@@ -830,7 +834,8 @@ pub fn interact(
     ambience::tick();
     let start = pad.is_held(button::START);
     let mut ui_consumed = game.paused;
-    if start && !game.start_held && !dialogue::open() && !game.shop_screen.open {
+    // While the quit's record is written nothing opens or closes a screen.
+    if start && !game.start_held && !dialogue::open() && !game.shop_screen.open && !game.quitting {
         game.paused = !game.paused;
         ui_consumed = true;
         if game.paused {
@@ -841,7 +846,7 @@ pub fn interact(
     // The inventory button (Select) opens the charm board, the port's inventory,
     // and closes whatever pause screen is up.
     let inventory = pad.is_held(input::bind::INVENTORY);
-    if inventory && !game.inventory_held && !dialogue::open() && !game.shop_screen.open {
+    if inventory && !game.inventory_held && !dialogue::open() && !game.shop_screen.open && !game.quitting {
         game.paused = !game.paused;
         ui_consumed = true;
         if game.paused {
@@ -851,7 +856,7 @@ pub fn interact(
         }
     }
     game.inventory_held = inventory;
-    if game.paused {
+    if game.paused && !game.quitting {
         let before = (
             game.settings.sfx,
             game.settings.ambience,
@@ -919,6 +924,15 @@ pub fn interact(
         if game.pause_menu.action == cheats::Action::AddGeo {
             game.geo.add_quietly(cheats::GEO_GRANT, geo::GEO_PARAMS);
             cheats::mark_geo_granted();
+        }
+        // Quit to Menu: the source's `ReturnToMainMenu` saves first. The world stays paused
+        // under the "Saving" notice; main.rs writes the record and starts the title.
+        if game.pause_menu.quit_requested {
+            game.pause_menu.quit_requested = false;
+            game.quitting = true;
+            game.save_requested = Some(quit_record(game, r.scene));
+            game.save_ui.quit();
+            audio::ui_confirm();
         }
         if before
             != (
@@ -1047,10 +1061,22 @@ pub fn debug_reset(game: &mut Game, target: &mut Option<usize>) {
     }
 }
 
+/// Quit to Menu's record: what the Knight has now, and the respawn he would
+/// wake at (the last bench, or the new-game spawn before one), as the source's
+/// `SaveGame` keeps `respawnScene` and `respawnMarker`. `here` is the scene the
+/// Knight is in, whose broken walls the SceneData list takes.
+fn quit_record(game: &Game, here: usize) -> save::Save {
+    let (seat, facing, slot) = game
+        .respawn
+        .map_or(([SPAWN.0, SPAWN.1], 1, 0), |(_, seat, facing, slot)| (seat, facing, slot));
+    save_record(game, here, world::scene_of(slot), seat, facing, slot)
+}
 /// The Save Game record for a respawn at `seat`: a bench the player chose to
 /// save at, or the spell's wake point, where the source saves by itself.
+/// `here` is the scene the Knight is in.
 fn save_record(
     game: &Game,
+    here: usize,
     scene: usize,
     seat: [i32; 2],
     facing: i32,
@@ -1061,7 +1087,7 @@ fn save_record(
     // join the SceneData list; the cocoon, the secrets and the arena wrote theirs
     // as it happened.
     crate::player_data::snapshot();
-    persist::snapshot(&game.state, game.geo, scene);
+    persist::snapshot(&game.state, game.geo, here);
     save::Save {
         scene: scene as u32,
         seat,
@@ -1466,6 +1492,7 @@ pub fn simulate(
             let stand = [game.bench.seat()[0], game.player.y];
             game.save_requested = Some(save_record(
                 game,
+                r.scene,
                 r.scene,
                 stand,
                 game.player.facing,

@@ -16,10 +16,16 @@ const _: () = assert!(
         && CIRCLE == crate::charms::CIRCLE
         && CROSS == crate::charms::CROSS
 );
-/// Rows on the pause list. Charms is last so the existing rows keep their
-/// index; the cheats page returns to its own row by number.
-pub const ROWS: usize = 7;
+/// Rows on the pause list. Charms comes after the older rows so they keep their
+/// index; the cheats page returns to its own row by number. A shipping disc ends
+/// the list with Quit to Menu.
+pub const ROWS: usize = 7 + QUIT_ROW as usize;
 const CHARMS_ROW: usize = 6;
+/// The Quit to Menu row's index, when the list has one.
+pub const QUIT_INDEX: usize = 7;
+/// Whether the list ends with Quit to Menu: not on a test disc (`route-input`), whose recorded
+/// routes move through this list by count and were recorded without the row.
+pub const QUIT_ROW: bool = !cfg!(feature = "route-input");
 /// Rows on the Cheats page after the toggles: Restore, Add Lifeblood, Add Geo, Reset All, then on
 /// a test disc Reset session, and Back (the labels are `dialogue.rs`'s, in the same order). A
 /// shipping disc has no Reset session row: the recorded routes that use it play on test discs.
@@ -38,6 +44,8 @@ pub struct State {
     pub confirm_reset: bool,
     /// Set for the step that confirmed the reset; the caller takes it.
     pub reset_requested: bool,
+    /// Set for the step that chose Quit to Menu; the caller takes it.
+    pub quit_requested: bool,
     previous: u16,
 }
 impl State {
@@ -50,6 +58,7 @@ impl State {
             action: crate::cheats::Action::None,
             confirm_reset: false,
             reset_requested: false,
+            quit_requested: false,
             previous: 0,
         }
     }
@@ -61,6 +70,7 @@ impl State {
         self.action = crate::cheats::Action::None;
         self.confirm_reset = false;
         self.reset_requested = false;
+        self.quit_requested = false;
         self.previous = bits;
     }
     /// The inventory button: the pause list with the charm board already open.
@@ -179,6 +189,9 @@ impl State {
             if self.row == CHARMS_ROW {
                 self.charms.enter();
             }
+            if QUIT_ROW && self.row == QUIT_INDEX {
+                self.quit_requested = true;
+            }
         }
         false
     }
@@ -251,8 +264,8 @@ mod tests {
     fn controls_back_and_resume_are_separate() {
         let mut p = State::new();
         let (mut a, mut b) = (10, 10);
-        // Up from Resume wraps onto Charms, so Controls is three rows back.
-        for _ in 0..3 {
+        // Up from Resume wraps onto the last row, so Controls is three rows back from Charms.
+        for _ in 0..ROWS - 4 {
             p.step(
                 UP,
                 &mut a,
@@ -313,7 +326,10 @@ mod tests {
         let mut p = State::new();
         let (mut a, mut b) = (10, 10);
         let mut cheats = crate::cheats::Settings::new();
-        p.step(UP, &mut a, &mut b, &mut 10, &mut cheats);
+        for _ in 0..1 + QUIT_ROW as usize {
+            p.step(0, &mut a, &mut b, &mut 10, &mut cheats);
+            p.step(UP, &mut a, &mut b, &mut 10, &mut cheats);
+        }
         assert_eq!(p.row, 6);
         p.step(0, &mut a, &mut b, &mut 10, &mut cheats);
         assert!(!p.step(CROSS, &mut a, &mut b, &mut 10, &mut cheats));
@@ -340,10 +356,11 @@ mod tests {
             p.step(0, &mut a, &mut b, &mut 10, &mut c);
             p.step(bits, &mut a, &mut b, &mut 10, &mut c)
         };
-        // Up twice from Resume is Cheats; in it Up from the first toggle wraps onto Back,
-        // and Reset session is the row above.
-        tap(&mut p, UP);
-        tap(&mut p, UP);
+        // Up twice from Resume is Cheats (three times past Quit to Menu); in it Up from the
+        // first toggle wraps onto Back, and Reset session is the row above.
+        for _ in 0..2 + QUIT_ROW as usize {
+            tap(&mut p, UP);
+        }
         tap(&mut p, CROSS);
         assert!(p.cheats);
         tap(&mut p, UP);
@@ -371,8 +388,9 @@ mod tests {
             p.step(0, &mut a, &mut b, &mut 10, c);
             p.step(bits, &mut a, &mut b, &mut 10, c)
         };
-        tap(&mut p, &mut c, UP);
-        tap(&mut p, &mut c, UP);
+        for _ in 0..2 + QUIT_ROW as usize {
+            tap(&mut p, &mut c, UP);
+        }
         tap(&mut p, &mut c, CROSS);
         assert!(p.cheats);
         // Back, Reset session, Reset All, then Add Geo: four rows up from the first toggle.
@@ -384,6 +402,27 @@ mod tests {
         assert_eq!(p.action, crate::cheats::Action::AddGeo);
         assert_eq!(c, crate::cheats::Settings::new());
         assert!(p.cheats && !p.confirm_reset);
+    }
+    #[test]
+    fn quit_to_menu_is_the_last_row_and_asks_the_caller() {
+        let mut p = State::new();
+        let (mut a, mut b) = (10, 10);
+        let mut c = crate::cheats::Settings::new();
+        let mut tap = |p: &mut State, bits: u16| {
+            p.step(0, &mut a, &mut b, &mut 10, &mut c);
+            p.step(bits, &mut a, &mut b, &mut 10, &mut c)
+        };
+        tap(&mut p, UP);
+        if !QUIT_ROW {
+            assert_eq!(p.row, 6);
+            return;
+        }
+        assert_eq!(p.row, QUIT_INDEX);
+        assert!(!tap(&mut p, CROSS), "quitting is not resuming");
+        assert!(p.quit_requested);
+        // A fresh pause forgets a request nobody took.
+        p.enter(0);
+        assert!(!p.quit_requested);
     }
     #[test]
     fn the_inventory_button_opens_the_charm_board() {

@@ -591,7 +591,7 @@ pub fn prepare(
                     text(160 - width(line) / 2, LIST_Y + i as i16 * 13, line);
                 }
             } else {
-                pause_backdrop(3, fleurs, LIST_Y + 7 * LIST_PITCH + 3);
+                pause_backdrop(3, fleurs, LIST_Y + crate::pause::ROWS as i16 * LIST_PITCH + 3);
                 row_glow(LIST_Y + p.row as i16 * LIST_PITCH - 1, LIST_PITCH);
                 for (i, line) in [
                     "Resume",
@@ -601,8 +601,10 @@ pub fn prepare(
                     "Controls",
                     "Cheats",
                     "Charms",
+                    "Quit to Menu",
                 ]
                 .iter()
+                .take(crate::pause::ROWS)
                 .enumerate()
                 {
                     let y = LIST_Y + i as i16 * LIST_PITCH;

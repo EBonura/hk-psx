@@ -61,7 +61,8 @@ static BOOT_SPLASH_LINE: [u8; 18] = *b"Built with PSoXide";
 #[cfg_attr(target_arch = "mips", link_section = ".text.boot_only.hk_psx.boot_splash")]
 pub fn boot_splash(fb: &mut DoubleBuffer) {
     // SAFETY: a plain read of the flag above.
-    if unsafe { core::ptr::read_volatile(&raw const HK_BOOT_SPLASH) } != 2 {
+    // Quit to Menu goes straight back to the title, as the source's does.
+    if unsafe { core::ptr::read_volatile(&raw const HK_BOOT_SPLASH) } != 2 || crate::quit::entered() {
         return;
     }
     // SAFETY: nothing else touches the GPU until the splash returns: no frame has been handed over.

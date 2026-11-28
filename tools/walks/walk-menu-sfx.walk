@@ -15,13 +15,13 @@ check ask-closed HK_UI_SFX == 1 ; expr u32(HK_WORLD_SFX + 8) == 2
 check no-write HK_SAVE_WRITES == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 hold start until HK_PAUSED == 1 timeout 60     # the pause menu
 check paused HK_UI_SFX == 1 ; expr u32(HK_WORLD_SFX + 8) == 2
-press up rest 3                                # Resume wraps to Charms
+repeat 2 press up rest 3                       # Resume wraps to Quit to Menu, then Charms
 press cross rest 3                             # the charm board opens: a submit
-check board-open HK_UI_SFX == 2 ; expr u32(HK_WORLD_SFX + 8) == 3
+check board-open HK_UI_SFX == 3 ; expr u32(HK_WORLD_SFX + 8) == 3
 press right rest 3                             # the board's cursor: a select
-check board-moved HK_UI_SFX == 3 ; expr u32(HK_WORLD_SFX + 8) == 3
+check board-moved HK_UI_SFX == 4 ; expr u32(HK_WORLD_SFX + 8) == 3
 press circle rest 3                            # the board closes: a submit
-check board-closed HK_UI_SFX == 3 ; expr u32(HK_WORLD_SFX + 8) == 4
+check board-closed HK_UI_SFX == 4 ; expr u32(HK_WORLD_SFX + 8) == 4
 press circle rest 3
 wait until HK_PAUSED == 0 timeout 60
 check resumed HK_PAUSED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0

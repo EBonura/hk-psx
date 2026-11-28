@@ -4395,6 +4395,14 @@ pub fn predicted_scene() -> Option<usize> {
         None
     }
 }
+/// Stop whatever read the stream engine has in flight and wait until the drive has paused: the
+/// program is about to hand the drive to the scene core for good (quit.rs).
+pub fn stop_for_exit() {
+    cd_stream::cancel();
+    while matches!(cd_stream::status(), cd_stream::Status::Busy) {
+        crate::input::checkpoint();
+    }
+}
 /// Wait for a pool read in flight to land (a gate needs the drive and the bytes).
 pub fn pool_wait() {
     while unsafe { DRIVE.pool } {

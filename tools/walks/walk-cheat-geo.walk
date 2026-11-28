@@ -6,7 +6,7 @@ card town-continue.mcd
 include title-continue.walk
 check dirtmouth HK_CHEATS == 0 ; HK_GEO_WALLET == 6 ; HK_PAUSED == 0
 hold start until HK_PAUSED == 1 timeout 60       # the pause menu
-repeat 2 press up rest 3                       # Resume wraps to Charms, then Cheats
+repeat 3 press up rest 3                       # Resume wraps to Quit to Menu, then Charms, then Cheats
 press cross rest 3                             # the Cheats page, cursor on the first toggle
 repeat 3 press up rest 3                       # Back, Turn all cheats off, Add 1,000 Geo (a shipping disc has no Reset session row)
 press cross rest 3

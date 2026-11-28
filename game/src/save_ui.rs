@@ -64,6 +64,19 @@ impl Ui {
     fn publish(&self) {
         unsafe { HK_SAVE_UI = self.code() }
     }
+    /// Quit to Menu's write: the notice goes up as for an agreed bench save, with no
+    /// question first (the source's quit saves without asking).
+    pub fn quit(&mut self) {
+        *self = Ui::Saving { frames: 0, format: false };
+        self.publish();
+    }
+    /// A Quit to Menu write that failed: shown until closed, and the game goes on. An
+    /// unformatted card is a failure here too, not a question, so a later Yes cannot save
+    /// the quit's record from wherever the Knight stands.
+    pub fn fail(&mut self, fault: Fault) {
+        *self = Ui::Failed(fault);
+        self.publish();
+    }
     /// One tick of input. Returns `Some(format)` when the player has agreed to
     /// a write, which the caller then queues.
     pub fn step(&mut self, e: Edges) -> Option<bool> {

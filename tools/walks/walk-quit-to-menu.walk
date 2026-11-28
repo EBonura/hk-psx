@@ -1,0 +1,26 @@
+name walk-quit-to-menu
+title Quit to Menu on the Dirtmouth card: the pause list's last row saves (Add 1,000 Geo first, so the record differs from the card), the program starts again at the title with no boot splash, and Continue comes back to that save
+max_ticks 12000
+sync poll
+card town-continue.mcd
+include title-continue.walk
+check dirtmouth HK_PAUSED == 0 ; HK_GEO_WALLET == 6 ; HK_SAVE_WRITES == 0
+hold start until HK_PAUSED == 1 timeout 60       # the pause menu
+repeat 3 press up rest 3                       # Resume wraps to Quit to Menu, then Charms, then Cheats
+press cross rest 3                             # the Cheats page, cursor on the first toggle
+repeat 3 press up rest 3                       # Back, Turn all cheats off, Add 1,000 Geo
+press cross rest 3
+check granted HK_PAUSED == 1 ; HK_GEO_WALLET == 1006
+press circle rest 3                            # back to the pause list, on Cheats
+repeat 2 press down rest 3                     # Charms, then Quit to Menu
+press cross rest 3                             # Quit to Menu: the save, then the program again
+wait until HK_GAME_MODE == 0 timeout 900       # a fresh program: every static is back to zero
+check restarted HK_PAUSED == 0
+hold down until HK_MENU_ROW == 1 timeout 4000  # the title's menu reads the pad again
+check title-back HK_GAME_MODE == 0 ; HK_PAUSED == 0
+hold up until HK_MENU_ROW == 0 timeout 600
+hold start until HK_MENU_PAGE == 4 timeout 600   # Start Game opens the profiles
+hold cross until expr u32(HK_WORLD_SFX + 12) >= 1 timeout 600   # profile 1: the quit's save
+wait until HK_GAME_MODE == 1 timeout 3000
+wait until HK_WALK_READY == 1 timeout 900
+check continued HK_SAVE_LOADED == 1 ; HK_GEO_WALLET == 1006 ; HK_PAUSED == 0 ; HK_DEATHS == 0
