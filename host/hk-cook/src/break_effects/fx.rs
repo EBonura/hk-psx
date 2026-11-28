@@ -57,6 +57,47 @@ pub const FX_BOSS_BURST: i64 = FX_OWNER | 0x44;
 pub const FX_BOSS_HIT: i64 = FX_OWNER | 0x45;
 /// Crossroads_10, the False Knight's arena (host/quality.py `scene_id`).
 pub const FK_SCENE_ID: i64 = 11;
+/// The Knight's one-mask warning and the parts of his death the clips do not carry, in every scene
+/// (game/src/hurt_fx.rs raises them; docs/DEATH.md). `Knight Damage` (resources.assets 24999),
+/// `Last HP?`: the `Low Health Effect` splat turned black (`Low_Health_Hit`, 1081) and the
+/// `Low Health Leak` steam (5844). `Hero Death Anim` (21158): `Initiate`'s white `Death Crack`
+/// flare (`death_crack_new`, 1133, played whatever the time scale), `Ash Spew`'s ash to both
+/// sides, and the thrown `Corpse Nail Hero` (6648) and `Corpse Head` (6436), one owner a facing.
+pub const FX_LAST_MASK: i64 = FX_OWNER | 0x70;
+pub const FX_LEAK: i64 = FX_OWNER | 0x71;
+pub const FX_DEATH_FLARE: i64 = FX_OWNER | 0x72;
+pub const FX_ASH: i64 = FX_OWNER | 0x73;
+pub const FX_NAIL_RIGHT: i64 = FX_OWNER | 0x74;
+pub const FX_NAIL_LEFT: i64 = FX_OWNER | 0x75;
+pub const FX_HEAD_RIGHT: i64 = FX_OWNER | 0x76;
+pub const FX_HEAD_LEFT: i64 = FX_OWNER | 0x77;
+/// The splat both the burst and the flare are: `low_health_hit0000`, 5.56 units across at scale 1.
+const SPLAT: f64 = 5.56;
+/// `Low_Health_Hit` (25 samples a second, 0.32 s = 19 ticks): scale 1, a dip to 0.78 between 0.08
+/// and 0.16 s, 2.45 at 0.24 s and 2.68 at 0.28 s; alpha 1 until 0.24 s, 0.39 at 0.28 s, 0 at 0.32 s
+/// (its streamed keys, linear between).
+const BURST_KEYS: [(f64, f64, f64); 8] = [
+    (0.0, 1.0, 1.0),
+    (5.0 / 19.0, 1.0, 1.0),
+    (7.0 / 19.0, 0.777, 1.0),
+    (10.0 / 19.0, 1.0, 1.0),
+    (12.0 / 19.0, 1.0, 1.0),
+    (14.0 / 19.0, 2.45, 1.0),
+    (17.0 / 19.0, 2.68, 0.39),
+    (1.0, 2.68, 0.0),
+];
+/// `death_crack_new` (12 samples a second, 1/3 s = 20 ticks): scale 2.62, 3.80 at 1/12 s, 4.64 at
+/// 1/6 s, 10.11 at 1/4 s; alpha 1 - 27t² + 54t³ from 1 to 0 over the third of a second.
+const FLARE_KEYS: [(f64, f64, f64); 6] = [
+    (0.0, 2.62, 1.0),
+    (0.25, 3.80, 0.84),
+    (0.5, 4.64, 0.5),
+    (0.75, 10.11, 0.156),
+    (0.9, 10.11, 0.04),
+    (1.0, 10.11, 0.0),
+];
+/// `Low Health Leak`: alpha 0 to 1 by 36.5 % of the life, then back to 0.
+const LEAK_KEYS: [(f64, f64, f64); 3] = [(0.0, 1.0, 0.0), (0.365, 1.0, 1.0), (1.0, 1.0, 0.0)];
 
 /// Where the cocoon's bursts leave it, from the cocoon's origin: the `Splat Sprite`'s place, and
 /// the `Cocoon Cap`'s local position (Tutorial_01, level6).
@@ -360,6 +401,14 @@ struct Glow {
     bounce: f64,
     /// The cells are the frames of a clip, shown in turn over the particle's life.
     anim: bool,
+    /// Taken off the picture (`B - F`) instead of added: dark smoke, a black splat.
+    subtract: bool,
+    /// Ages through the hit stop as well (the guest's `age_unscaled`): an effect the original
+    /// plays whatever the time scale.
+    unscaled: bool,
+    /// (fraction of the life, size multiple, opacity) keys of an authored clip, linear between,
+    /// in place of `grow` and `hold`.
+    keys: &'static [(f64, f64, f64)],
 }
 impl Glow {
     const fn new(art: &'static str) -> Glow {
@@ -384,6 +433,9 @@ impl Glow {
             collision: false,
             bounce: 0.0,
             anim: false,
+            subtract: false,
+            unscaled: false,
+            keys: &[],
         }
     }
 }
@@ -463,16 +515,32 @@ fn glow_image(kind: &str) -> hk_pil::Image {
     im
 }
 
+/// (size multiple, opacity) of keyed samples at `t`, linear between keys.
+fn keyed(keys: &[(f64, f64, f64)], t: f64) -> (f64, f64) {
+    for w in keys.windows(2) {
+        let ((t0, s0, a0), (t1, s1, a1)) = (w[0], w[1]);
+        if t <= t1 {
+            let u = if t1 > t0 { ((t - t0) / (t1 - t0)).clamp(0.0, 1.0) } else { 1.0 };
+            return (s0 + (s1 - s0) * u, a0 + (a1 - a0) * u);
+        }
+    }
+    let last = keys[keys.len() - 1];
+    (last.1, last.2)
+}
+
 fn glow_curve(g: &Glow, scale: f64) -> Vec<Sample> {
     let spin = py_round(g.spin * 65536.0);
     (0..33)
         .map(|n| {
             let t = n as f64 / 32.0;
-            let size = scale * (1.0 + (g.grow - 1.0) * t);
-            let alpha = if t <= g.hold {
-                1.0
+            let (size, alpha) = if g.keys.is_empty() {
+                (
+                    scale * (1.0 + (g.grow - 1.0) * t),
+                    if t <= g.hold { 1.0 } else { ((1.0 - t) / (1.0 - g.hold)).clamp(0.0, 1.0) },
+                )
             } else {
-                ((1.0 - t) / (1.0 - g.hold)).clamp(0.0, 1.0)
+                let (k, a) = keyed(g.keys, t);
+                (scale * k, a)
             };
             Sample {
                 size: [py_round(size * 65536.0); 2],
@@ -560,7 +628,11 @@ fn push_glow_art(
     // falloff stretches without showing its texels, and a bar or petal keeps only its lit rows.
     style.art_size = if matches!(g.art, "disc" | "bar" | "leaf") { q(DISC_CELL)? } else { q(g.cell.min(g.size[0].max(g.size[1])))? };
     style.collision = g.collision;
-    style.additive = 1 | i64::from(g.front) << 1 | i64::from(g.anim) << 2;
+    style.additive = 1
+        | i64::from(g.front) << 1
+        | i64::from(g.anim) << 2
+        | i64::from(g.subtract) << 3
+        | i64::from(g.unscaled) << 4;
     style.stretch = q(g.stretch)?;
     style.colors = soft_colors(g.tint);
     // The opacity is the style's start alpha, so the curves are few: full, held for `hold`, then gone.
@@ -1821,3 +1893,131 @@ mod tests {
         assert!((side - 0.4).abs() < 1e-9, "40 px at 0.01 units a pixel");
     }
 }
+
+// ---------------------------------------------------------------- the Knight's hurt and death
+
+/// The one-mask burst and steam and the death's flare, ash, nail and head, in every scene. The light
+/// is the cook's soft disc (the splat's seven frames need no detail at this resolution and the disc
+/// cell is shared with the other glows); the nail and the head are their own sprites, flung as
+/// bursts that land on the terrain like the rigid bodies they are.
+pub fn collect_hurt(source: &Source, scenes: &[i64], gravity: f64, c: &mut Collected) -> Result<()> {
+    let burst = Glow {
+        count: 1,
+        life: [19, 19],
+        size: [SPLAT, SPLAT],
+        cell: DISC_CELL,
+        alpha: 1.0,
+        tint: [255.0, 255.0, 255.0],
+        front: true,
+        subtract: true,
+        keys: &BURST_KEYS,
+        ..Glow::new("disc")
+    };
+    // 10 a second from a box 0.75 wide 0.68 below the Knight, straight up at 0.2 to 1 unit a second,
+    // living 1 to 2 s, 0.1 to 0.8 units across; near-black (`Particle_Shade` smoke, about a third
+    // of the light taken off at its densest). The guest raises one every sixth tick.
+    let leak = Glow {
+        count: 1,
+        life: [60, 120],
+        angle: Some([89.5, 90.5]),
+        speed: [0.2, 1.0],
+        spread: [0.375, 0.0],
+        size: [0.1, 0.8],
+        cell: DISC_CELL,
+        alpha: 0.375,
+        tint: [255.0, 255.0, 255.0],
+        front: true,
+        subtract: true,
+        keys: &LEAK_KEYS,
+        ..Glow::new("disc")
+    };
+    let flare = Glow {
+        count: 1,
+        life: [20, 20],
+        size: [SPLAT, SPLAT],
+        cell: DISC_CELL,
+        alpha: 1.0,
+        tint: [255.0, 255.0, 255.0],
+        front: true,
+        unscaled: true,
+        keys: &FLARE_KEYS,
+        ..Glow::new("disc")
+    };
+    // Six spawners of two every 0.05 s, at 25 to 45 units a second within 30 degrees of either side,
+    // falling: the guest raises one each way every third tick from `Blow` to the head.
+    let ash = |a: f64| Glow {
+        count: 1,
+        life: [24, 24],
+        angle: Some([a - 30.0, a + 30.0]),
+        speed: [25.0, 45.0],
+        spread: [0.1, 0.3],
+        size: [0.19, 0.19],
+        cell: DISC_CELL,
+        alpha: 0.375,
+        hold: 0.66,
+        tint: [255.0, 255.0, 255.0],
+        gravity_scale: 1.0,
+        front: true,
+        subtract: true,
+        ..Glow::new("disc")
+    };
+    let nail = native(source, "resources.assets", 2420)?;
+    let head = tk2d_ids(source, "resources.assets", 20598, &[111])?.remove(0);
+    // `Blow`: `Corpse Nail Hero` at 120 degrees, 20 units a second, gravity 0.8, bounce 0.3. `Head
+    // Right`: `Corpse Head` turned -15 degrees, at 100 degrees, 15 units a second, gravity 1.5,
+    // bounce 0.5. They lie where they fall until the respawn fade (the death wait is 171 ticks).
+    // The spin is not the source's (its torques act through rigid-body inertia the pool has not).
+    let part = |angle: f64, speed: f64, gravity_scale: f64, bounce: f64, spin: f64| Burst {
+        count: 1,
+        life: [300, 300],
+        speed: [speed, speed + 0.01],
+        angle: [angle, angle + 0.01],
+        spread: [0.0, 0.0],
+        gravity_scale,
+        bounce,
+        life_loss: 0.0,
+        spin,
+        size: [1.0, 1.0],
+        radius: 0.3,
+        splash: None,
+        fade_from: 0.95,
+        zoom: 1.0,
+    };
+    for &scene in scenes {
+        push_glow(c, scene, FX_LAST_MASK, &burst, gravity, [0.0; 3], "Low Health Effect (black splat)")?;
+        push_glow(c, scene, FX_LEAK, &leak, gravity, [0.0, -0.68, 0.0], "Low Health Leak")?;
+        push_glow(c, scene, FX_DEATH_FLARE, &flare, gravity, [0.0; 3], "Death Crack (white flare)")?;
+        push_glow(c, scene, FX_ASH, &ash(0.0), gravity, [0.0; 3], "Ash Spew right")?;
+        push_glow(c, scene, FX_ASH, &ash(180.0), gravity, [0.0; 3], "Ash Spew left")?;
+        for (owner, angle) in [(FX_NAIL_RIGHT, 120.0), (FX_NAIL_LEFT, 60.0)] {
+            push_part(c, scene, owner, &part(angle, 20.0, 0.8, 0.3, 211.0), &nail, 0.0, gravity, "corpse_nail", "Corpse Nail Hero")?;
+        }
+        for (owner, angle, turn) in [(FX_HEAD_RIGHT, 100.0, -15.0), (FX_HEAD_LEFT, 80.0, 15.0)] {
+            push_part(c, scene, owner, &part(angle, 15.0, 1.5, 0.5, 42.0), &head, turn, gravity, "corpse_head", "Corpse Head")?;
+        }
+    }
+    Ok(())
+}
+
+/// One thrown part: `push_burst` with the part's starting turn.
+#[allow(clippy::too_many_arguments)]
+fn push_part(
+    c: &mut Collected,
+    scene: i64,
+    owner: i64,
+    b: &Burst,
+    frame: &(hk_pil::Image, [f64; 4]),
+    turn: f64,
+    gravity: f64,
+    key: &str,
+    what: &str,
+) -> Result<()> {
+    push_burst(c, scene, owner, b, std::slice::from_ref(frame), gravity, [0.0; 3], key, what)?;
+    let row = c.emitters.last().ok_or("no part emitter")?.style;
+    let mut st = c.styles[row].clone();
+    st.rotation = [q(turn)?, q(turn)?];
+    let k = c.style_index(st);
+    c.emitters.last_mut().ok_or("no part emitter")?.style = k;
+    Ok(())
+}
+
