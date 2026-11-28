@@ -276,6 +276,11 @@
   ],
   [
     "hk_psx::frame::interact",
+    "shaman",
+    "hk_psx::shaman::live::tick"
+  ],
+  [
+    "hk_psx::frame::interact",
     "shop",
     "hk_psx::sly::live::tick"
   ],

@@ -771,8 +771,13 @@ pub fn interact(
     if crate::modules::loaded(crate::modules::HORNET_ART) {
         crate::enemies::hornet::convo_tick(pad.bits());
     }
-    if shaman::tick(r.scene, body, can_inspect && !dialogue::open(), pad.bits()).wake {
-        game.wake = true;
+    // The Shaman's conversation and pickup are room logic in the `shaman` module his rooms carry.
+    if crate::modules::loaded(crate::modules::SHAMAN) {
+        if shaman::tick(r.scene, body, can_inspect && !dialogue::open(), pad.bits()).wake {
+            game.wake = true;
+        }
+    } else {
+        shaman::idle(r.scene, pad.bits());
     }
     // The Toll Machines (game/src/toll.rs), in the rooms that place one: UP in range, the Yes/No box, the Geo.
     if crate::modules::loaded(crate::modules::TOLL) {

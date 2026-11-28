@@ -138,7 +138,9 @@ MODULES = {
     # points are guarded by `modules::loaded(SHOP)`.
     'shop': ('*6hk_psx4shop12presentation*', '*6hk_psx3sly4live4tick*', '*6hk_psx3sly4live7prepare*',
              '*6hk_psx3sly8SLY_TEXT*', '*6hk_psx3sly9SLY_LINES*', '*6hk_psx3sly9SLY_PAGES*'),
-    'shaman': ('*6hk_psx6shaman4live4draw*',),
+    # The Snail Shaman's conversation and Vengeful Spirit's pickup (`live::tick`, `Shaman::step`) and his drawing; `idle`
+    # stays resident for the other rooms.
+    'shaman': ('*6hk_psx6shaman4live4draw*', '*6hk_psx6shaman4live4tick*', '*6Shaman4step*'),
     'cornifer': ('*6hk_psx6mapper4live4tick*',),
     # The Grubfather's King Control and his reward table (game/src/grubfather.rs); `idle` stays resident.
     'grubfather': ('*6hk_psx10grubfather4live4tick*', '*6hk_psx10grubfather5coins*', '*6hk_psx10grubfather7REWARDS*'),
