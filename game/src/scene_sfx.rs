@@ -529,15 +529,17 @@ fn loop_tick(event: u8, level: i32, scale: u32) {
     };
     let gain = GAIN;
     let gain = (i32::from(gain) * level.clamp(0, 4096) / 4096) as i16;
+    let pitch = (pitch as u32 * scale / 4096).min(0x3fff) as u16;
     match unsafe { LOOPING } {
         Some((looping, claim)) if looping == event && audio::pool_holds(claim) => {
             audio::pool_set_gain(claim, gain);
+            // An AudioSource's SetAudioPitch moves the loop it is playing (the Vengefly's chase).
+            audio::pool_set_pitch(claim, pitch);
         }
         held => {
             if let Some((_, claim)) = held {
                 audio::pool_stop(claim);
             }
-            let pitch = (pitch as u32 * scale / 4096).min(0x3fff) as u16;
             let claim = audio::pool_loop(weight(event), (address, rate, gain), Some(pitch));
             unsafe {
                 LOOPING = claim.map(|c| (event, c));
@@ -565,7 +567,7 @@ fn myla_level(camera: (i32, i32), at: [i32; 2]) -> i32 {
 /// is compared at).
 static mut OFFER: (u8, i32, u32, i32) = (u8::MAX, 0, 4096, 0);
 /// A looped AudioSource of `event` sounds this tick: at `level`/4096 of its gain, its pitch scaled by `scale`/4096
-/// (applied when the loop starts). The scene has one loop voice, and the loudest offer of a frame keys it; the loop
+/// (the loop's voice follows it). The scene has one loop voice, and the loudest offer of a frame keys it; the loop
 /// already sounding is compared a third louder, so two sources at about the same distance do not take the voice
 /// from each other every few frames (each take restarts a loop).
 #[inline(never)]

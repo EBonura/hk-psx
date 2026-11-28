@@ -3147,13 +3147,15 @@ impl Actor {
         fly.animation_tick = fly.animation_tick.saturating_add(1);
         let senses = self.vengefly_senses(context, count, edge);
         let actions = fly.controller.tick(senses);
-        // `chaser`'s Startle plays one of three clips; its AudioSource loops `buzzer_fly` (volume 0.8) from waking.
+        // `chaser`'s Startle plays one of three clips; its AudioSource loops `buzzer_fly` (volume 0.8) from the start.
         {
             use crate::scene_sfx as sfx;
             if actions.iter().any(|a| matches!(a, hk_sim::vengefly::Action::StartleSound)) {
                 sfx::play_any_at(&[sfx::BUZZER_STARTLE_01, sfx::BUZZER_STARTLE_02, sfx::BUZZER_STARTLE_03], [self.x, self.y]);
             }
-            sfx::loop_near(sfx::BUZZER_FLY, [self.x, self.y], 3277, 4096);
+            // `Chase Start` sets the AudioSource's pitch to 1.25, `Stop` back to 1 (install read).
+            let chasing = fly.controller.phase() == hk_sim::vengefly::Phase::Chase;
+            sfx::loop_near(sfx::BUZZER_FLY, [self.x, self.y], 3277, if chasing { 5120 } else { 4096 });
         }
         fly.apply(actions);
         self.walk.direction = fly.controller.facing();

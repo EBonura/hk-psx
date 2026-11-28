@@ -314,6 +314,10 @@ mod live {
                     sfx::voice(table);
                 }
             }
+            // `Get F Map`: the first map's jingle.
+            if convo.step == Some(Step::FirstMap) && before != convo.step {
+                sfx::voice(&[sfx::SPELL_INFORMATION_SCREEN]);
+            }
             // His AudioSource hums and scribbles from the start of the scene; `Box Up` stops it, `End` plays it again.
             if scene == CORNIFER_SCENE && convo.step.is_none() {
                 sfx::loop_near(sfx::CORNIFER_SCRIBBLING_LOOP, CORNIFER_MARKER, 4096, 4096);

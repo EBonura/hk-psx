@@ -1860,6 +1860,16 @@ pub const EVENTS: &[Event] = &[
         None,
     ),
     ev(
+        "spell_information_screen",
+        "resources.assets",
+        1221,
+        "spell_information_screen",
+        3000,
+        &["scene", "Crossroads_33"],
+        107,
+        None,
+    ),
+    ev(
         "grub_king_wave",
         "sharedassets68.assets",
         25,
@@ -2029,6 +2039,16 @@ pub const EVENTS: &[Event] = &[
         4000,
         &["scene", "Crossroads_33"],
         132,
+        None,
+    ),
+    ev(
+        "sly_dazed_loop",
+        "sharedassets20.assets",
+        4,
+        "Sly_dazed_loop",
+        3000,
+        &["scene", "Room_ruinhouse"],
+        134,
         None,
     ),
     ev(
