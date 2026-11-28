@@ -1255,6 +1255,8 @@ pub fn simulate(
         audio::reset_movement();
         game.player = Player::spawn(game.safe.0, game.safe.1);
         game.player.facing = game.safe_facing;
+        // A respawned Knight has control: no bottom entry's drop survives it.
+        game.door.end_drop();
         game.nail = Nail::new();
         game.nail_response = hk_sim::NailResponse::new();
         game.thunk = hk_sim::terrain_thunk::TerrainThunk::new();
@@ -2337,8 +2339,8 @@ pub fn simulate(
                 game.safe_on_landing = false;
             }
         }
-        if game.gate_cooldown == 0
-            && (door_exit || !game.door.pending())
+        let cooling = game.gate_cooldown != 0;
+        if (if door_exit { !cooling } else { !game.door.pending() || game.door.dropping() })
             && !game.vitals.dead
             && !game.vitals.hazard_pending
         {
@@ -2357,14 +2359,20 @@ pub fn simulate(
                     game.player.x + PARAMS.half_width,
                     game.player.y + PARAMS.top,
                 ];
-                game.state.gate(
-                    r.scene,
-                    &game.player,
-                    hero_body,
-                    pressed(button::UP) && !read_consumes,
-                    game.vitals.recoil_ticks != 0,
-                    game.scene_ticks,
-                )
+                // The cooldown keeps a Knight from bouncing back through the
+                // gate he came in by. A bottom gate is exempt: he arrives
+                // three units above it and rising, and the source has no such
+                // wait, so walking straight back down the hole goes down.
+                game.state
+                    .gate(
+                        r.scene,
+                        &game.player,
+                        hero_body,
+                        pressed(button::UP) && !read_consumes,
+                        game.vitals.recoil_ticks != 0,
+                        game.scene_ticks,
+                    )
+                    .filter(|g| !cooling || g.side == 4)
             };
             // A tour takes only its own listed gates, never one the Knight stands in.
             let gate = if crate::gate_tour::active() {
@@ -2542,11 +2550,14 @@ fn take_gate(
     } else if g.side == 3 {
         // Up through a top gate is in through the destination's
         // bottom one, which rises out of it rather than dropping.
+        let (_, forced) = g.bottom_entry();
+        let facing = if forced != 0 { forced } else { facing };
         game.player.y += great_door::BOTTOM_ENTRY_RAISE;
         game.player.facing = facing;
         game.door.begin_bottom_entry(g.target_scene, facing);
     } else {
-        game.player.vy = g.entry_vy;
+        game.door.end_drop();
+        game.player.vy = g.entry_vy();
     }
     game.nail = Nail::new();
     game.nail_response = hk_sim::NailResponse::new();
@@ -2556,7 +2567,14 @@ fn take_gate(
     *target = Some(id);
     game.safe = (game.player.x, game.player.y, id);
     game.safe_facing = game.player.facing;
-    game.safe_on_landing = g.entry_vy < 0;
+    game.safe_on_landing = g.entry_vy() < 0;
+    if g.side == 3 {
+        // TransitionPoint.respawnMarker: a hazard before he lands puts him on
+        // the ledge beside the hole he rose out of, not over it.
+        let (marker, _) = g.bottom_entry();
+        game.safe.0 = spawn[0] + marker[0];
+        game.safe.1 = spawn[1] + marker[1];
+    }
     game.gate_cooldown = 90;
 }
 

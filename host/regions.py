@@ -409,6 +409,14 @@ def scene_metadata(sc, info):
             break
         if typ=='TransitionPoint':
             row.update(target_scene=tree['targetScene'],entry_point=tree['entryPoint'],entry_offset=tree['entryOffset'])
+            # A Knight entering by this gate faces where these force him to
+            # (HeroController.EnterScene reads them for a bottom gate), and a
+            # hazard taken before he lands respawns him at the gate's
+            # `respawnMarker` (the ledge beside a bottom gate's hole).
+            row['always_enter']='left' if tree.get('alwaysEnterLeft') else 'right' if tree.get('alwaysEnterRight') else None
+            marker=tree.get('respawnMarker') or {}
+            if marker.get('m_PathID') and not marker.get('m_FileID') and marker['m_PathID'] in sc.objects:
+                row['respawn_marker']=sc.point(sc.objects[marker['m_PathID']][1]['m_GameObject']['m_PathID'])
             # Top gates ship with a disabled collider and a `Delay Collider` FSM
             # (Wait, then SetCollider active), so the arriving Knight cannot
             # bounce straight back through the gate it fell out of.

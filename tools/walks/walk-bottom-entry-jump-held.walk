@@ -1,0 +1,13 @@
+name walk-bottom-entry-jump-held
+title up through Crossroads_03's top gate with jump held through the load: the bottom-entry rise into Crossroads_16 is not cut, he lands on the ledge, no hazard respawn
+max_ticks 6000
+sync poll
+# Seeded card (tools/seed_card.py): Crossroads_03 (scene 5, region 163) standing in top1's trigger at (14.0, 72.5),
+# facing left, so the gate fires on the first gameplay tick. Before the fix the held jump cut the rise, he dropped
+# back into bot1 with the gate blocked, fell out of the room and respawned over the hole until he died.
+card bottom-entry-c03-top1-L.mcd
+include title-continue.walk
+hold cross until HK_SCENE_LOADS ge 2 timeout 900
+hold cross for 300
+wait 300
+check landed HK_HAZARD_RESPAWNS == 0 ; HK_DEATHS == 0 ; HK_REGION_ID == 285 ; expr i32(HK_PLAYER_Y) >= 3 * 65536

@@ -61,7 +61,8 @@ pub struct World {
 /// TIME_TO_ENTER_SCENE_BOT, then released to gravity with that horizontal speed
 /// and no input until he lands. Serialized values from the installed
 /// HeroController: 6.0, 9.4 and 0.1 s. The gate's alwaysEnterLeft/Right flags
-/// are not cooked, so the Knight keeps the facing he left the other room with.
+/// force his facing (world::Gate::bottom_entry); otherwise he keeps the facing
+/// he left the other room with.
 pub const BOTTOM_ENTRY_RAISE: i32 = 3 * 65536;
 pub const ENTER_HOR: i32 = 6 * 65536;
 const ENTER_UP: i32 = 616038;
@@ -138,6 +139,17 @@ impl World {
     pub fn dropping(&self) -> bool {
         self.dropping
     }
+    /// A hazard respawn or a gate taken mid-drop ends a bottom entry early.
+    pub fn end_drop(&mut self) {
+        if self.from_below || self.dropping {
+            if self.from_below {
+                self.entry = 0;
+            }
+            self.from_below = false;
+            self.dropping = false;
+            self.publish();
+        }
+    }
     /// Call after the tick's movement: a bottom entry ends when the Knight lands.
     pub fn landed(&mut self, grounded: bool) {
         if self.dropping && grounded {
@@ -197,6 +209,9 @@ impl World {
         if self.from_below && self.entry != 0 {
             player.grounded = false;
             player.jumping = false;
+            // A jump held through the load is not a jump: its release would
+            // cut the scripted rise short (hk-sim's jump-release cut).
+            player.was_jump = false;
             player.facing = self.entry_direction();
             if self.entry > self.walk_ticks() {
                 player.vy = 0;

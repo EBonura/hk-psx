@@ -465,6 +465,13 @@ def resolve_gates(report, regions, scene):
         # Source HeroController top entries (the Dirtmouth well is the verified
         # case) start the drop at -12 units per second; other sides keep rest.
         entry_vy = -12 * 65536 if destination['name'].startswith('top') else 0
+        if destination['name'].startswith('bot'):
+            # A bottom entry has no starting speed to carry, so the word holds
+            # what the guest needs for it instead (world::Gate::bottom_entry):
+            # the destination gate's hazard respawn marker as an offset from the
+            # spawn in 1/64 units (14 bits each, y low), and its alwaysEnter
+            # facing in bits 28-29 (1 left, 2 right).
+            entry_vy = bottom_entry_word(gate, destination, xy)
         # TransitionPoint.TryDoTransition: side gates need the Knight facing
         # into them, a recoiling Knight is pushed back out instead, and the
         # collider of a delayed top gate turns on `collider_delay` seconds
@@ -486,6 +493,21 @@ def resolve_gates(report, regions, scene):
                          'spawn': xy, 'entry_vy': entry_vy, 'side': side, 'delay_ticks': delay_ticks,
                          'need': gate_need(gate)})
     return resolved
+
+
+def bottom_entry_word(gate, destination, spawn):
+    """The packed bottom-entry word of a gate whose destination is a bottom gate."""
+    marker = destination.get('respawn_marker')
+    if marker is None:
+        raise ValueError(f'gate {gate["source"]} -> {destination["name"]}: a bottom gate without a respawn marker')
+    word = 0
+    for shift, delta in ((0, marker[0] - spawn[0]), (14, marker[1] - spawn[1])):
+        q = round(delta * 64)
+        if not -8192 <= q < 8192:
+            raise ValueError(f'gate {gate["source"]}: respawn marker offset {delta:.2f} out of range')
+        word |= (q & 0x3FFF) << shift
+    word |= {'left': 1, 'right': 2, None: 0}[destination.get('always_enter')] << 28
+    return word
 
 
 def census_line(scenes):

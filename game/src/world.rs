@@ -768,8 +768,10 @@ pub struct Gate {
     pub target_region: usize,
     pub bounds: [i32; 4],
     pub spawn: [i32; 2],
-    /// Initial vertical velocity at the destination (Q16 units per second).
-    pub entry_vy: i32,
+    /// Initial vertical velocity at the destination (Q16 units per second),
+    /// except through a top gate (`side` 3), whose destination is a bottom
+    /// gate: then the packed word `bottom_entry` reads.
+    pub entry_word: i32,
     /// Source gate side: 1 left, 2 right, 3 top, 4 bottom, 5 a door, 0 other.
     pub side: u8,
     /// `Delay Collider` FSM: ticks after the scene starts before this gate's
@@ -779,6 +781,25 @@ pub struct Gate {
     /// `GATE_NEEDS`; 0 for none. A door the source hides at load until a field
     /// is set (Dirtmouth's door_sly, until slyRescued) cooks with it.
     pub need: u8,
+}
+impl Gate {
+    /// The Knight's starting vertical speed at the destination.
+    pub fn entry_vy(&self) -> i32 {
+        if self.side == 3 { 0 } else { self.entry_word }
+    }
+    /// For a gate up into a bottom gate (host/world.py `bottom_entry_word`):
+    /// the destination gate's hazard respawn marker as an offset from `spawn`
+    /// (Q16), and its alwaysEnterLeft/Right facing (-1, 1, or 0 to keep his own).
+    pub fn bottom_entry(&self) -> ([i32; 2], i32) {
+        let w = self.entry_word;
+        let field = |shift: u32| (w << (18 - shift)) >> 18 << 10;
+        let facing = match (w >> 28) & 3 {
+            1 => -1,
+            2 => 1,
+            _ => 0,
+        };
+        ([field(0), field(14)], facing)
+    }
 }
 /// `GATE_NEEDS` (host/world.py) bound to their `player_data` fields.
 #[cfg(not(test))]
@@ -934,7 +955,7 @@ const NO_GATE: Gate = Gate {
     target_region: 0,
     bounds: [0; 4],
     spawn: [0; 2],
-    entry_vy: 0,
+    entry_word: 0,
     side: 0,
     delay_ticks: 0,
     need: 0,
@@ -2506,7 +2527,7 @@ fn gate_of(o: &meta::Object, scene: usize) -> Gate {
         target_region: (destination & 0xFFFF) as usize,
         bounds: o.bounds(),
         spawn: [o.extra(0), o.extra(1)],
-        entry_vy: o.extra(2),
+        entry_word: o.extra(2),
         side: (destination >> 24 & 0xF) as u8,
         delay_ticks: o.flags(),
         need: (destination >> 28) as u8,
