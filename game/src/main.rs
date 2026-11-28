@@ -971,6 +971,27 @@ fn publish_walk_senses(game: &frame::Game) {
     }
 }
 
+/// A dev 8 MiB build (host/dev_ram.py) keeps buffers above 0x80200000. On a retail console that RAM is a mirror of
+/// the 2 MiB below it, so they would land on the kernel: stop with a BREAK (the fault the gates count) before anything
+/// runs. The probe writes a word 2 MiB above one of its own statics: on a mirror that store changes the static; on a
+/// dev kit it lands in RAM nothing uses (the moved buffers sit at the bottom of the upper 6 MiB).
+#[cfg(feature = "dev-ram-8m")]
+fn require_dev_ram() {
+    static mut PROBE: u32 = 0;
+    const MARK: u32 = 0x4445_5638;
+    let low = &raw mut PROBE;
+    let high = (low as usize + 0x20_0000) as *mut u32;
+    // SAFETY: `low` is this function's own static; `high` is either its mirror or unused dev-kit RAM.
+    let mirrored = unsafe {
+        low.write_volatile(MARK);
+        high.write_volatile(!MARK);
+        low.read_volatile() != MARK
+    };
+    if mirrored {
+        panic!()
+    }
+}
+
 /// The display and the frame buffers, once, at the top of `main`. Boot-only code (psoxide-boot.ld's
 /// `.text.boot_only.*`, run from the module pool, where psx-rt's `__boot_entry` put it): its one caller is `main`,
 /// which runs once and calls it before the title module installs there.
@@ -1030,6 +1051,8 @@ fn boot_prefix<'a>(
 #[link_section = ".psx_hot.00_main"]
 #[rustc_align(64)]
 fn main() {
+    #[cfg(feature = "dev-ram-8m")]
+    require_dev_ram();
     let mut fb = boot_display();
     presentation::start(&mut fb);
     // The renderer's working storage lives for the whole program in this

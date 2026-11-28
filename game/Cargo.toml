@@ -56,6 +56,9 @@ intro = []
 route-input = []
 # Times each actor bank part decode with Timer2 (system clock / 8): HK_ACTOR_BANK_DECODE_TICKS and _MAX. Diagnostic discs only.
 bank-timing = []
+# A dev kit's 8 MiB of RAM (HK_DEV_RAM=8, host/dev_ram.py: buffers linked above 2 MiB). main stops at once on a
+# retail console's mirrored 2 MiB. Development discs only, never shipped.
+dev-ram-8m = []
 [dependencies]
 psx-math = { path = "../.psoxide/sdk/crates/psx-math" }
 psx-fx = { path = "../.psoxide/sdk/crates/psx-fx" }

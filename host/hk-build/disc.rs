@@ -388,6 +388,21 @@ fn stage(root: &Path, chunks: &Path, modules: &Value) -> Result<Plan> {
 /// way Half-Life's is `Half-Life (hl-psx)`. The cue's FILE line is quoted, so
 /// the spaces and parentheses need no escaping. `host/paths.py` has the same name.
 pub const DISC_NAME: &str = "Hollow Knight (hk-psx)";
+
+/// HK_DEV_RAM=8 (host/dev_ram.py): the build needs a dev kit's 8 MiB and never ships.
+pub fn dev_ram() -> bool {
+    std::env::var("HK_DEV_RAM").is_ok_and(|v| v.trim() == "8")
+}
+
+/// The pair's name for this build: `DISC_NAME`, or with ` DEV-8MB` for a dev 8 MiB build, so that
+/// such a disc can neither replace the shipping pair nor be taken for it (host/paths.py agrees).
+pub fn disc_name() -> String {
+    if dev_ram() {
+        format!("{DISC_NAME} DEV-8MB")
+    } else {
+        DISC_NAME.to_string()
+    }
+}
 /// The name the pair had before it was renamed; an install removes any pair left under it.
 const LEGACY_DISC_NAME: &str = "hk-psx";
 /// The GitHub repository recorded in the installed provenance.
@@ -395,12 +410,12 @@ const REPOSITORY: &str = "EBonura/hk-psx";
 
 /// The library's data track.
 pub fn disc_bin(library: &Path) -> PathBuf {
-    library.join(format!("{DISC_NAME}.bin"))
+    library.join(format!("{}.bin", disc_name()))
 }
 
 /// The library's cue sheet.
 pub fn disc_cue(library: &Path) -> PathBuf {
-    library.join(format!("{DISC_NAME}.cue"))
+    library.join(format!("{}.cue", disc_name()))
 }
 
 /// Build the disc image from the staged guest: the pack chunks, the order they
@@ -435,7 +450,7 @@ pub fn package(
     let temp = work.join("disc-stage");
     let _ = std::fs::remove_dir_all(&temp);
     std::fs::create_dir_all(&temp)?;
-    let staged = temp.join(format!("{DISC_NAME}.bin"));
+    let staged = temp.join(format!("{}.bin", disc_name()));
     // The scene table (SCENES.TBL at LBA 22, the scene core's ABI): HK is one Program with one START scene. The
     // core hash is the prebuilt core's, the one the EXE carries (psx-core `link`); mkisopsx checks the EXE ends with
     // it. HK itself never switches, so it never reads the table; a launcher's core switch into HK does.
@@ -450,7 +465,7 @@ pub fn package(
         .arg(exe)
         .arg("--out")
         .arg(&staged)
-        .args(["--volume", "HKPSX", "--world-pack-extra-dir"])
+        .args(["--volume", if dev_ram() { "HKDEV8" } else { "HKPSX" }, "--world-pack-extra-dir"])
         .arg(&chunks)
         .arg("--world-pack-order-file")
         .arg(&order)
@@ -494,6 +509,13 @@ fn provenance_base(root: &Path, intro: Option<&Intro>) -> Result<Value> {
     if let Some(dir) = intro.and_then(|i| i.movies.first()).and_then(|m| m.parent()) {
         base["intro_cook"] = json(&dir.join("cook-record.json"))?;
     }
+    if dev_ram() {
+        base["dev_ram"] = serde_json::json!({
+            "ram_mib": 8,
+            "ships": false,
+            "note": "Needs a dev kit (8 MiB). Never install, burn or release this disc.",
+        });
+    }
     Ok(base)
 }
 
@@ -523,7 +545,7 @@ fn install_staged(
     provenance_base: &Value,
 ) -> Result<()> {
     let installed = psx_library::install(
-        &psx_library::Request::new(cue, library, DISC_NAME, source)
+        &psx_library::Request::new(cue, library, &disc_name(), source)
             .with_legacy_stem(LEGACY_DISC_NAME)
             .with_provenance_base(provenance_base),
     )?;

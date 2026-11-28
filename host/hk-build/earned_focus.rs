@@ -82,7 +82,7 @@ pub(super) fn validate(root: &Path, frontend: &Path, library: &Path, out: &Path)
         .map(str::trim)
         .find(|line| line.starts_with("FILE "))
         .ok_or("selected Focus CUE has no data FILE")?;
-    if data_file != format!("FILE \"{}.bin\" BINARY", super::disc::DISC_NAME) {
+    if data_file != format!("FILE \"{}.bin\" BINARY", super::disc::disc_name()) {
         return Err(
             format!("selected Focus CUE points at a different data BIN: {data_file}").into(),
         );
