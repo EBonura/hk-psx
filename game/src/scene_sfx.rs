@@ -152,7 +152,7 @@ pub fn upload(scene: usize, bytes: &[u8]) {
             let _ = spu::upload_adpcm(SpuAddr::new(address + (slice * UPLOAD_SLICE) as u32), part);
             crate::input::checkpoint();
         }
-        if event == MINER_IDLE_HUM || event == ZOMBIE_GUARD_RUN_LOOP {
+        if event == MINER_IDLE_HUM || event == ZOMBIE_GUARD_RUN_LOOP || event == HORNET_RUN_LOOP {
             make_loop(address, clip);
         }
         total += len;
@@ -242,6 +242,8 @@ const fn weight(event: u8) -> Weight {
         | HERO_QUAKE_SPELL_PREPARE
         | HERO_QUAKE_SPELL_IMPACT
         | HERO_SCREAM_SPELL => Weight::Boss,
+        // Hornet's, consecutive in the catalogue (host/hk-cook/src/scene_sfx.rs).
+        HORNET_YELL_04..=HORNET_EXPLODE => Weight::Boss,
         ZOMBIE_SHIELD_RAISE
         | ZOMBIE_SHIELD_MOVE
         | ZOMBIE_GUARD_CLUB
@@ -396,11 +398,10 @@ pub fn tink() {
 #[inline(never)]
 fn lookup(event: u8) -> Option<(u32, u32, i16, u16, u32)> {
     let current = unsafe { CURRENT };
-    // The spells' rows follow every other event's (host/hk-cook/src/scene_sfx.rs SPELLS).
-    let found = if event >= HERO_QUAKE_SPELL_PREPARE {
-        SPELL_ROWS
-            .get(usize::from(event - HERO_QUAKE_SPELL_PREPARE))
-            .filter(|_| spell_ready())
+    // The spells' rows are consecutive events (host/hk-cook/src/scene_sfx.rs SPELLS).
+    let spell = usize::from(event.wrapping_sub(HERO_QUAKE_SPELL_PREPARE));
+    let found = if spell < SPELL_ROWS.len() {
+        SPELL_ROWS.get(spell).filter(|_| spell_ready())
     } else if current == NONE {
         None
     } else {
@@ -517,7 +518,10 @@ fn myla_level(camera: (i32, i32), at: [i32; 2]) -> i32 {
 pub fn myla_hum(camera: (i32, i32), at: Option<[i32; 2]>) {
     match at {
         Some(at) if resident(MINER_IDLE_HUM) => loop_tick(MINER_IDLE_HUM, myla_level(camera, at)),
-        _ => loop_stop(),
+        // Only her own hum: this runs every frame in every scene, and the one loop voice may be another source's
+        // (Hornet's or a Husk Guard's run), which its owner stops.
+        _ if matches!(unsafe { LOOPING }, Some((MINER_IDLE_HUM, _))) => loop_stop(),
+        _ => {}
     }
 }
 /// Each frame her `Idle` clip is at `frame` (its own index within the clip): one pickaxe clip

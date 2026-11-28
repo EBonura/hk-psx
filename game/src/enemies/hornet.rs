@@ -16,6 +16,9 @@ use hk_sim::Player;
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/hornet_art.rs"));
 // Her greeting, `HORNET_GREENPATH` of the Hornet sheet, as the panel's pages (host/npc_dialogue.py `cook_hornet`).
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/hornet_convo.rs"));
+// Her clips by (tree, the tree cooker's string id) as scene-bank events, and her Control FSM's `Run` state (host/hk-cook
+// scene_sfx.rs `hornet_table`).
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/hornet_sfx.rs"));
 
 const MAGIC: u32 = 0x484f_524e;
 
@@ -98,6 +101,20 @@ fn saved() -> [i32; 8] {
     pd[hf::field::HORNET1_DEFEATED as usize] = crate::persist::player(crate::persist::HORNET_1_DEFEATED) as i32;
     pd[hf::field::HAS_DASH as usize] = crate::persist::player(crate::persist::HAS_DASH) as i32;
     pd
+}
+
+#[cfg_attr(target_arch = "mips", optimize(size))]
+/// One of her clips, by the tree that asked for it: on a pool voice, or the corpse's long explosion on the shared boss voice
+/// (as the False Knight's dying roar). A clip id the table does not hold (her run loop's -1) plays nothing.
+fn sound(tree: u8, clip: i32) {
+    let Ok(clip) = u8::try_from(clip) else { return };
+    let Ok(at) = HORNET_SFX.binary_search_by_key(&(tree, clip), |&(t, c, _)| (t, c)) else { return };
+    let event = HORNET_SFX[at].2;
+    if event == crate::scene_sfx::HORNET_EXPLODE {
+        crate::scene_sfx::play_shared(event);
+    } else {
+        crate::scene_sfx::play(event);
+    }
 }
 
 #[cfg_attr(target_arch = "mips", optimize(size))]
@@ -188,6 +205,9 @@ pub fn tick(
         conversation_done: core::mem::take(&mut s.done),
     };
     let (mut hits, mut kills, mut hurt, mut convo) = (0u16, 0u16, None, false);
+    // Which tree a sound comes from: the corpse's from the tick she dies (`Died` comes first, and the corpse's first requests
+    // follow it in the same tick).
+    let mut tree = u8::from(s.fight.phase == Phase::Dying);
     let scene = region.scene;
     // The terrain as the actors read it (one copy per room and epoch, `actor_edges`): `State::edge` is used by nothing else, and
     // keeping it linked for her cost 1,768 bytes of resident code.
@@ -202,7 +222,15 @@ pub fn tick(
             hits += 1;
         } else if let Effect::Tink = e {
             crate::scene_sfx::tink();
+        } else if let Effect::Audio { clip, .. } = e {
+            sound(tree, clip);
+        } else if let Effect::Snapshot { .. } = e {
+            // The corpse's `Blow`: the mixer to `Silent` over 1 s. The fight's own snapshots (`Normal`) change nothing here.
+            if tree == 1 {
+                crate::music::boss_silence(60);
+            }
         } else if let Effect::Died = e {
+            tree = 1;
             kills += 1;
             unsafe { super::HK_HORNET_CLOAK_WAIT = u16::MAX };
         } else if let Effect::CloakLeaves = e {
@@ -226,6 +254,13 @@ pub fn tick(
             convo = true;
         }
     });
+    // `Run`'s `AudioPlayInState`: her own AudioSource's footstep loop sounds while the state lasts. The tree asks for it on
+    // entry only and stops it explicitly on three of Run's exits, so the state itself is what keys it here.
+    if s.fight.phase == Phase::Fighting && s.fight.boss.tree().state(0) == HORNET_RUN_STATE {
+        crate::scene_sfx::loop_tick(crate::scene_sfx::HORNET_RUN_LOOP, 4096);
+    } else {
+        crate::scene_sfx::loop_stop();
+    }
     if convo {
         if HORNET_CONVO.is_empty() {
             s.done = true;
