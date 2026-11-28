@@ -171,6 +171,15 @@ mod moss_knight_art {
     pub static MK_WAKE_TRIGGER: [i32; 4] = [-542966, -176485, 542966, 605116];
     pub static MK_LOCK_TRIGGER: [i32; 4] = [2964849, -371505, 3174963, 1149437];
 }
+/// The Vengefly King's cooked bank and scene geometry, as data/vengefly_king_art.rs carries it
+/// (host/vengefly_king.py): no art; `Buzzer Range`, the markers and Zote's box are Fungus1_20_v02's.
+mod vengefly_king_art {
+    pub const BANK: crate::boss_art::Bank = crate::boss_art::Bank { mawlek: true };
+    pub static VK_RANGE: [i32; 4] = [2419589, 783155, 3805217, 1513185];
+    pub static VK_MARKERS: [[i32; 2]; 2] = [[3734241, 1228144], [3153920, 1014497]];
+    pub static VK_ZOTE_BOX: [i32; 4] = [-29696, -89088, 61440, -40960];
+    pub static VK_SPRITE_BOX: [[i32; 4]; 80] = [[0; 4]; 80];
+}
 /// Gruz Mother's cooked geometry, as data/gruz_art.rs carries it for
 /// Crossroads_04 (host/false_knight_art.py's Gruz Mother section); no art.
 mod gruz_art {
@@ -629,6 +638,13 @@ mod scene_sfx {
     pub const GRUZ_FINAL_HIT: u8 = 28;
     pub const GRUZ_EXPLODE: u8 = 29;
     pub const GRUZ_GUSHING: u8 = 30;
+    pub const BIG_BUZZER_FLYING_LOOP: u8 = 40;
+    pub const BIG_BUZZER_SCREAM: u8 = 41;
+    pub const BIG_BUZZER_SWOOP: u8 = 42;
+    pub const VK_FINAL_HIT: u8 = 43;
+    pub const VK_GUSHING: u8 = 44;
+    pub const ZOTE_LAND: u8 = 45;
+    pub const ZOTE_BATTLE_WOUND_02: u8 = 46;
     pub const ZOMBIE_GUARD_AWAKE: u8 = 31;
     pub const ZOMBIE_GUARD_CLUB_PREPARE: u8 = 32;
     pub const ZOMBIE_GUARD_CLUB_PREPARE_2: u8 = 33;
@@ -785,7 +801,7 @@ mod actor_bank {
     pub fn pieces(_: usize, _: impl FnMut(Piece)) -> bool {
         false
     }
-    pub fn draw_piece(_: u16, _: u16, _: u8, _: u8, _: [(i16, i16); 4], _: u8) {}
+    pub fn draw_piece(_: u16, _: u16, _: u8, _: u8, _: [(i16, i16); 4], _: u8, _: u8) {}
 }
 mod disc {
     #[derive(Clone, Copy)]

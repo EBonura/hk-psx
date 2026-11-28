@@ -274,10 +274,12 @@ fn encode_controller(c: &ActorController, w: &mut Writer) {
             w.u8(4);
             w.u16(stun_clip);
         }
-        C::Vengefly { startle_clip, chase_clip, turn_fly_clip } => {
+        C::Vengefly { startle_clip, chase_clip, turn_fly_clip, reserve } => {
             w.u8(5);
             w.u16s(&[startle_clip, chase_clip, turn_fly_clip]);
+            w.u8(reserve as u8);
         }
+        C::VengeflyKing => w.u8(25),
         C::Gruzzer => w.u8(6),
         C::GruzzerReserve { origin } => {
             w.u8(7);
@@ -379,13 +381,13 @@ fn encode_controller(c: &ActorController, w: &mut Writer) {
 /// decoder reads a payload with one loop over this table and builds the variant from the numbers, which
 /// takes a fraction of the code of a reader call per field (`Runner`, tag 3, carries a nested enum and
 /// is read by hand).
-const SHAPES: [&[u8]; 25] = [
+const SHAPES: [&[u8]; 26] = [
     &[1],
     &[4, 4, 4, 4],
     &[],
     &[],
     &[2],
-    &[2, 2, 2],
+    &[2, 2, 2, 1],
     &[],
     &[4, 4],
     &[4, 4, 4, 4, 4, 4, 4, 4],
@@ -405,6 +407,7 @@ const SHAPES: [&[u8]; 25] = [
     &[2, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4],
     &[2, 2, 2],
     &[1, 4, 4, 4, 4],
+    &[],
 ];
 const MAX_FIELDS: usize = 24;
 
@@ -446,7 +449,7 @@ fn decode_controller(r: &mut Reader) -> Option<ActorController> {
         1 => C::Mawlek { wake: coords(&a, 0) },
         2 => C::GruzMother,
         4 => C::Climber { stun_clip: a[0] as u16 },
-        5 => C::Vengefly { startle_clip: a[0] as u16, chase_clip: a[1] as u16, turn_fly_clip: a[2] as u16 },
+        5 => C::Vengefly { startle_clip: a[0] as u16, chase_clip: a[1] as u16, turn_fly_clip: a[2] as u16, reserve: a[3] != 0 },
         6 => C::Gruzzer,
         7 => C::GruzzerReserve { origin: coords(&a, 0) },
         8 => C::AcidFlyer { amount: a[0], speed: a[1], lead: coords(&a, 2), shell: coords(&a, 4) },
@@ -469,6 +472,7 @@ fn decode_controller(r: &mut Reader) -> Option<ActorController> {
         20 => C::Static { idle_clip: a[0] as u16 },
         22 => C::MossCharger { clips: clips(&a, 0), range: coords(&a, 7) },
         24 => C::MossKnight { flags: a[0] as u8, alert: coords(&a, 1) },
+        25 => C::VengeflyKing,
         23 => C::FatFly { attack_clip: a[0] as u16, shot_clip: a[1] as u16, impact_clip: a[2] as u16 },
         _ => C::FalseKnight {
             jump_antic_clip: a[0] as u16,

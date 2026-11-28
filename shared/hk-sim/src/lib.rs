@@ -60,6 +60,7 @@ pub mod shockwave;
 pub mod switches;
 pub mod terrain_thunk;
 pub mod vengefly;
+pub mod vengefly_king;
 pub mod zombie_shield;
 pub use hard_landing::HardLandingParams;
 pub use corpse::{Corpse, CorpsePhase, CorpseSpec};
