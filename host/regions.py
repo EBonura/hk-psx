@@ -229,21 +229,35 @@ def battle_locks(sc):
     finds the child `CameraLockArea B` and the first wave state activates it
     with `BG CLOSE`, `End` deactivates it with `BG OPEN` (Crossroads_22).
     The port runs the lock while that scene's arena is closed. Only locks that
-    load switched off count: one that loads on (the False Knight's) stands."""
+    load switched off count: one that loads on (the False Knight's) stands.
+
+    Fungus1_32's `Battle Scene v2` is the other shape: `Init` finds the scene
+    object `CameraLockArea B` by name (`FindGameObject`) and switches it off
+    (`ActivateGameObject` false) on load, `Start` switches it on beside
+    `BG CLOSE` and `End` off beside `BG OPEN`. Its lock loads active in the
+    scene file, but `Init` turns it off before the first frame, so it counts."""
     from focus import action_fields
     found=set()
+    value=lambda f:f.get('value') if isinstance(f,dict) else f
     for _,(kind,comp) in sc.objects.items():
         if kind!='PlayMakerFSM' or comp['fsm']['name']!='Battle Control':continue
         owner=comp['m_GameObject']['m_PathID'];states={st['name']:st for st in comp['fsm']['states']}
         init=states.get('Init')
         if not init:continue
         names=[n.rsplit('.',1)[-1] for n in init['actionData']['actionNames']]
-        children=[action_fields(init['actionData'],i)['childName'] for i,n in enumerate(names) if n=='FindChild']
-        if not any(isinstance(c,dict) and c.get('value')=='CameraLockArea B' for c in children):continue
         def sends(state,event):
             data=states[state]['actionData']
-            value=lambda f:f.get('value') if isinstance(f,dict) else f
             return any(n.endswith('.SendEventByName') and value(action_fields(data,i)['sendEvent'])==event for i,n in enumerate(data['actionNames']))
+        def activates(state,on):
+            data=states[state]['actionData']
+            return any(n.endswith('.ActivateGameObject') and value(action_fields(data,i)['activate'])==on for i,n in enumerate(data['actionNames']))
+        objects=[value(action_fields(init['actionData'],i)['objectName']) for i,n in enumerate(names) if n=='FindGameObject']
+        if 'CameraLockArea B' in objects and activates('Init',False) and 'Start' in states and 'End' in states \
+                and sends('Start','BG CLOSE') and activates('Start',True) and sends('End','BG OPEN') and activates('End',False):
+            found.update(g for g,go in sc.gos.items() if go['m_Name']=='CameraLockArea B')
+            continue
+        children=[action_fields(init['actionData'],i)['childName'] for i,n in enumerate(names) if n=='FindChild']
+        if not any(isinstance(c,dict) and c.get('value')=='CameraLockArea B' for c in children):continue
         if not ('Wave 1' in states and 'End' in states and sends('Wave 1','BG CLOSE') and sends('End','BG OPEN')):
             continue
         stack=[owner]
@@ -890,12 +904,19 @@ def postpack_actor_bank(report, source, scenes=None):
                   if boss is not None or mawlek is not None:raise ValueError('one boss bank per scene')
                   from false_knight_art import gruz_cook_scene_bank
                   boss_art,write_boss_art=gruz_cook_scene_bank(source,sc,gruz,scene_rows,atlas,frames,clips)
+              # The Moss Knights' bank the same way (host/moss_knight.py): every knight of the scene
+              # draws from it, and each carries its anchor in `turn_clip`.
+              knights=[a for a in actors if a['movement_control']['kind']=='MossKnight']
+              if knights:
+                  if boss is not None or mawlek is not None or gruz is not None:raise ValueError('one boss bank per scene')
+                  from moss_knight import cook_scene_bank as cook_knight_bank
+                  boss_art,write_boss_art=cook_knight_bank(source,sc,knights,scene_rows,atlas,frames,clips)
               # Chests and pickups ride the same per-scene bank (host/pickups.py).
               pickup_base=len(frames);pickup_record=pickups.append_art(source,sc,atlas,frames,level) if level else None
               gate_record=append_gate_art(source,sc,atlas,frames)
               drip_record=drip_art(source,sc,atlas,frames)
               atlas.pack()
-              if atlas.pages and boss is None and mawlek is None and gruz is None:raise ValueError('Scene actor bank unexpectedly requires resident pages')
+              if atlas.pages and boss is None and mawlek is None and gruz is None and not knights:raise ValueError('Scene actor bank unexpectedly requires resident pages')
               # Actor clips start at one scene-wide clip index so every region of the
               # scene shares one ActorSpec per actor; shorter clip tables are padded
               # with an unreferenced one-frame clip.

@@ -22,6 +22,8 @@ host/gruzzer.py
 host/baldur.py
 host/aspid.py
 host/husk_guard.py
+# Imported by actors.py: it admits the Moss Knight and decides its ActorSpec and the arena rows.
+host/moss_knight.py
 host/benches.py
 host/shade.py
 host/particles.py

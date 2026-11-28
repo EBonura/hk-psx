@@ -156,6 +156,21 @@ mod mawlek_art {
     pub const MW_CORPSE_BOX: [i32; 4] = [-98959, -148767, 98959, 50463];
     pub const MW_CORPSE_FLING: i32 = 655360;
 }
+/// The Moss Knight's cooked bank and child geometry, as data/moss_knight_art.rs carries it (host/moss_knight.py);
+/// no art here, and the ranges are the cook's values for the knight's own frame.
+mod moss_knight_art {
+    pub const BANK: crate::boss_art::Bank = crate::boss_art::Bank { mawlek: true };
+    pub static MK_SPRITE_BOX: [[i32; 4]; 96] = [[0; 4]; 96];
+    pub static MK_ATTACK_RANGE: [i32; 4] = [-328276, -132711, 328276, 330612];
+    pub static MK_EVADE_RANGE: [i32; 4] = [-151388, 78315, 151388, 283914];
+    pub static MK_SPIT_RANGE: [i32; 4] = [-899871, -162567, -738549, 258083];
+    pub static MK_WAKE_BOX: [i32; 4] = [-59469, -164367, 84263, 345];
+    pub static MK_SLASH_HITBOX: [[i32; 2]; 6] = [[-21754, 79379], [-70172, -132025], [-277898, -92572], [-374941, -18118], [-314398, 52783], [-160220, 84524]];
+    pub static MK_SLASH2_HITBOX: [[i32; 2]; 8] = [[-161399, 56174], [17924, 52671], [-74174, -125100], [-160343, -139064], [-262812, -122972], [-328644, -75005], [-336863, -32287], [-290054, 22206]];
+    pub static MK_WAKE_RANGE: [i32; 4] = [-230187, -164367, 311888, 409033];
+    pub static MK_WAKE_TRIGGER: [i32; 4] = [-542966, -176485, 542966, 605116];
+    pub static MK_LOCK_TRIGGER: [i32; 4] = [2964849, -371505, 3174963, 1149437];
+}
 /// Gruz Mother's cooked geometry, as data/gruz_art.rs carries it for
 /// Crossroads_04 (host/false_knight_art.py's Gruz Mother section); no art.
 mod gruz_art {

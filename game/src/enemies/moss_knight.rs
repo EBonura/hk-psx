@@ -1,0 +1,369 @@
+//! Greenpath's Moss Knights in the guest (docs/MOSS_KNIGHT.md): `hk_sim::moss_knight` run on the
+//! shared walker body, drawn from the boss bank host/moss_knight.py cooks into Fungus1_21 and
+//! Fungus1_32, and the two `Battle Control`s whose only enemy is a knight:
+//!
+//! - Fungus1_21's `Battle Scene` (the ambush owner, role 1): gate 15 is shut from load (`Start
+//!   Closed`); the knight's death makes `Complete` write `Activated` and send `BG OPEN` 1.5 s later.
+//!   A won arena deactivates the knight (`Activate`) and quick-opens the gate.
+//! - Fungus1_32's `Battle Scene v2` (B, role 2): the Knight crossing its trigger, or a nail on B's
+//!   Wake Box (`BATTLE EARLY START`), sends `BATTLE START` (B wakes) and `BG CLOSE` (both bone
+//!   gates; `battle_gates::close` also arms the battle camera lock). Two seconds after B dies,
+//!   `End` writes `Activated` and sends `BG OPEN`. A won arena destroys B and leaves C (role 3),
+//!   which `Detect` deactivates on every unwon visit.
+//!
+//! Everything here is the `moss_walker` room module's (host/code_modules.py): the resident side
+//! only asks whether the module is in, then calls these.
+use super::{
+    edges_near, offscreen, project_box_at_depth, segment_hits_terrain, Actor, ActorSpec, Draws,
+    RunnerContext, RunnerEvent, RunnerEventKind, Runtime,
+};
+use hk_format::Room;
+use hk_sim::moss_knight::{self as mk, MossKnight, Phase, Senses};
+use hk_sim::runner_senses as q;
+use hk_sim::ActorController;
+
+#[cfg(not(test))]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/moss_knight_art.rs"));
+/// The host tests have no cooked data: their fixture stands in (shared/hk-sim/tests/enemy_runtime.rs).
+#[cfg(test)]
+use crate::moss_knight_art::*;
+
+/// The pooled `Grass Ball`'s sprite: the bank clip after the body and effect clips.
+pub(super) const BALL_CLIP: usize = mk::CLIPS;
+/// `Fire`'s `impact_clip` that names a Grass Ball (which has none); its `shot_clip` carries the
+/// bank's anchor, so the pool can draw it from the scene's bank.
+pub(super) const BALL_SHOT: u16 = 0xfffe;
+/// `Complete`'s `BG OPEN` delay (1.5 s) and `End Wait` (2 s).
+const AMBUSH_OPEN_TICKS: u16 = 90;
+const LOCK_END_TICKS: u16 = 120;
+/// `Detect Hit` on the Wake Box: a strike within this x distance wakes him.
+const WAKE_DISTANCE: i32 = 8 * hk_sim::ONE;
+
+const FLAG_DORMANT: u8 = 1;
+const FLAG_WAKE_RANGE: u8 = 2;
+const FLAG_WAKE_TRIGGER: u8 = 4;
+const FLAG_WAKE_BATTLE: u8 = 8;
+const ROLE_AMBUSH: u8 = 1;
+const ROLE_LOCK: u8 = 2;
+const ROLE_STAND_IN: u8 = 3;
+
+const ARENA_NONE: u8 = 0;
+const ARENA_WAITING: u8 = 1;
+const ARENA_FIGHTING: u8 = 2;
+const ARENA_ENDING: u8 = 3;
+const ARENA_OPEN: u8 = 4;
+
+#[derive(Clone, Copy)]
+pub(super) struct Knight {
+    pub(super) controller: MossKnight,
+    flags: u8,
+    /// Set on a placement the arena removed (B once won, C until won, a won ambush's knight).
+    gone: bool,
+    /// Its death has been counted by the arena it owns.
+    reported: bool,
+    /// The hero overlapped the Wake Range / trigger Wake Box last tick (OnTriggerEnter2D).
+    inside: bool,
+    /// A Wake Box strike this tick, answered on the next advance.
+    struck: bool,
+    arena: u8,
+    timer: u16,
+}
+impl Knight {
+    fn role(&self) -> u8 {
+        self.flags >> 4 & 3
+    }
+    pub(super) fn gone(&self) -> bool {
+        self.gone
+    }
+}
+
+fn bank(spec: &ActorSpec) -> crate::boss_art::Bank {
+    bank_at(spec.turn_clip)
+}
+fn bank_at(anchor: u16) -> crate::boss_art::Bank {
+    #[cfg(not(test))]
+    {
+        crate::boss_art::Bank { anchor, sprites: &MK_ART_SPRITES, clips: &MK_ART_CLIPS, sequence: &MK_ART_SEQUENCE }
+    }
+    #[cfg(test)]
+    {
+        let _ = anchor;
+        crate::moss_knight_art::BANK
+    }
+}
+/// A facing-left local box at the knight, mirrored when he faces right.
+fn world(b: [i32; 4], at: [i32; 2], facing: i32) -> [i32; 4] {
+    let b = if facing > 0 { [-b[2], b[1], -b[0], b[3]] } else { b };
+    [at[0] + b[0], at[1] + b[1], at[0] + b[2], at[1] + b[3]]
+}
+fn overlap(a: [i32; 4], b: [i32; 4]) -> bool {
+    a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
+}
+
+/// `Pause` -> `Initialise`, and the owning `Battle Control`'s `Init` for an arena role.
+#[inline(never)]
+pub(super) fn seat(scene: usize, initial_direction: i32, flags: u8, seed: u32) -> Knight {
+    let mut k = Knight {
+        controller: MossKnight::new(seed, initial_direction as i8, flags & FLAG_DORMANT != 0),
+        flags,
+        gone: false,
+        reported: false,
+        inside: false,
+        struck: false,
+        arena: ARENA_NONE,
+        timer: 0,
+    };
+    let role = k.role();
+    if role != 0 {
+        let activated = crate::persist::get(crate::persist::Kind::BattleScene, scene, 0).is_some();
+        match role {
+            ROLE_AMBUSH | ROLE_LOCK => {
+                crate::battle_gates::arena_entry(scene, activated);
+                k.gone = activated;
+                k.reported = activated;
+                k.arena = if activated { ARENA_OPEN } else { ARENA_WAITING };
+                // Fungus1_21's `Init` counts `Battle Enemies` from load: the fight is on already.
+                if role == ROLE_AMBUSH && !activated {
+                    k.arena = ARENA_FIGHTING;
+                }
+            }
+            _ => {
+                // C stands only once the arena was won before this visit (`Detect` deactivates it).
+                k.gone = !activated;
+                k.reported = true;
+            }
+        }
+    }
+    k
+}
+
+/// One tick of a live knight on the walker body; returns its x velocity (zero while dormant,
+/// when the body is kinematic: the caller holds gravity off).
+/// One tick of a live knight, its runtime read and written back here: the copy is module code, not
+/// resident code at the call site.
+#[inline(never)]
+pub(super) fn advance(
+    actor: &mut Actor,
+    spec: &ActorSpec,
+    count: usize,
+    edge: &impl Fn(usize) -> [i32; 4],
+    context: RunnerContext,
+    emit: &mut impl FnMut(RunnerEvent),
+) -> i32 {
+    let Runtime::MossKnight(mut k) = actor.runtime else { return 0 };
+    let vx = advance_knight(actor, &mut k, spec, count, edge, context, emit);
+    actor.runtime = Runtime::MossKnight(k);
+    vx
+}
+#[inline(always)]
+fn advance_knight(
+    actor: &mut Actor,
+    k: &mut Knight,
+    spec: &ActorSpec,
+    count: usize,
+    edge: &impl Fn(usize) -> [i32; 4],
+    context: RunnerContext,
+    emit: &mut impl FnMut(RunnerEvent),
+) -> i32 {
+    let pos = [actor.x, actor.y];
+    let facing = k.controller.facing();
+    let hero = context.hero_body;
+    let ActorController::MossKnight { alert, .. } = spec.controller else {
+        return 0;
+    };
+    // The Battle Control this knight carries: the trigger, then BATTLE START.
+    if k.arena == ARENA_WAITING && k.role() == ROLE_LOCK && overlap(MK_LOCK_TRIGGER, hero) {
+        start_lock(actor.scene, k);
+    }
+    let mut senses = Senses { position: pos, hero: context.hero, ..Senses::default() };
+    if k.controller.dormant() {
+        // `Wake Range` / C's trigger `Wake Box`: OnTriggerEnter2D sends WAKE.
+        let mut inside = false;
+        if k.flags & FLAG_WAKE_RANGE != 0 {
+            inside |= overlap(world(MK_WAKE_RANGE, pos, facing), hero);
+        }
+        if k.flags & FLAG_WAKE_TRIGGER != 0 {
+            inside |= overlap(world(MK_WAKE_TRIGGER, pos, facing), hero);
+        }
+        senses.wake = (inside && !k.inside) || core::mem::take(&mut k.struck);
+        k.inside = inside;
+    } else {
+        let in_range = |b: [i32; 4]| overlap(world(b, pos, facing), hero);
+        senses.in_attack_range = in_range(MK_ATTACK_RANGE);
+        senses.in_evade_range = in_range(MK_EVADE_RANGE);
+        senses.in_spit_range = in_range(MK_SPIT_RANGE);
+        senses.in_alert_range = in_range(alert);
+        let any = senses.in_attack_range || senses.in_evade_range || senses.in_spit_range || senses.in_alert_range;
+        senses.can_see_hero = pos != context.hero
+            && q::line_of_sight_near(pos, context.hero, any, count, edge, edges_near).unwrap_or(false);
+        let shape = q::Shape::from_placement(spec.bounds, alert, actor.initial_direction as i32);
+        if let Ok(probes) = q::walker_queries_with(shape, pos, facing, count, edge, edges_near, false) {
+            senses.wall = probes.wall;
+            senses.floor_ahead = probes.floor_ahead;
+        }
+        senses.wall_left = segment_hits_terrain(pos, [pos[0] - mk::EVADE_RAY, pos[1]], count, edge);
+        senses.camera_in_start_range = hk_sim::runner::camera_in_start_range(context.camera, [actor.x, actor.y, 66]);
+    }
+    k.controller.tick(senses);
+    if k.controller.take_shake() {
+        crate::camera::request(crate::camera::Shake::Kill);
+    }
+    if let Some(spit) = k.controller.take_spit() {
+        emit(RunnerEvent {
+            scene: actor.scene,
+            source_id: actor.source_id,
+            position: pos,
+            facing: k.controller.facing(),
+            kind: RunnerEventKind::Fire { velocity: spit.velocity, offset: spit.offset, goop: false, shot_clip: spec.turn_clip, impact_clip: BALL_SHOT },
+        });
+    }
+    actor.walk.direction = k.controller.facing();
+    k.controller.velocity_x()
+}
+
+/// `Start`: `BATTLE START` wakes B and `BG CLOSE` seals the room (and arms its battle camera lock).
+fn start_lock(scene: usize, k: &mut Knight) {
+    k.arena = ARENA_FIGHTING;
+    k.controller.wake();
+    crate::battle_gates::close(scene);
+}
+
+/// A dead knight's arena: `Battle Enemies` reaches zero on its death, then the wait and BG OPEN.
+#[inline(never)]
+pub(super) fn dead_tick(scene: usize, k: &mut Knight) {
+    if !k.reported {
+        k.reported = true;
+        if k.arena == ARENA_FIGHTING {
+            k.arena = ARENA_ENDING;
+            if k.role() == ROLE_AMBUSH {
+                // `Complete` writes `Activated` before its delayed BG OPEN.
+                crate::persist::set(crate::persist::Kind::BattleScene, scene, 0, 1);
+                k.timer = AMBUSH_OPEN_TICKS;
+            } else {
+                k.timer = LOCK_END_TICKS;
+            }
+        }
+    }
+    if k.arena == ARENA_ENDING {
+        k.timer -= 1;
+        if k.timer == 0 {
+            k.arena = ARENA_OPEN;
+            if k.role() == ROLE_LOCK {
+                crate::persist::set(crate::persist::Kind::BattleScene, scene, 0, 1);
+            }
+            crate::battle_gates::open(scene);
+        }
+    }
+}
+
+/// The box tk2d last wrote into his collider: the frame showing's, facing left.
+fn frame_box(k: &Knight, spec: &ActorSpec) -> [i32; 4] {
+    let b = bank(spec);
+    match b.frame(k.controller.clip() as usize, k.controller.clip_tick()) {
+        Some(sprite) if MK_SPRITE_BOX[sprite] != [0; 4] => MK_SPRITE_BOX[sprite],
+        _ => spec.bounds,
+    }
+}
+
+/// The nail's target this tick: his frame's box while his collider is on.
+#[inline(never)]
+pub(super) fn hurt_box(actor: &Actor, k: &Knight, spec: &ActorSpec) -> [i32; 4] {
+    world(frame_box(k, spec), [actor.x, actor.y], k.controller.facing())
+}
+
+/// A dormant knight: his collider is off, so the nail meets only the `Wake Box`, whose `Detect
+/// Hit` wakes him (within 8 units) or, on Fungus1_32's knights, starts the battle. Returns
+/// whether a slash reached it (the swing answers it like any other target).
+/// A knight whose collider is off (dormant, or removed by its arena) answers the nail here and
+/// nowhere else: true when it was one (the caller then skips the body's strike).
+#[inline(never)]
+pub(super) fn strike_asleep(actor: &mut Actor, attacks: &hk_sim::HeroAttacks, hero_x: i32) -> bool {
+    let Runtime::MossKnight(mut k) = actor.runtime else { return false };
+    if !(k.controller.dormant() || k.gone()) {
+        return false;
+    }
+    strike_dormant(actor, &mut k, attacks, hero_x);
+    actor.runtime = Runtime::MossKnight(k);
+    true
+}
+fn strike_dormant(actor: &Actor, k: &mut Knight, attacks: &hk_sim::HeroAttacks, hero_x: i32) -> bool {
+    if !k.controller.asleep() {
+        return false;
+    }
+    let Some(slash) = attacks.slash() else { return false };
+    if !slash.hits(world(MK_WAKE_BOX, [actor.x, actor.y], k.controller.facing())) {
+        return false;
+    }
+    if k.flags & FLAG_WAKE_BATTLE != 0 {
+        if k.arena == ARENA_WAITING {
+            start_lock(actor.scene, k);
+        }
+    } else if (hero_x - actor.x).abs() <= WAKE_DISTANCE {
+        k.struck = true;
+    }
+    true
+}
+
+/// `Slash Hitbox` / `Slash2 Hitbox` against the hero's body while the FSM has one switched on.
+#[inline(never)]
+pub(super) fn slash_hits(actor: &Actor, k: &Knight, body: [i32; 4]) -> bool {
+    let polygon: &[[i32; 2]] = match k.controller.hitbox() {
+        1 => &MK_SLASH_HITBOX,
+        2 => &MK_SLASH2_HITBOX,
+        _ => return false,
+    };
+    let facing = k.controller.facing();
+    let mut points = [[0i32; 2]; 8];
+    for (p, q) in points.iter_mut().zip(polygon.iter()) {
+        *p = [actor.x - q[0] * facing, actor.y + q[1]];
+    }
+    hk_sim::polygon_hits_box(&points[..polygon.len()], body)
+}
+
+/// The body, and the slash effect child over it while one plays.
+#[inline(never)]
+pub(super) fn draw(draws: &mut Draws, room: &Room, actor: &Actor, k: &Knight, spec: &ActorSpec, camera: (i32, i32)) {
+    if k.gone || matches!(k.controller.phase(), Phase::Dead) {
+        return;
+    }
+    let b = bank(spec);
+    let facing = k.controller.facing();
+    let at = (actor.x, actor.y);
+    let flash = actor.health.flash;
+    if let Some(sprite) = b.frame(k.controller.clip() as usize, k.controller.clip_tick()) {
+        parts(draws, room, &b, sprite, at, facing, camera, flash);
+    }
+    if let Some((effect, tick)) = k.controller.effect() {
+        if let Some(sprite) = b.frame(effect.bank_clip(), tick) {
+            parts(draws, room, &b, sprite, at, facing, camera, 0);
+        }
+    }
+}
+/// Every part of one bank sprite that is on screen and fits the draw budget.
+fn parts(
+    draws: &mut Draws,
+    room: &Room,
+    bank: &crate::boss_art::Bank,
+    sprite: usize,
+    at: (i32, i32),
+    facing: i32,
+    camera: (i32, i32),
+    flash: u8,
+) {
+    for i in 0..bank.parts(sprite) {
+        let (texture, b) = bank.part(room, sprite, i);
+        let verts = project_box_at_depth(b, at, facing, camera, 0);
+        if offscreen(&verts) || !draws.can_push(texture) {
+            continue;
+        }
+        draws.push(texture, verts, flash);
+    }
+}
+/// One `Grass Ball` in flight (it spins; the sprite is round, so it is drawn upright).
+#[inline(never)]
+pub(super) fn draw_ball(draws: &mut Draws, room: &Room, spec_anchor: u16, at: (i32, i32), camera: (i32, i32)) {
+    let b = bank_at(spec_anchor);
+    if let Some(sprite) = b.frame(BALL_CLIP, 0) {
+        parts(draws, room, &b, sprite, at, -1, camera, 0);
+    }
+}

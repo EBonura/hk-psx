@@ -48,6 +48,7 @@ pub mod mawlek;
 pub mod mosquito;
 pub mod fat_fly;
 pub mod moss_charger;
+pub mod moss_knight;
 pub mod moss_walker;
 pub mod pigeon;
 pub mod runner;

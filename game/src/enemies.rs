@@ -7,6 +7,8 @@ use crate::world::{terrain, Region, State};
 use hk_format::{i32_at, u32_at, Room};
 #[cfg(feature = "hornet")]
 pub(crate) mod hornet;
+#[path = "enemies/moss_knight.rs"] // the same file from the host tests, which include enemies.rs by path
+mod moss_knight;
 /// Ticks until the Cloak Corpse's shiny wakes: `Cloak Corpse Control` waits for `HORNET LEAVE`, then `Fall Pause` (0.5 s) and
 /// `Fall` (0.4 s) before `Activate Item`. u16::MAX while Hornet has not left yet; the fight sets both, a later visit finds
 /// the shiny already active (`Check PD`).
@@ -1269,6 +1271,8 @@ const SHOT_GRAVITY: i32 = 3 * ONE; // .05 * 60
 const GOOP_GRAVITY: i32 = 36 * ONE; // .6 * 60
 const SHOT_HALF: [i32; 2] = [20992, 18432]; // .640625 x .5625 box at scale .7 * .8... kept at source size
 const IMPACT_TICKS: u32 = 18; // six frames at 20 fps
+/// The Grass Ball's CircleCollider2D radius 0.4, as the pool's box.
+const GRASS_BALL_HALF: [i32; 2] = [26214, 26214];
 /// Which source prefab a pooled projectile is. All three are a box on a
 /// dynamic body that damages the hero and ends on terrain; they differ in
 /// gravity, and the barrel also in size, damage and having no Impact clip.
@@ -1283,6 +1287,10 @@ enum ShotKind {
     /// `Shot Mawlek NoDrip`, the Blocker's goop under another prefab, drawn
     /// from the Mawlek's own bank rather than the scene's clip table.
     Mawlek,
+    /// The Moss Knight's `Grass Ball`: gravity 1, a 0.4 radius, it hurts the
+    /// Knight without ending and breaks on terrain; drawn from the knight's
+    /// bank (`shot_clip` is the bank's anchor clip).
+    GrassBall,
 }
 #[derive(Clone, Copy)]
 struct Shot {
@@ -1303,11 +1311,14 @@ impl Shot {
             ShotKind::Spit => SHOT_GRAVITY,
             ShotKind::Goop | ShotKind::Mawlek => GOOP_GRAVITY,
             ShotKind::Barrel => hk_sim::false_knight::BARREL_GRAVITY,
+            ShotKind::GrassBall => hk_sim::moss_knight::GRAVITY,
         }
     }
     fn half(&self) -> [i32; 2] {
         if self.kind == ShotKind::Barrel {
             hk_sim::false_knight::BARREL_HALF
+        } else if self.kind == ShotKind::GrassBall {
+            GRASS_BALL_HALF
         } else {
             SHOT_HALF
         }
@@ -1639,6 +1650,7 @@ enum Runtime {
     Hatcher(HatcherRuntime),
     HatcherBaby(BabyRuntime),
     ZombieShield(ZombieShieldRuntime),
+    MossKnight(moss_knight::Knight),
     HuskGuard(HuskGuardRuntime),
     Blocker(BlockerRuntime),
     Pigeon(PigeonRuntime),
@@ -1773,6 +1785,15 @@ impl Actor {
     fn moss_charger(&self) -> Option<&MossChargerRuntime> {
         match &self.runtime {
             Runtime::MossCharger(m) if crate::modules::require(crate::modules::MOSS_CHARGER) => Some(m),
+            _ => None,
+        }
+    }
+    /// The Moss Knight, while its module (`moss_walker`) is in. Out of line: the module test is
+    /// resident code at each of its dozen sites otherwise.
+    #[inline(never)]
+    fn moss_knight(&self) -> Option<&moss_knight::Knight> {
+        match &self.runtime {
+            Runtime::MossKnight(k) if crate::modules::require(crate::modules::MOSS_WALKER) => Some(k),
             _ => None,
         }
     }
@@ -2197,6 +2218,12 @@ impl Actor {
                     controller: hk_sim::hatcher::Baby::new(seed),
                     animation_tick: 0,
                 }),
+                ActorController::MossKnight { flags, .. } => Runtime::MossKnight(moss_knight::seat(
+                    scene,
+                    placement.initial_direction,
+                    flags,
+                    seed,
+                )),
                 ActorController::ZombieShield { .. } => {
                     // Its Walker carries the Runner's own `rightScale` of -1,
                     // so the cooked sign is the placement's transform mirror.
@@ -2597,6 +2624,13 @@ impl Actor {
             if self.fsm_ready() {
                 self.advance_fsm_dead();
             }
+            // A Moss Knight's own arena counts its death and opens the gates after it.
+            let scene = self.scene;
+            if let (Runtime::MossKnight(k), true) =
+                (&mut self.runtime, crate::modules::require(crate::modules::MOSS_WALKER))
+            {
+                moss_knight::dead_tick(scene, k);
+            }
         } else {
             self.advance(spec, room, count, edge, context, emit);
         }
@@ -2804,6 +2838,9 @@ impl Actor {
         let foot_skin = 983;
         let gravity = if let ActorController::Runner { params, .. } = spec.controller {
             params.gravity
+        } else if self.moss_knight().is_some_and(|k| k.controller.dormant()) {
+            // `Sleep` sets the body kinematic; `Wake` makes it dynamic again.
+            0
         } else {
             60 * ONE
         };
@@ -2840,6 +2877,8 @@ impl Actor {
             vx
         } else if let Some(mut shield) = self.zombie_shield() {
             self.advance_zombie_shield(&mut shield, spec, room, count, &edge, context, emit)
+        } else if self.moss_knight().is_some() {
+            moss_knight::advance(self, spec, count, &edge, context, emit)
         } else if let Some(mut guard) = self.husk_guard() {
             self.advance_husk_guard(&mut guard, spec, room, count, &edge, context, emit)
         } else {
@@ -5771,9 +5810,11 @@ impl EnemyWorld {
                     }
                 }
             }
-            if hit_terrain || hit_hero {
-                if shot.kind == ShotKind::Barrel {
-                    unsafe { HK_FK_BARRELS_BROKEN = HK_FK_BARRELS_BROKEN.saturating_add(1) }
+            if hit_terrain || (hit_hero && shot.kind != ShotKind::GrassBall) {
+                if matches!(shot.kind, ShotKind::Barrel | ShotKind::GrassBall) {
+                    if shot.kind == ShotKind::Barrel {
+                        unsafe { HK_FK_BARRELS_BROKEN = HK_FK_BARRELS_BROKEN.saturating_add(1) }
+                    }
                     *slot = None;
                     continue;
                 }
@@ -6020,6 +6061,7 @@ impl EnemyWorld {
                 Runtime::FsmActor(_) => 20,
                 Runtime::MossCharger(_) => 21,
                 Runtime::FatFly(_) => 22,
+                Runtime::MossKnight(_) => 23,
             };
             let flags =
                 a.grounded as u32 | (a.health.dead as u32) << 1 | ((a.health.flash > 0) as u32) << 2;
@@ -6117,6 +6159,7 @@ impl EnemyWorld {
                 || seated
                     .gruz()
                     .is_some_and(|g| g.controller.phase() == hk_sim::gruz_mother::Phase::Gone)
+                || seated.moss_knight().is_some_and(|k| k.gone())
             {
                 seated.health.dead = true;
                 seated.geo_paid = true;
@@ -6476,7 +6519,13 @@ impl EnemyWorld {
             {
                 if let Some(slot) = fires.iter_mut().find(|f| f.is_none()) {
                     let origin = [event.position[0] + offset[0], event.position[1] + offset[1]];
-                    let kind = if goop { ShotKind::Goop } else { ShotKind::Spit };
+                    let kind = if goop {
+                        ShotKind::Goop
+                    } else if impact_clip == moss_knight::BALL_SHOT {
+                        ShotKind::GrassBall
+                    } else {
+                        ShotKind::Spit
+                    };
                     *slot = Some((event.scene, origin, velocity, kind, shot_clip, impact_clip));
                 }
             } else if let RunnerEventKind::Summon {
@@ -6650,7 +6699,10 @@ impl EnemyWorld {
             {
                 continue; // no attack/recoil sensing against an unavailable terrain owner
             }
-            let bounds = actor.bounds(spec);
+            let bounds = match actor.moss_knight() {
+                Some(knight) => moss_knight::hurt_box(actor, knight, spec),
+                None => actor.bounds(spec),
+            };
             // Gruz Mother answers the nail through its own box and phases, and
             // hurts from `Hero Damager` rather than its body.
             if let Some(mut boss) = actor.gruz() {
@@ -6706,6 +6758,10 @@ impl EnemyWorld {
                     }
                 }
                 actor.seat_gruz(boss);
+                continue;
+            }
+            // A dormant Moss Knight's collider is off: the nail meets only its Wake Box.
+            if actor.moss_knight().is_some() && moss_knight::strike_asleep(actor, attacks, player.x) {
                 continue;
             }
             // The Mawlek answers through one HealthManager reached by two boxes,
@@ -6915,6 +6971,11 @@ impl EnemyWorld {
                         ..spec.health
                     },
                     // `HealthManager.invincible` from the start; `In Air` clears it.
+                    // The Moss Knight's shield is the same live `SetInvincible` and direction.
+                    _ if actor.moss_knight().is_some() => hk_sim::EnemyParams {
+                        invincible: actor.moss_knight().is_some_and(|k| k.controller.blocks(cardinal, false)),
+                        ..spec.health
+                    },
                     _ if matches!(actor.runtime, Runtime::MossCharger(_)) => hk_sim::EnemyParams {
                         invincible: actor.moss_charger().is_some_and(|m| m.controller.invincible()),
                         ..spec.health
@@ -6952,6 +7013,7 @@ impl EnemyWorld {
                                 // `park_baby` so the kill is counted first.
                                 Runtime::HatcherBaby(_) => {}
                                 Runtime::ZombieShield(z) => z.controller.die(),
+                                Runtime::MossKnight(k) => k.controller.die(),
                                 Runtime::HuskGuard(g) => {
                                     g.controller.die();
                                     if g.run_loop {
@@ -7156,14 +7218,22 @@ impl EnemyWorld {
                                 m.animation_tick = 0;
                             }
                         }
+                        // The Moss Knight's HealthManager leaves preventInvincibleEffect off while
+                        // awake (its `Sleep` alone sets it), so its blocks spawn `Block Hit` too.
+                        let at = [actor.x, actor.y];
+                        if let Runtime::MossKnight(knight) = &mut actor.runtime {
+                            knight.controller.blocked_hit();
+                            crate::scene_sfx::nail_reject(at);
+                        }
                         if let Runtime::ZombieShield(shield) = &mut actor.runtime {
                             let actions = shield.controller.blocked_hit();
                             if !actions.is_empty() {
                                 shield.animation_tick = 0;
                             }
                             // Its HealthManager leaves preventInvincibleEffect off, so `Invincible`
-                            // spawns `Block Hit` and its `sword_hit_reject`. (The Acid Flyer's, the
-                            // Moss Knight's and the bosses' set it: their blocks are silent.)
+                            // spawns `Block Hit` and its `sword_hit_reject`. (The Acid Flyer's and the
+                            // bosses' set it: their blocks are silent. The Moss Knight's is set only
+                            // while it sleeps.)
                             crate::scene_sfx::nail_reject([actor.x, actor.y]);
                         }
                         // `Invincible` sets evasionByHitRemaining 0.15 s.
@@ -7207,6 +7277,10 @@ impl EnemyWorld {
                         swipe_tick = u32::from(elapsed) + 1;
                     }
                 }
+            }
+            // The Moss Knight's `Slash Hitbox` / `Slash2 Hitbox` (DamageHero 1) while switched on.
+            if actor.moss_knight().is_some_and(|k| moss_knight::slash_hits(actor, k, body)) {
+                damage = 1;
             }
             // The Shaker's gas hurts through its hit box's polygon (DamageHero 1).
             if actor.gas_touch(body) {
@@ -7384,6 +7458,10 @@ impl EnemyWorld {
             }
             if let Some(boss) = actor.gruz() {
                 draw_gruz(&mut draws, room, actor, &boss, camera);
+                continue;
+            }
+            if let (Some(knight), false) = (actor.moss_knight(), actor.health.dead) {
+                moss_knight::draw(&mut draws, room, actor, knight, spec, camera);
                 continue;
             }
             if actor.parked_reserve() {
@@ -7692,6 +7770,12 @@ impl EnemyWorld {
             .flatten()
             .filter(|s| s.scene as usize == region.scene)
         {
+            if shot.kind == ShotKind::GrassBall {
+                if crate::modules::require(crate::modules::MOSS_WALKER) {
+                    moss_knight::draw_ball(&mut draws, room, shot.shot_clip, (shot.x, shot.y), camera);
+                }
+                continue;
+            }
             if shot.kind == ShotKind::Mawlek {
                 let clip = if shot.impact {
                     shot.impact_clip

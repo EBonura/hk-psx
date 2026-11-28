@@ -347,6 +347,11 @@ fn encode_controller(c: &ActorController, w: &mut Writer) {
             w.u8(23);
             w.u16s(&[attack_clip, shot_clip, impact_clip]);
         }
+        C::MossKnight { flags, alert } => {
+            w.u8(24);
+            w.u8(flags);
+            w.i32s(&alert);
+        }
         C::MossCharger { clips, range } => {
             w.u8(22);
             w.u16s(&clips);
@@ -374,7 +379,7 @@ fn encode_controller(c: &ActorController, w: &mut Writer) {
 /// decoder reads a payload with one loop over this table and builds the variant from the numbers, which
 /// takes a fraction of the code of a reader call per field (`Runner`, tag 3, carries a nested enum and
 /// is read by hand).
-const SHAPES: [&[u8]; 24] = [
+const SHAPES: [&[u8]; 25] = [
     &[1],
     &[4, 4, 4, 4],
     &[],
@@ -399,6 +404,7 @@ const SHAPES: [&[u8]; 24] = [
     &[2, 2, 2, 2, 4, 4, 4, 4, 2, 4],
     &[2, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4],
     &[2, 2, 2],
+    &[1, 4, 4, 4, 4],
 ];
 const MAX_FIELDS: usize = 24;
 
@@ -462,6 +468,7 @@ fn decode_controller(r: &mut Reader) -> Option<ActorController> {
         19 => C::FsmActor { family: a[0] as u8, clips: clips(&a, 1), trigger: coords(&a, 9) },
         20 => C::Static { idle_clip: a[0] as u16 },
         22 => C::MossCharger { clips: clips(&a, 0), range: coords(&a, 7) },
+        24 => C::MossKnight { flags: a[0] as u8, alert: coords(&a, 1) },
         23 => C::FatFly { attack_clip: a[0] as u16, shot_clip: a[1] as u16, impact_clip: a[2] as u16 },
         _ => C::FalseKnight {
             jump_antic_clip: a[0] as u16,

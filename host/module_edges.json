@@ -503,5 +503,50 @@
     "main",
     "lifeblood",
     "hk_psx::lifeblood::presentation::apply"
+  ],
+  [
+    "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
+    "moss_walker",
+    "hk_psx::enemies::moss_knight::advance::world::terrain::EnemyWorld::tick::runner_event::frame::simulate"
+  ],
+  [
+    "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
+    "moss_walker",
+    "hk_psx::enemies::moss_knight::dead_tick"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
+    "moss_walker",
+    "hk_psx::enemies::moss_knight::seat"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "moss_walker",
+    "hk_psx::enemies::moss_knight::hurt_box"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "moss_walker",
+    "hk_psx::enemies::moss_knight::slash_hits"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "moss_walker",
+    "hk_psx::enemies::moss_knight::strike_asleep"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "moss_walker",
+    "hk_sim::moss_knight::MossKnight::blocks"
+  ],
+  [
+    "hk_psx::frame::render",
+    "moss_walker",
+    "hk_psx::enemies::moss_knight::draw"
+  ],
+  [
+    "hk_psx::frame::render",
+    "moss_walker",
+    "hk_psx::enemies::moss_knight::draw_ball"
   ]
 ]
