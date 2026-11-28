@@ -192,6 +192,8 @@ mod live {
         }
         if event.opened {
             crate::audio::ui_confirm();
+            // `Meet 2` speaks `Sly_wake_talk`, `Repeat` `Sly_talk_03`.
+            crate::scene_sfx::voice(&[if event.rescued { crate::scene_sfx::SLY_WAKE_TALK } else { crate::scene_sfx::SLY_TALK_03 }]);
         }
     }
     /// Compose the panel or the prompt label. False when there is nothing of

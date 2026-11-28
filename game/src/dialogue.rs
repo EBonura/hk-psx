@@ -319,6 +319,9 @@ pub fn npc_tick(scene: usize, in_range: Option<u32>, eligible: bool, bits: u16, 
             bits,
         );
         HK_NPC_OPENED += u32::from(event.opened);
+        if event.opened {
+            crate::scene_sfx::npc_opened();
+        }
         HK_NPC_SOURCE = convo.active.map_or(0, |i| NPC_LINES[i].source_id);
         HK_NPC_PAGE = convo.page as u32;
     }

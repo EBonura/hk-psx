@@ -271,6 +271,7 @@ mod live {
     #[inline(never)]
     pub fn tick(scene: usize, in_range: bool, eligible: bool, bits: u16, geo: u32) -> u32 {
         let convo = unsafe { &mut *(&raw mut CONVO) };
+        let before = convo.step;
         let event = convo.step(
             &mut Store,
             scene,
@@ -292,6 +293,31 @@ mod live {
         }
         if event.opened {
             crate::audio::ui_confirm();
+        }
+        {
+            use crate::scene_sfx as sfx;
+            // Each talk's first box speaks (`Conversation Control`): `Meet` and the introductions `Cornifer_01`,
+            // `Greet` one of four, `Again` `Cornifer_02`, `Refuse`, `Not Enough` and the Iselda mention `Cornifer_05`.
+            if let Some(Step::Pages(talk, 0)) = convo.step {
+                if before != convo.step {
+                    let table: &[u8] = if talk == Talk::Greet {
+                        &[sfx::CORNIFER_03, sfx::CORNIFER_06, sfx::CORNIFER_07, sfx::CORNIFER_08]
+                    } else if talk == Talk::Again {
+                        &[sfx::CORNIFER_02]
+                    } else if talk == Talk::Meet || talk == Talk::Intro1 || talk == Talk::Intro2 {
+                        &[sfx::CORNIFER_01]
+                    } else if talk == Talk::Bought {
+                        &[]
+                    } else {
+                        &[sfx::CORNIFER_05]
+                    };
+                    sfx::voice(table);
+                }
+            }
+            // His AudioSource hums and scribbles from the start of the scene; `Box Up` stops it, `End` plays it again.
+            if scene == CORNIFER_SCENE && convo.step.is_none() {
+                sfx::loop_near(sfx::CORNIFER_SCRIBBLING_LOOP, CORNIFER_MARKER, 4096, 4096);
+            }
         }
         // Geo Pause and GetMap: UpdateGameMap after the bool is set.
         if event.bought {
