@@ -1116,6 +1116,44 @@ pub fn camera_hero(game: &Game) -> camera::Hero {
         transitioning: game.door.entering(),
     }
 }
+/// Thorns of Agony's `Thorn Hit` around the Knight: its four `Hit U/R/D/L` wedges make a disc of about 5.3 units, here one
+/// 12-gon of that radius (Q16, Knight-local), centred `THORN_Y` below him.
+const THORN_POLYGON: [[i32; 2]; 12] = {
+    const R: i32 = 347_341; // 5.3 units
+    const C: i32 = 300_806; // R * cos 30
+    const S: i32 = 173_670; // R * sin 30
+    [[R, 0], [C, S], [S, C], [0, R], [-S, C], [-C, S], [-R, 0], [-C, -S], [-S, -C], [0, -R], [S, -C], [C, -S]]
+};
+const THORN_Y: i32 = -34_079; // -0.52 units
+/// From the recoil's end to the strike: `Counter Start`'s 0.06 s wait, then the six-frame `Thorn Attack` clip at 20 fps.
+const THORN_TICKS: u8 = 22;
+/// The Knight's recoil at the last simulated tick, and the ticks before a due strike.
+static mut THORN_RECOIL: u16 = 0;
+static mut THORN_WAIT: u8 = 0;
+/// Thorns of Agony (`Thorn Counter`): `HeroController.Update` sends `THORN COUNTER` when a hit's damage recoil ends (a hazard
+/// respawn and a death end none), and the vines strike `THORN_TICKS` later. Returns the strike's damage on the tick it lands,
+/// else 0; `damage` is the composed `HeroParams::thorns` (0 without the charm).
+#[inline(never)]
+fn thorns_due(vitals: &hk_sim::Vitals, damage: u16) -> u16 {
+    // SAFETY: single-threaded guest; only the simulation tick touches these.
+    unsafe {
+        let ended = THORN_RECOIL == 1 && vitals.recoil_ticks == 0 && !vitals.dead && !vitals.hazard_pending;
+        THORN_RECOIL = vitals.recoil_ticks;
+        if ended && damage != 0 {
+            THORN_WAIT = THORN_TICKS;
+            return 0;
+        }
+        if THORN_WAIT == 0 {
+            return 0;
+        }
+        THORN_WAIT -= 1;
+        if THORN_WAIT == 0 && !vitals.dead {
+            damage
+        } else {
+            0
+        }
+    }
+}
 /// UPDATE: one simulation tick that the player's input drives. Death and the
 /// hazard respawn take the tick instead when they are owed one.
 #[inline(never)]
@@ -1733,6 +1771,7 @@ pub fn simulate(
         // Every hero attack live this tick, transformed once for all the
         // receivers below. The Knight does not move again before the last of
         // them; a hit he takes in between ends the swing (`end_swing`).
+        let thorns = thorns_due(&game.vitals, hero_params::get(game.settings.cheats).thorns);
         let mut attacks = hero_attacks(
             &game.nail,
             &game.cast,
@@ -1741,6 +1780,22 @@ pub fn simulate(
             &game.settings.cheats,
             game.vitals.health,
         );
+        if thorns != 0 {
+            let mut hit = HeroHit::polygon(
+                hk_sim::hero_attack::Source::Thorns,
+                hk_sim::hero_attack::Class::Spell,
+                &THORN_POLYGON,
+                [game.player.x, game.player.y + THORN_Y],
+                1,
+            );
+            hit.damage = thorns;
+            attacks.push(hit);
+            // `Counter`'s `AverageShake`.
+            camera::request(camera::Shake::Average);
+            unsafe {
+                HK_THORNS = HK_THORNS.saturating_add(1);
+            }
+        }
         // HeroController.Bounce returns early while cState.shroomBouncing,
         // so an ordinary pogo cannot cut a shroom's rise short.
         if game.vitals.can_control()
@@ -1775,9 +1830,11 @@ pub fn simulate(
         if let Some(e) = strike.secret {
             secret_feedback(game, r, e);
         }
-        // Vengeful Spirit breaks a hidden wall outright (`Spell Destroy`).
+        // Vengeful Spirit breaks a hidden wall outright (`Spell Destroy`). Thorns' strike is attack type Generic,
+        // which no hidden wall answers.
         let spell_break = attacks
             .of(hk_sim::hero_attack::Class::Spell)
+            .filter(|hit| hit.source != hk_sim::hero_attack::Source::Thorns)
             .find_map(|hit| game.state.spell_strike(r, hit.bounds));
         if let Some(e) = spell_break {
             secret_feedback(game, r, e);
@@ -2267,6 +2324,9 @@ pub fn simulate(
         presentation::checkpoint();
         unsafe {
             HK_ENEMY_HITS += enemy_events.hits as u32;
+            if thorns != 0 {
+                HK_THORN_HITS += enemy_events.hits as u32;
+            }
             HK_ENEMY_KILLS += enemy_events.kills as u32;
             HK_SOUL = game.vitals.soul as u32;
         }

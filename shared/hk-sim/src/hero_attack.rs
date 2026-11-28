@@ -32,6 +32,8 @@ pub enum Source {
     Scream,
     Nail,
     DreamNail,
+    /// Thorns of Agony's `Thorn Hit` (a `damages_enemy` of attack type Generic: a spell's answer).
+    Thorns,
 }
 
 /// Room for the nail's cooked polygons, the Dream Nail's and any later spell's.
@@ -241,8 +243,8 @@ fn overlap(a: [i32; 4], b: [i32; 4]) -> bool {
 
 /// Vengeful Spirit's ball, up to three of Dive's or Wraiths' hits (they never
 /// overlap each other, but either can run while a ball flies), the nail swing
-/// and the Dream Nail.
-pub const MAX_HITS: usize = 6;
+/// the Dream Nail and Thorns of Agony's strike.
+pub const MAX_HITS: usize = 7;
 
 /// This tick's live hero attacks, built once after the Knight has moved and
 /// swung, and read by every receiver. Only the first `len` slots are written,

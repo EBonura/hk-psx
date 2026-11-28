@@ -35,6 +35,8 @@ pub struct HeroParams {
     /// Fury of the Fallen's slash multiplier and the health it needs exactly,
     /// (numerator, denominator, health); a zero numerator is off.
     pub fury: (u16, u16, u16),
+    /// Thorns of Agony's strike damage (PlayerData `nailDamage`); 0 is off.
+    pub thorns: u16,
 }
 impl HeroParams {
     /// A slash's damage at `health`: Fury of the Fallen's `RoundToInt(damage * multiplier)`
