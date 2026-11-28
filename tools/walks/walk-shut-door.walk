@@ -1,0 +1,12 @@
+name walk-shut-door
+title a door to a room not on the disc is shut: Crossroads_47's door_stagExit (it leads to Room_temple) shows no prompt and no text, and UP there does nothing (no cheat)
+max_ticks 6000
+sync poll
+include continue-47.walk
+wait 60
+walk 16.2
+wait 30
+check at-door x between 15.1 17.3 ; HK_READ_SOURCE == 0 ; HK_READ_OPENED == 0 ; HK_DEATHS == 0
+press up
+wait 45
+check up-pressed HK_READ_OPENED == 0 ; HK_READ_SOURCE == 0 ; x between 15.1 17.3
