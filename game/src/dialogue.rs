@@ -511,7 +511,7 @@ pub fn prepare(
             // Every pause screen is the game dimmed behind the source's own ornaments, with
             // a soft light behind the chosen row, not a box. The charm board keeps its frame.
             let fleurs = crate::dialogue_art::pause_prepared();
-            if p.confirm_reset {
+            if crate::pause::RESET_ROW && p.confirm_reset {
                 pause_backdrop(1, fleurs, LIST_Y + 7 * LIST_PITCH + 3);
                 text(160 - width("Reset session?") / 2, 108, "Reset session?");
                 text(
