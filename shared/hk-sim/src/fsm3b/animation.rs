@@ -36,12 +36,24 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         }
         R_CONT
     } else if op == animation::TK2D_PLAY_FRAME {
-        // Tk2dPlayFrame [gameObject, frame]: stop the clip on one frame.
+        // Tk2dPlayFrame [gameObject, frame]: `tk2dSpriteAnimator.PlayFromFrame`, the current clip played on from that
+        // frame, so a once clip ends and raises its complete event (the Sphere's `Flash Effect` deactivates on it). From
+        // frame 0 that is a restart; a later frame is held, since the clip table has no frame count to start it from.
         let b = c.skip();
         let (t, frame) = (c.otarget(), c.int(b));
-        if let Some(e) = c.world().get_mut(t) {
-            e.frame = frame as i16;
-            e.anim_left = 0xffff;
+        let w = c.world();
+        let ticks = w.get(t).map_or(0xffff, |e| w.clip_ticks(t, e.clip));
+        if let Some(e) = w.get_mut(t) {
+            if frame == 0 {
+                e.clip_from = 0;
+                e.frame = -1;
+                e.anim_left = ticks;
+                e.anim_event = false;
+                e.set(flag::PLAYED, true);
+            } else {
+                e.frame = frame as i16;
+                e.anim_left = 0xffff;
+            }
         }
         r_stateless(c.flags)
     } else if op == animation::TK2D_WATCH_ANIMATION_EVENTS {

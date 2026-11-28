@@ -178,3 +178,27 @@ fn a_fight_can_begin_in_zeroed_memory_and_its_size_is_the_modules_state_block() 
         f.step(&input, 1, &floor, &mut |_| {});
     }
 }
+
+#[test]
+fn the_sphere_flash_plays_once_and_its_object_goes_out() {
+    // `Flash Effect` (the white burst of every Sphere): its `FSM` plays frame 0 with `Tk2dPlayFrame` (the animator's
+    // `PlayFromFrame`, so the clip runs on from there), watches for the clip's end and deactivates the object.
+    const FLASH: u32 = 2147483681;
+    let mut r = Run::new();
+    r.hero = [27 * ONE, 27 * ONE + 3000];
+    let (mut run, mut longest, mut shown) = (0u32, 0u32, 0u32);
+    for _ in 0..60 * 90 {
+        r.tick(None);
+        let w = &r.f.boss.world;
+        let on = (0..w.n).any(|i| {
+            let e = &w.ent[i as usize];
+            e.clip == FLASH && e.on(hk_sim::fsm3_world::flag::MESH) && w.active_in_hierarchy(i)
+        });
+        run = if on { run + 1 } else { 0 };
+        shown += on as u32;
+        longest = longest.max(run);
+    }
+    eprintln!("flash shown {shown} ticks, longest run {longest}");
+    assert!(shown > 0, "no Sphere in 90 s");
+    assert!(longest < 60, "the flash stayed up {longest} ticks");
+}
