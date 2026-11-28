@@ -286,7 +286,7 @@ pub fn upload(index: usize, slot: usize) -> Option<u32> {
 }
 
 /// Draw one part through the cache slot its key holds: the quad the boss bank draws, with the hit flash on top.
-pub fn draw_piece(key: u16, clut: u16, width: u8, height: u8, verts: [(i16, i16); 4], flash: u8) {
+pub fn draw_piece(key: u16, clut: u16, width: u8, height: u8, verts: [(i16, i16); 4], flash: u8, shade: u8) {
     use psx_gpu::{
         material::{BlendMode, TextureMaterial},
         prim::QuadTextured,
@@ -299,7 +299,7 @@ pub fn draw_piece(key: u16, clut: u16, width: u8, height: u8, verts: [(i16, i16)
         [(u, v), (right, v), (u, bottom), (right, bottom)],
         TextureMaterial::blended(clut, crate::render::animation_tpage_word(key), (128, 128, 128), BlendMode::Add),
     );
-    crate::render::resident_quad_tinted(&template, verts, (128, 128, 128));
+    crate::render::resident_quad_tinted(&template, verts, (shade, shade, shade));
     if flash != 0 {
         crate::render::resident_quad_flash(&template, verts, crate::enemies::flash_tint(flash));
     }

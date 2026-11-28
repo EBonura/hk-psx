@@ -152,7 +152,7 @@ pub fn upload(scene: usize, bytes: &[u8]) {
             let _ = spu::upload_adpcm(SpuAddr::new(address + (slice * UPLOAD_SLICE) as u32), part);
             crate::input::checkpoint();
         }
-        if event == MINER_IDLE_HUM || event == ZOMBIE_GUARD_RUN_LOOP {
+        if event == MINER_IDLE_HUM || event == ZOMBIE_GUARD_RUN_LOOP || event == BIG_BUZZER_FLYING_LOOP {
             make_loop(address, clip);
         }
         total += len;
@@ -517,7 +517,10 @@ fn myla_level(camera: (i32, i32), at: [i32; 2]) -> i32 {
 pub fn myla_hum(camera: (i32, i32), at: Option<[i32; 2]>) {
     match at {
         Some(at) if resident(MINER_IDLE_HUM) => loop_tick(MINER_IDLE_HUM, myla_level(camera, at)),
-        _ => loop_stop(),
+        // Only her own hum: this runs every frame in every scene, and the one loop voice may be another
+        // source's (the Husk Guard's run, the Vengefly King's buzz).
+        _ if matches!(unsafe { LOOPING }, Some((MINER_IDLE_HUM, _))) => loop_stop(),
+        _ => {}
     }
 }
 /// Each frame her `Idle` clip is at `frame` (its own index within the clip): one pickaxe clip

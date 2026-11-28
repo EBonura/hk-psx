@@ -85,8 +85,11 @@ pub const ORE: Field = 73;
 /// door_sly needs it (`world::gate_takes`). A record written before it existed
 /// reads it as unset.
 pub const SLY_RESCUED: Field = 74;
+/// `zoteRescuedBuzzer`: set when the Vengefly King dies with Zote down (Fungus1_20_v02's
+/// `Zote Buzzer Control` `Save`); its `Encounter Control` destroys the King on a later load.
+pub const ZOTE_RESCUED_BUZZER: Field = 75;
 
-pub const COUNT: usize = 75;
+pub const COUNT: usize = 76;
 pub const NAMES: [&str; COUNT] = [
     "falseKnightDefeated",
     "falseKnightFirstPlop",
@@ -163,6 +166,7 @@ pub const NAMES: [&str; COUNT] = [
     "trinket3",
     "ore",
     "slyRescued",
+    "zoteRescuedBuzzer",
 ];
 /// A new game's value. Matches what the owners start on: `shop::State::new`'s
 /// five masks and `charms::State::new`'s three notches (checked where both are
@@ -432,6 +436,7 @@ const _: () = {
     assert!(same(NAMES[TRINKET_1], "trinket1") && same(NAMES[TRINKET_1 + 1], "trinket2"));
     assert!(same(NAMES[TRINKET_1 + 2], "trinket3") && same(NAMES[ORE], "ore"));
     assert!(same(NAMES[SLY_RESCUED], "slyRescued"));
+    assert!(same(NAMES[ZOTE_RESCUED_BUZZER], "zoteRescuedBuzzer"));
 };
 #[cfg(not(test))]
 const _: () = {
