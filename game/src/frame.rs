@@ -2312,9 +2312,7 @@ pub fn simulate(
         presentation::checkpoint();
         unsafe {
             HK_ENEMY_HITS += enemy_events.hits as u32;
-            if thorns != 0 {
-                HK_THORN_HITS += enemy_events.hits as u32;
-            }
+            HK_THORN_HITS += enemy_events.thorn_hits as u32;
             HK_ENEMY_KILLS += enemy_events.kills as u32;
             HK_SOUL = game.vitals.soul as u32;
         }

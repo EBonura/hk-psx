@@ -3133,6 +3133,63 @@ fn only_a_side_slash_hurts_it_and_a_pogo_off_the_body_bounces_high() {
         assert_eq!(response.bounce_left, bounce, "slash kind {kind}");
     }
 }
+/// One Acid Flyer tick with `extra` added to the attack list (after the nail, if any), from a Knight standing beside it.
+fn acid_tick_with(w: &mut enemies::EnemyWorld, nail: &Nail, extra: &[HeroHit]) -> enemies::Events {
+    let bytes = gruz_room();
+    let room = hk_format::Room::parse(&bytes).unwrap();
+    let r = acid_region();
+    let mut p = Player::spawn(0, 4 * ONE);
+    let mut attacks = slash(nail, [&[[-ONE, -2 * ONE], [ONE, -2 * ONE], [ONE, ONE], [-ONE, ONE]]; 4], &p, cheats::Settings::new());
+    for hit in extra {
+        attacks.push(*hit);
+    }
+    w.tick(
+        &r,
+        &room,
+        &mut world::State,
+        &mut p,
+        &mut Vitals::new(VITAL_PARAMS),
+        &attacks,
+        &mut NailResponse::new(),
+        cheats::Settings::new(),
+        [0, 0, -2496922],
+        |_| panic!("Acid Flyer emitted a Runner event"),
+        |_, _, _, _| None,
+    )
+}
+/// Thorns of Agony's strike is attack type Generic: the Acid Flyer's `invincibleFromDirection` 7 refuses it from the up and
+/// down wedges as it refuses the nail, where Vengeful Spirit (a Spell, and the flyer is `Spell Vulnerable`) always lands.
+/// The strike's hits are counted apart from a nail hit on the same tick.
+#[test]
+fn thorns_is_refused_where_the_nail_is_and_counts_only_its_own_hits() {
+    use hk_sim::hero_attack::Source;
+    // The flyer's body is about (-0.5, 3.6): a strike centred well above it reaches it with Hit D, one beside it with Hit L.
+    let above = HeroHit::spell_box(Source::Thorns, [-3 * ONE, 3 * ONE, 2 * ONE, 10 * ONE], 5, 1);
+    let beside = HeroHit::spell_box(Source::Thorns, [-ONE, 2 * ONE, 6 * ONE, 6 * ONE], 5, 1);
+    let ball = HeroHit::spell_box(Source::Fireball, [-3 * ONE, 3 * ONE, 2 * ONE, 10 * ONE], 15, 1);
+    let fresh = || {
+        let mut w = enemies::EnemyWorld::new();
+        acid_tick_with(&mut w, &Nail::new(), &[]);
+        w
+    };
+    let hp = |w: &enemies::EnemyWorld| w.actor_state(0, ACID_AT.source_id).unwrap().2;
+    let mut w = fresh();
+    let e = acid_tick_with(&mut w, &Nail::new(), &[above]);
+    assert_eq!((e.hits, e.thorn_hits, hp(&w)), (0, 0, 30), "Hit D bounces off");
+    let mut w = fresh();
+    let e = acid_tick_with(&mut w, &Nail::new(), &[beside]);
+    assert_eq!((e.hits, e.thorn_hits, hp(&w)), (1, 1, 25), "Hit L lands");
+    let mut w = fresh();
+    let e = acid_tick_with(&mut w, &Nail::new(), &[ball]);
+    assert_eq!((e.hits, e.thorn_hits, hp(&w)), (1, 0, 15), "the ball is let through");
+    // A side slash and a refused strike on one tick: one hit, and it is not the strike's.
+    let mut nail = Nail::new();
+    nail.active = true;
+    nail.age = 1;
+    let mut w = fresh();
+    let e = acid_tick_with(&mut w, &nail, &[above]);
+    assert_eq!((e.hits, e.thorn_hits), (1, 0));
+}
 #[test]
 fn the_shell_above_the_body_takes_an_ordinary_pogo_and_no_damage() {
     let bytes = gruz_room();

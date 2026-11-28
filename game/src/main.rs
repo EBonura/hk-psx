@@ -534,7 +534,7 @@ pub static mut HK_CRAWLER_HP: i32 = 0;
 #[no_mangle]
 pub static mut HK_ENEMY_HITS: u32 = 0;
 /// The damage of the last nail swing built (Fury of the Fallen included), Thorns of Agony's strikes, and the enemy hits
-/// counted on a strike's tick.
+/// Thorns of Agony's strikes made (not a nail hit landing on the same tick).
 #[no_mangle]
 pub static mut HK_NAIL_DAMAGE: u32 = 0;
 #[no_mangle]

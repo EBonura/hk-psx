@@ -3,8 +3,8 @@ title Thorns of Agony equipped, King's Pass: the Crawler's hit ends its recoil a
 max_ticks 12000
 sync poll
 # charms-kp-thorns.mcd is charms-kp-fury.mcd's record (the pit's far rim in Tutorial_01, beside the Crawler) with Thorns of Agony
-# equipped instead (port.equippedCharm_1to32 = 2048). HK_THORNS counts the strikes, HK_THORN_HITS the enemy hits on a strike's tick
-# (the walk never swings, so they are the strike's), HK_CRAWLER_* the Crawler.
+# equipped instead (port.equippedCharm_1to32 = 2048). HK_THORNS counts the strikes, HK_THORN_HITS the enemy hits the strikes made
+# (never a nail hit on the same tick), HK_CRAWLER_* the Crawler.
 card charms-kp-thorns.mcd
 include title-continue.walk
 check five-masks HK_HEALTH == 5 ; HK_CHARMS_EQUIPPED == 1 ; HK_THORNS == 0 ; HK_ENEMY_HITS == 0 ; HK_CHEATS == 0

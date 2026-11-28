@@ -50,6 +50,23 @@ impl Counter {
     }
 }
 
+/// The cardinal (`DirectionUtils.GetCardinalDirection`: 0 right, 1 up, 2 left, 3 down) of the `Thorn Hit` wedge that
+/// reaches a target `dx`, `dy` (world, y up) from the strike's centre: `Hit R`, `Hit U`, `Hit L` and `Hit D` carry
+/// `direction` 0, 90, 180 and 270 and each covers its quarter around the Knight. A diagonal goes to the side wedge.
+pub fn cardinal(dx: i32, dy: i32) -> u8 {
+    if dx.unsigned_abs() >= dy.unsigned_abs() {
+        if dx >= 0 {
+            0
+        } else {
+            2
+        }
+    } else if dy > 0 {
+        1
+    } else {
+        3
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,6 +105,11 @@ mod tests {
         assert_eq!(strikes.iter().filter(|&&d| d != 0).count(), 1);
         assert_eq!(strikes[STRIKE_TICKS as usize - 1], 5);
         assert!(!c.pending());
+    }
+    #[test]
+    fn each_quarter_is_its_wedges_direction() {
+        assert_eq!([cardinal(5, 1), cardinal(-1, 5), cardinal(-5, -1), cardinal(1, -5)], [0, 1, 2, 3]);
+        assert_eq!([cardinal(3, 3), cardinal(-3, 3), cardinal(0, 0)], [0, 2, 0]);
     }
     #[test]
     fn without_the_charm_nothing_is_owed() {
