@@ -2385,6 +2385,8 @@ impl Actor {
     ) {
         use hk_sim::climber::{Action, Phase};
         c.animation_tick = c.animation_tick.saturating_add(1);
+        // Its AudioSource loops `climer` (volume 0.277) from the start of the scene.
+        crate::scene_sfx::loop_near(crate::scene_sfx::CLIMER, [self.x, self.y], 1135, 4096);
         let cast = |ray| climber_ray_hit(ray, count, edge);
         let apply =
             |actor: &mut Self, c: &mut ClimberRuntime, actions: hk_sim::climber::Actions| {
@@ -2778,6 +2780,8 @@ impl Actor {
             // No Rigidbody2D, so the source object cannot be pushed out of
             // terrain or fall: it keeps its authored transform and loops.
             self.spawn_state = SpawnState::Ready;
+            // The Egg Sac (the one static actor) throbs: `mossy_vagabonds_infected_throb`, volume 0.75, pitch 1.53.
+            crate::scene_sfx::loop_near(crate::scene_sfx::MOSSY_VAGABONDS_INFECTED_THROB, [self.x, self.y], 3072, 6267);
             self.runtime = Runtime::Static {
                 animation_tick: animation_tick.saturating_add(1),
             };
@@ -2889,6 +2893,8 @@ impl Actor {
     }
     #[inline(never)]
     fn advance_crawler_fsm(&mut self,crawler:&mut hk_sim::crawler_fsm::Crawler,spec:&ActorSpec,senses:(bool,bool,bool))->i32{
+        // Its AudioSource loops `crawler` from the start of the scene.
+        crate::scene_sfx::loop_near(crate::scene_sfx::CRAWLER, [self.x, self.y], 4096, 4096);
         // The Wait timers that run on real time follow the VBlank counter, which moves with how long
         // each frame took on this disc layout. A closed-loop route (psoxide-gate, see
         // input::lock_requested) counts the simulation's own ticks instead, so its outcome does not
@@ -3028,11 +3034,10 @@ impl Actor {
                 39,
                 50,
             );
-            crate::scene_sfx::loop_tick(crate::scene_sfx::ZOMBIE_GUARD_RUN_LOOP, level);
+            crate::scene_sfx::loop_offer(crate::scene_sfx::ZOMBIE_GUARD_RUN_LOOP, level, 4096);
             husk_guard_heard(HG_RUN);
             guard.run_loop = true;
-        } else if guard.run_loop {
-            crate::scene_sfx::loop_stop();
+        } else {
             guard.run_loop = false;
         }
         self.walk.direction = facing;
@@ -3142,6 +3147,14 @@ impl Actor {
         fly.animation_tick = fly.animation_tick.saturating_add(1);
         let senses = self.vengefly_senses(context, count, edge);
         let actions = fly.controller.tick(senses);
+        // `chaser`'s Startle plays one of three clips; its AudioSource loops `buzzer_fly` (volume 0.8) from waking.
+        {
+            use crate::scene_sfx as sfx;
+            if actions.iter().any(|a| matches!(a, hk_sim::vengefly::Action::StartleSound)) {
+                sfx::play_any_at(&[sfx::BUZZER_STARTLE_01, sfx::BUZZER_STARTLE_02, sfx::BUZZER_STARTLE_03], [self.x, self.y]);
+            }
+            sfx::loop_near(sfx::BUZZER_FLY, [self.x, self.y], 3277, 4096);
+        }
         fly.apply(actions);
         self.walk.direction = fly.controller.facing();
         let b = spec.bounds;
@@ -3217,6 +3230,17 @@ impl Actor {
             senses.ground = ray(mw::GROUND_ORIGIN, [0, -ONE], mw::GROUND_LENGTH);
         }
         let step = m.controller.tick(senses);
+        {
+            use crate::scene_sfx as sfx;
+            // `Shake`: its emerge and one of three looks; `Walk Start` keys the footstep loop until `Hide`.
+            if step.sound == Some(mw::Sound::Emerge) {
+                sfx::play_at(sfx::MOSS_FLYER_WALKER_EMERGE, pos);
+                sfx::play_any_at(&[sfx::CEILING_DROPPER_LOOK_2, sfx::CEILING_DROPPER_LOOK_4, sfx::CEILING_DROPPER_LOOK_5], pos);
+            }
+            if matches!(m.controller.phase(), mw::Phase::WalkStart | mw::Phase::Walking | mw::Phase::TurnCheck | mw::Phase::CancelFrame | mw::Phase::Turn) {
+                sfx::loop_near(sfx::MOSS_WALKER_FOOTSTEP_LOOP, pos, 4096, 4096);
+            }
+        }
         m.animation_tick = if step.play.is_some() {
             0
         } else {
@@ -3278,7 +3302,10 @@ impl Actor {
         };
         let step = f.controller.tick([context.hero[0] - self.x, context.hero[1] - self.y]);
         f.animation_tick = if step.play.is_some() { 0 } else { f.animation_tick.saturating_add(1) };
+        // Its AudioSource loops `fly_flying`; `Fatty Fly Attack` plays the spit with the volley.
+        crate::scene_sfx::loop_near(crate::scene_sfx::FLY_FLYING, [self.x, self.y], 4096, 4096);
         if step.volley {
+            crate::scene_sfx::play_at(crate::scene_sfx::SPITTING_ZOMBIE_SPIT, [self.x, self.y]);
             for velocity in ff::VOLLEY {
                 emit(RunnerEvent {
                     scene: self.scene,
@@ -3405,6 +3432,34 @@ impl Actor {
             self.y = p[1];
             self.grounded = false;
         }
+        {
+            use crate::scene_sfx as sfx;
+            use hk_sim::moss_charger::{Phase, Sound};
+            let at = [self.x, self.y];
+            // `Emerge`, `Burst`, `Submerge` and `Dig` one-shots; the AudioSource loops `moss_charger_charging` in
+            // `Charge` and `moss_charger_small_run` once `Direction` set it, until `Submerge` or `On Ground?`.
+            // Range checks, not a `match`: a jump table cannot sit in a module (host/code_modules.py rule 2).
+            let event = if step.sound == Some(Sound::Emerge) {
+                sfx::MOSS_CHARGER_EMERGE
+            } else if step.sound == Some(Sound::Burst) {
+                sfx::MOSS_CHARGER_LEAFY_EXPLODE
+            } else if step.sound == Some(Sound::Submerge) {
+                sfx::MOSS_CHARGER_RETURN
+            } else if step.sound == Some(Sound::Dig) {
+                sfx::GRUB_BURROW
+            } else {
+                u8::MAX
+            };
+            if event != u8::MAX {
+                sfx::play_at(event, at);
+            }
+            let phase = m.controller.phase();
+            if phase == Phase::Charge {
+                sfx::loop_near(sfx::MOSS_CHARGER_CHARGING, at, 4096, 4096);
+            } else if phase == Phase::Run {
+                sfx::loop_near(sfx::MOSS_CHARGER_SMALL_RUN, at, 4096, 4096);
+            }
+        }
         m.animation_tick = if step.play.is_some() { 0 } else { m.animation_tick.saturating_add(1) };
         self.walk.direction = m.controller.dir();
         let v = m.controller.velocity();
@@ -3475,6 +3530,26 @@ impl Actor {
             hit_terrain: m.hit_terrain,
         };
         let step = m.controller.tick(senses);
+        {
+            use crate::scene_sfx as sfx;
+            use hk_sim::mosquito::{Phase, Sound};
+            for sound in step.sounds.iter().flatten() {
+                let event = if *sound == Sound::Call {
+                    sfx::FLUKE_FAIRY_CALL
+                } else if *sound == Sound::Prepare {
+                    sfx::MOSQUITO_CHARGE_PREPARE
+                } else if *sound == Sound::Charge {
+                    sfx::MOSQUITO_CHARGE_CHARGE
+                } else {
+                    sfx::MOSQUITO_WALL_HIT
+                };
+                sfx::play_at(event, pos);
+            }
+            // Its AudioSource loops `mosquito_fly_loop`, stopped from `Attack Antic` until `Recover` plays it again.
+            if !matches!(m.controller.phase(), Phase::Antic | Phase::Lunge | Phase::PullOut | Phase::Dead) {
+                sfx::loop_near(sfx::MOSQUITO_FLY_LOOP, pos, 4096, 4096);
+            }
+        }
         m.animation_tick = if step.play.is_some() {
             0
         } else {
@@ -3542,7 +3617,11 @@ impl Actor {
         );
         if animation_start { fly.animation_tick = 0; }
         else if fly.activation == 0 { fly.animation_tick = fly.animation_tick.saturating_add(1); }
-        if enabled { fly.controller.tick(context.camera, [self.x, self.y, 0]); }
+        if enabled {
+            fly.controller.tick(context.camera, [self.x, self.y, 0]);
+            // Its AudioSource loops `fly_flying` (volume 0.8) while the FSMActivator has it on.
+            crate::scene_sfx::loop_near(crate::scene_sfx::FLY_FLYING, [self.x, self.y], 3277, 4096);
+        }
         self.walk.direction = fly.controller.facing();
         let v = if fly.controller.phase() == Phase::Flying {
             crate::world::debris::rotate([SPEED, 0], fly.controller.angle())
@@ -4854,12 +4933,21 @@ impl Actor {
                     self.grounded = false;
                 }
                 Action::Play(clip) => {
+                    // `Start` and `Stop` play `roller_curl` on the AudioSource.
+                    if matches!(clip, hk_sim::baldur::Clip::Start | hk_sim::baldur::Clip::Stop) {
+                        crate::scene_sfx::play_at(crate::scene_sfx::ROLLER_CURL, pos);
+                    }
                     roller.clip = clip;
                     roller.animation_tick = 0;
                 }
                 Action::Facing(f) => self.walk.direction = f,
             }
         }
+        // `Left or right?` keys `roller_rolling` until `Stop` or a `Collide *`, which plays `roller_hit_wall`.
+        if roller.controller.phase() == hk_sim::baldur::Phase::Roll {
+            crate::scene_sfx::loop_near(crate::scene_sfx::ROLLER_ROLLING, pos, 4096, 4096);
+        }
+        let was_wall = roller.wall;
         let mut body = Player::spawn(self.x + offset, self.y);
         body.vy = self.vy;
         body.grounded = self.grounded;
@@ -4882,6 +4970,9 @@ impl Actor {
         let old_x = body.x;
         body.step(p, roller.vx.signum(), false, count, edge);
         roller.wall = roller.vx != 0 && body.x != old_x + roller.vx / 60;
+        if roller.wall && !was_wall {
+            crate::scene_sfx::play_at(crate::scene_sfx::ROLLER_HIT_WALL, pos);
+        }
         recoil_step!(self, body, p, count, edge, vertical, no_gravity);
         self.vy = body.vy;
         self.grounded = body.grounded;
@@ -4982,6 +5073,10 @@ impl Actor {
         if animation_start { aspid.animation_tick = 0; }
         else if aspid.activation == 0 { aspid.animation_tick = aspid.animation_tick.saturating_add(1); }
         let pos = [self.x, self.y];
+        // Its AudioSource loops `spitter_fly_loop` while the FSMActivator has it on.
+        if enabled {
+            crate::scene_sfx::loop_near(crate::scene_sfx::SPITTER_FLY_LOOP, pos, 4096, 4096);
+        }
         let hb = context.hero_body;
         let dx = pos[0].clamp(hb[0], hb[2]) - pos[0];
         let dy = pos[1].clamp(hb[1], hb[3]) - pos[1];
@@ -5127,7 +5222,12 @@ impl Actor {
             alert_range: in_alert && clear,
             cage_children: context.cage_children,
         };
+        // Its AudioSource loops `hatcher_fly_loop`; `Fire` plays `hatcher_give_birth` as it releases a baby.
+        crate::scene_sfx::loop_near(crate::scene_sfx::HATCHER_FLY_LOOP, [self.x, self.y], 4096, 4096);
         for action in hatcher.controller.tick(senses).iter() {
+            if let Action::Release { .. } = action {
+                crate::scene_sfx::play_at(crate::scene_sfx::HATCHER_GIVE_BIRTH, [self.x, self.y]);
+            }
             match action {
                 Action::Play(clip, tick) => {
                     hatcher.clip = clip;
@@ -6954,10 +7054,7 @@ impl EnemyWorld {
                                 Runtime::ZombieShield(z) => z.controller.die(),
                                 Runtime::HuskGuard(g) => {
                                     g.controller.die();
-                                    if g.run_loop {
-                                        crate::scene_sfx::loop_stop();
-                                        g.run_loop = false;
-                                    }
+                                    g.run_loop = false;
                                     // The corpse's `Sound` state, as it spawns.
                                     husk_guard_heard(HG_DEATH);
                                     crate::scene_sfx::play(crate::scene_sfx::ZOMBIE_GUARD_DEATH);

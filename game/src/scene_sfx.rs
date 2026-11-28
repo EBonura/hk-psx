@@ -174,7 +174,7 @@ pub fn upload(scene: usize, bytes: &[u8]) {
             let _ = spu::upload_adpcm(SpuAddr::new(address + (slice * UPLOAD_SLICE) as u32), part);
             crate::input::checkpoint();
         }
-        if event == MINER_IDLE_HUM || event == ZOMBIE_GUARD_RUN_LOOP || event == HORNET_RUN_LOOP {
+        if is_loop(event) {
             make_loop(address, clip);
         }
         total += len;
@@ -190,6 +190,12 @@ pub fn upload(scene: usize, bytes: &[u8]) {
         HK_SCENE_SFX_LOADS = HK_SCENE_SFX_LOADS.saturating_add(1);
         HK_SCENE_SFX_BYTES = HK_SCENE_SFX_BYTES.saturating_add(total);
     }
+}
+/// The events whose clip is a looped AudioSource: the three older ones, and the catalogue's run of family and NPC
+/// loops (host/hk-cook/src/scene_sfx.rs, consecutive from `buzzer_fly`).
+const fn is_loop(event: u8) -> bool {
+    matches!(event, MINER_IDLE_HUM | ZOMBIE_GUARD_RUN_LOOP | HORNET_RUN_LOOP)
+        || (event >= BUZZER_FLY && event <= FAT_GRUBFATHER_GRUBS_BELLY_LOOP)
 }
 /// Turn an uploaded one-shot into a looping sample. The cook ends every clip with a silent
 /// END block after its data; the first data block gets the loop-start flag and the last one
@@ -280,6 +286,10 @@ const fn weight_of(event: u8) -> Weight {
         | HERO_SCREAM_SPELL => Weight::Boss,
         // Hornet's, consecutive in the catalogue (host/hk-cook/src/scene_sfx.rs).
         HORNET_YELL_04..=HORNET_EXPLODE => Weight::Boss,
+        // The families' one-shots (consecutive from the Vengefly's startle to the Squit's wall hit).
+        BUZZER_STARTLE_01..=MOSQUITO_WALL_HIT => Weight::Enemy,
+        // Their looped AudioSources yield first, as an enemy's footsteps do; NPC voices are the world's.
+        BUZZER_FLY..=FAT_GRUBFATHER_GRUBS_BELLY_LOOP => Weight::Ambient,
         ZOMBIE_SHIELD_RAISE
         | ZOMBIE_SHIELD_MOVE
         | ZOMBIE_GUARD_CLUB
@@ -505,7 +515,7 @@ pub fn play(event: u8) {
 /// frame the source can be heard: it starts the loop when it holds no voice (the first call, or
 /// after a heavier sound took its voice) and otherwise only moves the volume. A zero level
 /// silences it without key off, so it keeps its place in the loop.
-pub fn loop_tick(event: u8, level: i32) {
+fn loop_tick(event: u8, level: i32, scale: u32) {
     let Some((_, address, _, _, rate, pitch)) = (unsafe {
         let current = CURRENT;
         if current == NONE {
@@ -527,6 +537,7 @@ pub fn loop_tick(event: u8, level: i32) {
             if let Some((_, claim)) = held {
                 audio::pool_stop(claim);
             }
+            let pitch = (pitch as u32 * scale / 4096).min(0x3fff) as u16;
             let claim = audio::pool_loop(weight(event), (address, rate, gain), Some(pitch));
             unsafe {
                 LOOPING = claim.map(|c| (event, c));
@@ -550,15 +561,60 @@ const MYLA_ROLLOFF: (i32, i32) = (39, 56);
 fn myla_level(camera: (i32, i32), at: [i32; 2]) -> i32 {
     hk_sim::fixed::source_rolloff(at[0] - camera.0, at[1] - camera.1, MYLA_ROLLOFF.0, MYLA_ROLLOFF.1) * MYLA_VOLUME / 4096
 }
-/// Every frame the scene is resident: the hum, at the camera's distance from her.
-pub fn myla_hum(camera: (i32, i32), at: Option<[i32; 2]>) {
-    match at {
-        Some(at) if resident(MINER_IDLE_HUM) => loop_tick(MINER_IDLE_HUM, myla_level(camera, at)),
-        // Only her own hum: this runs every frame in every scene, and the one loop voice may be another source's
-        // (Hornet's or a Husk Guard's run), which its owner stops.
-        _ if matches!(unsafe { LOOPING }, Some((MINER_IDLE_HUM, _))) => loop_stop(),
-        _ => {}
+/// The loudest looped source offered since the last `frame_loops`: (event, level, pitch scale / 4096).
+static mut OFFER: (u8, i32, u32) = (u8::MAX, 0, 4096);
+/// A looped AudioSource of `event` sounds this tick: at `level`/4096 of its gain, its pitch scaled by `scale`/4096
+/// (applied when the loop starts). The scene has one loop voice, and the loudest offer of a frame keys it.
+#[inline(never)]
+pub fn loop_offer(event: u8, level: i32, scale: u32) {
+    unsafe {
+        if level > OFFER.1 && resident(event) {
+            OFFER = (event, level, scale);
+        }
     }
+}
+/// `loop_offer` for a source at `at` (Q16 world): `volume`/4096 of the clip's gain over the rolloff every enemy
+/// and NPC AudioSource of the first part has from the camera (full to 39 units, silent past 50).
+#[inline(never)]
+pub fn loop_near(event: u8, at: [i32; 2], volume: i32, scale: u32) {
+    let (dx, dy) = unsafe { (at[0] - crate::camera::HK_CAMERA_X, at[1] - crate::camera::HK_CAMERA_Y) };
+    loop_offer(event, hk_sim::fixed::source_rolloff(dx, dy, 39, 50) * volume / 4096, scale);
+}
+/// Once a frame: Myla's hum (from the start of her scene, at the camera's distance from her), then the loudest of
+/// the frame's offers keys or keeps the loop voice; no offer stops it.
+pub fn frame_loops(camera: (i32, i32), myla: Option<[i32; 2]>) {
+    if let Some(at) = myla {
+        loop_offer(MINER_IDLE_HUM, myla_level(camera, at), 4096);
+    }
+    let (event, level, scale) = unsafe { core::mem::replace(&mut *(&raw mut OFFER), (u8::MAX, 0, 4096)) };
+    if event == u8::MAX {
+        loop_stop();
+    } else {
+        loop_tick(event, level, scale);
+    }
+}
+/// One of `table`'s clips the bank holds, at random, from a source at `at` (the actor rolloff).
+#[inline(never)]
+pub fn play_any_at(table: &[u8], at: [i32; 2]) {
+    play_one_of(table, at, hk_sim::fixed::ACTOR_ROLLOFF);
+}
+/// One clip from a source at `at`.
+pub fn play_at(event: u8, at: [i32; 2]) {
+    play_any_at(core::slice::from_ref(&event), at);
+}
+/// A clip of `table` the bank holds, at random, at full level (a voice in the conversation box); nothing, and no
+/// miss counted, where the bank holds none of them.
+#[inline(never)]
+pub fn voice(table: &[u8]) {
+    if table.iter().any(|&e| resident(e)) {
+        let (cx, cy) = unsafe { (crate::camera::HK_CAMERA_X, crate::camera::HK_CAMERA_Y) };
+        play_one_of(table, [cx, cy], hk_sim::fixed::ACTOR_ROLLOFF);
+    }
+}
+/// The NPCs whose conversation runs on the shared chain (dialogue.rs) speak as it opens: Elderbug's `Conversation
+/// Control` states play one of his five clips. Myla sings instead (`myla_sing`); her scene holds none of these.
+pub fn npc_opened() {
+    voice(&[ELDERBUG_01, ELDERBUG_02, ELDERBUG_03, ELDERBUG_04, ELDERBUG_05]);
 }
 /// Each frame her `Idle` clip is at `frame` (its own index within the clip): one pickaxe clip
 /// on the frame the strike starts, if she is within earshot.

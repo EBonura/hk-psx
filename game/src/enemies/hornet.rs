@@ -260,9 +260,7 @@ pub fn tick(
     // `Run`'s `AudioPlayInState`: her own AudioSource's footstep loop sounds while the state lasts. The tree asks for it on
     // entry only and stops it explicitly on three of Run's exits, so the state itself is what keys it here.
     if s.fight.phase == Phase::Fighting && s.fight.boss.tree().state(0) == HORNET_RUN_STATE {
-        crate::scene_sfx::loop_tick(crate::scene_sfx::HORNET_RUN_LOOP, 4096);
-    } else {
-        crate::scene_sfx::loop_stop();
+        crate::scene_sfx::loop_offer(crate::scene_sfx::HORNET_RUN_LOOP, 4096, 4096);
     }
     if convo {
         if HORNET_CONVO.is_empty() {
