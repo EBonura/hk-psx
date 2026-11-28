@@ -1739,6 +1739,7 @@ pub fn simulate(
             &game.dream,
             &game.player,
             &game.settings.cheats,
+            game.vitals.health,
         );
         // HeroController.Bounce returns early while cState.shroomBouncing,
         // so an ordinary pogo cannot cut a shroom's rise short.

@@ -27,6 +27,7 @@ pub const BASE: HeroParams = HeroParams {
         per_hit: crate::charms::RESERVE_SOUL_PER_HIT,
     },
     slash_scale: hk_sim::ONE,
+    fury: (0, 1, 0),
 };
 /// `StartSoulLimiter` sets `maxMP` to 66 while a Shade is owed, and `EndSoulLimiter` back to 99.
 const SOUL_LIMITED: u16 = 66;

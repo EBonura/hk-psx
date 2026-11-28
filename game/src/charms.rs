@@ -100,6 +100,14 @@ pub enum Effect {
         combo: i32,
         combo_charm: u8,
     },
+    /// Fury of the Fallen: while `health` is exactly this, each slash deals
+    /// `RoundToInt(damage * numerator / denominator)` (applied per swing,
+    /// `HeroParams::fury_damage`).
+    Fury {
+        numerator: u16,
+        denominator: u16,
+        health: u16,
+    },
 }
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/charms.rs"));
 
@@ -465,6 +473,11 @@ fn compose(s: &State, mut p: HeroParams) -> HeroParams {
             }
             // `Die` tests `brokenCharm_24` as well as `equippedCharm_24`.
             Effect::GeoDrops => p.greed = !s.broken(charm),
+            Effect::Fury {
+                numerator,
+                denominator,
+                health,
+            } => p.fury = (numerator, denominator, health),
             Effect::None | Effect::SoulOnDamage { .. } => {}
         }
     }
@@ -936,6 +949,7 @@ mod tests {
     const SPELL_TWISTER: usize = 33;
     const DEEP_FOCUS: usize = 34;
     const SPRINTMASTER: usize = 37;
+    const FURY: usize = 6;
     /// The cooked hero record with the vitals above, so the vital asserts do
     /// not move with a recook.
     fn hero_base() -> HeroParams {
@@ -1105,6 +1119,28 @@ mod tests {
         assert_eq!(p.max_health, 5 + 2);
         // (int)(5 * 1.5f) truncates to 7.
         assert_eq!(p.nail_damage, 7);
+    }
+    #[test]
+    fn fury_scales_a_swing_at_one_mask() {
+        assert_eq!(State::charm(FURY).name, "Fury of the Fallen");
+        let mut s = owning(&[FURY, FRAGILE_STRENGTH]);
+        s.notches = 13;
+        assert_eq!(s.toggle(FURY), Ok(true));
+        let p = compose(&s, hero_base());
+        // 1.75 is 7/4, at exactly one mask.
+        assert_eq!(p.fury, (7, 4, 1));
+        // RoundToInt(5 * 1.75) = 9; at two masks the swing is its own.
+        assert_eq!((p.fury_damage(5, 1), p.fury_damage(5, 2), p.fury_damage(5, 0)), (9, 5, 5));
+        // Ties go to even (Mathf.RoundToInt): 3.5 to 4 and 10.5 to 10.
+        assert_eq!((p.fury_damage(2, 1), p.fury_damage(6, 1)), (4, 10));
+        // With Fragile Strength the nail is 7 and Fury makes it 12. The Max Nail cheat's 21 makes 37.
+        assert_eq!(s.toggle(FRAGILE_STRENGTH), Ok(true));
+        let p = compose(&s, hero_base());
+        assert_eq!(p.vitals.nail_damage, 7);
+        assert_eq!((p.fury_damage(7, 1), p.fury_damage(21, 1)), (12, 37));
+        // Off without the charm.
+        let bare = compose(&State::new(), hero_base());
+        assert_eq!(bare.fury_damage(5, 1), 5);
     }
     #[test]
     fn the_numeric_charms_set_the_source_values() {
