@@ -867,6 +867,12 @@ fn ornate_frame(rows: i16, under: Under, top: Option<i16>) -> i16 {
     // A frame whose working set lacks the ornaments (the view behind has claimed the whole
     // cache) gets a plain box of the same size, so the lines sit where they would.
     if !crate::dialogue_art::prepared() {
+        // A box still fading in waits for its ornaments (they arrive within a few frames of the open, and the box
+        // is faint then anyway); a plain black box drawn meanwhile read as a black flash before the text.
+        if opening < 128 {
+            unsafe { FADE = 0 };
+            return top + top_h + ORNATE_GAP;
+        }
         panel_frame(10, top - 4, 300, (total + 8) as u16);
         unsafe { FADE = 128 };
         return top + top_h + ORNATE_GAP;
@@ -999,6 +1005,44 @@ fn pause_backdrop(kind: u8, fleurs: bool, bottom: i16) {
 /// ornaments are in the frame's working set. The caller lays the item's name and lines out between them.
 pub(crate) fn item_card(bottom: i16) {
     pause_backdrop(6, crate::dialogue_art::pause_prepared(), bottom);
+}
+/// A big item's card that a room module announced (`card_open`), kept here, resident, so it holds while that room's modules
+/// are evicted or moved (the Cloak's card is up as Hornet's fight code is given back and the Knight's art read in).
+static mut CARD_LINES: &[&str] = &[];
+static mut CARD_TICKS: u16 = 0;
+static mut CARD_PREV: u16 = 0;
+/// Show `lines` (the name, then its lines) as a big item card for `ticks`, or until Cross or Circle.
+pub fn card_open(lines: &'static [&'static str], ticks: u16) {
+    unsafe {
+        CARD_LINES = lines;
+        CARD_TICKS = ticks;
+    }
+}
+/// One simulation tick of the card: its countdown and its Cross and Circle.
+pub fn card_tick(bits: u16) {
+    unsafe {
+        let pressed = bits & !CARD_PREV;
+        CARD_PREV = bits;
+        CARD_TICKS = CARD_TICKS.saturating_sub(1);
+        if pressed & (npc_state::CROSS | npc_state::CIRCLE) != 0 {
+            CARD_TICKS = 0;
+        }
+    }
+}
+/// The card for this frame, composed after the rest of the panel; true while it is up.
+#[inline(never)]
+pub fn card_prepare() -> bool {
+    const ROW: i16 = 16;
+    let lines = unsafe { CARD_LINES };
+    if unsafe { CARD_TICKS } == 0 || lines.is_empty() {
+        return false;
+    }
+    item_card(CARD_LINE_Y + lines.len() as i16 * ROW);
+    caps_text(160 - caps_width(lines[0]) / 2, CARD_NAME_Y, lines[0], 0x80);
+    for (i, line) in lines[1..].iter().enumerate() {
+        text(160 - width(line) / 2, CARD_LINE_Y + i as i16 * ROW, line);
+    }
+    true
 }
 /// The card's rows: the name in capitals at `CARD_NAME_Y`, the lines under it at the panel's pitch.
 pub(crate) const CARD_NAME_Y: i16 = 82;

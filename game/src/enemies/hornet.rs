@@ -37,7 +37,6 @@ pub struct State {
     convo_prev: u16,
     /// The Cloak was already the Knight's when the room began (no item get), and the ticks its item-get panel has left.
     cloak_seen: bool,
-    cloak_ticks: u16,
     /// The boss bank reader's index and draw queue (boss_bank.rs).
     boss: crate::boss_bank::Mem,
     /// The panel closed since the fight last looked: `CONVO_FINISH`.
@@ -146,16 +145,18 @@ pub fn tick(
         s.convo_open = false;
         s.done = false;
         s.cloak_seen = crate::persist::player(crate::persist::HAS_DASH);
-        s.cloak_ticks = 0;
     }
-    // `Shiny Control`'s big item: the Cloak taken in this room is announced.
+    // `Shiny Control`'s big item: the Cloak taken in this room is announced, on the resident card (dialogue.rs), which holds
+    // while this room's modules change under it.
     if !s.cloak_seen && crate::persist::player(crate::persist::HAS_DASH) {
         s.cloak_seen = true;
-        s.cloak_ticks = 60 * 8;
+        // black_box: the compiler would otherwise fold the lines into immediate string addresses (docs/SCENE-SPECS.md,
+        // hk-resident 11-03).
+        crate::dialogue::card_open(core::hint::black_box(HORNET_ITEM), 60 * 8);
     }
     // With the Cloak taken she has nothing left to do: her fight code (half of the room's pool) is given back, so the Knight's
     // ability art is read into it while the item panel is still up and the first dash draws its effect (modules.rs `retire_boss`).
-    // The panel's countdown and its Cross and Circle (`convo_tick`) live in `hornet_art`, which stays.
+    // The card's countdown and its Cross and Circle are the resident card's (`dialogue::card_tick`).
     if s.cloak_seen {
         crate::modules::retire_boss();
     }
@@ -376,11 +377,7 @@ pub fn convo_tick(bits: u16) {
     let Some(s) = state_block() else { return };
     let pressed = bits & !s.convo_prev;
     s.convo_prev = bits;
-    s.cloak_ticks = s.cloak_ticks.saturating_sub(1);
     let (cross, circle) = (0x4000, 0x2000);
-    if s.cloak_ticks != 0 && pressed & (cross | circle) != 0 {
-        s.cloak_ticks = 0;
-    }
     if !s.convo_open {
         return;
     }
@@ -395,23 +392,7 @@ pub fn convo_tick(bits: u16) {
 /// Her greeting's panel for this frame, composed after the HUD's (`dialogue::prepare`). True while it is up.
 #[inline(never)]
 pub fn convo_prepare() -> bool {
-    use crate::dialogue::{caps_text, caps_width, item_card, panel_text, panel_width, CARD_LINE_Y, CARD_NAME_Y};
     let Some(s) = state_block() else { return false };
-    if s.cloak_ticks != 0 && !s.convo_open {
-        // `Shiny Control`'s big item: the Cloak's full-screen card, its name in capitals and its lines under it.
-        const ROW: i16 = 16;
-        // black_box: the compiler would otherwise fold the four lines into immediate string addresses, and the SDK
-        // overlay tool pairs a hoisted `lui` in a branch delay slot with the wrong `addiu`, so whether it passes its
-        // `.data` bounds check would depend on where the linked data ends (docs/SCENE-SPECS.md, hk-resident 11-03).
-        let lines = core::hint::black_box(HORNET_ITEM);
-        item_card(CARD_LINE_Y + lines.len() as i16 * ROW);
-        let name = lines[0];
-        caps_text(160 - caps_width(name) / 2, CARD_NAME_Y, name, 0x80);
-        for (i, line) in lines[1..].iter().enumerate() {
-            panel_text(160 - panel_width(line) / 2, CARD_LINE_Y + i as i16 * ROW, line);
-        }
-        return true;
-    }
     if !s.convo_open {
         return false;
     }

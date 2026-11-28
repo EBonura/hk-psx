@@ -214,7 +214,7 @@ if HORNET:
     # traps (the first nail hit on a husk froze the game). Apart
     # from `hornet` because the fight's code only just fits the pool's first 64 KiB window, and this part of her needs no more
     # than the room's pool.
-    MODULES['hornet_art'] = ('*7enemies6hornet4draw*', '*9boss_bank*', '*7enemies6hornet10convo_tick*', '*7enemies6hornet13convo_prepare*', '*7enemies6hornet12HORNET_CONVO*', '*7enemies6hornet11HORNET_ITEM*',
+    MODULES['hornet_art'] = ('*7enemies6hornet4draw*', '*9boss_bank*', '*7enemies6hornet10convo_tick*', '*7enemies6hornet13convo_prepare*', '*7enemies6hornet12HORNET_CONVO*',
                            '*7enemies6hornet15HORNET_ART_*', '*7enemies6hornet16HORNET_ART_*')
 # Room logic modules by the room that runs them: (data file, constant) holding
 # the room's scene id, or a list of them for a module more than one room runs.

@@ -683,6 +683,8 @@ pub fn render(
     if crate::modules::loaded(crate::modules::HORNET_ART) {
         crate::enemies::hornet::convo_prepare();
     }
+    // A big item's card (dialogue.rs), resident, over everything else of the panel.
+    dialogue::card_prepare();
     if let (Some(p), false) = (pickups::prompt(), game.paused) {
         dialogue::panel_prompt(camera, p, "INSPECT");
     }
@@ -771,6 +773,7 @@ pub fn interact(
     if crate::modules::loaded(crate::modules::HORNET_ART) {
         crate::enemies::hornet::convo_tick(pad.bits());
     }
+    dialogue::card_tick(pad.bits());
     // The Shaman's conversation and pickup are room logic in the `shaman` module his rooms carry.
     if crate::modules::loaded(crate::modules::SHAMAN) {
         let event = shaman::tick(r.scene, body, can_inspect && !dialogue::open(), pad.bits());
