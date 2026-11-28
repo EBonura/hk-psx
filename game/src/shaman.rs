@@ -537,8 +537,10 @@ mod live {
             );
         }
     }
+    /// The `shaman` module's (dialogue::prepare asks only where it is resident): never inlined.
+    #[inline(never)]
     pub fn prepare(camera: (i32, i32)) -> bool {
-        use crate::dialogue::{panel_box, panel_pages, panel_prompt, panel_text, panel_width};
+        use crate::dialogue::{panel_pages, panel_prompt, panel_text, panel_width};
         let s = me();
         match s.phase {
             Some(Phase::Talk(talk, page)) => {
@@ -546,10 +548,12 @@ mod live {
                 true
             }
             Some(Phase::Message) => {
-                // The conversation box's line pitch.
+                // The spell's full-screen card, as the Cloak's: its name in capitals, then the lines.
+                use crate::dialogue::{caps_text, caps_width, item_card, CARD_LINE_Y, CARD_NAME_Y};
                 const ROW: i16 = 16;
-                let y = panel_box(2 + SPELL_NOTE.len() as i16);
-                panel_text(160 - panel_width(SPELL_NAME) / 2, y, SPELL_NAME);
+                item_card(CARD_LINE_Y + (1 + SPELL_NOTE.len() as i16) * ROW);
+                caps_text(160 - caps_width(SPELL_NAME) / 2, CARD_NAME_Y, SPELL_NAME, 0x80);
+                let y = CARD_LINE_Y - ROW;
                 let o = "O";
                 let w = panel_width(TAP) + 6 + panel_width(o) + 6 + panel_width(SPELL_LINE);
                 let x = 160 - w / 2;

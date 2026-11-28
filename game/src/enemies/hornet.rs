@@ -395,17 +395,20 @@ pub fn convo_tick(bits: u16) {
 /// Her greeting's panel for this frame, composed after the HUD's (`dialogue::prepare`). True while it is up.
 #[inline(never)]
 pub fn convo_prepare() -> bool {
-    use crate::dialogue::{panel_box, panel_text, panel_width};
+    use crate::dialogue::{caps_text, caps_width, item_card, panel_text, panel_width, CARD_LINE_Y, CARD_NAME_Y};
     let Some(s) = state_block() else { return false };
     if s.cloak_ticks != 0 && !s.convo_open {
-        // The conversation box's line pitch.
+        // `Shiny Control`'s big item: the Cloak's full-screen card, its name in capitals and its lines under it.
         const ROW: i16 = 16;
-        let y = panel_box(HORNET_ITEM.len() as i16);
         // black_box: the compiler would otherwise fold the four lines into immediate string addresses, and the SDK
         // overlay tool pairs a hoisted `lui` in a branch delay slot with the wrong `addiu`, so whether it passes its
         // `.data` bounds check would depend on where the linked data ends (docs/SCENE-SPECS.md, hk-resident 11-03).
-        for (i, line) in core::hint::black_box(HORNET_ITEM).iter().enumerate() {
-            panel_text(160 - panel_width(line) / 2, y + i as i16 * ROW, line);
+        let lines = core::hint::black_box(HORNET_ITEM);
+        item_card(CARD_LINE_Y + lines.len() as i16 * ROW);
+        let name = lines[0];
+        caps_text(160 - caps_width(name) / 2, CARD_NAME_Y, name, 0x80);
+        for (i, line) in lines[1..].iter().enumerate() {
+            panel_text(160 - panel_width(line) / 2, CARD_LINE_Y + i as i16 * ROW, line);
         }
         return true;
     }

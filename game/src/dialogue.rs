@@ -627,7 +627,7 @@ pub fn prepare(
         } else if crate::mapper::prepare(camera, geo) {
         } else if crate::modules::loaded(crate::modules::SHOP) && crate::sly::prepare(camera) {
         } else if crate::modules::loaded(crate::modules::TOLL) && crate::toll::prepare(camera, geo) {
-        } else if crate::shaman::prepare(camera) {
+        } else if crate::modules::loaded(crate::modules::SHAMAN) && crate::shaman::prepare(camera) {
         } else if closing() {
         } else if let Some(id) = STATE.prompt {
             prompt_marker(camera, POINTS[id].marker, POINTS[id].label);
@@ -994,6 +994,15 @@ fn pause_backdrop(kind: u8, fleurs: bool, bottom: i16) {
     }
     unsafe { FADE = ramp(age, 12, 12) };
 }
+/// A big item's card (`Shiny Control`'s and the Shaman's get-item message, the original's full-screen `Item Get`): the
+/// whole view darkened as behind the pause screens, under their crest and, at `bottom`, their flourish when the
+/// ornaments are in the frame's working set. The caller lays the item's name and lines out between them.
+pub(crate) fn item_card(bottom: i16) {
+    pause_backdrop(6, crate::dialogue_art::pause_prepared(), bottom);
+}
+/// The card's rows: the name in capitals at `CARD_NAME_Y`, the lines under it at the panel's pitch.
+pub(crate) const CARD_NAME_Y: i16 = 82;
+pub(crate) const CARD_LINE_Y: i16 = 106;
 /// A soft light behind the chosen row, brightest in the middle and gone at both ends.
 fn row_glow(y: i16, height: i16) {
     glow(56, 264, y, height, ROW_GLOW);

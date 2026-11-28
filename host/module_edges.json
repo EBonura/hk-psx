@@ -26,6 +26,11 @@
   ],
   [
     "hk_psx::dialogue::prepare",
+    "shaman",
+    "hk_psx::shaman::live::prepare"
+  ],
+  [
+    "hk_psx::dialogue::prepare",
     "toll",
     "hk_psx::toll::live::prepare"
   ],
