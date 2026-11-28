@@ -124,16 +124,15 @@ def packet_bound(xy: list[tuple[int, int]], width: int, height: int) -> dict:
     raise ValueError(f'no safe bounded grid for texture {width}x{height}, source bbox {projected_bbox}')
 
 
-#: A ramp band (host/ramps.py, material byte 2) is two untextured gouraud
-#: packets, the subtract and the add pass, clipped to the screen by the
-#: renderer (game/src/render.rs `ramp_band`), whatever its size.
-RAMP_PACKETS = 2
-
-
 def record_packets(record: bytes, width: int, height: int) -> dict:
-    """packet_bound for one 44-byte draw record of a texture width x height."""
+    """packet_bound for one 44-byte draw record of a texture width x height.
+    A ramp band (host/ramps.py, material byte 2) is clipped to the screen by
+    the renderer (game/src/render.rs `ramp_band`) whatever its size, and
+    writes at most `ramps.band_packets` of its two edge alphas."""
     if record[43] == 2:
-        return {'packets': Packets(RAMP_PACKETS, RAMP_PACKETS), 'divisions': 1, 'child_extent_bound': [0, 0]}
+        from ramps import band_packets
+        n = band_packets(record[40], record[41])
+        return {'packets': Packets(n, n), 'divisions': 1, 'child_extent_bound': [0, 0]}
     coords = struct.unpack_from('<8i', record, 8)
     return packet_bound(list(zip(coords[::2], coords[1::2])), width, height)
 

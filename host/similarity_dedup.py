@@ -111,7 +111,7 @@ def draw_packets(raw,replaced=None,groups=()):
     for i in range(c[2]):
         d=raw[at+i*44:at+(i+1)*44];tex=struct.unpack_from('<H',d)[0]
         w,h=replaced.get(tex) or struct.unpack_from('<HH',raw,40+tex*16+6)
-        # A ramp band (material byte 2) is two packets whatever its size (scenery_geometry.record_packets).
+        # A ramp band (material byte 2) is a few packets whatever its size (scenery_geometry.record_packets).
         packets.append(record_packets(d,w,h)['packets'])
     return mandatory_packets(packets,list(groups))
 

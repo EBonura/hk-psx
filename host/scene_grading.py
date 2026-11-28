@@ -254,13 +254,13 @@ def scenery_mean(raw, entry, grade, actors, additive=()):
 
 
 def ramp_colours(entry, grade, mean):
-    """([lit add, unlit add], subtract) colours 0..255 of the scene's
+    """([lit tint, unlit tint], mean) colours 0..255 of the scene's
     alpha-ramp sheets (host/ramps.py), or None when it has none. A sheet blends
-    B*(1 - a) + T*a; the guest draws B - a*subtract, then B + a*add. `add` is
-    the sheets' tint through the scene's grade (ambient too for Sprites/Lit),
-    one per shader (the draw's kind picks it), `subtract` the scene's mean
-    graded scenery colour, the vignette's stand-in for B. The coloured sheets
-    of a scene that share a shader share one tint."""
+    B*(1 - a) + T*a. T is the sheets' tint through the scene's grade (ambient
+    too for Sprites/Lit), one per shader (the draw's kind picks it); `mean` is
+    the scene's mean graded scenery colour, the guest's stand-in for B (as for
+    the vignette). The coloured sheets of a scene that share a shader share one
+    tint."""
     colours, any_ramp = {1: set(), 2: set()}, False
     for room in entry['source_rooms']:
         draws = json.loads((ROOT / f"data/regions/region-{room['chunk_id']:03}/scene.json").read_text())['draws']
@@ -383,9 +383,8 @@ def write_rust(meta, means=None, fogs=None):
             '// vignette_rgb: what full vignette alpha subtracts (the scene\'s mean graded scenery colour).\n'
             '#[derive(Clone,Copy)]\npub struct SceneLight{pub rgb:[u8;3],pub vignette_q8:u16,pub vignette_rgb:[u8;3]}\n'
             'pub const SCENE_LIGHTS:&[SceneLight]=&[\n' + '\n'.join(rows) + '\n];\n'
-            '// The scenes with alpha-ramp sheets (host/ramps.py): scene id, the graded sheet colours the add pass draws\n'
-            '// (Sprites/Lit sheets, then unlit ones) and the mean graded scenery colour the subtract pass takes away, all\n'
-            '// at full alpha (ramp_colours).\n'
+            '// The scenes with alpha-ramp sheets (host/ramps.py): scene id, the graded sheet colours (Sprites/Lit sheets,\n'
+            '// then unlit ones) and the mean graded scenery colour, the stand-in for what is behind a sheet (ramp_colours).\n'
             'pub const SCENE_FOGS:&[(u8,[[u8;3];2],[u8;3])]=&[\n'
             + ''.join(f'({k},[[{a[0][0]},{a[0][1]},{a[0][2]}],[{a[1][0]},{a[1][1]},{a[1][2]}]],[{m[0]},{m[1]},{m[2]}]), // {report["scenes"][str(k)]["scene_name"]}\n'
                       for k, (a, m) in sorted((fogs or {}).items())) + '];\n')

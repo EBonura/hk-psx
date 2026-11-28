@@ -833,7 +833,7 @@ def cook(source=None,scene=None,region=None,output=None,shared_pixels=None,share
                 base={'source':sc.sid(i),'sprite':sid,'name':sc.gos[gid]['m_Name'],'texture':ramps.transparent_texture(atlas),'scale':scale,'z':z,
                       'order':t['m_SortingOrder'],'layer':t['m_SortingLayer'],'material':{'mode':ramps.RAMP},
                       'ramp':{k:ramp[k] for k in ('kind','rgb','shading','error')}}
-                for band,a0,a1 in ramps.bands(points,ramp['knots']):
+                for band,a0,a1 in ramps.bands(points,ramp['knots'],h):
                     draws.append(dict(base,points=band,tint=[a0,a1,ramp['kind']]))
                 rendered.append(i);continue
             # The native scenery grid repair must be able to bound this draw's

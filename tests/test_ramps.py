@@ -61,16 +61,47 @@ class RampTest(unittest.TestCase):
 
     def test_bands_cover_the_sheet_in_order_and_skip_invisible_ones(self):
         points = [[0, 10, 5], [8, 10, 5], [0, 2, 5], [8, 2, 5]]
-        knots = [(0.0, 0), (0.25, 0), (0.5, 200), (1.0, 255)]
-        out = ramps.bands(points, knots)
-        self.assertEqual([(a0, a1) for _, a0, a1 in out], [(0, 200), (200, 255)])
+        knots = [(0.0, 0), (0.25, 0), (0.5, 250), (1.0, 255)]
+        # 400 px tall: the rise from 0 to 250 over 100 px is split at every rule change.
+        out = ramps.bands(points, knots, 400)
+        self.assertEqual([(a0, a1) for _, a0, a1 in out], [(0, 64), (64, 128), (128, 160), (160, 240), (240, 250), (250, 255)])
         first, last = out[0][0], out[-1][0]
         self.assertEqual(first[0], [0, 8.0, 5])
         self.assertEqual(first[1], [8, 8.0, 5])
         self.assertEqual(last[2], [0, 2.0, 5])
         self.assertEqual(last[3], [8, 2.0, 5])
+        # Consecutive bands share their edges.
+        for (a, _, _), (b, _, _) in zip(out, out[1:]):
+            self.assertEqual(a[2:], b[:2])
         self.assertTrue(ramps.axis_aligned(points))
         self.assertFalse(ramps.axis_aligned([[0, 10, 5], [8, 11, 5], [0, 2, 5], [8, 3, 5]]))
+
+    def test_pieces_under_the_minimum_height_stay_merged(self):
+        points = [[0, 10, 5], [8, 10, 5], [0, 2, 5], [8, 2, 5]]
+        knots = [(0.0, 0), (0.9, 250), (1.0, 0)]
+        # 20 px tall: the fall from 250 to 0 is 2 px, under MIN_BAND_PX, so it is one band.
+        # On the 18 px rise 128 to 160 is 2.3 px, so it joins the next piece, and 240 to 250
+        # (0.7 px) joins the one before it.
+        out = ramps.bands(points, knots, 20)
+        self.assertEqual([(a0, a1) for _, a0, a1 in out], [(0, 64), (64, 128), (128, 250), (250, 0)])
+
+    def test_every_band_is_drawn_by_one_rule_within_its_packet_bound(self):
+        cases = {(0, 64): ((0, 'net'), 2), (64, 128): ((0, 'average'), 1), (128, 160): ((1, 'net'), 3),
+                 (160, 240): ((1, 'average'), 2), (240, 255): ('flat', 1), (255, 240): ('flat', 1), (3, 27): ((0, 'net'), 2)}
+        for (a0, a1), (rule, packets) in cases.items():
+            self.assertEqual(ramps.band_rule(a0, a1), rule, (a0, a1))
+            self.assertEqual(ramps.band_packets(a0, a1), packets, (a0, a1))
+        self.assertEqual(max(ramps.band_packets(a, b) for a in range(256) for b in range(256)), 3)
+        # The rule is the same for a band and its sheet's mirror image.
+        self.assertEqual(ramps.band_rule(160, 240), ramps.band_rule(240, 160))
+
+    def test_the_water_fog_profile_costs_few_bands(self):
+        rows = ramps.row_alphas(sheet(fog_profile()))
+        knots, _ = ramps.fit(rows)
+        points = [[0, 10, 5], [8, 10, 5], [0, 2, 5], [8, 2, 5]]
+        out = ramps.bands(points, knots, 60)
+        self.assertLessEqual(len(out), 14)
+        self.assertLessEqual(sum(ramps.band_packets(a0, a1) for _, a0, a1 in out), 26)
 
 
 if __name__ == '__main__':

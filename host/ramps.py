@@ -8,21 +8,38 @@ stepped slabs. Its colour is the renderer tint and its alpha a function of one
 axis, so the sheet is exactly a stack of horizontal bands, each with an alpha
 that is linear between its edges: a few gouraud quads, no texels.
 
-The original blends it over the scenery (B*(1 - a) + T*a). The PS1 has no
-alpha equation, so each band is drawn twice: B - a*M (the subtract equation,
-M the scene's mean graded scenery colour, the vignette's stand-in for B) and
-then B + a*T. Where the background is near the scene mean that is the
-original's blend; a black sheet (T = 0) only darkens.
+The original blends it over the scenery, B*(1 - a) + T*a. The PS1 cannot
+scale the framebuffer by (1 - a); its blend equations are B/2 + F/2, B + F,
+B - F and B + F/4. The average is the only one that scales B, and it is the
+original's blend exactly at a = 1/2 whatever B is. So the renderer
+(game/src/render.rs `ramp_band`) draws a band by its alpha:
+
+* a < 1/4: B + a*(T - M), one add or subtract pass (two if the channels
+  differ in sign), M being the scene's mean graded scenery colour, the stand-in
+  for B. The error is a*(B - M).
+* 1/4 <= a < 1/2: one average pass with F = M*(1 - 2a) + 2a*T, giving
+  B/2 + F/2. The error is (1/2 - a)*(M - B), at most a quarter of B - M.
+* a >= 1/2: first an average pass with T, which is the blend at 1/2 exactly
+  and leaves (B + T)/2, then the rule above for what is left, a' = 2a - 1,
+  over that result (whose stand-in is (M + T)/2): the error halves again.
+* a >= 240/255: T, one flat quad.
+
+The error never exceeds a quarter of how far B is from M, so the fog no longer
+overshoots where the scenery behind it is brighter than the scene's mean (the
+acid, the light shafts, the other fog sheets); before, B - a*M + a*T did, and
+saturated toward white. The cook splits each fitted band at the alphas where
+the rule changes (SPLIT_ALPHAS), so every band is drawn by one rule, except
+that pieces shorter than MIN_BAND_PX on screen stay merged (the guest then
+takes the rule at the band's middle alpha).
 
 A ramp draw is a scenery draw record with material `RAMP` and the band's own
 quad. Its texture is one fully transparent 4x4 texture, so every certificate,
 core and coverage pass treats it as see-through; its tint bytes are the alpha
 at the band's first edge (vertices 0 and 1), the alpha at its second edge
 (vertices 2 and 3), and the colour kind (0 black, 1 the scene's Sprites/Lit
-sheet colour, 2 its unlit sheet colour, game/src/render.rs `ramp_band`). The
-colours are graded per scene (host/scene_grading.py `SCENE_FOGS`), so the
-coloured sheets of one scene that share a shader must share their tint
-(Fungus1_04 has one of each).
+sheet colour, 2 its unlit sheet colour). The colours are graded per scene
+(host/scene_grading.py `SCENE_FOGS`), so the coloured sheets of one scene that
+share a shader must share their tint (Fungus1_04 has one of each).
 """
 import struct
 
@@ -42,6 +59,34 @@ TARGET_ERROR = 8
 MAX_BANDS = 6
 # Bands whose two edges are both under this alpha are not drawn.
 INVISIBLE = 3
+# The alphas where the renderer's rule changes (module doc): below 64 the
+# add/subtract pass, then the average pass, from 128 an average with the tint
+# first (then add/subtract below 160, average above), and from 240 a flat quad.
+SPLIT_ALPHAS = (64, 128, 160, 240)
+# A split piece shorter than this many screen pixels is not split off.
+MIN_BAND_PX = 3
+
+
+def band_rule(a0, a1):
+    """How game/src/render.rs `ramp_band` draws a band whose edges have
+    alphas a0 and a1: 'flat', or (k, 'net' | 'average') with k the leading
+    average passes with the tint. Decided at the band's middle alpha."""
+    mid = (a0 + a1) // 2
+    if mid >= SPLIT_ALPHAS[3]:
+        return 'flat'
+    k = 1 if mid >= SPLIT_ALPHAS[1] else 0
+    lifted = (mid << k) - ((1 << k) - 1) * 255
+    return k, 'net' if lifted < SPLIT_ALPHAS[0] else 'average'
+
+
+def band_packets(a0, a1):
+    """The most packets `ramp_band` writes for the band: one flat quad, or k
+    average passes and then two add/subtract passes or one average pass."""
+    rule = band_rule(a0, a1)
+    if rule == 'flat':
+        return 1
+    k, last = rule
+    return k + (2 if last == 'net' else 1)
 
 
 def row_alphas(image, alpha=1.0):
@@ -133,17 +178,31 @@ def axis_aligned(points):
     return close(y0, y1) and close(y2, y3) and close(x0, x2) and close(x1, x3)
 
 
-def bands(points, knots):
+def bands(points, knots, height_px):
     """[(band points, alpha at its first edge, alpha at its second)] down the
-    sheet: points 0,1 are image row 0's edge, 2,3 the last row's."""
+    sheet: points 0,1 are image row 0's edge, 2,3 the last row's. Each fitted
+    segment is split where its alpha crosses one of SPLIT_ALPHAS, unless the
+    piece would be under MIN_BAND_PX of the sheet's `height_px` on screen."""
     lerp = lambda a, b, t: [a[k] + (b[k] - a[k]) * t for k in range(3)]
     out = []
     for (t0, a0), (t1, a1) in zip(knots, knots[1:]):
         if a0 < INVISIBLE and a1 < INVISIBLE:
             continue
-        top = [lerp(points[0], points[2], t0), lerp(points[1], points[3], t0)]
-        bottom = [lerp(points[0], points[2], t1), lerp(points[1], points[3], t1)]
-        out.append((top + bottom, a0, a1))
+        cuts = sorted((c - a0) / (a1 - a0) for c in SPLIT_ALPHAS if min(a0, a1) < c < max(a0, a1))
+        span = (t1 - t0) * height_px
+        edges = [0.0]
+        for u in cuts:
+            if (u - edges[-1]) * span >= MIN_BAND_PX:
+                edges.append(u)
+        if len(edges) > 1 and (1 - edges[-1]) * span < MIN_BAND_PX:
+            edges.pop()
+        edges.append(1.0)
+        for u0, u1 in zip(edges, edges[1:]):
+            s0, s1 = t0 + (t1 - t0) * u0, t0 + (t1 - t0) * u1
+            b0, b1 = round(a0 + (a1 - a0) * u0), round(a0 + (a1 - a0) * u1)
+            top = [lerp(points[0], points[2], s0), lerp(points[1], points[3], s0)]
+            bottom = [lerp(points[0], points[2], s1), lerp(points[1], points[3], s1)]
+            out.append((top + bottom, b0, b1))
     return out
 
 
