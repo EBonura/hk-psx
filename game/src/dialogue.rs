@@ -511,7 +511,7 @@ pub fn prepare(
             // Every pause screen is the game dimmed behind the source's own ornaments, with
             // a soft light behind the chosen row, not a box. The charm board keeps its frame.
             let fleurs = crate::dialogue_art::pause_prepared();
-            if crate::pause::RESET_ROW && p.confirm_reset {
+            if crate::pause::reset_row() && p.confirm_reset {
                 pause_backdrop(1, fleurs, LIST_Y + 7 * LIST_PITCH + 3);
                 text(160 - width("Reset session?") / 2, 108, "Reset session?");
                 text(
@@ -529,7 +529,7 @@ pub fn prepare(
                 const WINDOW: usize = 11;
                 const TOP: i16 = 32;
                 const CHEAT_PITCH: i16 = 14;
-                let total = crate::menu::state::CHEAT_ITEMS.len() + crate::pause::CHEAT_ACTIONS;
+                let total = crate::menu::state::CHEAT_ITEMS.len() + crate::pause::cheat_actions();
                 let first = p.row.saturating_sub(WINDOW / 2).min(total - WINDOW);
                 row_glow(TOP + (p.row - first) as i16 * CHEAT_PITCH - 1, CHEAT_PITCH);
                 for (i, line) in crate::menu::state::CHEAT_ITEMS
@@ -544,8 +544,8 @@ pub fn prepare(
                             "Back",
                         ]
                         .iter()
-                        // A shipping disc has no Reset session row (pause.rs `RESET_ROW`).
-                        .filter(|line| crate::pause::RESET_ROW || **line != "Reset session"),
+                        // A shipping disc has no Reset session row (pause.rs `reset_row`).
+                        .filter(|line| crate::pause::reset_row() || **line != "Reset session"),
                     )
                     .enumerate()
                     .skip(first)
@@ -591,7 +591,7 @@ pub fn prepare(
                     text(160 - width(line) / 2, LIST_Y + i as i16 * 13, line);
                 }
             } else {
-                pause_backdrop(3, fleurs, LIST_Y + crate::pause::ROWS as i16 * LIST_PITCH + 3);
+                pause_backdrop(3, fleurs, LIST_Y + crate::pause::rows() as i16 * LIST_PITCH + 3);
                 row_glow(LIST_Y + p.row as i16 * LIST_PITCH - 1, LIST_PITCH);
                 for (i, line) in [
                     "Resume",
@@ -604,7 +604,7 @@ pub fn prepare(
                     "Quit to Menu",
                 ]
                 .iter()
-                .take(crate::pause::ROWS)
+                .take(crate::pause::rows())
                 .enumerate()
                 {
                     let y = LIST_Y + i as i16 * LIST_PITCH;

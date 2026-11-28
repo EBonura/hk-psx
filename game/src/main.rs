@@ -1476,9 +1476,9 @@ fn main() {
                     let ready_crossing = spatial_target
                         && target.is_some_and(|id| cache.is_ready(id) && vram.ready(id))
                         && world::contains(r.collision_bounds, game.player.x, game.player.y);
-                    // The development reset exists on test discs only (pause.rs `RESET_ROW`): a
-                    // constant false here lets a shipping build drop `frame::debug_reset`.
-                    let reset = pause::RESET_ROW && game.pause_menu.reset_requested;
+                    // The development reset: only a test disc's Cheats page has its row (pause.rs
+                    // `reset_row`), but both builds link it, so they run the same code.
+                    let reset = game.pause_menu.reset_requested;
                     if target.is_some() && !ready_crossing && !reset {
                         boundary_ticks = boundary_ticks.saturating_add(1);
                         unsafe {

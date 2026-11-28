@@ -92,8 +92,8 @@ fn actions_are_edges_and_back_does_not_resume() {
     // Charms joined the menu at row 6 and a shipping disc ends it with Quit to
     // Menu, so Up from Resume lands on the last row and Cheats is behind Charms.
     tap(&mut p, &mut c, 0x10);
-    assert_eq!(p.row, pause::ROWS - 1);
-    if pause::QUIT_ROW {
+    assert_eq!(p.row, pause::rows() - 1);
+    if pause::quit_row() {
         tap(&mut p, &mut c, 0x10);
     }
     assert_eq!(p.row, 6);
@@ -162,14 +162,14 @@ fn music_volume_and_adjacent_pages_preserve_each_other() {
     assert!(p.cheats);
     // Up from row 0 wraps to the last row, which is Back.
     tap(&mut p, &mut c, 0x10);
-    assert_eq!(p.row, cheats::CHEAT_ROWS + pause::CHEAT_ACTIONS - 1);
+    assert_eq!(p.row, cheats::CHEAT_ROWS + pause::cheat_actions() - 1);
     assert!(!tap(&mut p, &mut c, 0x4000));
     // Down from Cheats passes through Charms (and Quit to Menu) before wrapping to Resume.
     assert!(!p.cheats);
     assert_eq!(p.row, 5);
     tap(&mut p, &mut c, 0x40);
     assert_eq!(p.row, 6);
-    if pause::QUIT_ROW {
+    if pause::quit_row() {
         tap(&mut p, &mut c, 0x40);
         assert_eq!(p.row, pause::QUIT_INDEX);
     }

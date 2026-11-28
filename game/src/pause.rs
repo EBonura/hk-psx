@@ -16,22 +16,47 @@ const _: () = assert!(
         && CIRCLE == crate::charms::CIRCLE
         && CROSS == crate::charms::CROSS
 );
-/// Rows on the pause list. Charms comes after the older rows so they keep their
-/// index; the cheats page returns to its own row by number. A shipping disc ends
-/// the list with Quit to Menu.
-pub const ROWS: usize = 7 + QUIT_ROW as usize;
 const CHARMS_ROW: usize = 6;
 /// The Quit to Menu row's index, when the list has one.
 pub const QUIT_INDEX: usize = 7;
-/// Whether the list ends with Quit to Menu: not on a test disc (`route-input`), whose recorded
-/// routes move through this list by count and were recorded without the row.
-pub const QUIT_ROW: bool = !cfg!(feature = "route-input");
+/// `HK_PAUSE_ROWS` bits: the pause list ends with Quit to Menu (a shipping disc), and the Cheats page
+/// carries the development reset, Reset session (a test disc, `route-input`). The recorded routes move
+/// through both lists by count, and were recorded with Reset session and without Quit to Menu.
+pub const QUIT: u8 = 1;
+pub const RESET: u8 = 2;
+/// Which of the two rows this disc has. Data and not a `cfg` in code, so the route-input twin links the
+/// shipping build's code (docs/HOT-TEXT.md); never 0, so both builds keep it in stored data. Exported, so
+/// the compiler cannot fold it. The unit tests have both rows.
+#[no_mangle]
+static mut HK_PAUSE_ROWS: u8 = if cfg!(feature = "route-input") {
+    RESET
+} else if cfg!(test) {
+    QUIT | RESET
+} else {
+    QUIT
+};
+fn row_bits() -> u8 {
+    unsafe { core::ptr::read_volatile(&raw const HK_PAUSE_ROWS) }
+}
+/// Whether the list ends with Quit to Menu.
+pub fn quit_row() -> bool {
+    row_bits() & QUIT != 0
+}
+/// Whether the Cheats page carries Reset session.
+pub fn reset_row() -> bool {
+    row_bits() & RESET != 0
+}
+/// Rows on the pause list. Charms comes after the older rows so they keep their
+/// index; the cheats page returns to its own row by number. A shipping disc ends
+/// the list with Quit to Menu.
+pub fn rows() -> usize {
+    7 + quit_row() as usize
+}
 /// Rows on the Cheats page after the toggles: Restore, Add Lifeblood, Add Geo, Reset All, then on
-/// a test disc Reset session, and Back (the labels are `dialogue.rs`'s, in the same order). A
-/// shipping disc has no Reset session row: the recorded routes that use it play on test discs.
-pub const CHEAT_ACTIONS: usize = if RESET_ROW { 6 } else { 5 };
-/// Whether the Cheats page carries the development reset (test discs only).
-pub const RESET_ROW: bool = cfg!(any(feature = "route-input", test));
+/// a test disc Reset session, and Back (the labels are `dialogue.rs`'s, in the same order).
+pub fn cheat_actions() -> usize {
+    5 + reset_row() as usize
+}
 pub struct State {
     pub row: usize,
     pub controls: bool,
@@ -117,12 +142,12 @@ impl State {
             // Toggles, then Restore, Add Lifeblood, Add Geo, Reset All, (Reset session) and Back.
             // Derived so a new ability row cannot silently land on one of the actions.
             const TOGGLES: usize = crate::cheats::CHEAT_ROWS;
-            const ROWS: usize = TOGGLES + CHEAT_ACTIONS;
+            let rows = TOGGLES + cheat_actions();
             if press & UP != 0 {
-                self.row = (self.row + ROWS - 1) % ROWS;
+                self.row = (self.row + rows - 1) % rows;
             }
             if press & DOWN != 0 {
-                self.row = (self.row + 1) % ROWS;
+                self.row = (self.row + 1) % rows;
             }
             let delta = i8::from(press & RIGHT != 0) - i8::from(press & LEFT != 0);
             if delta != 0 {
@@ -141,7 +166,7 @@ impl State {
                         *cheats = crate::cheats::Settings::new();
                         self.action = crate::cheats::Action::Reset;
                     }
-                    r if RESET_ROW && r == TOGGLES + 4 => self.confirm_reset = true,
+                    r if r == TOGGLES + 4 && reset_row() => self.confirm_reset = true,
                     _ => {
                         self.cheats = false;
                         self.row = 5;
@@ -159,11 +184,12 @@ impl State {
         if press & CIRCLE != 0 {
             return true;
         }
+        let rows = rows();
         if press & UP != 0 {
-            self.row = (self.row + ROWS - 1) % ROWS;
+            self.row = (self.row + rows - 1) % rows;
         }
         if press & DOWN != 0 {
-            self.row = (self.row + 1) % ROWS;
+            self.row = (self.row + 1) % rows;
         }
         let delta = i16::from(press & RIGHT != 0) - i16::from(press & LEFT != 0);
         let value = match self.row {
@@ -189,7 +215,7 @@ impl State {
             if self.row == CHARMS_ROW {
                 self.charms.enter();
             }
-            if QUIT_ROW && self.row == QUIT_INDEX {
+            if self.row == QUIT_INDEX && quit_row() {
                 self.quit_requested = true;
             }
         }
@@ -265,7 +291,7 @@ mod tests {
         let mut p = State::new();
         let (mut a, mut b) = (10, 10);
         // Up from Resume wraps onto the last row, so Controls is three rows back from Charms.
-        for _ in 0..ROWS - 4 {
+        for _ in 0..rows() - 4 {
             p.step(
                 UP,
                 &mut a,
@@ -326,7 +352,7 @@ mod tests {
         let mut p = State::new();
         let (mut a, mut b) = (10, 10);
         let mut cheats = crate::cheats::Settings::new();
-        for _ in 0..1 + QUIT_ROW as usize {
+        for _ in 0..1 + quit_row() as usize {
             p.step(0, &mut a, &mut b, &mut 10, &mut cheats);
             p.step(UP, &mut a, &mut b, &mut 10, &mut cheats);
         }
@@ -358,7 +384,7 @@ mod tests {
         };
         // Up twice from Resume is Cheats (three times past Quit to Menu); in it Up from the
         // first toggle wraps onto Back, and Reset session is the row above.
-        for _ in 0..2 + QUIT_ROW as usize {
+        for _ in 0..2 + quit_row() as usize {
             tap(&mut p, UP);
         }
         tap(&mut p, CROSS);
@@ -388,7 +414,7 @@ mod tests {
             p.step(0, &mut a, &mut b, &mut 10, c);
             p.step(bits, &mut a, &mut b, &mut 10, c)
         };
-        for _ in 0..2 + QUIT_ROW as usize {
+        for _ in 0..2 + quit_row() as usize {
             tap(&mut p, &mut c, UP);
         }
         tap(&mut p, &mut c, CROSS);
@@ -413,7 +439,7 @@ mod tests {
             p.step(bits, &mut a, &mut b, &mut 10, &mut c)
         };
         tap(&mut p, UP);
-        if !QUIT_ROW {
+        if !quit_row() {
             assert_eq!(p.row, 6);
             return;
         }
