@@ -68,11 +68,31 @@ pub static mut HK_SCENE_SFX_SCENE: u32 = 0;
 /// carrying scene's bank uploads them (`SPELL_CARRIED`), cleared when anything writes those bytes.
 static mut SPELL_READY: bool = false;
 
-/// An ENTRIES row as cooked: (event, SPU address / 8, chunk offset / 16, bytes / 16, rate, pitch register).
+/// An entry row as cooked: (event, SPU address / 8, chunk offset / 16, bytes / 16, rate, pitch register).
 type Packed = (u8, u16, u16, u16, u16, u16);
-fn entries(scene: usize) -> &'static [Packed] {
-    let (_, _, first, count, _) = BANKS[scene];
-    &ENTRIES[first as usize..first as usize + count as usize]
+/// The resident scene's rows, read off the head of its chunk at `upload` (the cook puts them there, so only one
+/// scene's rows are ever in RAM), and how many there are.
+static mut ROWS: [Packed; MAX_ROWS] = [(0, 0, 0, 0, 0, 0); MAX_ROWS];
+static mut ROW_COUNT: usize = 0;
+/// The resident bank's rows: empty unless one is resident (`CURRENT`).
+fn entries() -> &'static [Packed] {
+    // SAFETY: the rows are only written by `upload`, on the main thread, between plays.
+    unsafe { &*core::ptr::slice_from_raw_parts(core::ptr::addr_of!(ROWS).cast::<Packed>(), ROW_COUNT) }
+}
+/// `scene`'s rows from the head of its checked chunk (host/hk-cook/src/scene_sfx.rs `frame_rows`): 12 bytes each, the
+/// event, a zero, then five little-endian u16s.
+fn read_rows(scene: usize, bytes: &[u8]) {
+    let n = (BANKS[scene].2 as usize).min(MAX_ROWS);
+    let half = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+    for i in 0..n {
+        let at = i * 12;
+        unsafe {
+            ROWS[i] = (bytes[at], half(at + 2), half(at + 4), half(at + 6), half(at + 8), half(at + 10));
+        }
+    }
+    unsafe {
+        ROW_COUNT = n;
+    }
 }
 /// A row widened: (event, SPU address, chunk offset, bytes, rate, pitch register).
 fn unpack(e: &Packed) -> (u8, u32, u32, u32, u32, u16) {
@@ -80,7 +100,7 @@ fn unpack(e: &Packed) -> (u8, u32, u32, u32, u32, u16) {
 }
 /// The chunk `scene`'s group carries: its length and FNV-1a.
 pub const fn chunk(scene: usize) -> (usize, u32) {
-    let (len, fnv, _, _, _) = BANKS[scene];
+    let (len, fnv, _, _) = BANKS[scene];
     (len as usize, fnv)
 }
 /// The resident bank is gone (a new admission began, or something else wrote
@@ -88,6 +108,7 @@ pub const fn chunk(scene: usize) -> (usize, u32) {
 pub fn invalidate() {
     unsafe {
         CURRENT = NONE;
+        ROW_COUNT = 0;
         SWITCH_CLOCK = SWITCH_IDLE;
         LOOPING = None;
         HK_SCENE_SFX_SCENE = 0;
@@ -100,7 +121,7 @@ pub fn overwritten(lo: u32, hi: u32) {
     spell_overwritten(lo, hi);
     let current = unsafe { CURRENT };
     if current != NONE
-        && entries(current)
+        && entries()
             .iter()
             .map(unpack)
             .any(|(_, a, _, n, _, _)| a < hi && lo < a + n)
@@ -122,14 +143,15 @@ fn spell_overwritten(lo: u32, hi: u32) {
 pub fn upload(scene: usize, bytes: &[u8]) {
     stop_all();
     invalidate();
-    let (size, _, _, _, spells) = BANKS[scene];
+    let (size, _, _, spells) = BANKS[scene];
     assert!(bytes.len() == size as usize);
+    read_rows(scene, bytes);
     if spells & SPELL_CLOBBERED != 0 {
         unsafe {
             SPELL_READY = false;
         }
     }
-    let rows = entries(scene);
+    let rows = entries();
     let carried = spells & SPELL_CARRIED != 0 && !spell_ready();
     // The block as one more row, of no event (`u8::MAX`): its clips are `SPELL_ROWS`.
     let block: Packed = (
@@ -206,7 +228,21 @@ fn remember(claim: Claim) {
 /// How much `event` matters when every pool voice is sounding: a boss's or an arena's sounds
 /// outweigh an enemy's, an enemy's the world's, and an enemy's footsteps go first, so a rustle
 /// or a step never cuts a roar.
-const fn weight(event: u8) -> Weight {
+fn weight(event: u8) -> Weight {
+    WEIGHTS[event as usize]
+}
+/// `weight_of` for every event, built at compile time: one byte a row, where the match it replaces became a jump
+/// table in each of its three callers.
+static WEIGHTS: [Weight; EVENTS] = {
+    let mut w = [Weight::World; EVENTS];
+    let mut i = 0;
+    while i < EVENTS {
+        w[i] = weight_of(i as u8);
+        i += 1;
+    }
+    w
+};
+const fn weight_of(event: u8) -> Weight {
     match event {
         ZOMBIE_GUARD_FOOTSTEP => Weight::Ambient,
         FALSE_KNIGHT_STRIKE_GROUND
@@ -290,7 +326,7 @@ fn play_one_of(table: &[u8], at: [i32; 2], rolloff: hk_sim::fixed::Rolloff) {
     if level == 0 {
         return;
     }
-    let held = |e: &&u8| entries(current).iter().any(|x| x.0 == **e);
+    let held = |e: &&u8| entries().iter().any(|x| x.0 == **e);
     let count = table.iter().filter(held).count() as u32;
     if count == 0 {
         unsafe {
@@ -405,7 +441,7 @@ fn lookup(event: u8) -> Option<(u32, u32, i16, u16, u32)> {
     } else if current == NONE {
         None
     } else {
-        entries(current).iter().find(|e| e.0 == event)
+        entries().iter().find(|e| e.0 == event)
     };
     let Some((_, address, _, bytes, rate, pitch)) = found.map(unpack) else {
         unsafe {
@@ -415,7 +451,7 @@ fn lookup(event: u8) -> Option<(u32, u32, i16, u16, u32)> {
     };
     // A fitted scene cooks a clip at its own rate (host/scene_sfx.py `fit`),
     // so the rate and pitch come from the entry; the gain is the event's.
-    let (_, gain, _) = EVENT_PARAMS[event as usize];
+    let gain = GAIN;
     unsafe {
         HK_SCENE_SFX[event as usize] = HK_SCENE_SFX[event as usize].saturating_add(1);
     }
@@ -447,7 +483,7 @@ pub fn spell_ready() -> bool {
 /// Whether the resident bank holds `event`, without counting a miss.
 pub fn resident(event: u8) -> bool {
     let current = unsafe { CURRENT };
-    current != NONE && entries(current).iter().any(|e| e.0 == event)
+    current != NONE && entries().iter().any(|e| e.0 == event)
 }
 /// `play` with the clip's pitch scaled by `scale` / 4096. One body for every caller: inlined into
 /// each call site it cost more than the sounds it plays.
@@ -475,13 +511,13 @@ pub fn loop_tick(event: u8, level: i32) {
         if current == NONE {
             None
         } else {
-            entries(current).iter().find(|e| e.0 == event)
+            entries().iter().find(|e| e.0 == event)
         }
     })
     .map(unpack) else {
         return;
     };
-    let (_, gain, _) = EVENT_PARAMS[event as usize];
+    let gain = GAIN;
     let gain = (i32::from(gain) * level.clamp(0, 4096) / 4096) as i16;
     match unsafe { LOOPING } {
         Some((looping, claim)) if looping == event && audio::pool_holds(claim) => {

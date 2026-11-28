@@ -2745,7 +2745,45 @@ fn assemble(
 
 // ---------------------------------------------------------------- output
 
-/// `value / unit` for a 16-bit ENTRIES field: twelve bytes a row instead of twenty, which is resident RAM.
+/// Bytes of one entry row in a chunk's head (`frame_rows`): event, a zero byte, then the five u16 fields of
+/// the guest's row, little-endian.
+const ROW_BYTES: usize = 12;
+
+/// Put each scene's entry rows at the head of its own chunk, so they reach RAM with the bank at the gate and
+/// only the resident scene's rows are kept (game/src/scene_sfx.rs `ROWS`), not every scene's. The head is
+/// padded to the 16-byte ADPCM block, and every clip's chunk offset moves past it. A scene with no rows keeps
+/// its chunk as it is (`EMPTY`, or the spell block alone).
+fn frame_rows(banks: &mut BTreeMap<i64, Bank>) {
+    for bank in banks.values_mut() {
+        if bank.entries.is_empty() {
+            continue;
+        }
+        let head = (bank.entries.len() * ROW_BYTES).div_ceil(16) * 16;
+        for e in &mut bank.entries {
+            e.offset += head;
+        }
+        let mut framed = Vec::with_capacity(head + bank.chunk.len());
+        for e in &bank.entries {
+            let index = EVENTS.iter().position(|x| x.name == e.event).unwrap();
+            framed.push(u8::try_from(index).expect("more than 256 scene events"));
+            framed.push(0);
+            for field in [
+                packed(e.spu_address, 8),
+                packed(e.offset as i64, 16),
+                packed(e.bytes as i64, 16),
+                packed(e.rate, 1),
+                u16::try_from(pitch_register(e.rate)).unwrap(),
+            ] {
+                framed.extend_from_slice(&field.to_le_bytes());
+            }
+        }
+        framed.resize(head, 0);
+        framed.extend_from_slice(&bank.chunk);
+        bank.chunk = framed;
+    }
+}
+
+/// `value / unit` for a 16-bit entry-row field: twelve bytes a row instead of twenty.
 /// SPU addresses are in 8-byte units (the SPU's own), chunk offsets and clip lengths in 16-byte ADPCM blocks.
 fn packed(value: i64, unit: i64) -> u16 {
     assert!(value % unit == 0, "ENTRIES field {value} is not a multiple of {unit}");
@@ -2767,53 +2805,35 @@ fn rust(
     for (index, e) in EVENTS.iter().enumerate() {
         lines.push(format!("pub const {}:u8={index};", e.name.to_uppercase()));
     }
-    lines.push("/// (row rate, gain, row pitch register) per event; a fitted scene's entry".into());
-    lines.push("/// carries the rate it was cooked at (ENTRIES).".into());
+    lines.push("/// The gain every scene clip plays at (the source's 1.0 with the banks' mix headroom).".into());
+    lines.push(format!("pub const GAIN:i16={GAIN};"));
+    lines.push("/// The most entry rows a scene's chunk heads (the resident scene's are kept in `ROWS`).".into());
     lines.push(format!(
-        "pub static EVENT_PARAMS:[(u32,i16,u16);{}]=[{}];",
-        EVENTS.len(),
-        EVENTS
-            .iter()
-            .map(|e| format!("({},{GAIN},{}),", e.rate, pitch_register(e.rate)))
-            .collect::<String>()
+        "pub const MAX_ROWS:usize={};",
+        banks.values().map(|b| b.entries.len()).max().unwrap_or(0).max(1)
     ));
-    let (mut entries, mut rows) = (Vec::new(), Vec::new());
+    let mut rows = Vec::new();
     for bank in banks.values() {
         rows.push(format!(
-            "({},{},{},{},{}),",
+            "({},{},{},{}),",
             bank.chunk.len(),
             fnv(&bank.chunk),
-            entries.len(),
             bank.entries.len(),
             bank.spells
         ));
-        for e in &bank.entries {
-            let index = EVENTS.iter().position(|x| x.name == e.event).unwrap();
-            entries.push(format!(
-                "({index},{},{},{},{},{}),",
-                packed(e.spu_address, 8),
-                packed(e.offset as i64, 16),
-                packed(e.bytes as i64, 16),
-                packed(e.rate, 1),
-                pitch_register(e.rate)
-            ));
-        }
     }
     lines.push(
-        "/// Per guest scene id: (chunk bytes, FNV-1a, first entry, entry count, SPELL_* flags)."
+        "/// Per guest scene id: (chunk bytes, FNV-1a, entry rows at the chunk's head, SPELL_* flags). A row is"
+            .into(),
+    );
+    lines.push(
+        "/// (event, 0, SPU address / 8, offset in the chunk / 16, bytes / 16, rate, pitch register), u16s little-endian."
             .into(),
     );
     lines.push(format!(
-        "pub static BANKS:[(u32,u32,u16,u8,u8);{}]=[{}];",
+        "pub static BANKS:[(u32,u32,u8,u8);{}]=[{}];",
         banks.len(),
         rows.concat()
-    ));
-    lines.push(
-        "/// (event, SPU address / 8, offset in the scene chunk / 16, bytes / 16, rate, pitch register).".into(),
-    );
-    lines.push(format!(
-        "pub static ENTRIES:&[(u8,u16,u16,u16,u16,u16)]=&[{}];",
-        entries.concat()
     ));
     lines.push("/// Ordinary Breakables whose break clip is a scene-bank event: (scene * 128 + state, event), sorted.".into());
     lines.push(format!(
@@ -2857,7 +2877,7 @@ fn rust(
             .collect::<String>()
     ));
     lines.push("/// The spell block (`spell_block`): its SPU address and bytes, the BANKS flags (the chunk ends with it;".into());
-    lines.push("/// the bank writes its bytes), and its clips as ENTRIES rows (the offset unused: they play from the block).".into());
+    lines.push("/// the bank writes its bytes), and its clips as entry rows (the offset unused: they play from the block).".into());
     lines.push(format!("pub const SPELL_SPU:u32={};", spells.address));
     lines.push(format!("pub const SPELL_BYTES:u32={};", spells.block.len()));
     lines.push(format!("pub const SPELL_CARRIED:u8={SPELL_CARRIED};"));
@@ -3288,6 +3308,7 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
     let mut clips = Clips::new(root, source)?;
     let mut banks = assemble(&needs, &ambience, &mut clips)?;
     let (spells, plan) = place_spells(&mut banks, &ambience, &report, &mut clips)?;
+    frame_rows(&mut banks);
     let out = root.join("data/scene-sfx");
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     for (scene, bank) in &banks {
@@ -3782,7 +3803,7 @@ mod tests {
     }
 
     #[test]
-    fn the_rust_table_carries_each_entrys_rate_and_pitch() {
+    fn each_entrys_row_heads_its_chunk_with_its_rate_and_pitch() {
         let bank = Bank {
             chunk: vec![0; 128],
             entries: vec![Entry {
@@ -3803,8 +3824,14 @@ mod tests {
             offsets: vec![0, 32, 64],
             address: 4096,
         };
+        let mut banks: BTreeMap<i64, Bank> = [(0, bank)].into_iter().collect();
+        frame_rows(&mut banks);
+        // One 12-byte row, padded to a 16-byte block: the clip moves one block on.
+        let chunk = banks[&0].chunk.clone();
+        assert_eq!(chunk.len(), 16 + 128);
+        assert_eq!(banks[&0].entries[0].offset, 16);
         let text = rust(
-            &[(0, bank)].into_iter().collect(),
+            &banks,
             &BTreeMap::new(),
             &[(3, [1, 2, 3, 4], BOX_NON_THUNKER | BOX_TINK)],
             &[(8, "switch_gate_gate", 45, [5, 6])],
@@ -3812,8 +3839,8 @@ mod tests {
         );
         assert!(text.contains("pub const SPELL_SPU:u32=4096;\npub const SPELL_BYTES:u32=96;"));
         assert!(text.contains(&format!(
-            "pub static BANKS:[(u32,u32,u16,u8,u8);1]=[(128,{},0,1,1),];",
-            fnv(&[0; 128])
+            "pub static BANKS:[(u32,u32,u8,u8);1]=[(144,{},1,1),];",
+            fnv(&chunk)
         )));
         let prepare = EVENTS
             .iter()
@@ -3830,8 +3857,12 @@ mod tests {
             pitch_register(5512)
         )));
         let index = EVENTS.iter().position(|e| e.name == "bench_rest").unwrap();
-        // Address in 8-byte units, offset and length in 16-byte blocks.
-        assert!(text.contains(&format!("({index},8,0,2,4000,{}),", pitch_register(4000))));
+        // Address in 8-byte units, offset and length in 16-byte blocks, little-endian after the event and a zero.
+        let p = pitch_register(4000) as u16;
+        assert_eq!(chunk[..12], [index as u8, 0, 8, 0, 1, 0, 2, 0, 0xa0, 0x0f, p as u8, (p >> 8) as u8]);
+        assert!(chunk[12..16].iter().all(|&b| b == 0));
+        assert!(text.contains("pub const MAX_ROWS:usize=1;"));
+        assert!(!text.contains("ENTRIES"));
         assert!(text.contains("pub static TERRAIN_BOX:&[[i32;4]]=&[[1,2,3,4],];"));
         assert!(text.contains("pub static TERRAIN_BOX_SCENE:&[u8]=&[3,];"));
         assert!(text.contains("pub static TERRAIN_BOX_KIND:&[u8]=&[3,];"));
