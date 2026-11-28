@@ -188,12 +188,19 @@ pub fn tick(
     if s.fight.phase == Phase::Gone {
         return;
     }
-    // She answers the nail only; spells and the Dream Nail pass through her.
+    // She answers the nail and Thorns of Agony's strike (attack type Generic); Vengeful Spirit and the Dream Nail pass through
+    // her.
     let strike = attacks.slash().map(|hit| Strike {
         polygon: hit.points(),
         kind: hit.kind as u8,
         damage: hit.damage as i32,
         facing: hit.facing,
+    });
+    let thorns = attacks.iter().find(|h| h.source == hk_sim::hero_attack::Source::Thorns).map(|hit| Strike {
+        polygon: hit.points(),
+        kind: 0,
+        damage: hit.damage as i32,
+        facing: 0,
     });
     let input = Input {
         hero: [player.x, player.y],
@@ -202,9 +209,10 @@ pub fn tick(
         dt_scaled: crate::ONE,
         dt_real: crate::ONE,
         strike,
+        thorns,
         conversation_done: core::mem::take(&mut s.done),
     };
-    let (mut hits, mut kills, mut hurt, mut convo) = (0u16, 0u16, None, false);
+    let (mut hits, mut thorn_hits, mut kills, mut hurt, mut convo) = (0u16, 0u16, 0u16, None, false);
     // Which tree a sound comes from: the corpse's from the tick she dies (`Died` comes first, and the corpse's first requests
     // follow it in the same tick).
     let mut tree = u8::from(s.fight.phase == Phase::Dying);
@@ -218,8 +226,9 @@ pub fn tick(
             if field == hf::field::HORNET1_DEFEATED && value != 0 {
                 crate::persist::set_player(crate::persist::HORNET_1_DEFEATED);
             }
-        } else if let Effect::Struck { .. } = e {
+        } else if let Effect::Struck { nail, .. } = e {
             hits += 1;
+            thorn_hits += u16::from(!nail);
         } else if let Effect::Tink = e {
             crate::scene_sfx::tink();
         } else if let Effect::Audio { clip, .. } = e {
@@ -284,8 +293,10 @@ pub fn tick(
         }
     }
     events.hits += hits;
+    events.thorn_hits += thorn_hits;
     events.kills += kills;
-    if hits != 0 {
+    // `SoulGain` is the nail's alone.
+    if hits != thorn_hits {
         crate::hero_params::soul_gain(vitals, cheats);
     }
     if s.fight.reached {

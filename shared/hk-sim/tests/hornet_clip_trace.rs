@@ -41,6 +41,7 @@ fn trace_clips_over_simulated_fights() {
                 dt_scaled: ONE,
                 dt_real: ONE,
                 strike,
+                thorns: None,
                 conversation_done: std::mem::take(&mut convo),
             };
             let mut effects = vec![];

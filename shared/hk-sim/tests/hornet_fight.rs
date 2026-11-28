@@ -25,6 +25,9 @@ impl Run {
         Run { f, effects: vec![], hero: [5 * ONE, 27 * ONE + 3000], convo: false, tick: 0 }
     }
     fn tick(&mut self, strike: Option<Strike<'_>>) {
+        self.tick_with(strike, None);
+    }
+    fn tick_with(&mut self, strike: Option<Strike<'_>>, thorns: Option<Strike<'_>>) {
         let h = self.hero;
         let body = [h[0] - ONE / 4, h[1], h[0] + ONE / 4, h[1] + ONE + ONE / 2];
         let input = Input {
@@ -34,6 +37,7 @@ impl Run {
             dt_scaled: ONE,
             dt_real: ONE,
             strike,
+            thorns,
             conversation_done: std::mem::take(&mut self.convo),
         };
         let mut out = vec![];
@@ -112,6 +116,37 @@ fn killing_hornet_runs_the_corpse_to_the_defeat_and_the_leave() {
     assert_eq!(r.f.boss.world.unhandled, 0, "an action type with no handler was reached (family << 8 | op)");
 }
 
+/// Thorns of Agony's `Thorn Hit` (attack type Generic) goes through `HealthManager.Hit` as the nail does: it takes her health
+/// and kills her, reported as not the nail's (no `SoulGain`), with no Tink and no nail recoil for the Knight.
+#[test]
+fn thorns_hurt_and_kill_her_as_the_nail_does_without_being_the_nail() {
+    let mut r = Run::new();
+    r.hero = [27 * ONE, 27 * ONE + 3000];
+    r.run(900);
+    let mut guard = 0;
+    let mut landed = 0;
+    while r.f.phase != Phase::Dying && r.f.phase != Phase::Gone {
+        let at = r.f.boss.world.world_of(0).0;
+        let poly = [[at[0] - ONE, at[1] - 2 * ONE], [at[0] + ONE, at[1] - 2 * ONE], [at[0] + ONE, at[1] + ONE], [at[0] - ONE, at[1] + ONE]];
+        let hp = r.f.health.hp;
+        let before = r.effects.len();
+        r.tick_with(None, Some(Strike { polygon: &poly, kind: 0, damage: 3, facing: 0 }));
+        assert!(!r.f.reached, "the strike is not the nail's");
+        let new = &r.effects[before..];
+        assert!(!new.iter().any(|e| matches!(e, Effect::Tink)));
+        assert!(!new.iter().any(|e| matches!(e, Effect::Struck { nail: true, .. })));
+        if new.iter().any(|e| matches!(e, Effect::Struck { nail: false, .. })) {
+            assert!(r.f.health.dead || r.f.health.hp == hp - 3, "hp {hp} -> {}", r.f.health.hp);
+            landed += 1;
+        }
+        r.run(19);
+        guard += 1;
+        assert!(guard < 400, "hp {}", r.f.health.hp);
+    }
+    assert!(landed > 1, "{landed}");
+    assert!(r.effects.iter().any(|e| matches!(e, Effect::Died)));
+}
+
 #[test]
 fn a_defeated_hornet_is_not_loaded() {
     let mut f = Box::new(Fight::blank());
@@ -173,7 +208,7 @@ fn a_fight_can_begin_in_zeroed_memory_and_its_size_is_the_modules_state_block() 
     let f: &mut Fight = unsafe { mem.assume_init_mut() };
     f.begin(5, false, [0; 8]);
     assert_eq!(f.phase, Phase::Asleep);
-    let input = Input { hero: [5 * ONE, 27 * ONE], hero_body: [0; 4], camera: [0; 3], dt_scaled: ONE, dt_real: ONE, strike: None, conversation_done: false };
+    let input = Input { hero: [5 * ONE, 27 * ONE], hero_body: [0; 4], camera: [0; 3], dt_scaled: ONE, dt_real: ONE, strike: None, thorns: None, conversation_done: false };
     for _ in 0..120 {
         f.step(&input, 1, &floor, &mut |_| {});
     }
