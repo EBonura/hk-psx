@@ -308,7 +308,9 @@ pub fn draw(_draws: &mut Draws, room: &Room, camera: (i32, i32)) {
     if !crate::boss_bank::attach(room, HORNET_BANK_ID) {
         return;
     }
-    let flash = s.fight.health.flash;
+    // `EnemyHitEffectsUninfected.RecieveHitEffect` calls `SpriteFlash.flashFocusHeal`: white (amount 0.85, 0.35 s down), not
+    // the infected orange. The port's white flash is the False Knight's (full white, the shared 16-tick fade).
+    let flash = super::white(s.fight.health.flash);
     let (tree, world) = match s.fight.phase {
         Phase::Asleep | Phase::Fighting => (0u8, &s.fight.boss.world),
         Phase::Dying => (1u8, s.fight.corpse_world()),
