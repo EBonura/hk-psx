@@ -20,9 +20,12 @@ const _: () = assert!(
 /// index; the cheats page returns to its own row by number.
 pub const ROWS: usize = 7;
 const CHARMS_ROW: usize = 6;
-/// Rows on the Cheats page after the toggles: Restore, Add Lifeblood, Add Geo, Reset All, Reset
-/// session, Back (the labels are `dialogue.rs`'s, in the same order).
-pub const CHEAT_ACTIONS: usize = 6;
+/// Rows on the Cheats page after the toggles: Restore, Add Lifeblood, Add Geo, Reset All, then on
+/// a test disc Reset session, and Back (the labels are `dialogue.rs`'s, in the same order). A
+/// shipping disc has no Reset session row: the recorded routes that use it play on test discs.
+pub const CHEAT_ACTIONS: usize = if RESET_ROW { 6 } else { 5 };
+/// Whether the Cheats page carries the development reset (test discs only).
+pub const RESET_ROW: bool = cfg!(any(feature = "route-input", test));
 pub struct State {
     pub row: usize,
     pub controls: bool,
@@ -101,7 +104,7 @@ impl State {
                 self.row = 5;
                 return false;
             }
-            // Toggles, then Restore, Add Lifeblood, Add Geo, Reset All, Reset session and Back.
+            // Toggles, then Restore, Add Lifeblood, Add Geo, Reset All, (Reset session) and Back.
             // Derived so a new ability row cannot silently land on one of the actions.
             const TOGGLES: usize = crate::cheats::CHEAT_ROWS;
             const ROWS: usize = TOGGLES + CHEAT_ACTIONS;
@@ -128,7 +131,7 @@ impl State {
                         *cheats = crate::cheats::Settings::new();
                         self.action = crate::cheats::Action::Reset;
                     }
-                    r if r == TOGGLES + 4 => self.confirm_reset = true,
+                    r if RESET_ROW && r == TOGGLES + 4 => self.confirm_reset = true,
                     _ => {
                         self.cheats = false;
                         self.row = 5;

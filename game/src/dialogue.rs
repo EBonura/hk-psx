@@ -543,7 +543,9 @@ pub fn prepare(
                             "Reset session",
                             "Back",
                         ]
-                        .iter(),
+                        .iter()
+                        // A shipping disc has no Reset session row (pause.rs `RESET_ROW`).
+                        .filter(|line| crate::pause::RESET_ROW || **line != "Reset session"),
                     )
                     .enumerate()
                     .skip(first)
