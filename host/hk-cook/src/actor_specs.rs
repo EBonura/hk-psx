@@ -423,7 +423,9 @@ pub(crate) fn generated_actor_records_with_bounds(
                     .map(|k| clip(k).map(|c| format!("{k}:{c}")))
                     .collect::<Result<Vec<_>>>()?
                     .join(",");
-                controller = format!("hk_sim::ActorController::{kind} {{{named}}}");
+                // The Vengefly King's summons (host/vengefly_king.py) are seated by the Python cook only.
+                let reserve = if kind == "Vengefly" { ",reserve:false" } else { "" };
+                controller = format!("hk_sim::ActorController::{kind} {{{named}{reserve}}}");
                 extra_clips = keys;
                 speed = 0.0;
                 turn_ticks = 0;

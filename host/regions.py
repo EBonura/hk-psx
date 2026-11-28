@@ -911,12 +911,18 @@ def postpack_actor_bank(report, source, scenes=None):
                   if boss is not None or mawlek is not None or gruz is not None:raise ValueError('one boss bank per scene')
                   from moss_knight import cook_scene_bank as cook_knight_bank
                   boss_art,write_boss_art=cook_knight_bank(source,sc,knights,scene_rows,atlas,frames,clips)
+              # The Vengefly King's bank the same way (host/vengefly_king.py).
+              king=next((a for a in actors if a['movement_control']['kind']=='VengeflyKing'),None)
+              if king is not None:
+                  if boss is not None or mawlek is not None or gruz is not None or knights:raise ValueError('one boss bank per scene')
+                  from vengefly_king import cook_scene_bank as cook_king_bank
+                  boss_art,write_boss_art=cook_king_bank(source,sc,king,scene_rows,atlas,frames,clips)
               # Chests and pickups ride the same per-scene bank (host/pickups.py).
               pickup_base=len(frames);pickup_record=pickups.append_art(source,sc,atlas,frames,level) if level else None
               gate_record=append_gate_art(source,sc,atlas,frames)
               drip_record=drip_art(source,sc,atlas,frames)
               atlas.pack()
-              if atlas.pages and boss is None and mawlek is None and gruz is None and not knights:raise ValueError('Scene actor bank unexpectedly requires resident pages')
+              if atlas.pages and boss is None and mawlek is None and gruz is None and not knights and king is None:raise ValueError('Scene actor bank unexpectedly requires resident pages')
               # Actor clips start at one scene-wide clip index so every region of the
               # scene shares one ActorSpec per actor; shorter clip tables are padded
               # with an unreferenced one-frame clip.

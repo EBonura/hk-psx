@@ -32,6 +32,8 @@ host/hatcher.py
 host/blocker.py
 host/pigeon.py
 host/zombie_shield.py
+# Imported by actors.py: it admits the Vengefly King and seats its twenty summons.
+host/vengefly_king.py
 host/benches.py
 host/shade.py
 host/particles.py
