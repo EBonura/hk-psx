@@ -995,6 +995,7 @@ pub fn debug_reset(game: &mut Game, target: &mut Option<usize>) {
     game.reveals = reveal_masks::State::new();
     game.enemies = enemies::EnemyWorld::new();
     game.vitals = game.settings.cheats.new_vitals(VITAL_PARAMS);
+    thorns_reset();
     // The pool is resident rather than a field of the world state, so replacing
     // that state no longer empties it. Same clearing, now said out loud.
     *world::particles::pool() = world::particles::Pool::new();
@@ -1125,34 +1126,18 @@ const THORN_POLYGON: [[i32; 2]; 12] = {
     [[R, 0], [C, S], [S, C], [0, R], [-S, C], [-C, S], [-R, 0], [-C, -S], [-S, -C], [0, -R], [S, -C], [C, -S]]
 };
 const THORN_Y: i32 = -34_079; // -0.52 units
-/// From the recoil's end to the strike: `Counter Start`'s 0.06 s wait, then the six-frame `Thorn Attack` clip at 20 fps.
-const THORN_TICKS: u8 = 22;
-/// The Knight's recoil at the last simulated tick, and the ticks before a due strike.
-static mut THORN_RECOIL: u16 = 0;
-static mut THORN_WAIT: u8 = 0;
-/// Thorns of Agony (`Thorn Counter`): `HeroController.Update` sends `THORN COUNTER` when a hit's damage recoil ends (a hazard
-/// respawn and a death end none), and the vines strike `THORN_TICKS` later. Returns the strike's damage on the tick it lands,
-/// else 0; `damage` is the composed `HeroParams::thorns` (0 without the charm).
+/// Thorns of Agony's `Thorn Counter` (hk_sim::thorns): the strike still due, if any. Dropped (`thorns_reset`) wherever the
+/// Knight's life or scene ends: a death respawn, a hazard respawn, a gate, a session reset.
+static mut THORNS: hk_sim::thorns::Counter = hk_sim::thorns::Counter::new();
+/// The strike's damage on the tick it lands, else 0; `damage` is the composed `HeroParams::thorns` (0 without the charm).
 #[inline(never)]
 fn thorns_due(vitals: &hk_sim::Vitals, damage: u16) -> u16 {
-    // SAFETY: single-threaded guest; only the simulation tick touches these.
-    unsafe {
-        let ended = THORN_RECOIL == 1 && vitals.recoil_ticks == 0 && !vitals.dead && !vitals.hazard_pending;
-        THORN_RECOIL = vitals.recoil_ticks;
-        if ended && damage != 0 {
-            THORN_WAIT = THORN_TICKS;
-            return 0;
-        }
-        if THORN_WAIT == 0 {
-            return 0;
-        }
-        THORN_WAIT -= 1;
-        if THORN_WAIT == 0 && !vitals.dead {
-            damage
-        } else {
-            0
-        }
-    }
+    // SAFETY: single-threaded guest; only the simulation tick touches it.
+    unsafe { (*core::ptr::addr_of_mut!(THORNS)).tick(vitals, damage) }
+}
+fn thorns_reset() {
+    // SAFETY: as `thorns_due`.
+    unsafe { (*core::ptr::addr_of_mut!(THORNS)).reset() }
 }
 /// UPDATE: one simulation tick that the player's input drives. Death and the
 /// hazard respawn take the tick instead when they are owed one.
@@ -1260,6 +1245,7 @@ pub fn simulate(
         game.enemies.reset_scene(r.scene);
         runner_audio::reset();
         game.vitals = game.settings.cheats.new_vitals(VITAL_PARAMS);
+        thorns_reset();
         // Respawn at the last bench (standing at its seat) or the new-game spawn.
         let (spawn, facing, slot) = game
             .respawn
@@ -1300,6 +1286,8 @@ pub fn simulate(
         focus_audio::interrupt();
         game.vitals
             .finish_hazard_respawn(game.settings.cheats.params());
+        // A strike due when the hazard hit is not struck after the respawn.
+        thorns_reset();
         *target = Some(game.safe.2);
     } else if !game.vitals.dead {
         let door_exit = game.door.tick(r.scene);
@@ -2574,6 +2562,7 @@ fn take_gate(
     };
     hit_fx::clear();
     ability_fx::clear();
+    thorns_reset();
     game.geo.leave_scene(r.scene, geo::GEO_PARAMS);
     game.geo.reset_enemies(r.scene);
     game.vitals.add_blue_health(game.life.leave_scene());
