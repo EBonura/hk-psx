@@ -16,7 +16,8 @@ What changes, and nothing else:
 * The guest: feature `dev-ram-8m`, which makes `main` stop at once (a BREAK, the fault the gates
   count) when the RAM above 2 MiB is a mirror of the RAM below it, as on a retail console.
 * The name: the disc is `Hollow Knight (hk-psx) DEV-8MB` with volume `HKDEV8`, so it can never replace
-  or pass for the shipping pair; the EXE goes to dist/hk-psx-dev8mb.exe.
+  or pass for the shipping pair. (dist/hk-psx.exe, an internal copy, keeps its name; its gate receipt names
+  the feature.)
 * The refusals: hk-build will not write a DEV disc to the user's disc library (the default `--library`),
   and does not pin docs/BUDGET.md from it. The build report carries `dev_ram` with `ships: false` and
   the retail figure: how far over or under the 2 MiB budget the image would be with the buffers back

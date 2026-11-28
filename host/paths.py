@@ -36,6 +36,6 @@ def hazard_report_path(telemetry=False, candidate=False):
 def artifacts(telemetry=False, candidate=False):
     # User-facing delivery is always one pair. Variant maps and compiler caches
     # may remain internal; neither flag creates another selectable game disc.
-    return {'exe': ROOT / ('dist/hk-psx-dev8mb.exe' if _dev_ram.ON else 'dist/hk-psx.exe'),
+    return {'exe': ROOT / 'dist/hk-psx.exe',
             'bin': DISC_LIBRARY / f'{DISC_NAME}.bin',
             'cue': DISC_LIBRARY / f'{DISC_NAME}.cue'}
