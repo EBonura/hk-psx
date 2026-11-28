@@ -262,7 +262,8 @@ pub fn tick(
     if s.fight.phase == Phase::Fighting && s.fight.boss.tree().state(0) == HORNET_RUN_STATE {
         crate::scene_sfx::loop_tick(crate::scene_sfx::HORNET_RUN_LOOP, 4096);
     } else {
-        crate::scene_sfx::loop_stop();
+        // Only her own loop: the slot may be another source's.
+        crate::scene_sfx::loop_stop(crate::scene_sfx::HORNET_RUN_LOOP);
     }
     if convo {
         if HORNET_CONVO.is_empty() {

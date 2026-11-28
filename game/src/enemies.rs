@@ -3032,7 +3032,7 @@ impl Actor {
             husk_guard_heard(HG_RUN);
             guard.run_loop = true;
         } else if guard.run_loop {
-            crate::scene_sfx::loop_stop();
+            crate::scene_sfx::loop_stop(crate::scene_sfx::ZOMBIE_GUARD_RUN_LOOP);
             guard.run_loop = false;
         }
         self.walk.direction = facing;
@@ -6047,7 +6047,7 @@ impl EnemyWorld {
             a.scene == scene && matches!(a.runtime, Runtime::HuskGuard(g) if g.run_loop)
         });
         if guard_running {
-            crate::scene_sfx::loop_stop();
+            crate::scene_sfx::loop_stop(crate::scene_sfx::ZOMBIE_GUARD_RUN_LOOP);
         }
         for slot in &mut self.actors {
             if slot.as_ref().is_some_and(|a| a.scene == scene) {
@@ -6955,7 +6955,7 @@ impl EnemyWorld {
                                 Runtime::HuskGuard(g) => {
                                     g.controller.die();
                                     if g.run_loop {
-                                        crate::scene_sfx::loop_stop();
+                                        crate::scene_sfx::loop_stop(crate::scene_sfx::ZOMBIE_GUARD_RUN_LOOP);
                                         g.run_loop = false;
                                     }
                                     // The corpse's `Sound` state, as it spawns.

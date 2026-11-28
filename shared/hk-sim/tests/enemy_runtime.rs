@@ -624,7 +624,7 @@ mod scene_sfx {
         crate::boss_effects::record("scene voice");
     }
     pub fn loop_tick(_event: u8, _level: i32) {}
-    pub fn loop_stop() {}
+    pub fn loop_stop(_event: u8) {}
     pub fn corpse_smash(_at: [i32; 2]) {}
     pub fn nail_reject(_at: [i32; 2]) {}
     pub fn tink() {}

@@ -498,10 +498,16 @@ pub fn loop_tick(event: u8, level: i32) {
         }
     }
 }
-/// Stop a looped scene sound that `loop_tick` started (the source went away).
-pub fn loop_stop() {
-    if let Some((_, claim)) = unsafe { LOOPING.take() } {
-        audio::pool_stop(claim);
+/// Stop `event`'s loop, if `loop_tick` started it and it still holds the loop slot (the source went away). The one slot is
+/// shared by every looping source, so a source stops only its own loop: another's keeps playing.
+pub fn loop_stop(event: u8) {
+    unsafe {
+        if let Some((looping, claim)) = LOOPING {
+            if looping == event {
+                LOOPING = None;
+                audio::pool_stop(claim);
+            }
+        }
     }
 }
 /// Myla, the `Miner` of Crossroads_45. Her AudioSource hums (`Miner_idle_hum`, looped, volume
@@ -520,8 +526,7 @@ pub fn myla_hum(camera: (i32, i32), at: Option<[i32; 2]>) {
         Some(at) if resident(MINER_IDLE_HUM) => loop_tick(MINER_IDLE_HUM, myla_level(camera, at)),
         // Only her own hum: this runs every frame in every scene, and the one loop voice may be another source's
         // (Hornet's or a Husk Guard's run), which its owner stops.
-        _ if matches!(unsafe { LOOPING }, Some((MINER_IDLE_HUM, _))) => loop_stop(),
-        _ => {}
+        _ => loop_stop(MINER_IDLE_HUM),
     }
 }
 /// Each frame her `Idle` clip is at `frame` (its own index within the clip): one pickaxe clip
