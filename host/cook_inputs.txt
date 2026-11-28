@@ -53,6 +53,15 @@ host/similarity_dedup.py
 host/constant_textures.py
 host/region_delta.py
 host/focus.py
+# Imported by cook.py: the Dream Nail, spell and Crystal Heart values it appends to
+# data/params.rs. Only chunk 1's cook writes that file, so a reused chunk 1 would
+# keep stale params if these sat below the divider.
+host/dream_nail.py
+host/spells.py
+host/superdash.py
+# Imported by cook.py (tk2d_art: the idle art of every switch and gate, drawn into
+# the region) and by regions.py (postpack_links).
+host/world_links.py
 host/alpha_covers.py
 host/materials.py
 host/tilemap_fill.py
