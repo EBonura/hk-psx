@@ -1,4 +1,4 @@
-# Fungus1_32 from the entry from below (the Knight settles at x 10.0, y 3.39) to the top gate into Fungus1_20_v02 (x 66 to 70, y 40). The Battle Gate Bones (x 18, x 54.7, floor level) are open at load in the port, so they are planned open.
+# Fungus1_32 from the entry from below (the Knight settles at x 10.0, y 3.39) to the top gate into Fungus1_20_v02 (x 66 to 70, y 40). The Battle Gate Bones (x 18, x 54.7, floor level) are open at load, so they are planned open; the lock arena between them is fought where the route enters its trigger.
 # Planned with hk-walkplan room on the disc (HK_WALKPLAN_MARGIN=0.4, sync poll) with the whole run before it as the pre, 2026-11-03.
 at 10.00 3.39
 wait 90
@@ -76,6 +76,17 @@ fight 4 9.26 75.25
 snipe
 guard 2
 retreat 9.26 75.25
+heal
+# Battle Scene v2 (x 45.2 to 48.4): the floor hops above end on the floor, so the Knight walks into its trigger here; both Bone Gates
+# (x 18.05, x 54.69; gates 18 and 19) shut and Moss Knight B wakes; the Knight fights him on the arena floor until the gates open two
+# seconds after he dies, then goes on.
+walk 46.8
+wait until expr (u32(HK_ARENA_GATES) & 786432) == 786432 timeout 300
+loop c32-moss-knight until expr (u32(HK_ARENA_GATES) & 786432) == 0 || u32(HK_DEATHS) > 0 max 400 timeout 18000
+fight 1 19.0 54.0 noheal   # no Focus mid-fight: a Focus here held circle for 240 ticks with HK_FOCUS_LOCKED stuck at 1 (walk-fungus1-31-bench-to-hornet, 11-28)
+wait 2   # a pass with no foe left takes no time: the gates open 90 to 120 ticks after the kill, inside max 400
+end
+wait until HK_WALK_READY == 1 timeout 300
 heal
 clear c32-h006-arc 54.400 3.390 9.26 75.25
 loop c32-h006 until expr (abs(i32(HK_PLAYER_X) - 3565158) <= 58982 || (i32(HK_PLAYER_X) >= 566886 && i32(HK_PLAYER_X) <= 4970906)) && abs(i32(HK_PLAYER_Y) - 222167) <= 19661 max 3 timeout 900

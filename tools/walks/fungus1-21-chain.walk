@@ -33,6 +33,13 @@ hold right for 61
 wait 6
 wait until HK_WALK_READY == 1 timeout 300
 end
+# The tier's awake Moss Knight (GO 915, patrolling from x 32.25) stands where the hop lands: the Knight fights it out on the tier
+# (east of x 16, which leaves the dormant knight at x 7.6 asleep) before going on.
+loop c21-moss-knight until expr !any(i in 0..33: let ax = i32($row), ay = i32($row + 4) in $live && ax != 2147483647 && ax >= 1048576 && ax <= 2899968 && ay >= 1572864 && ay <= 1966080) || u32(HK_DEATHS) > 0 max 400 timeout 18000
+fight 1 16.0 44.25 noheal
+wait 2
+end
+wait until HK_WALK_READY == 1 timeout 300
 fight 4 2.75 44.25
 snipe
 guard 2
