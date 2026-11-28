@@ -66,7 +66,7 @@ struct Blob {
     kind: u8,
 }
 const NO_BLOB: Blob = Blob { x: 0, y: 0, vx: 0, vy: 0, r: 0, age: 0, life: 0, kind: 0 };
-const BLOBS: usize = 16;
+const BLOBS: usize = 12;
 const STEAM: u8 = 1;
 const ASH: u8 = 2;
 
@@ -166,7 +166,12 @@ pub fn last_mask(at: [i32; 2]) {
 }
 /// The killing hit: the flare now, the nail, ash and head as the death plays (`tick`). `floor` is
 /// the Knight's feet, where the thrown parts come to rest; `facing` is +1 for right.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn death(at: [i32; 2], floor: i32, facing: i32) {
+    if !cfg!(feature = "death-fx") {
+        return;
+    }
     let s = state();
     s.flare_age = 0;
     s.flare_at = at;
@@ -180,6 +185,8 @@ pub fn death(at: [i32; 2], floor: i32, facing: i32) {
     }
 }
 /// A respawn or a scene change: nothing outlives it.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn clear() {
     let s = state();
     s.blobs = [NO_BLOB; BLOBS];
@@ -189,9 +196,11 @@ pub fn clear() {
     s.parts = [NO_PART; 2];
 }
 /// Every fixed tick that is not paused, hit stop included: `Death Crack` is not scaled by time.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn tick_unscaled() {
     let s = state();
-    if s.flare_age != 0xFF {
+    if cfg!(feature = "death-fx") && s.flare_age != 0xFF {
         s.flare_age = if s.flare_age >= FLARE_KEYS[FLARE_KEYS.len() - 1].0 { 0xFF } else { s.flare_age + 1 };
     }
 }
@@ -199,8 +208,17 @@ pub fn tick_unscaled() {
 /// 10 fps), then the head is thrown.
 const BLOW_TICKS: u16 = 42;
 const HEAD_TICKS: u16 = 108;
+/// The thrown parts, nail then head, facing right (left mirrors): tick, units a second, degrees,
+/// starting turn and turn a tick (4096 a revolution), gravity in tenths of g, bounce Q8. `Blow`:
+/// `Corpse Nail Hero` at 120 degrees, 20 u/s, 0.8 g, bounce 0.3. `Head Right`: `Corpse Head` turned
+/// -15 degrees, at 100 degrees, 15 u/s, 1.5 g, bounce 0.5. The spin rates are not the source's (its
+/// torques act through rigidbody inertia the port does not model).
+const THROWS: [(u16, i32, i32, i32, i32, i32, i32); 2] =
+    [(BLOW_TICKS, 20, 120, 0, 40, 8, 77), (HEAD_TICKS, 15, 100, -171, 8, 15, 128)];
 /// One simulation tick, with the Knight's masks after this tick's damage and where he is. The hit
 /// that leaves him one mask starts the burst (`Last HP?` follows every `DAMAGE`, hazards included).
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn tick(health: u16, dead: bool, at: [i32; 2]) {
     static mut SEEN: u16 = 0;
     let seen = unsafe { core::mem::replace(&mut *(&raw mut SEEN), health) };
@@ -227,45 +245,29 @@ pub fn tick(health: u16, dead: bool, at: [i32; 2]) {
             }
         }
     }
-    if s.death_age != 0xFFFF {
+    if cfg!(feature = "death-fx") && s.death_age != 0xFFFF {
         let age = s.death_age;
         s.death_age = s.death_age.saturating_add(1).min(0xFFFE);
-        if age == BLOW_TICKS {
-            // `Face Right`/`Face Left`: thrown at 120 (or 60) degrees, 20 units a second, torque
-            // 120 the other way; `Corpse Nail Hero` falls at 0.8 g and keeps 0.3 of a bounce.
-            let (vx, vy) = velocity(20, if s.facing > 0 { 120 } else { 60 });
-            s.parts[0] = Part {
-                x: s.death_at[0],
-                y: s.death_at[1],
-                vx,
-                vy,
-                turn: 0,
-                spin: if s.facing > 0 { 40 } else { -40 },
-                gravity: GRAVITY * 8 / 10,
-                bounce: 77,
-                floor: s.floor,
-                live: true,
-                resting: false,
-            };
-        }
-        if age == HEAD_TICKS {
-            // `Head Right`/`Head Left`: turned -15 (or 20) degrees, thrown at 100 (or 80) degrees,
-            // 15 units a second; `Corpse Head` falls at 1.5 g and keeps half of a bounce.
-            let right = s.facing > 0;
-            let (vx, vy) = velocity(15, if right { 100 } else { 80 });
-            s.parts[1] = Part {
-                x: s.death_at[0],
-                y: s.death_at[1],
-                vx,
-                vy,
-                turn: if right { -171 } else { 228 },
-                spin: if right { 8 } else { -8 },
-                gravity: GRAVITY * 3 / 2,
-                bounce: 128,
-                floor: s.floor,
-                live: true,
-                resting: false,
-            };
+        // `Face Right`/`Face Left`, then `Head Right`/`Head Left` (see `THROWS`).
+        for (k, t) in THROWS.iter().enumerate() {
+            if age == t.0 {
+                let right = s.facing > 0;
+                let (vx, vy) = velocity(t.1, if right { t.2 } else { 180 - t.2 });
+                let sign = if right { 1 } else { -1 };
+                s.parts[k] = Part {
+                    x: s.death_at[0],
+                    y: s.death_at[1],
+                    vx,
+                    vy,
+                    turn: t.3 * sign & 4095,
+                    spin: t.4 * sign,
+                    gravity: GRAVITY * t.5 / 10,
+                    bounce: t.6,
+                    floor: s.floor,
+                    live: true,
+                    resting: false,
+                };
+            }
         }
         // Six spawners of two every 0.05 s, at 25 to 45 units a second within 30 degrees of
         // either side: thinned here to one each way every third tick.
@@ -290,7 +292,7 @@ pub fn tick(health: u16, dead: bool, at: [i32; 2]) {
         b.x += b.vx;
         b.y += b.vy;
     }
-    for p in s.parts.iter_mut().filter(|p| p.live && !p.resting) {
+    for p in s.parts.iter_mut().filter(|p| cfg!(feature = "death-fx") && p.live && !p.resting) {
         p.vy -= p.gravity;
         p.x += p.vx;
         p.y += p.vy;
@@ -309,6 +311,8 @@ pub fn tick(health: u16, dead: bool, at: [i32; 2]) {
     }
 }
 /// (scale, alpha) Q8 of a keyed clip at `age`.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 fn keyed(keys: &[(u8, i32, i32)], age: u8) -> (i32, i32) {
     for w in keys.windows(2) {
         let ((t0, s0, a0), (t1, s1, a1)) = (w[0], w[1]);
@@ -329,7 +333,12 @@ fn part_frames() -> [Option<usize>; 2] {
     ]
 }
 /// Ask for this frame's animation keys (the thrown parts'). False when the cache has no room left.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn request(needed: &mut [u16], needed_len: &mut usize) -> bool {
+    if !cfg!(feature = "death-fx") {
+        return false;
+    }
     let frames = part_frames();
     let wanted = frames.iter().flatten().count();
     if wanted == 0 || *needed_len + wanted > hk_cache::SLOTS.min(needed.len()) {
@@ -350,10 +359,12 @@ fn screen(x: i32, y: i32, camera: (i32, i32)) -> (i32, i32) {
 /// Draw what is up: the parts (after `request` said yes this frame), then the steam and ash, the
 /// burst and the flare.
 #[cfg(not(test))]
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn draw(camera: (i32, i32), parts: bool) -> u32 {
     let s = state();
     let mut drawn = 0;
-    if parts {
+    if cfg!(feature = "death-fx") && parts {
         for (p, frame) in s.parts.iter().zip(part_frames()) {
             let Some(frame) = frame else { continue };
             let turn = p.turn as u16;
@@ -382,7 +393,7 @@ pub fn draw(camera: (i32, i32), parts: bool) -> u32 {
             let r = (SPLAT_RADIUS_Q8 * scale >> 8) * crate::KNIGHT_SCALE >> 20;
             drawn += soft_disc(screen(s.burst_at[0], s.burst_at[1], camera), r, (alpha as u32 * 128) >> 8, false, 8);
         }
-        if s.flare_age != 0xFF {
+        if cfg!(feature = "death-fx") && s.flare_age != 0xFF {
             let (scale, alpha) = keyed(&FLARE_KEYS, s.flare_age);
             let r = (SPLAT_RADIUS_Q8 * scale >> 8) * crate::KNIGHT_SCALE >> 20;
             drawn += soft_disc(screen(s.flare_at[0], s.flare_at[1], camera), r, (alpha as u32 * 128) >> 8, true, 8);
@@ -394,6 +405,8 @@ pub fn draw(camera: (i32, i32), parts: bool) -> u32 {
 /// centre, falling off as `light_effect_v02` does to nothing at radius `r` (pixels); added for light,
 /// subtracted for shade. `spokes` is 4 (small discs) or 8.
 #[cfg(all(feature = "hero-light", not(test)))]
+#[inline(never)]
+#[optimize(size)]
 fn soft_disc(centre: (i32, i32), r: i32, strength: u32, light: bool, spokes: usize) -> u32 {
     if strength == 0
         || centre.0 + r < 0

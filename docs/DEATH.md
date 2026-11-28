@@ -114,3 +114,13 @@ fails the build if the worst room plus the three largest packages no longer fits
 `HK_HIT_FX_BURSTS` (hits plus deaths), `HK_BENCH_WAKES` (death respawns that woke asleep), `HK_GROUND_WAKES`
 (that got up from the ground) and `HK_DEATH_HOLD_TICKS` (the black ticks before the load) are pinned by
 `kings-death` (ground), `husk-guard` and `boss-death` (asleep).
+
+## RAM: the last-mask and death effects are features
+
+`hurt_fx.rs` (the last-mask burst and leak steam; with `death-fx` also the death's flare, thrown nail and head
+and ash) is built only with the guest features `last-mask-fx` and `death-fx` (game/Cargo.toml), off by default:
+the resident image has no room for them. Measured on the plain layout (ELF-only links, free bytes below the boot
+overlay, which is `free_below_pool_bytes`): 6,728 before the pass-2 batch; 1,480 with the tablets, the shut
+doors, the save prompt's sequencing, the HUD's animations and the surface footsteps; `last-mask-fx` costs 3,504
+more (2,024 over) and `death-fx` 3,200 on top (5,224 over). Both stubs (`hurt_fx_off.rs`) cost nothing. The
+corpse frames (254 linked bytes) and the fuller death sound (world bank, no resident RAM) are in every build.

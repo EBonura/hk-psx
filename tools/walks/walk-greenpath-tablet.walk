@@ -1,0 +1,20 @@
+name walk-greenpath-tablet
+title a Greenpath lore tablet read (seeded card beside Fungus1_19's GREEN_TABLET_02, an inspect_region): its Inspect prompt, UP opens the original text, Cross closes it (no cheat)
+max_ticks 6000
+sync poll
+# f19-tablet.mcd is a seeded record (tools/seed_card.py, from f19-fatfly.mcd) at x 86.1 in Fungus1_19, over the tablet's trigger
+# (x 84.5 to 87.68): it proves the tablet, not the way to it.
+card f19-tablet.mcd
+wait 300
+press cross
+wait 40
+press cross
+wait until HK_GAME_MODE == 1 timeout 1200
+wait 90
+check prompt HK_READ_OPENED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+press up
+wait 45
+check opened HK_READ_OPENED == 1 ; HK_READ_SOURCE == 4993 ; HK_READ_PAGE == 0
+press cross
+wait 30
+check closed HK_READ_CLOSED == 1 ; HK_READ_SOURCE == 0

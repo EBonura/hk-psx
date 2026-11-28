@@ -185,6 +185,8 @@ pub fn up() -> bool {
 }
 /// The card that is up takes its quick fade-out now, whatever its style (the bench's save
 /// prompt opens after it, so the two are never drawn together).
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn quick_out() {
     let s = state();
     if s.showing != NONE && s.cut == 0 {

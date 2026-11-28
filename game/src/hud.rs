@@ -69,14 +69,13 @@ fn sprite(icon: usize, x: i16, y: i16, cut: u16, gain: u8) -> Sprite {
 }
 /// `Health Break` and `Health Refill` (the health masks' tk2d clips, resources.assets 21155) play six
 /// frames at 20 fps each: 18 ticks. Their frames are not cooked (the HUD's art is linked and VRAM has
-/// no room for twelve more poses), so the masks' own two poses act them out: a break flashes the full
-/// mask white and throws its four quarters apart and down while they darken, over the empty pose; a
-/// refill flashes the full mask in from white.
+/// no room for twelve more poses, and every byte of HUD code is resident), so the masks' own two poses
+/// act them out: a lost mask stays full for the break, flashing white, then darkening as it drops,
+/// then shows empty; a regained one comes in from white.
 const MASK_ANIM_TICKS: u8 = 18;
 static mut BREAK_AGE: [u8; 9] = [0; 9];
 static mut REFILL_AGE: [u8; 9] = [0; 9];
 static mut SEEN_HEALTH: u16 = u16::MAX;
-static mut SHARDS: [Sprite; 8] = [const { Sprite::new(0, 0, 0, 0, (0, 0), 0, 128, 128, 128) }; 8];
 /// The SOUL orb's liquid: `MP Lose` moves it down with an `iTweenMoveTo` of 0.5 s (30 ticks; the
 /// action's default ease, linear); `MP Gain` sets it at once.
 const SOUL_DRAIN_TICKS: u8 = 30;
@@ -98,6 +97,7 @@ static mut GEO_STEP: u32 = 1;
 static mut GEO_TIMER: i32 = 0;
 /// One simulation tick of the HUD's own animations.
 #[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn tick(health: u16, soul: u16, geo: u32) {
     unsafe {
         if SEEN_HEALTH == u16::MAX {
@@ -133,6 +133,8 @@ pub fn tick(health: u16, soul: u16, geo: u32) {
         geo_tick(geo);
     }
 }
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 unsafe fn geo_tick(geo: u32) {
     if GEO_SHOWN == u32::MAX {
         geo_refresh(geo);
@@ -199,6 +201,8 @@ pub fn hide(hidden: bool) {
 }
 /// Prepend before scenery, leaving the HUD last in GPU order. Caller owns
 /// every static packet until both DMA and rasterization finish.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn append(
     ot: &mut OrderingTable<1>,
     health: u16,
@@ -223,46 +227,21 @@ pub fn append(
                 crate::display::ot_add(ot, 0, &mut PAUSE[i], RectFlat::WORDS);
             }
         }
-        let mut shards = 0;
         for i in (0..max_health.min(9)).rev() {
-            let (x, y) = mask_position(i);
+            let (x, mut y) = mask_position(i);
             let k = i as usize;
-            let (refill, broke) = (REFILL_AGE[k], BREAK_AGE[k]);
-            // A refill comes in from white; anything else is the pose its health says.
-            let gain = if refill != 0 && i < health {
-                (255 - u32::from(refill) * 127 / u32::from(MASK_ANIM_TICKS)) as u8
+            let (refill, broke) = (u16::from(REFILL_AGE[k]), u16::from(BREAK_AGE[k]));
+            // A regained mask comes in from white. A lost one stays a full mask for the break: white,
+            // then darkening as it drops, and the empty pose when the 18 ticks are over.
+            let (icon, gain) = if broke != 0 && i >= health {
+                y += (broke * broke / 24) as i16;
+                (0, if broke < 4 { 255 } else { (128 - (broke - 4) * 128 / 14) as u8 })
+            } else if refill != 0 && i < health {
+                (0, (255 - refill * 127 / 18) as u8)
             } else {
-                128
+                (usize::from(i >= health), 128)
             };
-            MASKS[k] = sprite(usize::from(i >= health), x, y, 0, gain);
-            if broke != 0 && i >= health && shards + 4 <= 8 {
-                // The full pose's quarters fly apart and fall, white at first, then darkening.
-                let a = i16::from(broke);
-                let gain = if broke < 4 { 255 } else { (128 - (u16::from(broke) - 4) * 128 / 14) as u8 };
-                for q in 0..4u16 {
-                    let (qx, qy) = (q & 1, q >> 1);
-                    let (w, h) = (6u16, 7u16);
-                    let dx = if qx == 0 { -a / 2 } else { a / 2 };
-                    let dy = (a * a) / 24 - if qy == 0 { a / 3 } else { 0 };
-                    SHARDS[shards] = Sprite::with_material(
-                        x + (qx * w) as i16 + dx,
-                        y + (qy * h) as i16 + dy,
-                        w,
-                        h,
-                        (
-                            ((TEXTURE_X[0] - 320) * 4 + qx * w) as u8,
-                            (TEXTURE_Y[0] + qy * h) as u8,
-                        ),
-                        TextureMaterial::opaque(
-                            Clut::new(352, CLUT_Y[0]).uv_word(),
-                            TexturePage::new(320, 0, TextureDepth::Bit4).uv_word(0),
-                            (gain, gain, gain),
-                        ),
-                    );
-                    crate::display::ot_add(ot, 0, &mut SHARDS[shards], Sprite::WORDS);
-                    shards += 1;
-                }
-            }
+            MASKS[k] = sprite(icon, x, y, 0, gain);
             crate::display::ot_add(ot, 0, &mut MASKS[k], Sprite::WORDS);
         }
         let soul = if SOUL_AGE != 0 { SOUL_SHOWN } else { soul };

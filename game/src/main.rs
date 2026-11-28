@@ -104,6 +104,12 @@ mod great_door;
 mod gruz_art;
 mod hard_landing;
 mod hit_fx;
+// The last-mask burst and steam, and with `death-fx` the death's flare, thrown parts and ash: about 3.6 and 3.2 KB of
+// resident RAM, which the image does not have to spare (docs/DEATH.md), so both are features.
+#[cfg(feature = "last-mask-fx")]
+mod hurt_fx;
+#[cfg(not(feature = "last-mask-fx"))]
+#[path = "hurt_fx_off.rs"]
 mod hurt_fx;
 #[cfg(any(feature = "hero-light", feature = "hero-vignette"))]
 mod hero_light;
