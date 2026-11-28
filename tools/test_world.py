@@ -105,6 +105,10 @@ def main():
     # deps/, so rustc needs both to resolve hk_sim's dependency.
     for directory in sorted({str(path.parent) for path in libraries.values()}):
         command += ['-L', f'dependency={directory}']
+    # The game modules' seed step (psx_fx), built on its own as every runtime harness does (tests/hk_externs.py).
+    sys.path.insert(0, str(ROOT/'tests'))
+    from hk_externs import psx_fx_args
+    command += psx_fx_args()
     command += ['-o', str(executable)]
     subprocess.run(command, cwd=ROOT, env=dict(env, CARGO_MANIFEST_DIR=str(ROOT/'game'), **world_banks(output)), check=True)
     subprocess.run([str(executable)]+sys.argv[1:], cwd=ROOT, check=True)

@@ -1798,10 +1798,18 @@ pub fn simulate(
             game.player.x + PARAMS.half_width,
             game.player.y + PARAMS.top,
         ];
-        let strike = match attacks.slash() {
-            Some(hit) => game.state.strike(r, hit, game.player.x, game.attacks, hero_body),
+        let mut strike = match attacks.slash() {
+            Some(hit) => game.state.strike(r, hit, game.player.x, game.attacks, hero_body, false),
             None => world::Strike::default(),
         };
+        // Thorns' strike breaks a Breakable as the nail does (`Breakable.Hit` takes attack type Generic); nothing else the
+        // swing reaches here answers it. An object the swing broke this tick is already broken.
+        if let Some(hit) = attacks.iter().find(|h| h.source == hk_sim::hero_attack::Source::Thorns) {
+            let thorns = game.state.strike(r, hit, game.player.x, game.attacks, hero_body, true);
+            strike.broken += thorns.broken;
+            strike.door_sounds += thorns.door_sounds;
+            strike.last_broken = thorns.last_broken.or(strike.last_broken);
+        }
         unsafe {
             HK_BREAK_COUNT = HK_BREAK_COUNT.saturating_add(strike.broken as u32);
         }

@@ -78,7 +78,7 @@ fn swing(
     body: [i32; 4],
 ) -> world::Strike {
     match hk_sim::HeroHit::nail(nail, p, polygons, player, 0) {
-        Some(hit) => state.strike(region, &hit, player.x, swing, body),
+        Some(hit) => state.strike(region, &hit, player.x, swing, body, false),
         None => world::Strike::default(),
     }
 }
@@ -126,6 +126,29 @@ fn exact_source_polygon_rejects_box_false_positive_and_breaks_once() {
             .broken,
         0
     );
+}
+/// Thorns of Agony's `Thorn Hit` is attack type Generic with no tag: `Breakable.Hit` breaks on it as on the nail, and a
+/// switch's `Nail Attack` trigger does not see it (FIXTURE_BANK: breakable 1 is SQUARE, lever state 2 at 400..500).
+#[test]
+fn thorns_break_a_breakable_as_the_nail_does_and_leave_a_switch_alone() {
+    use hk_sim::hero_attack::{Class, Source};
+    let thorns = |local: &[[i32; 2]]| hk_sim::HeroHit::polygon(Source::Thorns, Class::Spell, local, [0, 0], 1);
+    let r = region();
+    let mut state = State::new();
+    let lever = thorns(&[[-450, 50], [-445, 50], [-445, 55], [-450, 55]]);
+    let hit = state.strike(&r, &lever, 0, 0, [0; 4], true);
+    assert_eq!(hit.broken, 0, "a switch answers the nail's tag only");
+    assert!(!state.broken(2));
+    let square = thorns(&[[-185, 80], [-180, 80], [-180, 85], [-185, 85]]);
+    let hit = state.strike(&r, &square, 0, 0, [0; 4], true);
+    assert_eq!((hit.broken, hit.door_sounds, hit.last_broken), (1, 1, Some(1)));
+    assert!(state.broken(1) && !state.broken(0));
+    assert_eq!(state.strike(&r, &square, 0, 0, [0; 4], true).broken, 0, "once");
+    // The same shapes as a nail hit: the switch takes it.
+    let mut nail = hk_sim::HeroHit::polygon(Source::Nail, Class::Slash, &[[-450, 50], [-445, 50], [-445, 55], [-450, 55]], [0, 0], 1);
+    nail.damage = 5;
+    assert_eq!(state.strike(&r, &nail, 0, 0, [0; 4], false).broken, 1);
+    assert!(state.broken(2));
 }
 #[test]
 fn source_fade_advances_once_without_restarting_on_repeat_hit() {
