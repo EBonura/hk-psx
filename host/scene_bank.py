@@ -705,7 +705,7 @@ def split_stream(resident,minimum=STREAM_SPLIT_MIN):
     # The stream opens with the alpha covers of the first textures (`Room::alpha_cover`), which the renderer reads
     # once when it binds the scene's first view: they stay in the head, with everything before the first streamed
     # texture's texels. The gap is the whole sectors from there to the descriptors.
-    textures=struct.unpack_from('<I',resident,20)[0]
+    textures=struct.unpack_from('<I',resident,16)[0]  # header word 16: the texture count (20 is the draw count)
     firsts=[struct.unpack_from('<I',resident,offsets[0]+i*16+12)[0] for i in range(textures) if struct.unpack_from('<H',resident,offsets[0]+i*16)[0]==0xFFFF]
     if not firsts:raise ValueError('A scene with a split stream has streamed textures')
     prefix=min(firsts)&~3

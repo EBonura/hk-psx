@@ -146,10 +146,10 @@ class StreamSplitTests(unittest.TestCase):
     """The tail of a split scene is only streamed texels: the alpha covers at the stream's start stay in the head
     (the renderer reads them once, when it binds the scene's first view, before the tail has been read)."""
     def bank(self,covers,sectors):
-        # header 128, 3 textures (16 B each): two covered, one streamed after the covers; then the stream and the descriptors
+        # header 128 (texture count at byte 16), 3 textures (16 B each): two covered, one streamed after the covers; then the stream and the descriptors
         stream=covers*20+sectors*2048+300
         textures=struct.pack('<HHHHHHI',1,0,0,8,8,0,0)+struct.pack('<HHHHHHI',1,0,0,8,8,0,20)+struct.pack('<HHHHHHI',65535,0,0,8,8,0,covers*20)
-        head=bytearray(128);head[:8]=b'HKSCNE02';struct.pack_into('<I',head,20,3);struct.pack_into('<I',head,44,stream)
+        head=bytearray(128);head[:8]=b'HKSCNE02';struct.pack_into('<I',head,16,3);struct.pack_into('<I',head,44,stream)
         start=128+len(textures)
         struct.pack_into('<10I',head,64,128,0,0,0,0,start,start,start,start+stream,start+stream+40)
         return bytes(head)+textures+bytes((i*7)&255 for i in range(stream))+b'D'*40
