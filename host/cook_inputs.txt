@@ -24,6 +24,14 @@ host/aspid.py
 host/husk_guard.py
 # Imported by actors.py: it admits the Moss Knight and decides its ActorSpec and the arena rows.
 host/moss_knight.py
+# Imported by actors.py: it admits the Moss Charger and binds its clip slots.
+host/moss_charger.py
+# Imported by actors.py the same way (each recognizer decides its ActorSpec and clip slots).
+host/fat_fly.py
+host/hatcher.py
+host/blocker.py
+host/pigeon.py
+host/zombie_shield.py
 host/benches.py
 host/shade.py
 host/particles.py
