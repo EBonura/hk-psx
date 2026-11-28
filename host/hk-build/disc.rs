@@ -566,12 +566,14 @@ mod tests {
         let library = Path::new("/library");
         assert_eq!(
             disc_bin(library),
-            Path::new("/library/Hollow Knight (hk-psx).bin")
+            Path::new(&format!("/library/{}.bin", disc_name()))
         );
         assert_eq!(
             disc_cue(library),
-            Path::new("/library/Hollow Knight (hk-psx).cue")
+            Path::new(&format!("/library/{}.cue", disc_name()))
         );
+        // HK_DEV_RAM=8 marks the pair (host/dev_ram.py); the shipping name is DISC_NAME itself.
+        assert!(disc_name().starts_with(DISC_NAME));
         let paths = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../paths.py"))
             .unwrap();
         assert!(paths.contains(&format!("DISC_NAME = '{DISC_NAME}'")));
@@ -607,16 +609,17 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         names.sort();
+        let name = disc_name();
         assert_eq!(
             names,
             [
-                "Hollow Knight (hk-psx).bin",
-                "Hollow Knight (hk-psx).cue",
-                "Hollow Knight (hk-psx).provenance.json",
+                format!("{name}.bin"),
+                format!("{name}.cue"),
+                format!("{name}.provenance.json"),
             ]
         );
         let record: Value = serde_json::from_slice(
-            &std::fs::read(library.join("Hollow Knight (hk-psx).provenance.json")).unwrap(),
+            &std::fs::read(library.join(format!("{name}.provenance.json"))).unwrap(),
         )
         .unwrap();
         assert_eq!(record["pins"]["sdk"], "x");
