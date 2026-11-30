@@ -154,8 +154,9 @@ class InstalledDoorTests(unittest.TestCase):
         # door_jiji already cooked an edge; the FSM agrees, so nothing moves.
         self.assertEqual(town['door_jiji'][:2], ('Room_Ouiji', 'left1'))
         self.assertEqual(town['door_jiji'][2], ('Room_Ouiji', 'left1'))
-        # door_mapper agrees too, and stays gateless on its own evidence: the
-        # TransitionPoint component itself ships disabled.
+        # door_mapper agrees too. Its TransitionPoint component ships disabled, which the
+        # Door Control FSM never reads, so it cooks as a door with openedMapperShop as its need
+        # (host/world.py resolve_gates).
         self.assertEqual(town['door_mapper'][2], ('Room_mapper', 'left1'))
 
     def test_the_one_door_whose_two_records_disagree(self):

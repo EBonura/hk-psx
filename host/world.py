@@ -410,7 +410,10 @@ def resolve_gates(report, regions, scene):
         dropped.append({'source': gate['source'], 'name': gate['name'], 'target_scene': gate['target_scene'],
                         'entry_point': gate['entry_point'], 'reason': reason})
     for gate in scene['gates']:
-        if not gate['enabled']:
+        # A door's `Door Control` FSM departs by its own BeginSceneTransition and never reads the
+        # TransitionPoint's enabled flag: Dirtmouth's door_mapper ships with the component disabled
+        # and its FSM still sends the Knight to Room_mapper left1 (level7 Door Control, `Change Scene`).
+        if not gate['enabled'] and not gate.get('door_control'):
             drop(gate, 'disabled')
             continue
         if 'trigger_bounds' not in gate:

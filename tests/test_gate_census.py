@@ -2,6 +2,7 @@
 import json
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,6 +41,18 @@ class GateCensusTests(unittest.TestCase):
         line = world.census_line([here, there])
         self.assertIn('4 dropped', line)
         self.assertIn('unadmitted targets: C', line)
+
+    def test_a_door_control_door_resolves_with_its_component_disabled(self):
+        # Dirtmouth's door_mapper: the TransitionPoint ships disabled and the Door Control FSM departs anyway.
+        here = {'scene_id': 0, 'scene_name': 'A', 'file': 'level1', 'gates': [
+            gate('door1', 'B', 'left1', enabled=False, door_control={'target_scene': 'B', 'entry_point': 'left1'})]}
+        there = {'scene_id': 1, 'scene_name': 'B', 'file': 'level2', 'gates': [gate('left1', 'A', 'door1')]}
+        report = {'scenes': [here, there], 'regions': []}
+        with mock.patch.object(world, 'locate_region', lambda regions, scene_id, xy: 0), \
+                mock.patch.object(world, 'entry_ground_y', lambda file, x, y: y):
+            resolved = world.resolve_gates(report, [], here)
+        self.assertEqual(here['dropped_gates'], [])
+        self.assertEqual([(g['target_scene'], g['side']) for g in resolved], [(1, 5)])
 
 
 if __name__ == '__main__':
