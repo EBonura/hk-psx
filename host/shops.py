@@ -1163,12 +1163,12 @@ def collect():
                 'entry gate left1). regions.door_destination reads that FSM, so the '
                 'gate cooks, and Room_shop\'s own left1 targets Town/door_sly for the '
                 'way back. Both directions are in data/regions.rs.',
-                'The only station in the slice is Crossroads_47. Its toll can be paid '
-                'and the station opened, but the only destination inside the slice is '
-                'Crossroads_47 itself, which Current Location Check cancels. Every '
-                'stop that would move the player, Dirtmouth included, is outside it.',
-                'Nail upgrades, charm notches, charm repair, the relic dealer and the bank '
-                'live in unadmitted scenes. Iselda (Room_mapper, behind door_mapper, which '
+                'The stations in the slice are Crossroads_47 and Fungus1_16_alt (Greenpath): '
+                'their bell boxes are toll machines (host/tolls.py) and the bell, the Stag and '
+                'the rides between them are game/src/stag.rs (host/stag.py). Dirtmouth\'s '
+                'station (Room_Town_Stag_Station) is not admitted, so its menu row is left out.',
+                'Nail upgrades, charm repair, the relic dealer and the bank live in unadmitted '
+                'scenes; Salubra (Room_Charm_Shop) sells her charms and notches (charm_shop). Iselda (Room_mapper, behind door_mapper, which '
                 'openedMapperShop opens) sells the quill, the pins, the markers, Wayward '
                 'Compass and a left Cornifer\'s maps; Cornifer sells the Crossroads and '
                 'Greenpath maps himself.',
@@ -1187,8 +1187,8 @@ def collect():
             'transaction from it. What the source also runs from that trigger and '
             'this does not: the hero alignment walk and turn, Sly\'s intro '
             'conversation, the shop window art and the confirm sub-window.',
-            'The stag station, Cornifer and the City lift are catalogued only. Their '
-            'Geo is still taken by no code in the port.',
+            'The City lift is catalogued only; its Geo is taken by no code in the port. '
+            'The stag bells (host/tolls.py) and Cornifer (game/src/mapper.rs) take theirs.',
             'Prices come from the decrypted EN_Prices sheet because ShopItemStats::Awake '
             'overwrites the serialized cost with it. Only the English sheet is read; '
             'the other eleven language sheets are not checked for disagreement.',
