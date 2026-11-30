@@ -38,6 +38,16 @@ pub const STATIC_PAGES: usize = BANKS * PAGES - 1;
 /// page 18 alone. x,y,width,height in halfwords.
 #[allow(clippy::identity_op)] // written as the page-map formula it replaces
 pub const MAP_PAGE: (usize, usize, usize, usize) = (384 + (18 % 10) * 64, (18 / 10) * 256, 64, 256);
+/// The quick map's second page (Greenpath's rooms and their palette in its last
+/// row): static page 17, shared the way `MAP_PAGE` is. No VRAM is free for a
+/// page of its own (`SPARE_HALFWORDS`), and page 17 is the next one down: the
+/// scenes of eighteen or more pages (Dirtmouth, Crossroads_04, the Mound, the
+/// arena) upload over it, and the guest restores it from RAM at the next gate
+/// into a scene of seventeen or fewer (`game_map::restore_second`). x,y,width,
+/// height in halfwords.
+#[allow(clippy::identity_op)] // the page-map formula, spelled out
+pub const MAP_PAGE_2: (usize, usize, usize, usize) =
+    (384 + (17 % 10) * 64, (17 / 10) * 256, 64, 256);
 /// A 64x64 4bpp slot: 16 halfwords wide and 64 rows tall.
 pub const SLOT_HALFWORDS: (usize, usize) = (16, 64);
 /// The animation cache's VRAM, as x,y,width,height in halfwords. A region
@@ -458,6 +468,7 @@ mod tests {
         // page map used to put index 19.
         assert_eq!(STATIC_PAGES, BANKS * PAGES - 1);
         assert_eq!((MAP_PAGE.0 as u16, MAP_PAGE.1 as u16), page_xy(18));
+        assert_eq!((MAP_PAGE_2.0 as u16, MAP_PAGE_2.1 as u16), page_xy(17));
         assert_eq!(
             (ANIMATION_REGIONS[1].0, ANIMATION_REGIONS[1].1),
             (384 + (19 % 10) * 64, (19 / 10) * 256)

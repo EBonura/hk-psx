@@ -450,7 +450,10 @@ mod live {
         const ROW: i16 = 16;
         let y = panel_box(3);
         panel_text(160 - panel_width(GET_MAP_1) / 2, y, GET_MAP_1);
-        let hold = "L2";
+        // The Quick Map button's glyph: `quickMap` is the left bumper (`InputHandler` defaults), L1 on the
+        // PlayStation pad, which is the port's `input::bind::QUICK_MAP`.
+        const _: () = assert!(crate::input::bind::QUICK_MAP == psx_pad::button::L1);
+        let hold = "L1";
         let line_w = panel_width(HOLD) + 8 + panel_width(hold);
         panel_text(160 - line_w / 2, y + ROW, HOLD);
         panel_text(160 - line_w / 2 + panel_width(HOLD) + 8, y + ROW, hold);

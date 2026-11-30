@@ -40,27 +40,29 @@ import hashlib, json, struct
 from PIL import Image
 from source import Source, ROOT, dump
 from cook import native_sprite, tk_sprite
+from focus import fsm_variables
 import language
 
 GAME_MAP = 'Game_Map'
 # Area objects under Game_Map, in guest order, with the PlayerData bool that
 # owns each (`GameMap.QuickMap*`, `Quick Map` FSM) and its `Map Zones` key.
 AREAS = [
-    ('Town_Tutorial', 'mapDirtmouth', 'TOWN'),
-    ('Crossroads', 'mapCrossroads', 'CROSSROADS'),
+    ('Town_Tutorial', 'mapDirtmouth', 'TOWN', 0),
+    ('Crossroads', 'mapCrossroads', 'CROSSROADS', 0),
+    # Cornifer's Fungus1_06 map (and Iselda's once he has left Greenpath). Its rooms are on the second page: the first
+    # holds 247 of its 255 rows with Dirtmouth, the Crossroads, the Shaman, the Roller and the orb.
+    ('Green_Path', 'mapGreenpath', 'GREEN_PATH', 1),
 ]
-# Greenpath (`Green_Path`, owned by mapGreenpath, which Cornifer in Fungus1_06 and Iselda sell) is not cooked yet: the
-# one page this map owns is full. At SCALE 0.21 it holds 247 of 255 rows (the Shaman, the Roller and the orb about 135,
-# Dirtmouth 56, the Crossroads 67), and Greenpath's 25 rooms need about 63 more; at the smallest of SCALES (0.20) the
-# three areas pack to 295 rows. Fitting it needs a page decision (a second reservation in
-# shared/hk-cache/src/residency.rs, or each area's rooms streamed into the page as the Knight enters the area, which
-# reads at the area's gates) or a smaller scale for every area. Until then a Greenpath scene has no map room and the
-# quick map there says NO_MAP, as in an area whose map is not owned. Adding the row below is all the cook needs:
-#     ('Green_Path', 'mapGreenpath', 'GREEN_PATH'),
+# The pages, in VRAM halfwords: static page 18 (`MAP_PAGE`) and static page 17 (`MAP_PAGE_2`), both kept equal to
+# shared/hk-cache/src/residency.rs by tests/test_game_map.py. The second holds only rooms, under its own palette in its
+# own last row; scenes that use eighteen or more static pages write over it and the guest restores it from RAM.
+PAGE_XY_2 = (384 + 7 * 64, 256)
 # `mapDirtmouth` is a new-save default that nothing clears, so the port keeps no field for it: its area is always
 # owned (OWNED_ALWAYS). Every other owner is the PlayerData field of that name (game/src/player_data.rs NAMES).
 NEW_SAVE_OWNERS = {'mapDirtmouth'}
 OWNED_ALWAYS = 255
+# `MapPin`'s field for a pin whose FSM reads no such bool.
+NO_FIELD = 255
 # Pixels per map unit on the PS1 screen (x100). The source quick map shows the
 # Game Map at scale 1.55 under a HUD camera 16.2 units tall; 240 lines over
 # that is 23 pixels per unit. Larger keeps the one-pixel line art legible; the
@@ -74,9 +76,10 @@ PAGE = 256
 # 16-entry CLUTs across the page's 64 halfwords, so texels get rows 0..254.
 PAGE_XY = (896, 256)
 CLUT_ROW = PAGE - 1
-CLUT_XY = [(PAGE_XY[0] + 16 * i, PAGE_XY[1] + CLUT_ROW) for i in range(4)]
+CLUT_XY = [(PAGE_XY[0] + 16 * i, PAGE_XY[1] + CLUT_ROW) for i in range(4)] + [(PAGE_XY_2[0], PAGE_XY_2[1] + CLUT_ROW)]
 OUTPUT_RS = ROOT / 'data/game_map.rs'
 OUTPUT_BIN = ROOT / 'data/game-map.bin'
+OUTPUT_BIN_2 = ROOT / 'data/game-map-2.bin'
 MANIFEST = ROOT / 'data/game-map.rs'
 SHAMAN_RS = ROOT / 'data/shaman_art.rs'
 REPORT = ROOT / '.hkpsx/game-map.json'
@@ -120,6 +123,26 @@ def _scaled(image, scale):
     return premultiplied
 
 
+def _pin(source, file, comps):
+    """A map pin's rule, from its `FSM` (`Check`): shown while `Pin Type Bool` (`hasPinBench`, `hasPinShop`, ...) is
+    set and `Specific Bool` (the vendor met, say) is empty or set; a `Completed Bool` that is set hides it. None for a
+    child that is not such a pin."""
+    for c in comps:
+        if c.type.name != 'MonoBehaviour' or source.typename(c) != 'PlayMakerFSM':
+            continue
+        fsm = source.read(c)['fsm']
+        variables = fsm_variables(fsm)
+        if fsm['name'] != 'FSM' or 'Pin Type Bool' not in variables:
+            continue
+        check = next(s for s in fsm['states'] if s['name'] == 'Check')
+        tests = [n.rsplit('.', 1)[-1] for n in check['actionData']['actionNames']]
+        if tests.count('PlayerDataBoolTest') != 2 + ('Completed Bool' in variables) or 'StringCompare' not in tests:
+            raise ValueError(f'a map pin FSM no longer reads Pin Type Bool and Specific Bool: {tests}')
+        return {'field': variables['Pin Type Bool'], 'specific': variables.get('Specific Bool') or None,
+                'completed': variables.get('Completed Bool') or None}
+    return None
+
+
 def collect(source):
     """Every room, pin and the marker of the areas the slice reaches."""
     file, root = _game_map(source)
@@ -128,7 +151,7 @@ def collect(source):
     for gid in _children(source, file, root_t):
         by_name[file.objects[gid].peek_name()] = gid
     areas, rooms, pins = [], [], []
-    for area_index, (area_name, owner, zone_key) in enumerate(AREAS):
+    for area_index, (area_name, owner, zone_key, page) in enumerate(AREAS):
         gid = by_name[area_name]
         _ago, _ac, at = _tree(source, file, gid)
         origin = at['m_LocalPosition']
@@ -154,15 +177,16 @@ def collect(source):
                 raise ValueError(f'{room["name"]} is charted but carries no RoughMapRoom')
             for kid in _children(source, file, tr):
                 kgo, kcomps, ktr = _tree(source, file, kid)
-                if kgo['m_Name'] != 'pin_bench':
+                pin = _pin(source, file, kcomps)
+                if pin is None:
                     continue
                 pin_o, _ = _sprite(source, file, kcomps)
                 kp, ks = ktr['m_LocalPosition'], ktr['m_LocalScale']
-                pins.append({'room': room['name'], 'kind': 'bench', 'sprite_o': pin_o,
-                             'center': [room['center'][0] + kp['x'] * ls['x'], room['center'][1] + kp['y'] * ls['y']],
-                             'scale': ks['x'] * ls['x']})
+                pins.append(dict(pin, room=room['name'], name=kgo['m_Name'], sprite_o=pin_o, sprite=source.sid(pin_o),
+                                 center=[room['center'][0] + kp['x'] * ls['x'], room['center'][1] + kp['y'] * ls['y']],
+                                 scale=ks['x'] * ls['x']))
             area_rooms.append(room)
-        areas.append({'name': area_name, 'owner': owner, 'zone_key': zone_key, 'rooms': area_rooms})
+        areas.append({'name': area_name, 'owner': owner, 'zone_key': zone_key, 'page': page, 'rooms': area_rooms})
         rooms.extend(area_rooms)
     marker = by_name['Compass Icon']
     _mgo, mcomps, mtr = _tree(source, file, marker)
@@ -261,30 +285,46 @@ def cook():
     s_images, s_boxes, s_clips, orb_image, orb_box, s_sources = shaman.art(source)
     # And the Elder Baldur's spat Roller, which shares the Shaman's palette.
     r_images, r_boxes, r_clips, r_sources = blocker_roller.art(source)
-    bench_pins = [p for p in pins if p['room'] in {r['name'] for r in kept}]
+    # Pins: drawn only where the port keeps every field the pin's FSM reads; the others are reported.
+    from cornifer import player_fields
+    fields = player_fields()
+    kept_names = {r['name'] for r in kept}
+    map_pins, pins_refused = [], []
+    for p in pins:
+        missing = [f for f in (p['field'], p['specific'], p['completed']) if f and f not in fields]
+        if p['room'] not in kept_names or missing:
+            pins_refused.append({'room': p['room'], 'pin': p['name'],
+                                 'reason': f'no field for {missing}' if missing else 'its room is not cooked'})
+            continue
+        map_pins.append(p)
+    # One image per pin sprite, the bench pin's first.
+    pin_sprites = sorted({p['sprite'] for p in map_pins}, key=lambda sid: (sid != next(
+        (q['sprite'] for q in map_pins if q['field'] == 'hasPinBench'), None), sid))
     global SCALE
     for SCALE in SCALES:
-        # Images: rough then full per room, then the marker and the bench pin,
-        # then the Shaman's frames and the orb.
-        images = []
+        # Page A: rough then full per room of the first page's areas, then the marker and the pins, then the
+        # Shaman's frames and the orb. Page B: the second page's rooms.
+        images, images_b = [], []
         for room in kept:
+            target, page = (images_b, 1) if areas[room['area']]['page'] else (images, 0)
             if room['rough_o'] is not None:
                 image, _ = native_sprite(room['rough_o'])
-                room['rough_image'] = len(images)
-                images.append(_scaled(image, SCALE * room['scale'][0]))
+                room['rough_image'] = (page, len(target))
+                target.append(_scaled(image, SCALE * room['scale'][0]))
             else:
                 room['rough_image'] = None
             image, _ = native_sprite(room['full_o'])
-            room['full_image'] = len(images)
-            images.append(_scaled(image, SCALE * room['scale'][0]))
+            room['full_image'] = (page, len(target))
+            target.append(_scaled(image, SCALE * room['scale'][0]))
         room_count = len(images)
         marker_index = len(images)
         images.append(_scaled(marker['image'], SCALE * marker['scale']))
-        pin_index = None
-        if bench_pins:
-            pin_image, _ = native_sprite(bench_pins[0]['sprite_o'])
-            pin_index = len(images)
-            images.append(_scaled(pin_image, SCALE * bench_pins[0]['scale']))
+        pin_image_index = {}
+        for sid in pin_sprites:
+            p = next(q for q in map_pins if q['sprite'] == sid)
+            pin_image, _ = native_sprite(p['sprite_o'])
+            pin_image_index[sid] = len(images)
+            images.append(_scaled(pin_image, SCALE * p['scale']))
         icon_end = len(images)
         shaman_base = len(images)
         images.extend(_hard(im) for im in s_images)
@@ -294,6 +334,7 @@ def cook():
         images.append(_hard(orb_image))
         try:
             placed, rows = _pack(images)
+            placed_b, rows_b = _pack(images_b) if images_b else ([], 0)
             break
         except ValueError as error:
             last = error
@@ -305,16 +346,26 @@ def cook():
     shaman_palette, shaman_indices = _quantize(images[shaman_base:orb_index], 15)
     orb_palette, orb_indices = _quantize(images[orb_index:], 15)
     indices = room_indices + icon_indices + shaman_indices + orb_indices
-    page = bytearray(PAGE // 2 * rows)
-    for im, (x0, y0), idx in zip(images, placed, indices):
-        for y in range(im.height):
-            for x in range(im.width):
-                v = idx[y * im.width + x]
-                if v:
-                    at = (y0 + y) * (PAGE // 2) + (x0 + x) // 2
-                    page[at] |= v << (((x0 + x) & 1) * 4)
+
+    def paint(imgs, spots, idxs, height):
+        page = bytearray(PAGE // 2 * height)
+        for im, (x0, y0), idx in zip(imgs, spots, idxs):
+            for y in range(im.height):
+                for x in range(im.width):
+                    v = idx[y * im.width + x]
+                    if v:
+                        at = (y0 + y) * (PAGE // 2) + (x0 + x) // 2
+                        page[at] |= v << (((x0 + x) & 1) * 4)
+        return bytes(page)
     # Page rows, then the palette row: rooms, icons, the Shaman, the orb.
-    blob = bytes(page) + b''.join(struct.pack('<16H', *p) for p in (room_palette, icon_palette, shaman_palette, orb_palette))
+    blob = paint(images, placed, indices, rows) + b''.join(
+        struct.pack('<16H', *p) for p in (room_palette, icon_palette, shaman_palette, orb_palette))
+    # The second page: its rows, then its rooms' palette (the first 16 halfwords of its last row).
+    if images_b:
+        palette_b, indices_b = _quantize(images_b, 15)
+        blob_b = paint(images_b, placed_b, indices_b, rows_b) + struct.pack('<16H', *palette_b)
+    else:
+        blob_b = struct.pack('<16H', *([0] * 16))
     # The Shaman's frame table, for game/src/shaman.rs.
     q = lambda v: round(v * 65536)
     frame = lambda i, box, clut: 'MapFrame{u:%d,v:%d,w:%d,h:%d,clut:%d,bounds:[%s]}' % (
@@ -329,9 +380,15 @@ def cook():
             c['start'], c['count'], c['fps'], c['wrap']) for c in r_clips) + '];\n'
         'pub const ROLLER_FRAMES:&[MapFrame]=&[' + ','.join(frame(roller_base + i, box, 2) for i, box in enumerate(r_boxes)) + '];\n')
     OUTPUT_BIN.write_bytes(blob)
+    OUTPUT_BIN_2.write_bytes(blob_b)
 
-    def tex(i):
-        (x, y), im = placed[i], images[i]
+    def image(ref):
+        page, i = ref
+        return (images_b if page else images)[i]
+
+    def tex(ref):
+        page, i = ref
+        (x, y), im = (placed_b if page else placed)[i], image(ref)
         return f'MapTex{{u:{x},v:{y},w:{im.width},h:{im.height}}}'
 
     zones = language.sheet(source, 'Map Zones')
@@ -340,7 +397,9 @@ def cook():
     lines = ['// Generated by host/game_map.py from the local Windows source; no retail payload is embedded.',
              f'pub const MAP_ROWS:u16={rows};',
              f'pub const MAP_PAGE_XY:(u16,u16)=({PAGE_XY[0]},{PAGE_XY[1]});',
-             'pub const MAP_CLUT_XY:[(u16,u16);4]=[' + ','.join(f'({x},{y})' for x, y in CLUT_XY) + '];',
+             f'pub const MAP_ROWS_2:u16={rows_b};',
+             f'pub const MAP_PAGE_2_XY:(u16,u16)=({PAGE_XY_2[0]},{PAGE_XY_2[1]});',
+             'pub const MAP_CLUT_XY:[(u16,u16);5]=[' + ','.join(f'({x},{y})' for x, y in CLUT_XY) + '];',
              'pub static MAP_AREAS:&[MapArea]=&[']
     area_extent = []
     first = 0
@@ -348,7 +407,7 @@ def cook():
         members = [r for r in kept if r['area'] == a_index]
         xs, ys = [], []
         for r in members:
-            im = images[r['full_image']]
+            im = image(r['full_image'])
             cx, cy = r['center']
             xs += [cx * SCALE * 100 - im.width / 2, cx * SCALE * 100 + im.width / 2]
             ys += [cy * SCALE * 100 - im.height / 2, cy * SCALE * 100 + im.height / 2]
@@ -362,15 +421,15 @@ def cook():
             owner = player_fields().get(area['owner'])
             if owner is None or owner >= OWNED_ALWAYS:
                 raise ValueError(f'{area["owner"]} owns the {area["name"]} map and game/src/player_data.rs has no field for it')
-        lines.append('MapArea{name:%s,owner:%d,first:%d,count:%d,w:%d,h:%d},' % (
-            _quote(name), owner, first, len(members), round(box[2] - box[0]), round(box[1] - box[3])))
+        lines.append('MapArea{name:%s,owner:%d,page:%d,first:%d,count:%d,w:%d,h:%d},' % (
+            _quote(name), owner, area['page'], first, len(members), round(box[2] - box[0]), round(box[1] - box[3])))
         first += len(members)
     lines.append('];')
     lines.append('pub static MAP_ROOMS:&[MapRoom]=&[')
     ordered = [r for a in range(len(areas)) for r in kept if r['area'] == a]
     for i, r in enumerate(ordered):
         box = area_extent[r['area']]
-        im = images[r['full_image']]
+        im = image(r['full_image'])
         # Top-left of the full sprite, in screen pixels from the area's top-left.
         x = r['center'][0] * SCALE * 100 - im.width / 2 - box[0]
         y = box[1] - (r['center'][1] * SCALE * 100 + im.height / 2)
@@ -381,7 +440,7 @@ def cook():
         # A rough sprite is not always the full one's size: centre it on the room.
         rdx = rdy = 0
         if r['rough_image'] is not None:
-            rim = images[r['rough_image']]
+            rim = image(r['rough_image'])
             rdx = round((im.width - rim.width) / 2)
             rdy = round((im.height - rim.height) / 2)
         lines.append('MapRoom{scene:%d,area:%d,charted:%s,x:%d,y:%d,rough:%s,rough_dx:%d,rough_dy:%d,full:%s},'
@@ -389,17 +448,21 @@ def cook():
                         round(x), round(y), rough, rdx, rdy, tex(r['full_image'])))
     lines.append('];')
     lines.append('pub static MAP_PINS:&[MapPin]=&[')
-    for p in bench_pins:
+    none = NO_FIELD
+    for p in map_pins:
         room = next(i for i, r in enumerate(ordered) if r['name'] == p['room'])
         box = area_extent[ordered[room]['area']]
-        pim = images[pin_index]
+        sprite = pin_sprites.index(p['sprite'])
+        pim = images[pin_image_index[p['sprite']]]
         x = p['center'][0] * SCALE * 100 - pim.width / 2 - box[0]
         y = box[1] - (p['center'][1] * SCALE * 100 + pim.height / 2)
-        lines.append('MapPin{room:%d,x:%d,y:%d},' % (room, round(x), round(y)))
+        lines.append('MapPin{room:%d,x:%d,y:%d,sprite:%d,field:%d,specific:%d,completed:%d},' % (
+            room, round(x), round(y), sprite, fields[p['field']], fields.get(p['specific'], none),
+            fields.get(p['completed'], none)))
     lines.append('];')
     lines.append(f'pub const NO_MAP:&str={_quote(prompts["NO_MAP"])};')
-    lines.append(f'pub const MAP_MARKER:MapTex={tex(marker_index)};')
-    lines.append(f'pub const MAP_BENCH_PIN:MapTex={tex(pin_index)};')
+    lines.append(f'pub const MAP_MARKER:MapTex={tex((0, marker_index))};')
+    lines.append('pub static MAP_PIN_SPRITES:&[MapTex]=&[' + ','.join(tex((0, pin_image_index[sid])) for sid in pin_sprites) + '];')
     # Scene id -> (area, room). A scene with no room of its own (a door room such
     # as Room_shop) takes the area and room of the scene its only gate leads to,
     # and the marker stands at that door: GameMap.PositionCompass's inRoom case.
@@ -454,7 +517,9 @@ def cook():
         return value
     MANIFEST.write_text('// Generated by host/game_map.py.\n'
                         f'pub const BANK_BYTES: usize = {len(blob)};\n'
-                        f'pub const BANK_CHECKSUM: u32 = {fnv(blob)};\n')
+                        f'pub const BANK_CHECKSUM: u32 = {fnv(blob)};\n'
+                        '/// The second page (data/game-map-2.bin), linked: restored from RAM, never read from the disc.\n'
+                        f'pub const BANK_2_BYTES: usize = {len(blob_b)};\n')
     dump(REPORT, {
         'format': 'HKMAP02', 'scale_px_per_unit': SCALE * 100, 'shaman_frames': len(s_images) + 1,
         'shaman_sources': s_sources, 'roller_sources': r_sources, 'page_rows': rows, 'page_xy': PAGE_XY,
@@ -462,7 +527,9 @@ def cook():
         'texels': sum(im.width * im.height for im in images),
         'areas': [{'name': a['name'], 'owner': a['owner'], 'rooms': [r['name'] for r in ordered if r['area'] == i]}
                   for i, a in enumerate(areas)],
-        'bench_pins': [p['room'] for p in bench_pins], 'door_rooms': doors, 'refused': refused,
+        'pins': [{'room': p['room'], 'pin': p['name'], 'field': p['field'], 'specific': p['specific']} for p in map_pins],
+        'pins_refused': pins_refused, 'page_2_rows': rows_b, 'page_2_bytes': len(blob_b),
+        'door_rooms': doors, 'refused': refused,
         'not_visited_on_load': manual,
         'marker_source': marker['source'],
         'rs_sha256': hashlib.sha256(OUTPUT_RS.read_bytes()).hexdigest(),
@@ -472,7 +539,7 @@ def cook():
     for im, xy in zip(images, placed):
         preview.alpha_composite(im, xy)
     preview.save(ROOT / '.hkpsx/game-map-page.png')
-    print(f'Game map: {len(ordered)} rooms in {len(areas)} areas, {len(bench_pins)} bench pins, '
+    print(f'Game map: {len(ordered)} rooms in {len(areas)} areas, {len(map_pins)} pins, page 2 {rows_b} rows, '
           f'{rows} of {PAGE} page rows, {len(blob)} bytes', flush=True)
 
 

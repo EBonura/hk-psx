@@ -55,12 +55,23 @@ rest, Cornifer's purchase, a map bought from Iselda while one is held) moves eve
 owned into `scenesMapped`, and only with the quill. `SetupMap` then shows Cornifer's charted rooms, rough until
 mapped, and with the quill every mapped room. Both lists are a bit per catalogue scene id in PlayerData ids 83 to 88.
 
-Pins: a room's `pin_bench` shows while `hasPinBench` is set and the room is shown. The other pins Iselda sells are
-recorded and not drawn.
+Pins: each pin child's `FSM` (`Check`) shows it while its `Pin Type Bool` is set, its `Specific Bool` is empty or set
+and its `Completed Bool` (if any) is not; the room must be shown. Cooked: the bench pins, the Hot Spring pin
+(Crossroads_30), the Grubfather's vendor pin (Crossroads_38) and Iselda's (Town, needs `metIselda`). The others read a
+field the port does not keep (`jijiMet`, `metSlyShop`, `metCharmSlug`, `hasPinStag`, `hasPinTram`, ...) and are listed
+in `.hkpsx/game-map.json` `pins_refused`.
+
+## The pages
+
+The map has two texture pages. Static page 18 (`MAP_PAGE`) holds Dirtmouth's and the Crossroads' rooms, the marker,
+the pins, the Shaman, the Roller and the orb (249 of 255 rows at scale 0.21), streamed once before the title and read
+back after the False Knight's arena. Static page 17 (`MAP_PAGE_2`) holds Greenpath's 20 rooms (63 rows) under their
+own palette. No VRAM is free for a page of its own, so page 17 is shared with the scenes of eighteen or more pages
+(Dirtmouth, Crossroads_04, the Mound, the arena); its 8,096 bytes are linked and uploaded again from RAM at the next
+gate into a smaller scene (`game_map::restore_second`), so no load reads the disc for it. Cost for the fit-phase
+ledger: 8,096 B of resident data, no VRAM beyond page 17's sharing.
 
 ## Open
 
-- Greenpath's room art is not cooked. The map's one texture page is full (247 of 255 rows: the Shaman, the
-  Roller and the orb about 135, Dirtmouth 56, the Crossroads 67 at scale 0.21); Greenpath needs about 63 more, and
-  all three at the smallest scale (0.20) pack to 295. Until a page decision, a Greenpath scene has no map room.
-- The other pins, markers and their placement on the map; the map's `Map Walk`.
+- Markers (bought, not placeable); the cocoon pin (needs `scenesEncounteredCocoon`); the map's `Map Walk`.
+- The NPC chain does not write `metIselda`, so her vendor pin never shows.

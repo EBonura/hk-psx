@@ -6,8 +6,8 @@ sync poll
 # `Geo Pause and GetMap` calls UpdateGameMap: with the quill the visited Fungus1_06 joins scenesMapped (its full
 # sprite replaces Cornifer's rough one). `Quick Map` shows Greenpath's 12 charted rooms and the bench pins of the two
 # charted bench rooms, Fungus1_01b and Fungus1_31 (Game_Map/Green_Path, read by host/game_map.py).
-# RED until Greenpath's room art is cooked (host/game_map.py AREAS: the map's page is full); until then the area has
-# no rooms and the map says NO_MAP.
+# Greenpath's rooms are on the map's second page (static page 17), uploaded from RAM before the title and again at any
+# gate into a scene of seventeen pages or fewer after one of eighteen or more (Dirtmouth, Crossroads_04) wrote over it.
 card greenpath-cornifer.mcd
 include title-continue.walk
 include greenpath-cornifer-buy.walk
