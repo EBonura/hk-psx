@@ -2095,6 +2095,10 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
     let mut next = start;
     let mut visited = 0u32;
     unsafe {
+        if start == 0 && !front {
+            // A back pass from the first draw: the ramp backdrop starts over.
+            RAMP_BACKDROP_FRESH = true;
+        }
         let scratch = occlusion_scratch::base();
         let occluders = (&*Scratch::occluders(scratch)).as_slice();
         let occluder_union = &*Scratch::union(scratch);
@@ -2381,6 +2385,16 @@ const RAMP_FLAT: i32 = 240;
 /// scenery colour, the stand-in for what is behind a sheet.
 static mut RAMP_TINTS: [[u8; 3]; 2] = [[0; 3]; 2];
 static mut RAMP_MEAN: [u8; 3] = [0; 3];
+/// Per screen row, the original's blend of the ramp bands drawn so far this
+/// frame across the whole screen width over the scene mean (undimmed): the
+/// stand-in for what is behind the next band. Without it, a band over another fog sheet took the scene mean
+/// for B, and since each blend rule's error is (w - 1 + a)*(B - M), w the
+/// weight the rule leaves on B (1, 1/2, 1/4, 0), the output stepped by
+/// (B - M) times the change in w wherever the rule changed (alpha 64, 160,
+/// 240): up to 70 levels of green in Fungus1_10, where up to four sheets
+/// overlap. Filled with the mean on the first band after RAMP_BACKDROP_FRESH.
+static mut RAMP_BACKDROP: [[u8; 3]; 240] = [[0; 3]; 240];
+static mut RAMP_BACKDROP_FRESH: bool = true;
 /// The scene's alpha-ramp colours (data/scene_grading.rs SCENE_FOGS).
 pub fn bind_ramps(scene: usize) {
     // The table rides with the scene grading the hero light includes.
@@ -2397,14 +2411,16 @@ pub fn bind_ramps(scene: usize) {
     }
 }
 /// One alpha-ramp band at screen vertices `v`: the original's B*(1 - a) + T*a
-/// with the PS1's blend equations (host/ramps.py has the derivation). M, the
-/// scene's mean scenery colour, stands in for B:
+/// with the PS1's blend equations (host/ramps.py has the derivation). S, the
+/// stand-in for B at each edge of the band, is RAMP_BACKDROP at that edge's
+/// row (the ramp bands already drawn this frame over the scene's mean
+/// scenery colour M):
 ///
-/// * a < 1/4: B + a*(T - M), a subtract pass for the channels where M is
+/// * a < 1/4: B + a*(T - S), a subtract pass for the channels where S is
 ///   above T and an add pass for those below;
-/// * 1/4 <= a < 1/2: one average pass of F = M + 2a*(T - M), B/2 + F/2;
+/// * 1/4 <= a < 1/2: one average pass of F = S + 2a*(T - S), B/2 + F/2;
 /// * a >= 1/2: an average pass of T first (the blend at 1/2, whatever B is),
-///   then one of the two above for a' = 2a - 1 with (M + T)/2 for M;
+///   then one of the two above for a' = 2a - 1 with (S + T)/2 for S;
 /// * a >= 240/255: a flat quad of T.
 ///
 /// The rule is taken at the band's middle alpha (the cooker splits bands
@@ -2414,7 +2430,8 @@ pub fn bind_ramps(scene: usize) {
 /// clipped edges is exact. The vignette's `factor` (256 full) scales the
 /// colours. A band is never faded (`set_opacity` takes only black-mask
 /// textures). Returns the packets written, at most host/ramps.py
-/// `band_packets` for the band.
+/// `band_packets` for the band (per-edge stand-ins change no pass count: the
+/// add/subtract rule already allows both passes).
 #[inline(never)]
 unsafe fn ramp_band(d: &Draw, factor: u32, v: [(i32, i32); 4]) -> u32 {
     use psx_hw::gpu::gp0;
@@ -2424,59 +2441,96 @@ unsafe fn ramp_band(d: &Draw, factor: u32, v: [(i32, i32); 4]) -> u32 {
     if left >= right || top >= bottom {
         return 0;
     }
+    let backdrop = &mut *(&raw mut RAMP_BACKDROP);
+    if RAMP_BACKDROP_FRESH {
+        RAMP_BACKDROP_FRESH = false;
+        backdrop.fill(RAMP_MEAN);
+    }
     let dim = |c: [u8; 3]| c.map(|x| (x as i32 * factor as i32) >> 8);
-    let tint = if d.tint[2] == 0 { [0; 3] } else { dim(RAMP_TINTS[(d.tint[2] as usize - 1) & 1]) };
-    let word = |c: [i32; 3]| c[0].clamp(0, 255) as u32 | (c[1].clamp(0, 255) as u32) << 8 | (c[2].clamp(0, 255) as u32) << 16;
-    let quad = [(left, top), (right, top), (left, bottom), (right, bottom)];
+    let full = if d.tint[2] == 0 { [0; 3] } else { RAMP_TINTS[(d.tint[2] as usize - 1) & 1] };
+    let tint = dim(full);
     let (a0, a1) = (d.tint[0] as i32, d.tint[1] as i32);
-    let mid = (a0 + a1) >> 1;
-    if mid >= RAMP_FLAT {
-        assert!(USED < CAP);
-        PACKETS[USED].write_flat(word(tint), quad.map(|p| vertex((p.0 as i16, p.1 as i16))));
-        USED += 1;
-        return 1;
-    }
-    // Alpha at the clipped edges, the one nearer the first edge first.
+    // Alpha at a row edge, the one nearer the first edge first.
     let alpha = |y: i32| (a0 + psx_math::int32::mul_div_i32(a1 - a0, y - y0, y1 - y0)).clamp(0, 255);
-    let (e0, e1) = if y0 <= y1 { (top, bottom) } else { (bottom, top) };
-    let quad = [(left, e0), (right, e0), (left, e1), (right, e1)].map(|p| vertex((p.0 as i16, p.1 as i16)));
-    // After k leading averages with T, what is left to blend is a' = 2^k*a - (2^k - 1)
-    // over (B + (2^k - 1)*T) / 2^k, whose stand-in is the same mix of M.
-    let k = (mid >= RAMP_TINT_FIRST) as i32;
-    let lift = |a: i32| (a << k) - ((1 << k) - 1) * 255;
-    let (l0, l1) = (lift(alpha(e0)).clamp(0, 255), lift(alpha(e1)).clamp(0, 255));
-    let mean = dim(RAMP_MEAN);
-    let base: [i32; 3] = core::array::from_fn(|c| (mean[c] + ((1 << k) - 1) * tint[c]) >> k);
-    let mode = |semi: u32| gp0::draw_mode(0, 0, semi, 0, true, true);
-    let mut passes = [(0u32, [0u32; 2]); 3];
-    let mut n = 0;
-    if k != 0 {
-        passes[n] = (mode(0), [word(tint); 2]);
-        n += 1;
-    }
-    if lift(mid) < RAMP_NET_BELOW {
-        let delta = |l: i32| -> [i32; 3] { core::array::from_fn(|c| l * (tint[c] - base[c]) / 255) };
-        let (d0, d1) = (delta(l0), delta(l1));
-        if d0.iter().chain(&d1).any(|&x| x < 0) {
-            passes[n] = (mode(2), [word(d0.map(|x| -x)), word(d1.map(|x| -x))]);
-            n += 1;
-        }
-        if d0.iter().chain(&d1).any(|&x| x > 0) {
-            passes[n] = (mode(1), [word(d0), word(d1)]);
-            n += 1;
-        }
-    } else {
-        let average = |l: i32| -> [i32; 3] { core::array::from_fn(|c| base[c] + 2 * l * (tint[c] - base[c]) / 255) };
-        passes[n] = (mode(0), [word(average(l0)), word(average(l1))]);
-        n += 1;
-    }
-    assert!(USED + n <= CAP);
-    let restore = gp0::draw_mode(0, 0, 0, 0, false, true);
-    for (i, &(m, colours)) in passes[..n].iter().enumerate() {
-        PACKETS[USED].write_ramp(m, colours, quad, (i + 1 == n).then_some(restore));
+    let mid = (a0 + a1) >> 1;
+    let n = if mid >= RAMP_FLAT {
+        let quad = [(left, top), (right, top), (left, bottom), (right, bottom)];
+        assert!(USED < CAP);
+        PACKETS[USED].write_flat(ramp_mix(false, 255, [0; 3], tint), quad.map(|p| vertex((p.0 as i16, p.1 as i16))));
         USED += 1;
+        1
+    } else {
+        let (e0, e1) = if y0 <= y1 { (top, bottom) } else { (bottom, top) };
+        let quad = [(left, e0), (right, e0), (left, e1), (right, e1)].map(|p| vertex((p.0 as i16, p.1 as i16)));
+        // After k leading averages with T, what is left to blend is a' = 2^k*a - (2^k - 1)
+        // over (B + (2^k - 1)*T) / 2^k, whose stand-in is the same mix of S.
+        let k = (mid >= RAMP_TINT_FIRST) as i32;
+        let lift = |a: i32| (a << k) - ((1 << k) - 1) * 255;
+        let (l0, l1) = (lift(alpha(e0)).clamp(0, 255), lift(alpha(e1)).clamp(0, 255));
+        // The stand-in at each edge's own row (the bottom edge is exclusive).
+        let base = |e: i32| -> [i32; 3] {
+            let s = dim(backdrop[if e == top { top } else { bottom - 1 } as usize]);
+            core::array::from_fn(|c| (s[c] + ((1 << k) - 1) * tint[c]) >> k)
+        };
+        let (s0, s1) = (base(e0), base(e1));
+        let mode = |semi: u32| gp0::draw_mode(0, 0, semi, 0, true, true);
+        let mut passes = [(0u32, [0u32; 2]); 3];
+        let mut n = 0;
+        if k != 0 {
+            passes[n] = (mode(0), [ramp_mix(false, 255, [0; 3], tint); 2]);
+            n += 1;
+        }
+        if lift(mid) < RAMP_NET_BELOW {
+            // Subtract the channels where S is above T, then add those below.
+            for (semi, sign) in [(2, -1), (1, 1)] {
+                let colours = [ramp_mix(false, sign * l0, s0, tint), ramp_mix(false, sign * l1, s1, tint)];
+                if colours != [0; 2] {
+                    passes[n] = (mode(semi), colours);
+                    n += 1;
+                }
+            }
+        } else {
+            passes[n] = (mode(0), [ramp_mix(true, 2 * l0, s0, tint), ramp_mix(true, 2 * l1, s1, tint)]);
+            n += 1;
+        }
+        assert!(USED + n <= CAP);
+        let restore = gp0::draw_mode(0, 0, 0, 0, false, true);
+        for (i, &(m, colours)) in passes[..n].iter().enumerate() {
+            PACKETS[USED].write_ramp(m, colours, quad, (i + 1 == n).then_some(restore));
+            USED += 1;
+        }
+        n as u32
+    };
+    // The original's blend of this band over the backdrop, row by row
+    // (x / 255 as (x * 257) >> 16, within one level). Only a band across the
+    // whole screen width: a row has one stand-in, and a sheet that ends on
+    // screen (Fungus1_01's, at its west end) would give it to the pixels past
+    // its end too (offline: a 34-pixel strip stepped by 54 levels there).
+    if left != 0 || right != 320 {
+        return n;
     }
-    n as u32
+    for y in top..bottom {
+        let a = alpha(y);
+        let row = &mut backdrop[y as usize];
+        for c in 0..3 {
+            let b = row[c] as i32;
+            row[c] = (b + (((full[c] as i32 - b) * a * 257) >> 16)) as u8;
+        }
+    }
+    n
+}
+/// One colour word of a ramp pass: per channel o + m*(t - s)/255, clamped to
+/// 0..255, where o is s for an average pass and 0 for an add or subtract pass
+/// (m negative for a subtract pass: only the channels where s is above t
+/// survive the clamp).
+#[inline(never)]
+fn ramp_mix(average: bool, m: i32, s: [i32; 3], t: [i32; 3]) -> u32 {
+    let mut word = 0;
+    for c in 0..3 {
+        let o = if average { s[c] } else { 0 };
+        word |= ((o + m * (t[c] - s[c]) / 255).clamp(0, 255) as u32) << (8 * c);
+    }
+    word
 }
 // Repair output is copied into DMA-owned packets before returning. No DMA or
 // interrupt references this scratch; keeping it here avoids clearing1.5KiB
