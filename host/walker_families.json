@@ -13,7 +13,7 @@
         "lunge": "Attack Lunge",
         "cooldown": "Attack Cooldown"
       },
-      "interpreter": false
+      "interpreter": true
     }
   ]
 }
