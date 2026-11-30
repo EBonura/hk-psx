@@ -963,6 +963,32 @@ fn assets_cached(root: &Path, force: bool) -> Result<bool> {
     Ok(false)
 }
 
+/// Re-record the asset cache's outputs after the steps that write into data/ behind it on every
+/// build (the FSM banks, the boot art, the module tables, the scene specs).
+///
+/// Those files sit among the asset outputs, so the record taken when the asset stage ended held
+/// the previous build's versions of them: when one of them changed (data/modules.rs after a
+/// module_edges.json edit, data/vengefly_fsm3.rs), the next build saw "2 generated output(s)
+/// differ" and reran the whole asset stage (hk-feat build2, 11-30: 25 minutes for nothing). Only
+/// done when the key still matches, so it never vouches for outputs of other cooker code.
+fn restamp_assets(root: &Path) -> Result<()> {
+    let cache = root.join(".hkpsx/assets-cache.json");
+    if !cache.exists() {
+        return Ok(());
+    }
+    let old = read_json(&cache)?;
+    let key = assets_key(root)?;
+    if old["key"].as_str() != Some(key.as_str()) {
+        return Ok(());
+    }
+    let outputs = asset_outputs(root)?;
+    std::fs::write(
+        &cache,
+        serde_json::to_string_pretty(&serde_json::json!({"key": key, "outputs": outputs}))?,
+    )?;
+    Ok(())
+}
+
 /// Whether a build carries the opening movies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum IntroPlan {
@@ -1168,6 +1194,8 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     scene_specs::pack(root)?;
     scene_specs::test(root)?;
     guest_manifest::pack(root)?;
+    restamp_assets(root)?;
+    phase("host tests");
     // The host suite is cheap and nothing else ran it, so a cooker regression
     // used to survive whole builds: adding a required constant to
     // `generated_params` broke a fixture and nine builds shipped before anyone
