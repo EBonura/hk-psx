@@ -1395,6 +1395,8 @@ pub fn simulate(
                 // `TakeMP` in `Level Check 2` and `Scream Burst 1`: the same `MP Cost`.
                 game.vitals.soul = game.vitals.soul.saturating_sub(hero.fireball.cost);
                 if cue == hk_sim::SpellCue::Burst {
+                    // `Scream Burst 1`'s `HERO CAST SPELL` broadcast.
+                    unsafe { enemies::HERO_CAST_SPELL = true }
                     camera::request(camera::Shake::Big);
                     // `hero_scream_spell` began with the antic; the cast sound stands in where it cannot.
                     if !scene_sfx::spell_ready() {
@@ -1439,6 +1441,9 @@ pub fn simulate(
         }
         // `Fireball Top`'s `Cast Left`/`Cast Right` play the cast as the ball leaves.
         if was_antic && game.cast.phase == hk_sim::CastPhase::Recoil {
+            // `Fireball Recoil`'s `HERO CAST SPELL` broadcast (the source sends it once `Fireball 1`'s
+            // clip has run, a few frames after the ball leaves; the port sends it as the ball leaves).
+            unsafe { enemies::HERO_CAST_SPELL = true }
             ability_sound(audio::FIREBALL);
             ability_fx::cast(&game.player);
         }
@@ -2314,6 +2319,10 @@ pub fn simulate(
                     attacks.end_swing();
                 }
             }
+        }
+        // `Quake1 Land`'s (and `Q2 Land`'s) `HERO CAST SPELL` broadcast, on the tick the Dive meets the floor.
+        if matches!(game.player.spell, hk_sim::HeroSpell::QuakeLand(0)) {
+            unsafe { enemies::HERO_CAST_SPELL = true }
         }
         let enemy_events = game.enemies.tick(
             r,

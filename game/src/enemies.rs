@@ -11,6 +11,12 @@ pub(crate) mod hornet;
 mod moss_knight;
 #[path = "enemies/vengefly_king.rs"]
 mod vengefly_king;
+#[path = "enemies/hornet_encounter.rs"]
+mod hornet_encounter;
+/// `HERO CAST SPELL`, which the Knight's `Spell Control` broadcasts to every FSM: set by the frame where the
+/// source sends it and taken by the next `EnemyWorld::tick` (`RunnerContext::spell_cast`). Only GP1 of Hornet's
+/// sightings listens. Resident, so the frame's write needs no module.
+pub static mut HERO_CAST_SPELL: bool = false;
 /// Ticks until the Cloak Corpse's shiny wakes: `Cloak Corpse Control` waits for `HORNET LEAVE`, then `Fall Pause` (0.5 s) and
 /// `Fall` (0.4 s) before `Activate Item`. u16::MAX while Hornet has not left yet; the fight sets both, a later visit finds
 /// the shiny already active (`Check PD`).
@@ -274,6 +280,8 @@ struct RunnerContext {
     /// this falls as the frame's releases are taken and a second Hatcher on the
     /// same frame sees what the first one left.
     cage_children: u16,
+    /// `HERO CAST SPELL` arrived since the last tick (`HERO_CAST_SPELL`).
+    spell_cast: bool,
 }
 
 /// The False Knight's streamed art is in the arena (disc.rs `tail_ready`); host tests have no disc.
@@ -1665,6 +1673,7 @@ enum Runtime {
     HuskGuard(HuskGuardRuntime),
     Blocker(BlockerRuntime),
     Pigeon(PigeonRuntime),
+    HornetEncounter(hornet_encounter::Sighted),
     /// No senses and no body: only the looping clip's clock advances.
     Static {
         animation_tick: u32,
@@ -1934,6 +1943,14 @@ impl Actor {
     fn pigeon(&self) -> Option<PigeonRuntime> {
         if let Runtime::Pigeon(p) = self.runtime {
             crate::modules::require(crate::modules::PIGEON).then_some(p)
+        } else {
+            None
+        }
+    }
+    /// One of Hornet's Greenpath sightings; her code rides the Pigeon's module.
+    fn hornet_encounter(&self) -> Option<hornet_encounter::Sighted> {
+        if let Runtime::HornetEncounter(h) = self.runtime {
+            crate::modules::require(crate::modules::PIGEON).then_some(h)
         } else {
             None
         }
@@ -2335,6 +2352,9 @@ impl Actor {
                     ),
                     animation_tick: 0,
                 }),
+                ActorController::HornetEncounter { sighting, .. } => {
+                    Runtime::HornetEncounter(hornet_encounter::Sighted::new(sighting))
+                }
                 ActorController::Static { .. } => Runtime::Static { animation_tick: 0 },
                 // `initial_direction` carries the sign the cooker read off the
                 // placement's transform scale, and a positive source scale is
@@ -2881,6 +2901,18 @@ impl Actor {
             self.spawn_state = SpawnState::Ready;
             self.advance_pigeon(&mut bird, count, &edge, context);
             self.runtime = Runtime::Pigeon(bird);
+            assert!(
+                self.x.abs() < 512 * ONE && self.y.abs() < 512 * ONE,
+                "enemy left validated Q16 scene bounds"
+            );
+            return;
+        }
+        if let Some(mut sighted) = self.hornet_encounter() {
+            // GP1 and GP2 have no collider at all and GP3's body is solved in `advance` from
+            // her jump on; none of them reaches the shared solver below.
+            self.spawn_state = SpawnState::Ready;
+            hornet_encounter::advance(self, &mut sighted, spec, count, &edge, context);
+            self.runtime = Runtime::HornetEncounter(sighted);
             assert!(
                 self.x.abs() < 512 * ONE && self.y.abs() < 512 * ONE,
                 "enemy left validated Q16 scene bounds"
@@ -6153,7 +6185,7 @@ impl EnemyWorld {
     }
     /// The walker's raw words, read-only route telemetry, published once a tick: `HK_ACT`, the live bodied
     /// actors of `scene` as `{x, y}` (Q16 world units; x is `ACT_NONE` for a slot that holds none: empty, dead,
-    /// or a looping prop), and the False Knight's own (`HK_FK_*`, `HK_WAVE`). A walk script derives what it
+    /// a looping prop or one of Hornet's sightings), and the False Knight's own (`HK_FK_*`, `HK_WAVE`). A walk script derives what it
     /// reacts to (a foe in the swing's box, a gap to close, a Focus safe to start) as expressions the gate
     /// evaluates over these (docs/ROUTES.md, Walks), so none of that logic is code on the disc.
     #[cfg_attr(not(test), optimize(size))]
@@ -6172,9 +6204,13 @@ impl EnemyWorld {
             }
             let mut row = [ACT_NONE, 0];
             let mut ranged = [0; 2];
-            // A parked reserve (Gruz Mother's flies, the Vengefly King's summons) waits off the map, out of play.
+            // A parked reserve (Gruz Mother's flies, the Vengefly King's summons) waits off the map, out of play. Hornet's
+            // Greenpath sightings are no foe: the nail passes through her, so a walk must not swing at her.
             let live = entry.as_ref().filter(|a| {
-                a.scene == scene && !a.health.dead && !matches!(a.runtime, Runtime::Static { .. }) && !a.parked_reserve()
+                a.scene == scene
+                    && !a.health.dead
+                    && !matches!(a.runtime, Runtime::Static { .. } | Runtime::HornetEncounter(_))
+                    && !a.parked_reserve()
             });
             if let Some(a) = live {
                 row = [a.x, a.y];
@@ -6281,6 +6317,7 @@ impl EnemyWorld {
                 Runtime::FatFly(_) => 22,
                 Runtime::MossKnight(_) => 23,
                 Runtime::VengeflyKing(_) => 24,
+                Runtime::HornetEncounter(_) => 25,
             };
             let flags =
                 a.grounded as u32 | (a.health.dead as u32) << 1 | ((a.health.flash > 0) as u32) << 2;
@@ -6701,6 +6738,7 @@ impl EnemyWorld {
             hero: [player.x, player.y],
             hero_body: body,
             cage_children: 0,
+            spell_cast: unsafe { core::mem::replace(&mut *(&raw mut HERO_CAST_SPELL), false) },
         };
         // `GetChildCount(Cage)`: the scene's parked cage members. One pass over
         // the pool, because the cage is scene-wide and a Hatcher only fires
@@ -6854,6 +6892,10 @@ impl EnemyWorld {
             {
                 continue;
             }
+            // Hornet's sighting the same way once `Destroy` (or `Init`'s gate) has removed her.
+            if actor.hornet_encounter().is_some_and(|h| h.controller.gone()) {
+                continue;
+            }
             // WalkLeftRight keeps running independently of the Knight/camera.
             // A cooked view boundary is not a source scene or FSM boundary.
             let (x, y) = actor.corpse.map_or((actor.x, actor.y), |c| (c.x, c.y));
@@ -6922,6 +6964,11 @@ impl EnemyWorld {
                 }
             }
             if actor.health.dead {
+                continue;
+            }
+            // Hornet's sightings carry no HealthManager and no DamageHero: no nail, spell, Dream
+            // Nail or contact pass reaches her.
+            if matches!(actor.runtime, Runtime::HornetEncounter(_)) {
                 continue;
             }
             if (actor.runner().is_some() || actor.zombie_shield().is_some())
@@ -7238,6 +7285,8 @@ impl EnemyWorld {
                                     crate::blocker_terrain::killed(actor.scene, actor.source_id);
                                 }
                                 Runtime::Pigeon(p) => p.controller.die(),
+                                // Never struck: the pass above skips her.
+                                Runtime::HornetEncounter(_) => {}
                                 // The False Knight answers the nail through its
                                 // own branch above and never reaches this one.
                                 Runtime::Crawler(_)
@@ -7851,6 +7900,16 @@ impl EnemyWorld {
                     bird.animation_tick,
                     (actor.x, actor.y),
                     bird.controller.facing(),
+                )
+            } else if let Some(sighted) = actor.hornet_encounter() {
+                if sighted.controller.gone() {
+                    continue;
+                }
+                (
+                    sighted.clip(spec),
+                    sighted.animation_tick,
+                    (actor.x, actor.y),
+                    sighted.controller.facing(),
                 )
             } else if let Some(animation_tick) = actor.immobile() {
                 let ActorController::Static { idle_clip } = spec.controller else {
@@ -8858,6 +8917,7 @@ mod hatcher_pool_tests {
                 hero[1] + ONE,
             ],
             cage_children,
+            spell_cast: false,
         }
     }
     fn world() -> EnemyWorld {
@@ -9161,6 +9221,7 @@ mod runner_runtime_tests {
                 y + crate::PARAMS.top,
             ],
             cage_children: 0,
+            spell_cast: false,
         }
     }
     fn advance(actor: &mut Actor, room: &Room, c: RunnerContext, events: &mut Vec<RunnerEvent>) {

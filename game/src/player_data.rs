@@ -96,6 +96,9 @@ pub const ELDERBUG_SPEECH_MAP_SHOP: Field = 77;
 /// `minerEarly`: Myla's lines once the Knight has a spell (Crossroads_45 `Miner` `Conversation
 /// Control`, `Early Choice`), counted up by her cooked choice rows.
 pub const MINER_EARLY: Field = 78;
+/// `hornetGreenpath`: Hornet's Greenpath sightings seen (game/src/enemies/hornet_encounter.rs).
+pub const HORNET_GREENPATH: Field = find("hornetGreenpath");
+const _: () = assert!(HORNET_GREENPATH < COUNT);
 
 pub const COUNT: usize = 79;
 pub const NAMES: [&str; COUNT] = [

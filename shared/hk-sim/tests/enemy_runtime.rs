@@ -478,6 +478,12 @@ mod persist {
     pub fn set_player(bit: u32) {
         PLAYER.with(|p| p.borrow_mut().put(bit as usize, true))
     }
+    pub fn int(field: usize) -> i32 {
+        PLAYER.with(|p| p.borrow().get(field))
+    }
+    pub fn set_int(field: usize, value: i32) {
+        PLAYER.with(|p| p.borrow_mut().set(field, value))
+    }
 }
 /// The arena gates. The real module links the cooked `(slot, gate, edges)`
 /// table, which `tests/battle_gates_runtime.rs` drives directly; what this
@@ -686,6 +692,9 @@ mod scene_sfx {
     pub const MOSS_CHARGER_CHARGING: u8 = 65;
     pub const MOSS_CHARGER_SMALL_RUN: u8 = 66;
     pub const MOSSY_VAGABONDS_INFECTED_THROB: u8 = 67;
+    pub const HORNET_YELL_03: u8 = 79;
+    pub const HORNET_JUMP: u8 = 80;
+    pub const HORNET_LAND: u8 = 81;
     pub const BLOCKER_OPEN: u8 = 68;
     pub const BLOCKER_CLOSE: u8 = 69;
     pub const BLOCKER_SPIT: u8 = 70;
@@ -2784,6 +2793,186 @@ fn a_pigeon_dies_to_one_hit_and_leaves_no_corpse() {
         assert_eq!(events.hits, 0, "there is nothing left to hit");
     }
     assert!(submitted(&w, &r, &room).is_empty());
+}
+
+/// Hornet's GP2 sighting (Fungus1_10 `Hornet Encounter GP2`): no body collider, so the spec box
+/// is the empty one at her origin; `walk_clip` is Idle and `turn_clip` Run, and the extra slots
+/// repeat Idle (host/actors.py).
+const HORNET_GP2: ActorSpec = ActorSpec {
+    controller: ActorController::HornetEncounter { sighting: 1, clips: [0, 0, 0] },
+    bounds: [0; 4],
+    health: EnemyParams {
+        health: 1,
+        contact_damage: 0,
+        evasion_ticks: 12,
+        invincible: true,
+        damage_override: false,
+    },
+    walk: WalkParams {
+        speed: 0,
+        turn_ticks: 0,
+        turn_cooldown_ticks: 0,
+    },
+    walk_clip: 0,
+    turn_clip: 1,
+    corpse: None,
+    recoil_speed: 0,
+    recoil_ticks: 0,
+    dream_soul: 0,
+};
+/// Authored at scale -1, which the placement writes as +1.
+const HORNET_GP2_AT: hk_sim::ActorPlacement = hk_sim::ActorPlacement {
+    source_id: 1391108,
+    x: 0,
+    y: 4 * ONE,
+    initial_direction: 1,
+    ..PLACEMENT
+};
+/// GP3 (Fungus1_30): her solid box at the authored scale -1, standing on the fixture's floor.
+const HORNET_GP3: ActorSpec = ActorSpec {
+    controller: ActorController::HornetEncounter { sighting: 2, clips: [2, 3, 0] },
+    bounds: [-36899, -101376, 33656, 25950],
+    turn_clip: 1,
+    ..HORNET_GP2
+};
+const HORNET_GP3_AT: hk_sim::ActorPlacement = hk_sim::ActorPlacement {
+    source_id: 1573957,
+    x: 0,
+    y: 101377,
+    initial_direction: 1,
+    ..PLACEMENT
+};
+fn hornet_region(actors: &'static [(hk_sim::ActorPlacement, &'static ActorSpec)]) -> world::Region {
+    world::Region {
+        scene: 0,
+        bounds: [-20 * ONE, -5 * ONE, 20 * ONE, 20 * ONE],
+        collision_bounds: [-23 * ONE, -10 * ONE, 23 * ONE, 25 * ONE],
+        actors,
+    }
+}
+/// A room carrying her clips at their source counts (12 fps; Idle 6 loop, Run 8 loop, then GP3's
+/// Jump Full 10, Soft Land 3 and Jump 4), and the floor at y = 0.
+fn hornet_room() -> Vec<u8> {
+    let clips: [(u32, u32, u32); 5] = [(6, 12, 0), (8, 12, 0), (3, 12, 2), (4, 12, 2), (10, 12, 1)];
+    let frames = 10;
+    let mut b = Vec::from(*b"HKROOM02");
+    for n in [1u32, 1, 0, frames, clips.len() as u32, 1, 0, 0] {
+        b.extend(n.to_le_bytes());
+    }
+    for n in [0u16, 0, 0, 4, 4, 0] {
+        b.extend(n.to_le_bytes());
+    }
+    b.extend(0u32.to_le_bytes());
+    for _ in 0..frames {
+        for n in [0i32, -ONE / 2, -ONE, ONE / 2, ONE] {
+            b.extend(n.to_le_bytes());
+        }
+    }
+    for (count, fps, wrap) in clips {
+        for n in [0u32, count, fps * 65536, wrap] {
+            b.extend(n.to_le_bytes());
+        }
+    }
+    for n in [-20 * ONE, 0, 20 * ONE, 0] {
+        b.extend(n.to_le_bytes());
+    }
+    b.resize(b.len() + 32 + 32768, 0);
+    b
+}
+fn hornet_greenpath() -> i32 {
+    persist::int(player_data::HORNET_GREENPATH)
+}
+fn set_hornet_greenpath(value: i32) {
+    persist::set_int(player_data::HORNET_GREENPATH, value)
+}
+
+/// GP2 through the real runtime: she stands until the Knight enters `Evade Range`, then runs left
+/// at ten units a second, counts the sighting, and neither hurts him nor answers his nail.
+#[test]
+fn hornet_gp2_waits_then_runs_off_and_counts_two() {
+    set_hornet_greenpath(0);
+    let bytes = hornet_room();
+    let room = hk_format::Room::parse(&bytes).unwrap();
+    let r = hornet_region(&[(HORNET_GP2_AT, &HORNET_GP2)]);
+    let mut w = enemies::EnemyWorld::new();
+    let mut v = Vitals::new(VITAL_PARAMS);
+    let quiet = Nail::new();
+    let before = v.health;
+    // Left of her: outside the box, which at scale -1 stands to her right.
+    let mut far = Player::spawn(-8 * ONE, 4 * ONE);
+    for _ in 0..120 {
+        tick(&mut w, &r, &room, &mut far, &mut v, &quiet);
+    }
+    assert_eq!(w.actor_state(0, 1391108), Some((0, 4 * ONE, 1)));
+    assert_eq!(submitted(&w, &r, &room).len(), 1, "she stands and draws");
+    assert_eq!(hornet_greenpath(), 0);
+    // Into the box, swinging: she leaves, and the nail finds nothing.
+    let mut near = Player::spawn(5 * ONE, 4 * ONE);
+    let mut nail = Nail::new();
+    nail.active = true;
+    nail.age = 1;
+    let events = tick(&mut w, &r, &room, &mut near, &mut v, &nail);
+    assert_eq!((events.hits, events.kills), (0, 0), "the nail passes through her");
+    assert_eq!(hornet_greenpath(), 2, "`Leave` counts the sighting");
+    let (x, y, _) = w.actor_state(0, 1391108).unwrap();
+    assert_eq!((x, y), (-hk_sim::hornet_encounter::GP2_LEAVE_VX.abs() / 60, 4 * ONE));
+    // Standing in her as she goes costs nothing either.
+    let mut inside = Player::spawn(x, 4 * ONE);
+    for _ in 0..60 {
+        tick(&mut w, &r, &room, &mut inside, &mut v, &quiet);
+    }
+    assert_eq!(v.health, before, "no DamageHero");
+    let (x, _, _) = w.actor_state(0, 1391108).unwrap();
+    assert!(x <= -10 * ONE + ONE, "a second of running at 10 a second, reached {x}");
+    // A later load of the room seats her gone: `Init`'s gate sees 2 > 1.
+    let mut w = enemies::EnemyWorld::new();
+    tick(&mut w, &r, &room, &mut far, &mut v, &quiet);
+    assert!(submitted(&w, &r, &room).is_empty(), "a counted sighting does not come back");
+    set_hornet_greenpath(0);
+}
+
+/// GP3: the jump lifts her off the floor, gravity brings her down onto it, `Soft Land` plays, and
+/// `Jump Out` takes her straight up at 28 a second whatever gravity does.
+#[test]
+fn hornet_gp3_jumps_lands_on_the_floor_and_leaves_upwards() {
+    set_hornet_greenpath(2);
+    let bytes = hornet_room();
+    let room = hk_format::Room::parse(&bytes).unwrap();
+    let r = hornet_region(&[(HORNET_GP3_AT, &HORNET_GP3)]);
+    let mut w = enemies::EnemyWorld::new();
+    let mut v = Vitals::new(VITAL_PARAMS);
+    let quiet = Nail::new();
+    let mut far = Player::spawn(-10 * ONE, 4 * ONE);
+    for _ in 0..30 {
+        tick(&mut w, &r, &room, &mut far, &mut v, &quiet);
+    }
+    assert_eq!(w.actor_state(0, 1573957), Some((0, 101377, 1)), "she rests where she is authored");
+    let mut near = Player::spawn(3 * ONE, 4 * ONE);
+    tick(&mut w, &r, &room, &mut near, &mut v, &quiet);
+    assert_eq!(hornet_greenpath(), 3);
+    let mut peak = 0;
+    let mut landed_at = None;
+    for t in 0..120 {
+        tick(&mut w, &r, &room, &mut far, &mut v, &quiet);
+        let (x, y, _) = w.actor_state(0, 1573957).unwrap();
+        peak = peak.max(y);
+        if t > 5 && landed_at.is_none() && y <= 101377 + ONE / 8 {
+            landed_at = Some((t, x));
+        }
+    }
+    // (7, 28) under 60 of gravity: about 6.5 units up and 6.5 across before she lands.
+    assert!(peak > 101377 + 6 * ONE, "the jump's apex {peak}");
+    let (t, x) = landed_at.expect("she lands on the floor");
+    assert!((50..62).contains(&t), "airborne for {t} ticks");
+    assert!((6 * ONE..7 * ONE).contains(&x), "landed at {x}");
+    // The landing stopped her, and `Jump Out` then carries her up at 28 a second.
+    for _ in 0..40 {
+        tick(&mut w, &r, &room, &mut far, &mut v, &quiet);
+    }
+    let (x2, y2, _) = w.actor_state(0, 1573957).unwrap();
+    assert!((x2 - x).abs() <= ONE / 4, "x held after the landing: {x} to {x2}");
+    assert!(y2 > 101377 + 4 * ONE, "Jump Out lifts her: {y2}");
+    set_hornet_greenpath(0);
 }
 
 /// Gruz Mother at its cooked body box (host/false_knight_art.py's Gruz Mother
