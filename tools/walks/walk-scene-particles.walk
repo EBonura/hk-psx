@@ -1,0 +1,17 @@
+name walk-scene-particles
+title Scene particles outside King's Pass: Dirtmouth's and Crossroads_01's looping scenery systems are raised while the camera is near them (break_effects/scenery.rs, Pool::raise_ambient)
+max_ticks 6000
+sync poll
+# Which systems a scene cooks, and with what period, is in the break-effects report (`scenery 0xe0nn` rows, and the
+# refusals under other_parts). HK_AMBIENT_RAISED counts raises; HK_PARTICLES_SPAWNED the pool's spawns. Still points:
+# tick of check town-loops (Dirtmouth street) and of check well-floor-loops (Crossroads_01's floor, where the well
+# lands), for frames to compare against the original at the same places.
+card town-continue.mcd
+include title-continue.walk
+wait 300
+check town-loops HK_AMBIENT_RAISED ge 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold right until HK_SCENE_GATE_LOADS ge 1 timeout 1500        # along the street and down the well
+wait until HK_GAME_MODE == 1 timeout 1800
+wait until HK_WALK_READY == 1 timeout 600
+wait 300
+check well-floor-loops HK_AMBIENT_RAISED ge 2 ; HK_PARTICLES_DROPPED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0

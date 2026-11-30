@@ -115,6 +115,9 @@ pub fn pool() -> &'static mut Pool {
 }
 #[no_mangle]
 pub static mut HK_PARTICLES_ACTIVE: u32 = 0;
+/// Looping scenery systems raised (`Pool::raise_ambient`), for walks.
+#[no_mangle]
+pub static mut HK_AMBIENT_RAISED: u32 = 0;
 #[no_mangle]
 pub static mut HK_PARTICLES_SPAWNED: u32 = 0;
 #[no_mangle]
@@ -270,6 +273,7 @@ impl Pool {
                 continue;
             }
             self.spawn_break_salted(scene, usize::from(e.owner), [0, 0]);
+            unsafe { HK_AMBIENT_RAISED = HK_AMBIENT_RAISED.wrapping_add(1) };
         }
     }
     pub fn spawn_grass(&mut self, scene: usize, emitter: EmitterSpec, bank: Bank) {
