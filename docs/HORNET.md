@@ -104,7 +104,7 @@ fight reuses it, its first 8,365 polls are the road's).
   (13 views) is not admitted.
 - Fungus1_04's other exit, to Fungus1_25, is not admitted either, so nothing the Cloak opens in Greenpath can be walked to yet.
 
-## Greenpath sightings (not ported; read of the source, 2026-11-06)
+## Greenpath sightings (read of the source 2026-11-06, ported 2026-11-30)
 
 `hornetGreenpath` is the counter. Three objects write it, one script raises it: `Hornet Encounter GP1` (Fungus1_02, at 6.42, 61.49),
 `GP2` (Fungus1_10, at 17.12, 13.46, scale x -1) and `GP3` (Fungus1_30, at 88.69, 23.68, scale x -1, layer 18, with a solid 1.08 x 1.94
@@ -131,3 +131,14 @@ must share the boss bank's 16 palettes and stay streamed. (4) The sounds, from t
 
 It is a feature of its own (module code, a cook change that re-keys three scenes, a bank), not a data fix, and it adds RAM to rooms that
 are already on the route; it belongs after hk-resident lands.
+
+**The port (2026-11-30).** The three objects are actors of a kind of their own, `HornetEncounter`: host/hornet_encounter.py finds them by
+the FSM (no HealthManager, so `actor_sources`' scan never saw them), tells them apart by fingerprint and proves every number against the
+install; `hk_sim::hornet_encounter` is the controller, game/src/enemies/hornet_encounter.rs the runtime, riding the `pigeon` code module.
+Her clips come from her own library through each scene's actor bank (GP1 23 frames, 22,340 texel bytes; GP2 14, 12,976; GP3 19 images
+for 23 frames, 18,192). Two things the table above leaves out and the port does: the trigger children mirror with her `SetScale`, so after
+GP1's `Turn` its `Evade Range` stands in front of her; and GP1 has a global transition, `HERO CAST SPELL` to `Evade Antic`, so any spell
+(fireball launch, Scream Burst 1, the Dive's landing) makes her evade, from `Idle` too, without counting. `CameraLockArea H` is camera lock
+flag 16 and is left out of Fungus1_02's lock list when the scene loads with the counter above 0. Not presented: GP1's `Grass` burst. The
+walk is tools/walks/walk-hornet-sightings.walk. Fungus1_19's sighting (a 30.2 s Mecanim cutscene behind `Hornet_Activate`, skipped by
+`hornet_f19`) is a different system and is not ported.

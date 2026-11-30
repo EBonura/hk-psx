@@ -20,6 +20,63 @@ pub struct NpcLines {
     /// This NPC's own cursor inside `Cursors`.
     pub slot: u8,
     pub conversations: &'static [NpcConversation],
+    /// `Conversation Control`'s choice as the cook resolved it, in priority
+    /// order: the first row whose tests hold is the conversation CONVO START
+    /// plays. Empty: the conversation is the cursor's, as before the rows.
+    pub choices: &'static [NpcChoice],
+}
+/// Something a choice reads that the port can answer at run time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pred {
+    /// This NPC's cursor has reached at least this conversation of its chain:
+    /// the flag the chain's earlier conversation writes (metElderbug is 1).
+    Cursor(u8),
+    /// A bool FSM variable a choice sets and tests while the scene lasts
+    /// (Elderbug's `Given Hint`), as a bit of `Convo`'s latch word.
+    Latch(u8),
+    /// A `player_data` field, true when not zero.
+    Field(u16),
+    /// A `player_data` int field holding exactly this value (an `IntSwitch` case).
+    FieldIs(u16, i32),
+    /// PlayerData `hasSpell`: any spell level above zero.
+    Spell,
+    /// An area's visited bool, as the title cards keep it (`title_card` index).
+    Visited(u8),
+}
+/// All of `tests` hold (each against its `expect`).
+#[derive(Clone, Copy, Debug)]
+pub struct Test {
+    pub pred: Pred,
+    pub expect: bool,
+}
+/// What a chosen conversation changes, on its `advance_page`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Move the cursor to at least this conversation of the chain.
+    Cursor(u8),
+    Latch(u8),
+    Unlatch(u8),
+    /// `SetPlayerDataBool`/`Int`: a `player_data` field and its value.
+    Field(u16, i32),
+    /// `IncrementPlayerDataInt`/`PlayerDataIntAdd`: added once, on the page it is due.
+    Add(u16, i32),
+}
+/// One row of a resolved `Convo Choice`: when its tests hold (and no earlier
+/// row's did), CONVO START plays `conversation` and makes `effects` on the
+/// page `advance_page` (the page whose state writes them; PlayMaker writes as
+/// it enters a state, before its DialogueBox call speaks).
+pub struct NpcChoice {
+    pub tests: &'static [Test],
+    pub conversation: u8,
+    pub advance_page: u8,
+    pub effects: &'static [Effect],
+}
+/// The run-time state a choice reads and writes beyond the cursor and the
+/// latches: PlayerData, the spells, the visited areas.
+pub trait Progress {
+    fn holds(&self, pred: Pred) -> bool;
+    fn read(&self, field: u16) -> i32;
+    fn write(&mut self, field: u16, value: i32);
 }
 /// The same pad bits read_state.rs names; dialogue.rs asserts they agree.
 pub const UP: u16 = 0x10;
@@ -73,6 +130,14 @@ pub struct Event {
 /// caller passes the NPC already in range and this keeps only the panel.
 pub struct Convo {
     pub active: Option<usize>,
+    /// The choice row that picked `entry`, when the NPC has rows.
+    pub row: Option<usize>,
+    /// The row's effects are made (an `Add` is not idempotent).
+    effected: bool,
+    /// `Pred::Latch` bits. FSM variables live as long as the scene, so a
+    /// scene change clears them.
+    latches: u32,
+    scene: usize,
     /// The conversation chosen when the panel opened. The source runs
     /// `Convo Choice` once, on CONVO START, and not again while the box is up,
     /// so a cursor the conversation itself advances cannot switch the pages
@@ -87,6 +152,10 @@ impl Convo {
     pub const fn new() -> Self {
         Self {
             active: None,
+            row: None,
+            effected: false,
+            latches: 0,
+            scene: usize::MAX,
             entry: 0,
             prompt: None,
             page: 0,
@@ -102,6 +171,7 @@ impl Convo {
     }
     pub fn cancel(&mut self) {
         self.active = None;
+        self.row = None;
         self.entry = 0;
         self.prompt = None;
         self.page = 0;
@@ -111,15 +181,37 @@ impl Convo {
     /// is inside; UP there is npc_control's own CONVO START. Paging and closing
     /// follow the tablet panel exactly, including holding the closing press
     /// until it is released so it cannot also swing the nail.
+    /// Whether one test holds now.
+    fn holds(&self, npc: &NpcLines, cursors: &Cursors, progress: &impl Progress, test: Test) -> bool {
+        let value = match test.pred {
+            Pred::Cursor(at) => cursors.get(npc.slot) >= at as usize,
+            Pred::Latch(bit) => self.latches & (1 << bit) != 0,
+            pred => progress.holds(pred),
+        };
+        value == test.expect
+    }
+    /// `Convo Choice`: the first row whose tests all hold.
+    fn choose(&self, npc: &NpcLines, cursors: &Cursors, progress: &impl Progress) -> Option<usize> {
+        npc.choices.iter().position(|row| {
+            row.tests
+                .iter()
+                .all(|&test| self.holds(npc, cursors, progress, test))
+        })
+    }
     pub fn step(
         &mut self,
         lines: &[NpcLines],
         cursors: &mut Cursors,
+        progress: &mut impl Progress,
         scene: usize,
         in_range: Option<u32>,
         eligible: bool,
         bits: u16,
     ) -> Event {
+        if scene != self.scene {
+            self.scene = scene;
+            self.latches = 0;
+        }
         let pressed = bits & !self.previous;
         self.previous = bits;
         if bits & ACTIONS == 0 {
@@ -153,14 +245,22 @@ impl Convo {
             // npc_control listens for UP alone, unlike the tablet reader.
             if pressed & UP != 0 {
                 if let Some(id) = self.prompt {
-                    self.active = Some(id);
+                    let npc = &lines[id];
+                    self.row = self.choose(npc, cursors, progress);
+                    self.effected = false;
                     // A cursor past the end of a shorter chain, from a record an
                     // older build wrote, reads as the repeating conversation.
-                    self.entry = cursors
-                        .get(lines[id].slot)
-                        .min(lines[id].conversations.len() - 1);
-                    self.page = 0;
-                    event.opened = true;
+                    self.entry = match self.row {
+                        Some(row) => npc.choices[row].conversation as usize,
+                        None => cursors.get(npc.slot).min(npc.conversations.len() - 1),
+                    };
+                    // Rows that cover every case always choose; a table whose
+                    // rows choose nothing here opens nothing rather than guess.
+                    if self.row.is_some() || npc.choices.is_empty() {
+                        self.active = Some(id);
+                        self.page = 0;
+                        event.opened = true;
+                    }
                 }
             }
         }
@@ -169,8 +269,28 @@ impl Convo {
             // Source `Intro Main` writes metElderbug as PlayMaker enters it,
             // which is before the DialogueBox call beside the write has spoken,
             // so the cursor moves on the page that carries the write and not
-            // when the panel closes.
-            if self.page >= npc.conversations[self.entry].advance_page
+            // when the panel closes. They are made once, on that page.
+            if let Some(row) = self.row {
+                let row = &npc.choices[row];
+                if self.page >= row.advance_page as usize && !self.effected {
+                    self.effected = true;
+                    for &effect in row.effects {
+                        match effect {
+                            Effect::Cursor(at) => {
+                                if cursors.get(npc.slot) < at as usize {
+                                    cursors.set(npc.slot, at as usize);
+                                }
+                            }
+                            Effect::Latch(bit) => self.latches |= 1 << bit,
+                            Effect::Unlatch(bit) => self.latches &= !(1 << bit),
+                            Effect::Field(field, value) => progress.write(field, value),
+                            Effect::Add(field, amount) => {
+                                progress.write(field, progress.read(field) + amount)
+                            }
+                        }
+                    }
+                }
+            } else if self.page >= npc.conversations[self.entry].advance_page
                 && self.entry + 1 < npc.conversations.len()
             {
                 cursors.set(npc.slot, self.entry + 1);
@@ -206,6 +326,7 @@ mod tests {
                     advance_page: 1,
                 },
             ],
+            choices: &[],
         },
         NpcLines {
             scene: 35,
@@ -223,12 +344,37 @@ mod tests {
                     advance_page: 1,
                 },
             ],
+            choices: &[],
         },
     ];
+    /// PlayerData for the tests: four fields, the spells and one visited area.
+    #[derive(Default)]
+    struct Plain {
+        fields: [i32; 4],
+        spell: bool,
+        visited: bool,
+    }
+    impl Progress for Plain {
+        fn holds(&self, pred: Pred) -> bool {
+            match pred {
+                Pred::Field(field) => self.fields[field as usize] != 0,
+                Pred::FieldIs(field, value) => self.fields[field as usize] == value,
+                Pred::Spell => self.spell,
+                Pred::Visited(_) => self.visited,
+                _ => unreachable!("the cursor and latches are Convo's"),
+            }
+        }
+        fn read(&self, field: u16) -> i32 {
+            self.fields[field as usize]
+        }
+        fn write(&mut self, field: u16, value: i32) {
+            self.fields[field as usize] = value;
+        }
+    }
 
     fn open(convo: &mut Convo, cursors: &mut Cursors, scene: usize, source: u32) -> Event {
-        convo.step(&LINES, cursors, scene, Some(source), true, 0);
-        convo.step(&LINES, cursors, scene, Some(source), true, UP)
+        convo.step(&LINES, cursors, &mut Plain::default(), scene, Some(source), true, 0);
+        convo.step(&LINES, cursors, &mut Plain::default(), scene, Some(source), true, UP)
     }
 
     #[test]
@@ -260,36 +406,36 @@ mod tests {
         // The intro advances on the page that carries the write, not on close.
         assert!(open(&mut convo, &mut cursors, 1, 1001).opened);
         assert_eq!(cursors.get(0), 0);
-        convo.step(&LINES, &mut cursors, 1, Some(1001), true, 0);
+        convo.step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, 0);
         assert!(
             convo
-                .step(&LINES, &mut cursors, 1, Some(1001), true, CROSS)
+                .step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, CROSS)
                 .advanced
         );
         assert_eq!(cursors.get(0), 1);
         // The pages in front of the player do not change under that write.
         assert_eq!(convo.entry, 0);
-        convo.step(&LINES, &mut cursors, 1, Some(1001), true, 0);
+        convo.step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, 0);
         assert!(
             convo
-                .step(&LINES, &mut cursors, 1, Some(1001), true, CROSS)
+                .step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, CROSS)
                 .closed
         );
         // Second talk: History 1, which advances on its own first page.
-        convo.step(&LINES, &mut cursors, 1, Some(1001), true, 0);
+        convo.step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, 0);
         open(&mut convo, &mut cursors, 1, 1001);
         assert_eq!(convo.entry, 1);
         assert_eq!(cursors.get(0), 2);
-        convo.step(&LINES, &mut cursors, 1, Some(1001), true, 0);
-        convo.step(&LINES, &mut cursors, 1, Some(1001), true, CROSS);
+        convo.step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, 0);
+        convo.step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, CROSS);
         // Third and after: the generic line, forever.
         for _ in 0..3 {
-            convo.step(&LINES, &mut cursors, 1, Some(1001), true, 0);
+            convo.step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, 0);
             open(&mut convo, &mut cursors, 1, 1001);
             assert_eq!(convo.entry, 2);
             assert_eq!(cursors.get(0), 2);
-            convo.step(&LINES, &mut cursors, 1, Some(1001), true, 0);
-            convo.step(&LINES, &mut cursors, 1, Some(1001), true, CROSS);
+            convo.step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, 0);
+            convo.step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, CROSS);
         }
         // One NPC's progress is its own.
         assert_eq!(cursors.get(1), 0);
@@ -324,21 +470,21 @@ mod tests {
         open(&mut convo, &mut cursors, 1, 1001);
         assert!(
             convo
-                .step(&LINES, &mut cursors, 35, Some(1001), true, 0)
+                .step(&LINES, &mut cursors, &mut Plain::default(), 35, Some(1001), true, 0)
                 .closed
         );
         assert!(!convo.open());
-        convo.step(&LINES, &mut cursors, 1, Some(1001), true, 0);
+        convo.step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, 0);
         open(&mut convo, &mut cursors, 1, 1001);
         assert!(
             convo
-                .step(&LINES, &mut cursors, 1, Some(1001), true, CIRCLE | 0x8000)
+                .step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, CIRCLE | 0x8000)
                 .closed
         );
         assert!(convo.consumes_actions());
-        convo.step(&LINES, &mut cursors, 1, Some(1001), true, 0x8000);
+        convo.step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, 0x8000);
         assert!(convo.consumes_actions());
-        convo.step(&LINES, &mut cursors, 1, Some(1001), true, 0);
+        convo.step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, 0);
         assert!(!convo.consumes_actions());
     }
 
@@ -347,19 +493,19 @@ mod tests {
         let mut cursors = Cursors::new();
         let mut convo = Convo::new();
         open(&mut convo, &mut cursors, 1, 1001);
-        convo.step(&LINES, &mut cursors, 1, Some(1001), true, 0);
-        convo.step(&LINES, &mut cursors, 1, Some(1001), true, CROSS);
-        convo.step(&LINES, &mut cursors, 1, Some(1001), true, 0);
+        convo.step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, 0);
+        convo.step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, CROSS);
+        convo.step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, 0);
         assert!(
             convo
-                .step(&LINES, &mut cursors, 1, Some(1001), true, CROSS)
+                .step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, CROSS)
                 .closed
         );
         // The close consumed a held CROSS, and UP inside the same trigger must
         // wait for the release before it can start another conversation.
         assert!(
             !convo
-                .step(&LINES, &mut cursors, 1, Some(1001), true, UP | CROSS)
+                .step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, UP | CROSS)
                 .opened
         );
         assert!(!convo.open());
@@ -370,12 +516,128 @@ mod tests {
         let mut cursors = Cursors::new();
         let mut convo = Convo::new();
         open(&mut convo, &mut cursors, 1, 1001);
-        convo.step(&LINES, &mut cursors, 1, Some(1001), true, 0);
-        convo.step(&LINES, &mut cursors, 1, Some(1001), true, CROSS);
+        convo.step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, 0);
+        convo.step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, CROSS);
         for _ in 0..10 {
-            convo.step(&LINES, &mut cursors, 1, None, false, 0);
+            convo.step(&LINES, &mut cursors, &mut Plain::default(), 1, None, false, 0);
             assert_eq!(convo.page, 1);
             assert!(convo.open());
         }
+    }
+
+    // Elderbug's resolved `Convo Choice`, cut down: the meeting (visited the
+    // Crossroads or not), Sly's news once (field 0 slyRescued, field 1
+    // elderbugSpeechSly), History 1, the Greenpath hint once a scene load
+    // (`Given Hint`) with a spell, and the generic line.
+    static ELDERBUG: [NpcLines; 1] = [NpcLines {
+        scene: 1,
+        source_id: 1001,
+        label: "Listen",
+        marker: [0, 0],
+        slot: 0,
+        conversations: &[
+            NpcConversation { pages: &[&["intro"], &["main"]], advance_page: 2 },
+            NpcConversation { pages: &[&["history"]], advance_page: 1 },
+            NpcConversation { pages: &[&["generic"]], advance_page: 1 },
+            NpcConversation { pages: &[&["crossroads intro"], &["main"]], advance_page: 2 },
+            NpcConversation { pages: &[&["sly"]], advance_page: 1 },
+            NpcConversation { pages: &[&["greenpath"]], advance_page: 1 },
+        ],
+        choices: &[
+            NpcChoice {
+                tests: &[
+                    Test { pred: Pred::Cursor(1), expect: false },
+                    Test { pred: Pred::Visited(0), expect: true },
+                ],
+                conversation: 3,
+                advance_page: 1,
+                effects: &[Effect::Cursor(1)],
+            },
+            NpcChoice {
+                tests: &[Test { pred: Pred::Cursor(1), expect: false }],
+                conversation: 0,
+                advance_page: 1,
+                effects: &[Effect::Cursor(1)],
+            },
+            NpcChoice {
+                tests: &[
+                    Test { pred: Pred::Field(0), expect: true },
+                    Test { pred: Pred::Field(1), expect: false },
+                ],
+                conversation: 4,
+                advance_page: 0,
+                effects: &[Effect::Field(1, 1)],
+            },
+            NpcChoice {
+                tests: &[Test { pred: Pred::Cursor(2), expect: false }],
+                conversation: 1,
+                advance_page: 0,
+                effects: &[Effect::Cursor(2)],
+            },
+            NpcChoice {
+                tests: &[
+                    Test { pred: Pred::Latch(0), expect: false },
+                    Test { pred: Pred::Spell, expect: true },
+                ],
+                conversation: 5,
+                advance_page: 0,
+                effects: &[Effect::Latch(0)],
+            },
+            NpcChoice {
+                tests: &[Test { pred: Pred::Latch(0), expect: false }],
+                conversation: 2,
+                advance_page: 0,
+                effects: &[Effect::Latch(0)],
+            },
+            NpcChoice { tests: &[], conversation: 2, advance_page: 0, effects: &[] },
+        ],
+    }];
+
+    /// Talk once in `scene` and read every page: the conversation heard.
+    fn talk(convo: &mut Convo, cursors: &mut Cursors, pd: &mut Plain, scene: usize) -> usize {
+        convo.step(&ELDERBUG, cursors, pd, scene, Some(1001), true, 0);
+        assert!(convo.step(&ELDERBUG, cursors, pd, scene, Some(1001), true, UP).opened);
+        let heard = convo.entry;
+        while convo.open() {
+            convo.step(&ELDERBUG, cursors, pd, scene, Some(1001), true, 0);
+            convo.step(&ELDERBUG, cursors, pd, scene, Some(1001), true, CROSS);
+        }
+        convo.step(&ELDERBUG, cursors, pd, scene, Some(1001), true, 0);
+        heard
+    }
+
+    #[test]
+    fn the_rows_follow_progress_as_convo_choice_does() {
+        let (mut convo, mut cursors, mut pd) = (Convo::new(), Cursors::new(), Plain::default());
+        // Walked past him to the Crossroads first, with Sly already out.
+        pd.visited = true;
+        pd.fields[0] = 1;
+        assert_eq!(talk(&mut convo, &mut cursors, &mut pd, 1), 3);
+        assert_eq!(cursors.get(0), 1);
+        // The meeting comes before Sly's news, which comes before History 1.
+        assert_eq!(talk(&mut convo, &mut cursors, &mut pd, 1), 4);
+        assert_eq!(pd.fields[1], 1);
+        assert_eq!(talk(&mut convo, &mut cursors, &mut pd, 1), 1);
+        assert_eq!(cursors.get(0), 2);
+        // No spell yet: the generic line, and the latch is set all the same.
+        assert_eq!(talk(&mut convo, &mut cursors, &mut pd, 1), 2);
+        pd.spell = true;
+        assert_eq!(talk(&mut convo, &mut cursors, &mut pd, 1), 2, "Given Hint lasts the scene");
+        // A new scene load clears the latch: the hint once, then the generic line.
+        convo.step(&ELDERBUG, &mut cursors, &mut pd, 2, None, true, 0);
+        assert_eq!(talk(&mut convo, &mut cursors, &mut pd, 1), 5);
+        assert_eq!(talk(&mut convo, &mut cursors, &mut pd, 1), 2);
+    }
+
+    #[test]
+    fn a_plain_meeting_writes_the_cursor_on_its_write_page() {
+        let (mut convo, mut cursors, mut pd) = (Convo::new(), Cursors::new(), Plain::default());
+        convo.step(&ELDERBUG, &mut cursors, &mut pd, 1, Some(1001), true, 0);
+        convo.step(&ELDERBUG, &mut cursors, &mut pd, 1, Some(1001), true, UP);
+        assert_eq!((convo.entry, cursors.get(0)), (0, 0));
+        convo.step(&ELDERBUG, &mut cursors, &mut pd, 1, Some(1001), true, 0);
+        convo.step(&ELDERBUG, &mut cursors, &mut pd, 1, Some(1001), true, CROSS);
+        assert_eq!(cursors.get(0), 1);
+        assert_eq!(convo.entry, 0, "the pages in front of the player stay");
     }
 }

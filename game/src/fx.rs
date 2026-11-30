@@ -25,6 +25,11 @@ pub const FK_FIRE: usize = 0xD042;
 pub const BOSS_BLEED: usize = 0xD043;
 pub const BOSS_BURST: usize = 0xD044;
 pub const BOSS_HIT: usize = 0xD045;
+/// King's Pass's opening crows (`Initial Fall Impact`'s `Flock`), cooked in place: raised at no offset.
+pub const OPENING_FLOCK: usize = 0xD050;
+/// The Knight's `Hard Land Effect`, its scene's surface variant (host/hk-cook break_effects.rs
+/// `HERO_HARD_LAND_OWNER`), raised at the Knight.
+pub const HARD_LAND: usize = 0xFFFA;
 
 /// Raise `owner`'s emitters, moved by `at` (world, Q16).
 #[cfg(not(test))]

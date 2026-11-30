@@ -12,14 +12,20 @@ cooks every conversation npcs.py can decide in turn and remembers per NPC how
 far along the chain a save has got. The last one in the chain is the one the
 source repeats forever, so the cursor saturates there.
 
-Not cooked: the branches that need PlayerData the port has no producer for
-(those stop the chain), the yes/no box, the NPC name plate and the
-conversation's own audio.
+On top of the chain, `Convo Choice` itself is resolved into rows
+(`npcs.choice_rows`): every branch whose answer the port can change in play
+(its PlayerData, the spells, the visited areas, the NPC's own chain flags and
+its scene-long FSM latches) is tested by the guest when CONVO START comes, in
+the FSM's own priority order, and the branches on PlayerData the port never
+writes keep their fresh-save answer. That is what gives Elderbug his news (Sly
+home, the map shop open) and his hint for where to go next.
+
+Not cooked: the yes/no box and the conversation's own audio.
 """
 import hashlib, json, re
 from source import ROOT, dump
 from language import sheet as language_sheet
-from npcs import DEACTIVATORS, conversation_chain, playerdata_defaults
+from npcs import DEACTIVATORS, choice_rows, conversation_chain, playerdata_defaults
 from read_points import wrap_page
 
 # Same panel as the tablets, so the same page and glyph bounds hold.
@@ -33,6 +39,99 @@ FOOTER = 'X:NextO:Close'
 # progress into the next one's.
 CURSOR_BITS = 2
 MAX_SLOTS = 32 // CURSOR_BITS
+
+
+# The visited bools a choice may read, and the title card whose area they name (game/src/title_card.rs keeps
+# an area's visited state; `title_cards.visited_bools` checks each pair against AreaTitleController's list).
+VISITED_AREAS = {'visitedCrossroads': 'CROSSROADS', 'visitedGreenpath': 'GREENPATH',
+                 'visitedDirtmouth': 'DIRTMOUTH'}
+# Latch bits are one word in the guest's conversation state (npc_state.rs `Convo::latches`).
+MAX_LATCHES = 32
+
+
+def port_fields():
+    """The original PlayerData names game/src/player_data.rs keeps (its `NAMES`, without the port's own)."""
+    text = (ROOT / 'game/src/player_data.rs').read_text()
+    found = re.search(r'pub const NAMES: \[&str; COUNT\] = \[(.*?)\];', text, re.S)
+    if not found:
+        raise ValueError('cannot read player_data::NAMES')
+    return [n for n in re.findall(r'"([^"]+)"', found.group(1)) if not n.startswith('port.')]
+
+
+def runtime_fields():
+    """{PlayerData name: what the guest tests for it} for every field a choice may read at run time."""
+    from title_cards import visited_bools
+    known = visited_bools()
+    for bool_name, area in VISITED_AREAS.items():
+        if known.get(bool_name) != area:
+            raise ValueError(f'AreaTitleController does not pair {bool_name} with {area}')
+    runtime = {name: ('field', name) for name in port_fields()}
+    # The port keeps no `hasSpell`: it is set with the first spell's level (the shrine's `Get Fireball`),
+    # so any level above zero is the same answer.
+    runtime['hasSpell'] = ('spell',)
+    runtime.update({name: ('visited', area) for name, area in VISITED_AREAS.items()})
+    return runtime
+
+
+def _merge_adjacent(rows):
+    """Drop a row whose next row answers the same and asks less: whatever the first matched, the second does."""
+    out = []
+    for row in rows:
+        if out and (out[-1]['pages'], out[-1]['effects'], out[-1]['advance_page']) == \
+                (row['pages'], row['effects'], row['advance_page']) and set(row['tests']) <= set(out[-1]['tests']):
+            out.pop()
+        out.append(row)
+    return out
+
+
+def choices(source, scene, npc, chain, advances, sheets, defaults, runtime, latches):
+    """The NPC's `Convo Choice` as guest rows, and the conversations they add to its chain.
+
+    `chain` is what `conversations` cooked (the cursor's conversations); a row whose pages are one of them plays
+    that conversation, and any other gets a conversation of its own after them.
+    """
+    flags = {}
+    for index, conversation in enumerate(chain):
+        for write in conversation['writes']:
+            flags.setdefault(write['field'], index + 1)
+    rows = []
+    for row in choice_rows(source, scene, npc['game_object'], flags, runtime, defaults):
+        pages, first_page = [], None
+        for index, entry in enumerate(row['entries']):
+            key, sheet = entry.get('key'), entry.get('sheet')
+            if not isinstance(key, str) or not isinstance(sheet, str):
+                raise ValueError(f'{npc["name"]} chooses its key or sheet at runtime')
+            if sheet not in sheets:
+                sheets[sheet] = language_sheet(source, sheet)
+            if index == row['effect_entry']:
+                first_page = len(pages)
+            pages.extend(_pages(sheets[sheet][key], advances))
+        if not 1 <= len(pages) <= MAX_PAGES:
+            raise ValueError(f'{npc["name"]} choice needs {len(pages)} pages')
+        tests = []
+        for clause in row['tests']:
+            tests.extend(clause)
+        effects = []
+        for made in row['effects']:
+            if made[0] in ('latch', 'unlatch'):
+                latches.setdefault((npc['game_object'], made[1]), len(latches))
+                effects.append((made[0], latches[(npc['game_object'], made[1])]))
+            else:
+                effects.append(made)
+        tests = tuple((('latch', latches.setdefault((npc['game_object'], sym[1]), len(latches)))
+                       if sym[0] == 'latch' else sym, expect) for sym, expect in tests)
+        rows.append({'pages': pages, 'tests': tests, 'effects': tuple(effects),
+                     'advance_page': len(pages) if first_page is None else first_page,
+                     'keys': [e['key'] for e in row['entries']], 'states': row['states']})
+    if len(latches) > MAX_LATCHES:
+        raise ValueError(f'{len(latches)} conversation latches exceed the guest\'s {MAX_LATCHES}')
+    rows = _merge_adjacent(rows)
+    conversations = [c['pages'] for c in chain]
+    for row in rows:
+        if row['pages'] not in conversations:
+            conversations.append(row['pages'])
+        row['conversation'] = conversations.index(row['pages'])
+    return rows, conversations[len(chain):]
 
 
 def font_advances(source):
@@ -127,11 +226,17 @@ def cook(source, scenes, npcs):
     ordered = sorted((n for n in npcs if not n.get('scripted')), key=lambda n: (n['scene_id'], n['game_object']))
     if len(ordered) > MAX_SLOTS:
         raise ValueError(f'{len(ordered)} cooked NPCs exceed the {MAX_SLOTS} save cursor slots')
+    runtime, latches = runtime_fields(), {}
     for slot, npc in enumerate(ordered):
         chain = conversations(source, scenes[npc['scene_id']], npc, advances, sheets, defaults)
+        rows, extra = choices(source, scenes[npc['scene_id']], npc, chain, advances, sheets, defaults,
+                              runtime, latches)
+        if len(chain) + len(extra) > 255:
+            raise ValueError(f'{npc["name"]} has too many conversations')
         records.append({'scene': npc['scene_id'], 'source_id': npc['game_object'],
                         'label': npc['prompt'], 'marker': npc['marker'],
                         'slot': slot, 'chain': chain, 'name': npc['name'],
+                        'rows': rows, 'extra': extra,
                         # metElderbug is the one source field an existing route
                         # asserts by name, so its slot stays addressable.
                         'writes_met_elderbug': any(write['field'] == 'metElderbug'
@@ -144,19 +249,32 @@ def cook(source, scenes, npcs):
                            'stops_in': c['stops_in'], 'not_decoded': c['not_decoded'],
                            'entries': [{'key': e['key'], 'sheet': e['sheet'], 'state': e['state'],
                                         'writes': e['writes']} for e in c['entries']]}
-                          for c in chain]})
+                          for c in chain],
+                      'choice': [{'tests': [[list(sym), expect] for sym, expect in r['tests']],
+                                  'keys': r['keys'], 'conversation': r['conversation'],
+                                  'advance_page': r['advance_page'],
+                                  'effects': [list(e) for e in r['effects']]} for r in rows]})
     out = ['// Generated from the local Windows source; no retail payload is embedded.',
            'pub static NPC_LINES:&[NpcLines]=&[']
+    def pages_rs(pages):
+        return ','.join('&[' + ','.join(_quote(line) for line in page) + ']' for page in pages)
     for record in records:
-        chain = ','.join(
-            'NpcConversation{pages:&[%s],advance_page:%d}'
-            % (','.join('&[' + ','.join(_quote(line) for line in page) + ']' for page in c['pages']),
-               c['advance_page'])
-            for c in record['chain'])
-        out.append('NpcLines{scene:%d,source_id:%d,label:%s,marker:[%d,%d],slot:%d,conversations:&[%s]},'
+        chain = ','.join('NpcConversation{pages:&[%s],advance_page:%d}' % (pages_rs(c['pages']), c['advance_page'])
+                         for c in record['chain'])
+        # A conversation only a choice row plays never moves the cursor by itself.
+        chain += ''.join(',NpcConversation{pages:&[%s],advance_page:%d}' % (pages_rs(p), len(p))
+                         for p in record['extra'])
+        rows = ','.join('NpcChoice{tests:&[%s],conversation:%d,advance_page:%d,effects:&[%s]}'
+                        % (','.join('Test{pred:%s,expect:%s}' % (_pred(sym), 'true' if expect else 'false')
+                                    for sym, expect in r['tests']),
+                           r['conversation'], r['advance_page'],
+                           ','.join(_effect(e) for e in r['effects']))
+                        for r in record['rows'])
+        out.append('NpcLines{scene:%d,source_id:%d,label:%s,marker:[%d,%d],slot:%d,conversations:&[%s],'
+                   'choices:&[%s]},'
                    % (record['scene'], record['source_id'], _quote(record['label']),
                       round(record['marker'][0] * 65536), round(record['marker'][1] * 65536),
-                      record['slot'], chain))
+                      record['slot'], chain, rows))
     out.append('];')
     witness = [r['slot'] for r in records if r['writes_met_elderbug']]
     # The town-elderbug route asserts the source field by name; this is the slot
@@ -176,7 +294,11 @@ def cook(source, scenes, npcs):
             'source PlayerData bools its conversations write; nothing else in the port '
             'reads those fields',
             'A conversation the walk could not decide ends the chain, so an NPC repeats '
-            'its last decided conversation where the source would move on'],
+            'its last decided conversation where the source would move on',
+            'Convo Choice is cooked as rows the guest tests on CONVO START; a branch on '
+            'PlayerData the port never writes keeps its fresh-save answer forever',
+            'An FSM latch (Elderbug\'s Given Hint) clears when the scene changes; the '
+            'source also clears it when the same scene reloads (a death, a bench)'],
     })
     cook_hornet(source)
     print(f'Cooked {len(records)} NPCs, '
@@ -206,6 +328,39 @@ def cook_hornet(source):
            'pub static HORNET_ITEM:&[&str]=&[' + ','.join(_quote(line) for line in item) + '];']
     (ROOT / 'data/hornet_convo.rs').write_text('\n'.join(out) + '\n')
     print(f'Hornet greeting: {len(pages)} pages', flush=True)
+
+
+def _pred(sym):
+    """The guest's `npc_state::Pred` for one cooked test."""
+    kind = sym[0]
+    if kind == 'cursor':
+        return f'Pred::Cursor({sym[1]})'
+    if kind == 'latch':
+        return f'Pred::Latch({sym[1]})'
+    if kind == 'field':
+        return f'Pred::Field(field({_quote(sym[1])}))'
+    if kind == 'is':
+        return f'Pred::FieldIs(field({_quote(sym[1])}),{int(sym[2])})'
+    if kind == 'spell':
+        return 'Pred::Spell'
+    if kind == 'visited':
+        return f'Pred::Visited(crate::title_card::{sym[1]})'
+    raise ValueError(f'no guest test for {sym}')
+
+
+def _effect(made):
+    kind = made[0]
+    if kind == 'cursor':
+        return f'Effect::Cursor({made[1]})'
+    if kind == 'latch':
+        return f'Effect::Latch({made[1]})'
+    if kind == 'add':
+        return f'Effect::Add(field({_quote(made[1])}),{int(made[2])})'
+    if kind == 'unlatch':
+        return f'Effect::Unlatch({made[1]})'
+    if kind == 'field':
+        return f'Effect::Field(field({_quote(made[1])}),{int(made[2])})'
+    raise ValueError(f'no guest effect for {made}')
 
 
 def _quote(text):

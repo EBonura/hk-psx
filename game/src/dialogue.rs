@@ -14,13 +14,45 @@ use psx_vram::{upload_bytes, Clut, TextureDepth, TexturePage, VramRect};
 mod npc_state;
 #[path = "read_state.rs"]
 mod read_state;
-use npc_state::{Convo, Cursors, NpcConversation, NpcLines};
+use npc_state::{Convo, Cursors, Effect, NpcChoice, NpcConversation, NpcLines, Pred, Progress, Test};
 use read_state::{ReadPoint, State};
 include!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../data/read_points.rs"
 ));
+/// A cooked choice row's PlayerData field, by its original name: a name `player_data` has no row
+/// for fails the build here (add the row, append only).
+const fn field(name: &str) -> u16 {
+    let field = crate::player_data::find(name);
+    assert!(field < crate::player_data::COUNT, "a cooked NPC choice names a field player_data lacks");
+    field as u16
+}
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/npc_lines.rs"));
+/// What a choice row reads and writes outside the conversation state: the one PlayerData store,
+/// the spell levels and the areas the title cards have marked seen.
+struct World;
+impl Progress for World {
+    fn holds(&self, pred: Pred) -> bool {
+        use crate::player_data as pd;
+        match pred {
+            Pred::Field(field) => pd::store().get(field as usize) != 0,
+            Pred::FieldIs(field, value) => pd::store().get(field as usize) == value,
+            // `hasSpell`: Vengeful Spirit, Desolate Dive or Howling Wraiths at any level.
+            Pred::Spell => (pd::FIREBALL_LEVEL..pd::FIREBALL_LEVEL + 3).any(|f| pd::store().get(f) > 0),
+            Pred::Visited(title) => {
+                crate::persist::get(crate::persist::Kind::Visited, title as usize, 0).is_some()
+            }
+            // The cursor and the latches are `Convo`'s own.
+            Pred::Cursor(_) | Pred::Latch(_) => false,
+        }
+    }
+    fn read(&self, field: u16) -> i32 {
+        crate::player_data::store().get(field as usize)
+    }
+    fn write(&mut self, field: u16, value: i32) {
+        crate::player_data::store().set(field as usize, value);
+    }
+}
 // Two panels, one pad. The tablet reader and the NPC panel each name the bits
 // they answer, so a divergence would silently give one of them the wrong button.
 const _: () = assert!(
@@ -29,12 +61,29 @@ const _: () = assert!(
         && npc_state::CROSS == read_state::CROSS
         && npc_state::CIRCLE == read_state::CIRCLE
 );
-/// The longest chain in a cooked table, for the bound below.
+/// The longest chain in a cooked table, for the bound below: the conversations a cursor can
+/// name. An NPC with choice rows moves its cursor only through their `Effect::Cursor`, and the
+/// conversations past its chain are the rows' own.
 const fn longest_chain(lines: &[NpcLines]) -> usize {
     let (mut i, mut most) = (0, 0);
     while i < lines.len() {
-        if lines[i].conversations.len() > most {
-            most = lines[i].conversations.len();
+        let choices = lines[i].choices;
+        let mut chain = if choices.is_empty() { lines[i].conversations.len() } else { 1 };
+        let mut row = 0;
+        while row < choices.len() {
+            let mut e = 0;
+            while e < choices[row].effects.len() {
+                if let Effect::Cursor(at) = choices[row].effects[e] {
+                    if at as usize + 1 > chain {
+                        chain = at as usize + 1;
+                    }
+                }
+                e += 1;
+            }
+            row += 1;
+        }
+        if chain > most {
+            most = chain;
         }
         i += 1;
     }
@@ -169,6 +218,11 @@ pub static mut HK_NPC_SOURCE: u32 = 0;
 pub static mut HK_NPC_PAGE: u32 = 0;
 #[no_mangle]
 pub static mut HK_NPC_OPENED: u32 = 0;
+/// The open conversation, its index in the NPC's cooked list plus one (0: none open). For
+/// Elderbug the list is the chain, then the choice rows' own in their priority order
+/// (`.hkpsx/npc-lines.json` `choice`).
+#[no_mangle]
+pub static mut HK_NPC_CONVERSATION: u32 = 0;
 /// `CURSORS` as one word, for the replay watches.
 #[no_mangle]
 pub static mut HK_NPC_MET: u32 = 0;
@@ -313,6 +367,7 @@ pub fn npc_tick(scene: usize, in_range: Option<u32>, eligible: bool, bits: u16, 
         let event = convo.step(
             NPC_LINES,
             &mut *(&raw mut CURSORS),
+            &mut World,
             scene,
             in_range,
             eligible,
@@ -324,6 +379,7 @@ pub fn npc_tick(scene: usize, in_range: Option<u32>, eligible: bool, bits: u16, 
         }
         HK_NPC_SOURCE = convo.active.map_or(0, |i| NPC_LINES[i].source_id);
         HK_NPC_PAGE = convo.page as u32;
+        HK_NPC_CONVERSATION = convo.active.map_or(0, |_| convo.entry as u32 + 1);
     }
     publish_cursors();
     paid

@@ -384,19 +384,20 @@ pub fn render(
         // Conversation Control reaches Talk Right through Hero Is Right
         // and Talk Left through Hero Is Left, because the NPC's own
         // localScale.x is positive; Idle is what it stands in.
-        let slot = if dialogue::npc_speaking() == Some(npc.source_id) {
-            if game.player.x >= npc.position[0] {
-                2
-            } else {
-                1
-            }
+        let (slot, age) = if npc.source_id == grubfather::GRUBFATHER_SOURCE {
+            // The Grubfather talks to no one: his King Control picks the clip.
+            let (slot, age) = grubfather::pose();
+            (slot as usize, age)
+        } else if dialogue::npc_speaking() == Some(npc.source_id) {
+            (if game.player.x >= npc.position[0] { 2 } else { 1 }, sim_clock)
         } else {
-            0
+            (0, sim_clock)
         };
-        crate::scene_sfx::myla_sing(slot != 0);
-        let frame = clip_frame(room, npc.clip_base as usize + slot, sim_clock);
+        let talks = npc.source_id != grubfather::GRUBFATHER_SOURCE;
+        crate::scene_sfx::myla_sing(slot != 0 && talks);
+        let frame = clip_frame(room, npc.clip_base as usize + slot, age);
         // Myla's pickaxe: the strike frame of her Idle clip (scene_sfx::myla_strike).
-        if slot == 0 {
+        if slot == 0 && talks {
             let first = room.clip(npc.clip_base as usize)[0] as usize;
             crate::scene_sfx::myla_strike(camera, npc.position, frame - first);
         }
@@ -407,11 +408,13 @@ pub fn render(
     let view_npc_frame = other_npc
         .filter(|(v, _)| npc.is_none_or(|n| n.source_id != v.source_id))
         .map(|(v, vroom)| {
-            (
-                v.position,
-                clip_frame(vroom, v.clip_base as usize, sim_clock),
-                vroom,
-            )
+            let (slot, age) = if v.source_id == grubfather::GRUBFATHER_SOURCE {
+                let (slot, age) = grubfather::pose();
+                (slot as usize, age)
+            } else {
+                (0, sim_clock)
+            };
+            (v.position, clip_frame(vroom, v.clip_base as usize + slot, age), vroom)
         });
     // One key per slot the cache can be asked for in a frame. A tiled
     // actor or NPC contributes one key per tile, so twelve no longer
@@ -1392,6 +1395,8 @@ pub fn simulate(
                 // `TakeMP` in `Level Check 2` and `Scream Burst 1`: the same `MP Cost`.
                 game.vitals.soul = game.vitals.soul.saturating_sub(hero.fireball.cost);
                 if cue == hk_sim::SpellCue::Burst {
+                    // `Scream Burst 1`'s `HERO CAST SPELL` broadcast.
+                    unsafe { enemies::HERO_CAST_SPELL = true }
                     camera::request(camera::Shake::Big);
                     // `hero_scream_spell` began with the antic; the cast sound stands in where it cannot.
                     if !scene_sfx::spell_ready() {
@@ -1436,6 +1441,9 @@ pub fn simulate(
         }
         // `Fireball Top`'s `Cast Left`/`Cast Right` play the cast as the ball leaves.
         if was_antic && game.cast.phase == hk_sim::CastPhase::Recoil {
+            // `Fireball Recoil`'s `HERO CAST SPELL` broadcast (the source sends it once `Fireball 1`'s
+            // clip has run, a few frames after the ball leaves; the port sends it as the ball leaves).
+            unsafe { enemies::HERO_CAST_SPELL = true }
             ability_sound(audio::FIREBALL);
             ability_fx::cast(&game.player);
         }
@@ -1780,7 +1788,7 @@ pub fn simulate(
                 );
             }
         }
-        hard_landing::tick(&game.player);
+        hard_landing::tick(r.scene, &game.player);
         // The impact is the landing's only sound: no landing for the movement sounds to answer.
         audio::movement_tick(
             was_grounded || impact,
@@ -2311,6 +2319,10 @@ pub fn simulate(
                     attacks.end_swing();
                 }
             }
+        }
+        // `Quake1 Land`'s (and `Q2 Land`'s) `HERO CAST SPELL` broadcast, on the tick the Dive meets the floor.
+        if matches!(game.player.spell, hk_sim::HeroSpell::QuakeLand(0)) {
+            unsafe { enemies::HERO_CAST_SPELL = true }
         }
         let enemy_events = game.enemies.tick(
             r,

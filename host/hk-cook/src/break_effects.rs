@@ -1978,9 +1978,12 @@ fn collect(source: &Source, metadata: &J) -> Result<Collected> {
     };
     let mut stalactite_scenes: Vec<(i64, String)> = Vec::new();
     let mut fx_scenes: Vec<(i64, String, fx::Kinds)> = Vec::new();
+    // (scene, its SceneManager's environmentType): the variant `HardLandEffect` raises there.
+    let mut surfaces: Vec<(i64, i64)> = Vec::new();
     for desc in metadata["scenes"].as_array().ok_or("no scenes")? {
         let scene_id = desc["scene_id"].as_i64().ok_or("scene id")?;
         let sc = Scene::new(source, &jstr(desc, "file")).map_err(|e| e.to_string())?;
+        surfaces.push((scene_id, hard_land_surface(&sc)?));
         let file = hk_unity::base_name(&sc.base.name).to_string();
         for b in breakable_sources(source, &sc, &wanted)? {
             for &gid in &b.debris {
@@ -2140,6 +2143,37 @@ fn collect(source: &Source, metadata: &J) -> Result<Collected> {
         None,
         ("Knight / Effects", "Wallslide Dust, per wall slide tick"),
     )?;
+    // `HardLandEffect`'s surface variants, each in the scenes of its surface, then the rocks.
+    for (surface, parts) in HARD_LAND_VARIANTS {
+        let scenes: Vec<i64> =
+            surfaces.iter().filter(|s| s.1 == *surface).map(|s| s.0).collect();
+        for &(gid, name, emit) in *parts {
+            if let Err(e) = collect_hero_effect(
+                source,
+                gravity,
+                &scenes,
+                &mut c,
+                HERO_HARD_LAND_OWNER,
+                &[(gid, name)],
+                emit,
+                false,
+                None,
+                ("Hard Land Effect", "a surface variant's system, per hard landing"),
+            ) {
+                c.ignored.push(ignore(
+                    Json::Str(format!("fx {HERO_HARD_LAND_OWNER:#x}")),
+                    Json::Str(format!("resources.assets:{gid}")),
+                    format!("unsupported Hard Land Effect system {name}: {e}"),
+                ));
+            }
+        }
+    }
+    let rock_scenes: Vec<i64> = surfaces
+        .iter()
+        .filter(|s| HARD_LAND_ROCK_SURFACES.contains(&s.1))
+        .map(|s| s.0)
+        .collect();
+    fx::collect_hard_land_rocks(source, gravity, &rock_scenes, HERO_HARD_LAND_OWNER, &mut c)?;
     if c.styles.len() > 253 {
         return err("particle style IDs");
     }
@@ -2172,6 +2206,48 @@ const HERO_DASH_ASH_BURST: i64 = 16;
 /// ten every sixth tick.
 pub const HERO_SLIDE_DUST_OWNER: i64 = 0xFFFB;
 const HERO_SLIDE_DUST_BURST: i64 = 10;
+/// The Knight's hard landing (`HeroController.DoHardLanding` spawns `Hard Land Effect`, resources.assets:4666,
+/// at the Knight). `HardLandEffect.OnEnable` switches on `PlayerData.environmentType` (the scene's
+/// SceneManager sets it): 0 enables `Dust`, 1 `Grass`, 2 `Bone` (each a few particle systems and an
+/// `Impact Lines` sprite), and those three also spawn `Particle Rock Small Shrinker` twice (2..3 at speed
+/// 12..15, angles 95..140 and 40..85, from (0, -0.9)). Cooked per scene for its surface at the Knight's own
+/// place; the guest raises it on the landing tick (game/src/hard_landing.rs). Not cooked: `Impact Lines`
+/// (a tk2d clip at a fixed tilt; the styles draw at a random angle), the spa, metal and wet variants. The
+/// 160-puff `Knight Hard Land Dust F` and the 80 blades of `Grass` are cooked at forty, so one landing does
+/// not take most of the 224-slot pool.
+pub const HERO_HARD_LAND_OWNER: i64 = 0xFFFA;
+type HardLandPart = (i64, &'static str, Option<i64>);
+const HARD_LAND_VARIANTS: &[(i64, &[HardLandPart])] = &[
+    (
+        0,
+        &[(5272, "Knight Hard Land Dust B", None), (7198, "Knight Hard Land Dust F", Some(40))],
+    ),
+    (1, &[(5212, "Grass", Some(40))]),
+    (
+        2,
+        &[
+            (4043, "Knight Hard Land Dust B", None),
+            (6588, "Knight Hard Land Dust F", Some(40)),
+            (5370, "Bone", None),
+        ],
+    ),
+];
+/// The surfaces whose case sets the flag that spawns the rocks.
+const HARD_LAND_ROCK_SURFACES: [i64; 3] = [0, 1, 2];
+
+/// The scene's SceneManager `environmentType`.
+fn hard_land_surface(sc: &Scene) -> Result<i64> {
+    let found: Vec<i64> = sc
+        .objects
+        .iter()
+        .filter(|o| o.typename == "SceneManager")
+        .map(|o| o.tree.get("environmentType").and_then(Value::int).ok_or("SceneManager without environmentType"))
+        .collect::<std::result::Result<_, _>>()?;
+    match found.as_slice() {
+        [surface] => Ok(*surface),
+        _ => err(format!("{} SceneManagers", found.len())),
+    }
+}
 
 /// Systems of the Knight's own, cooked for every scene at the Knight's place. The emitters'
 /// transforms are taken relative to the parent of the first part (`Focus Effects` for the dust,

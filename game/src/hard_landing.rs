@@ -1,20 +1,23 @@
 //! The Knight's hard landing, presented. The rule and the lock are the simulation's
 //! (`hk_sim::Player::hard_landing_tick`, shared/hk-sim/src/hard_landing.rs); this is what the
-//! landing looks like: `DoHardLanding` spawns `HardLandEffect`, which sends the camera `AverageShake`
-//! and raises dust, and `HeroAnimationController` plays the `HardLand` clip for the whole lock.
-//! The landing sound is the audio module's (`audio::movement_tick`).
-//!
-//! The dust is a stand-in: `HardLandEffect`'s own `Knight Hard Land Dust B/F` particle systems, its
-//! impact lines and its flung rocks are not cooked yet, so the Knight's Focus dust (`Dust L` and
-//! `Dust R`, already cooked into every scene) is raised at his feet instead.
+//! landing looks like: `DoHardLanding` spawns `Hard Land Effect` (resources.assets:4666), whose
+//! `HardLandEffect.OnEnable` sends the camera `AverageShake` and raises its surface's variant (the
+//! scene SceneManager's `environmentType`: `Dust`, `Grass` or `Bone` particle systems, then two
+//! sprays of `Particle Rock Small Shrinker`), and `HeroAnimationController` plays the `HardLand` clip
+//! for the whole lock. The effect is cooked per scene as one owner (host/hk-cook break_effects.rs
+//! `HERO_HARD_LAND_OWNER`); its `Impact Lines` clip is not cooked. The landing sound is the audio
+//! module's (`audio::movement_tick`).
 //!
 //! King's Pass's first fall is not an ordinary hard landing. Tutorial_01's `Initial Fall Impact`
-//! FSM (`Control`) catches the new game's drop as the Knight passes y 11.56: it spawns the same
-//! `HardLandEffect`, takes his control (`RelinquishControl`, `StopAnimationControl`), sends
-//! `BigShake`, plays `Super Hard Land`, waits 0.75 s, lets the crows go (`Flock`) for 3.25 s, then
-//! plays `Collect Normal 3` to get him up and hands control back. The crows, their calls and the
-//! grass shake (`SHAKE ALL GRASS`) are not ported.
-use crate::{ability_art, audio, camera, focus_fx, world};
+//! FSM (`Control`) catches the new game's drop as the Knight passes y 11.56. `Land`: the same
+//! `Hard Land Effect`, his control taken (`RelinquishControl`, `StopAnimationControl`), `BigShake`,
+//! `SHAKE ALL GRASS` (broadcast; nothing in Tutorial_01 listens for it, so no grass moves),
+//! `Super Hard Land`, `false_knight_land_1st_time`, then 0.75 s. `Flock`: the child `Flock` particle
+//! system (the crows, host/hk-cook break_effects/fx.rs `collect_opening`), `pigeon_fly_away_3`,
+//! `pigeon_fly_away_2` 0.75 s later and `S75 Opening Sting-08`, then 3.25 s. `Get Up` plays
+//! `Collect Normal 3` and `Return Control` hands control back. No state of it sends the HUD an
+//! event: the HUD stays up through the fall, as here.
+use crate::{ability_art, audio, camera, fx, scene_sfx};
 use hk_sim::{HardLandingParams, Player};
 
 /// The hard landing's two times, resampled from `HeroController` (data/sfx.rs).
@@ -26,6 +29,8 @@ pub const RULE: HardLandingParams = HardLandingParams {
 /// `Land` waits 0.75 s and `Flock` 3.25 s (`Wait` in `Initial Fall Impact`'s `Control`, 60 Hz ticks).
 const CRASH_FLOCK_AT: u16 = 45;
 const CRASH_GET_UP_AT: u16 = CRASH_FLOCK_AT + 195;
+/// `Flock`'s second call has a 0.75 s delay.
+const CRASH_SECOND_CALL_AT: u16 = CRASH_FLOCK_AT + 45;
 /// Tutorial_01's scene index in the cooked world.
 const KINGS_PASS: usize = 0;
 
@@ -73,23 +78,42 @@ pub fn landed(scene: usize, player: &mut Player) {
     }
     if crash {
         player.start_hard_landing(crash_ticks());
+        scene_sfx::play(scene_sfx::FALSE_KNIGHT_LAND_1ST_TIME);
     }
     camera::request(if crash {
         camera::Shake::Big
     } else {
         camera::Shake::Average
     });
-    world::particles::pool().spawn_break_at(scene, focus_fx::DUST_OWNER, [player.x, player.y]);
+    fx::raise(scene, fx::HARD_LAND, [player.x, player.y]);
 }
 
+/// Opening flocks raised (zero or one a new game), for the route pins.
+#[no_mangle]
+pub static mut HK_OPENING_FLOCKS: u32 = 0;
+
 /// Call once per consumed tick, after the Knight's lock was stepped.
-pub fn tick(player: &Player) {
+pub fn tick(scene: usize, player: &Player) {
     unsafe {
         HK_HARD_LAND_LEFT = u32::from(player.hard_land);
     }
     if player.hard_landing() {
         unsafe {
             HK_HARD_LOCK_TICKS = HK_HARD_LOCK_TICKS.wrapping_add(1);
+        }
+        if unsafe { CRASH_RUNNING } {
+            // `Flock`'s actions, and its delayed second call, on the tick each falls due.
+            let age = player.hard_landing_age(crash_ticks());
+            if age == u32::from(CRASH_FLOCK_AT) {
+                fx::raise(scene, fx::OPENING_FLOCK, [0, 0]);
+                scene_sfx::play(scene_sfx::PIGEON_FLY_AWAY_3);
+                scene_sfx::play(scene_sfx::OPENING_STING);
+                unsafe {
+                    HK_OPENING_FLOCKS = HK_OPENING_FLOCKS.wrapping_add(1);
+                }
+            } else if age == u32::from(CRASH_SECOND_CALL_AT) {
+                scene_sfx::play(scene_sfx::PIGEON_FLY_AWAY_2);
+            }
         }
     } else {
         unsafe {

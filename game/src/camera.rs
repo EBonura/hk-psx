@@ -216,6 +216,9 @@ pub const LOCK_MAX_PRIORITY: u16 = 4;
 /// A Battle Control's `CameraLockArea B`: live while its scene's arena is
 /// sealed (`battle_gates::fighting`), off otherwise.
 pub const LOCK_BATTLE: u16 = 8;
+/// `CameraLockArea H` of Fungus1_02: `Hornet Encounter GP1`'s `Init` destroys it (`Remove Cam`)
+/// when the scene loads with `hornetGreenpath` above GP1's gate, so it is not listed then.
+pub const LOCK_HORNET_GP1: u16 = 16;
 /// A scene's lock list (Crossroads_ShamanTemple has the most, 23).
 const MAX_SCENE_LOCKS: usize = 24;
 /// CameraTarget `superDashLookAhead`.
@@ -586,9 +589,13 @@ impl Camera {
         self.scene = region.scene as u16;
         self.limit = (w as i32 * ONE - X_MIN, h as i32 * ONE - Y_MIN);
         self.scene_lock_count = 0;
+        let hornet_seen = crate::persist::int(crate::player_data::HORNET_GREENPATH)
+            > hk_sim::hornet_encounter::Sighting::Gp1.gate();
         crate::world::camera_lock_objects(|local, bounds| {
             let n = self.scene_lock_count as usize;
-            if n < MAX_SCENE_LOCKS {
+            let removed = hornet_seen
+                && crate::world::camera_lock(local).is_some_and(|lock| lock.flags & LOCK_HORNET_GP1 != 0);
+            if n < MAX_SCENE_LOCKS && !removed {
                 self.scene_locks[n] = local;
                 self.scene_lock_bounds[n] = bounds;
                 self.scene_lock_count += 1;

@@ -62,6 +62,16 @@ ADMITTED = {
 # Sly's rescue is not a chain either: his conversation is one choice on slyRescued that writes the field the
 # Dirtmouth door reads at run time, and he leaves the room once it is set. host/sly.py and game/src/sly.rs.
 SCRIPTED = {('Crossroads_33', 'Cornifer'), ('Room_ruinhouse', 'Sly Dazed'), ('Room_shop', 'Sly Shop')}
+# NPCs that talk to no one: no npc_control, no talk trigger, no prompt. They stand in the view that holds them
+# playing the clips their own FSM chooses, so the binding is those clips in the order the guest's owner names
+# them as slots. The Grubfather (Crossroads_38 `Grub King`, FSM `King Control`): `Cry` by default and in `Alone`,
+# `Idle` in `All Given`, `Cheer Pause` and `Recover Pause`, `Beckon`, `Cheer` in `Cheer?`, `Gift` in `Gift Anim`
+# (`Recover` only watches `Gift` end). host/grubfather.py asserts the FSM still plays exactly these;
+# game/src/grubfather.rs `pose` picks the slot. His `Cry To Idle`, `Idle To Look`, `Gift Recover` and the `Fat`
+# clips are never played by that FSM on a save the port can make.
+DRAWN = {
+    ('Crossroads_38', 'Grub King'): ('Cry', 'Idle', 'Beckon', 'Cheer', 'Gift'),
+}
 CONTROL_FSM = 'npc_control'
 CONVO_FSM = 'Conversation Control'
 # tk2d frames reach VRAM through the shared 64x64 animation slots. A frame
@@ -150,6 +160,29 @@ def npc_sources(scene_name, sc, bounds):
     scene_file = sc.file.name.split('/')[-1]
     result = []
     for gid, go in sorted(sc.gos.items()):
+        drawn = DRAWN.get((scene_name, go['m_Name']))
+        if drawn is not None:
+            if not sc.active(gid):
+                continue
+            position = sc.point(gid)
+            # No talk trigger: a box with no area where he stands, so the view that holds him is the one he stands in.
+            box = [position[0], position[1], position[0], position[1]]
+            if not (box[0] <= bounds[2] and box[2] >= bounds[0] and box[1] <= bounds[3] and box[3] >= bounds[1]):
+                continue
+            gates = _gates(sc, gid)
+            result.append({
+                'source': f'{scene_file}:{gid}', 'game_object': gid, 'name': go['m_Name'],
+                'scripted': True, 'drawn_only': True,
+                'position': [position[0], position[1]], 'bounds': box,
+                'marker': [position[0], position[1]], 'prompt': '',
+                'default_clip': drawn[0],
+                'plays_automatically': bool(_component(sc, gid, 'tk2dSpriteAnimator')['playAutomatically']),
+                'clips': list(drawn), 'slots': list(drawn), 'gates': gates,
+                'limitations': ['drawn only: his own FSM picks the clip (game/src/grubfather.rs), no prompt or '
+                                'conversation'] + (['present because none of these fires on a fresh save: '
+                                                    + ', '.join(gates)] if gates else []),
+            })
+            continue
         binding = ADMITTED.get((scene_name, go['m_Name']))
         if binding is None or not sc.active(gid):
             continue

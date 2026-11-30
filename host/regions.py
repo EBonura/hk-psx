@@ -300,6 +300,11 @@ def postpack_camera_locks(report, source=None, scenes=None):
     # copy per view it touches cost Tutorial_01's bank, the largest, 4 KB.
     for region in report['regions']:
         region['camera_locks']=[]
+    # Hornet's GP1 (host/hornet_encounter.py): `Remove Cam` destroys `CameraLockArea H` on load once she
+    # has been seen, so that lock is the scene's only while `hornetGreenpath` is 0.
+    hornet_removes={(region['scene_id'],actor['movement_control']['removes_camera_lock'])
+                    for region in report['regions'] for actor in region.get('actors',[])
+                    if actor.get('movement_supported') and actor.get('movement_control',{}).get('removes_camera_lock')}
     for scene in report['scenes']:
         tilemap=scene['camera_tilemap']
         x_limit,y_limit=tilemap['width']-CAMERA_X_MIN,tilemap['height']-CAMERA_Y_MIN
@@ -318,6 +323,7 @@ def postpack_camera_locks(report, source=None, scenes=None):
             shape+=[[tuple(p) for p in polygon] for polygon in lock.get('trigger_polygons') or []]
             locks.append({'source':lock['source'],'name':lock['name'],'bounds':t,'owner_state_id':owners.get(lock['source']),
                           'limit_points':shape,'expires_ticks':lock.get('expires_ticks'),'battle':bool(lock.get('battle')),
+                          'hornet_gp1':(scene['scene_id'],lock['name']) in hornet_removes,
                           'max_priority':bool(lim.get('maxPriority')),
                           'prevent_look_down':bool(lim.get('preventLookDown')),'prevent_look_up':bool(lim.get('preventLookUp'))})
         if len(locks)>32:raise ValueError('more camera locks than the guest lists: '+scene['scene_name'])
@@ -782,7 +788,9 @@ def postpack_npc_bank(report, source, scenes):
         for npc in npcs:npc['clip_base']+=clip_base
         npc_bank_bytes=len(pack)-len(raw)
         pack,deduplication=deduplicate_room(bytes(pack))
-        if len(pack)>ROOM_BYTE_BUDGET:raise ValueError('NPC bank exceeds host staging budget')
+        # A view's static pages live in the scene's VRAM atlas, not the staged pack (quality.py ROOM_BYTE_BUDGET,
+        # over_budget and cook.py count it the same way).
+        if len(pack)-deduplication['pages_after']*32768>ROOM_BYTE_BUDGET:raise ValueError('NPC bank exceeds host staging budget')
         (ROOT/row['path']).write_bytes(pack)
         row.update(base_path=str(base.relative_to(ROOT)),base_sha256=hashlib.sha256(raw).hexdigest(),
                    bytes=len(pack),sha256=hashlib.sha256(pack).hexdigest(),textures=deduplication['textures_after'],

@@ -928,6 +928,293 @@ def conversation_chain(source, scene, gid, defaults=None, limit=MAX_CONVERSATION
             raise LookupError(f'{name} speaks more than {limit} conversations before repeating')
 
 
+def _latch_variables(fsm):
+    """The bool FSM variables a state sets with `SetBoolValue` and no state reads from PlayerData.
+
+    PlayMaker keeps an FSM's variables while its scene lasts, so such a variable is
+    state of the conversation itself: Elderbug's `Given Hint` is set as `Hint Choice`
+    runs and makes `Convo Choice` skip the hint for the rest of the scene load.
+    """
+    written, fed = set(), set()
+    for state in fsm['states']:
+        fed.update(_reads(state))
+        for i, kind in _enabled(state):
+            if kind == 'SetBoolValue':
+                name = _variable(action_fields(state['actionData'], i).get('boolVariable'))
+                if name:
+                    written.add(name)
+    return written - fed
+
+
+def choice_rows(source, scene, gid, chain_flags, runtime, defaults=None):
+    """`Conversation Control`'s whole choice, resolved against what the port tracks.
+
+    `conversation_chain` walks one fresh save at a time; this walks every branch
+    whose answer can change in play and leaves the rest at their fresh-save
+    value, because a field the port never writes keeps that value forever. A
+    term is decided at run time when it reads one of:
+
+    * a field this NPC's own chain writes (`chain_flags`: field -> the cursor
+      value that means it is set),
+    * a field the port keeps (`runtime`: field -> ('field', name), ('spell',)
+      or ('visited', title)),
+    * a latch (`_latch_variables`).
+
+    A decided branch whose terms are all known runs as `_walk` would. One with
+    run-time terms forks: first the arm where its terms all hold (that test is
+    the row's), then the arm where they do not, which needs no test of its own
+    because every arm of the first fork ends in a row the guest tries before it.
+    So the rows come out in priority order and only carry their positive tests.
+
+    Each row: {'tests': [(pred, expect)], 'entries': [...], 'effects': [...],
+    'effect_entry': index of the entry the first effect is made beside,
+    'states': [...]}. A write to a field the port does not keep on a path that
+    can run is refused: the guest could not make it.
+    """
+    if defaults is None:
+        defaults = playerdata_defaults(source.directory / 'Managed/Assembly-CSharp.dll')
+    name = scene.gos[gid]['m_Name']
+    _cid, convo = _fsms(scene, gid)[CONVO_FSM]
+    origins = _origins(convo)
+    start = _first_choice(convo, origins)
+    if start is None:
+        raise LookupError(f'{name} chooses no line from PlayerData')
+    states = {s['name']: s for s in convo['states']}
+    latches = _latch_variables(convo)
+    variables = dict(fsm_variables(convo))
+    for latch in latches:
+        variables[latch] = ('latch', latch)
+    rows = []
+
+    def symbol(field):
+        if field in chain_flags:
+            return ('cursor', chain_flags[field])
+        return runtime.get(field)
+
+    def value(term, ctx):
+        if 'field' in term:
+            field = term['field']
+            if field in ctx['pd']:
+                return _truth(ctx['pd'][field])
+            sym = symbol(field)
+            if sym is None:
+                if field not in defaults:
+                    raise LookupError(f'{name} tests {field}, which a new save does not have')
+                return _truth(defaults[field])
+        else:
+            sym = variables_of(ctx).get(term.get('variable'), UNKNOWN)
+            if not isinstance(sym, tuple):
+                return _truth(sym)
+        return ctx['assumed'].get(sym, sym)
+
+    def variables_of(ctx):
+        return ctx['vars']
+
+    def finish(ctx, why):
+        if not ctx['entries'] and ctx.get('past_cases'):
+            # A run-time int past every case of its switch: the FSM sits there with the box up.
+            # The values it counts up to are cases, so the guest never meets this arm.
+            return None
+        if not ctx['entries']:
+            raise LookupError(f'{name}: a choice path speaks nothing ({why}, '
+                              f'after {ctx["states"]})')
+        rows.append({'tests': ctx['tests'], 'entries': ctx['entries'], 'effects': ctx['effects'],
+                     'effect_entry': ctx['effect_entry'], 'states': ctx['states']})
+
+    def effect(ctx, made):
+        if made not in ctx['effects']:
+            ctx['effects'].append(made)
+        # PlayMaker writes as it enters a state, before that state's DialogueBox call speaks.
+        if ctx['effect_entry'] is None:
+            ctx['effect_entry'] = ctx['state_entry']
+
+    def fork(ctx, **changes):
+        out = {k: (list(v) if isinstance(v, list) else dict(v) if isinstance(v, dict) else v)
+               for k, v in ctx.items()}
+        out.update(changes)
+        return out
+
+    def run(current, index, ctx):
+        while True:
+            if current not in states or len(ctx['states']) > WALK_LIMIT:
+                raise LookupError(f'{name}: choice walk leaves the FSM at {current!r}')
+            state = states[current]
+            if index == 0:
+                if current in ctx['states']:
+                    return finish(ctx, f'loops back to {current}')
+                ctx['states'].append(current)
+                ctx['state_entry'] = len(ctx['entries'])
+                for line in _lines(state, {k: v for k, v in ctx['vars'].items()
+                                           if not isinstance(v, tuple)}):
+                    ctx['entries'].append(dict(line, state=current))
+            data = state['actionData']
+            enabled = _enabled(state)
+            moved = None
+            blocked = waiting = False
+            for at, (i, kind) in enumerate(enabled):
+                if at < index:
+                    continue
+                fields = action_fields(data, i)
+                if kind in ('IncrementPlayerDataInt', 'PlayerDataIntAdd'):
+                    field = _word(fields.get('intName'))
+                    amount = 1 if kind == 'IncrementPlayerDataInt' else _word(fields.get('amount'))
+                    sym = symbol(field)
+                    if not isinstance(amount, int) or sym is None or sym[0] != 'field':
+                        raise LookupError(f'{name} adds to {field} in {current}, which the port does '
+                                          'not keep: give it a player_data id')
+                    if field in ctx['pd'] and isinstance(ctx['pd'][field], int):
+                        ctx['pd'][field] += amount
+                    effect(ctx, ('add', field, amount))
+                    continue
+                if kind in PD_WRITES:
+                    field = _word(fields.get(PD_WRITES[kind]))
+                    amount = _word(fields.get('value'))
+                    if not isinstance(field, str) or isinstance(amount, str) or amount is None:
+                        raise LookupError(f'{name} writes PlayerData with a run-time value in {current}')
+                    ctx['pd'][field] = amount
+                    sym = symbol(field)
+                    if sym is not None:
+                        ctx['assumed'][sym] = _truth(amount)
+                    if field in chain_flags:
+                        if not amount:
+                            raise LookupError(f'{name} clears its own chain flag {field}')
+                        effect(ctx, ('cursor', chain_flags[field]))
+                    elif sym is not None and sym[0] == 'field':
+                        effect(ctx, ('field', field, int(amount)))
+                    else:
+                        raise LookupError(f'{name} writes {field} in {current}, which the port does '
+                                          'not keep: give it a player_data id')
+                    continue
+                if kind in ('GetPlayerDataBool', 'GetPlayerDataInt'):
+                    var = _variable(fields.get('storeValue'))
+                    field = _word(fields.get('boolName') or fields.get('intName'))
+                    if var:
+                        if field in ctx['pd']:
+                            ctx['vars'][var] = ctx['pd'][field]
+                        elif symbol(field) is not None:
+                            # An int is only ever compared with zero below (a level or a count).
+                            ctx['vars'][var] = symbol(field)
+                        else:
+                            ctx['vars'][var] = defaults.get(field, UNKNOWN)
+                    continue
+                if kind in ('SetBoolValue', 'SetIntValue'):
+                    var = _variable(fields.get('boolVariable') or fields.get('intVariable'))
+                    amount = _word(fields.get('boolValue', fields.get('intValue')))
+                    if var and not isinstance(amount, str):
+                        if var in latches:
+                            ctx['assumed'][('latch', var)] = bool(amount)
+                            effect(ctx, ('latch' if amount else 'unlatch', var))
+                        ctx['vars'][var] = amount
+                    continue
+                if kind == 'IntCompareToBool':
+                    left = _integer(_word(fields.get('integer1')), ctx['vars'])
+                    right = _integer(_word(fields.get('integer2')), ctx['vars'])
+                    for key, holds in (('equalBool', lambda a, b: a == b),
+                                       ('lessThanBool', lambda a, b: a < b),
+                                       ('greaterThanBool', lambda a, b: a > b)):
+                        var = _variable(fields.get(key))
+                        if var:
+                            ctx['vars'][var] = (UNKNOWN if UNKNOWN in (left, right)
+                                                else holds(left, right))
+                    continue
+                if kind not in BRANCHING:
+                    if kind in WAITING:
+                        waiting = True
+                        break
+                    if kind not in INERT:
+                        blocked = True
+                        break
+                    continue
+                branch = _branch(data, i, kind)
+                left = ctx['vars'].get(branch.get('left', '')[1:]) if branch['action'] == 'IntCompare' \
+                    and isinstance(branch.get('left'), str) and branch['left'].startswith('$') else None
+                if isinstance(left, tuple):
+                    # A run-time PlayerData int against zero: never negative, so above zero is
+                    # `Pred::Field`'s not-zero, and equal and below are one arm.
+                    right = _integer(branch['right'], ctx['vars'])
+                    sym = ctx['assumed'].get(left, left)
+                    if right != 0 or branch['equal'] != branch['less_than'] or left[0] != 'field':
+                        raise LookupError(f'{name} compares the run-time int {left} in {current}: {branch}')
+                    if isinstance(sym, tuple):
+                        held = fork(ctx)
+                        held['assumed'][left] = True
+                        held['tests'].append([(left, True)])
+                        follow(current, at, branch['greater_than'], held)
+                        failed = fork(ctx)
+                        failed['assumed'][left] = False
+                        follow(current, at, branch['equal'], failed)
+                        return None
+                    event = branch['greater_than'] if sym else branch['equal']
+                elif branch['action'] == 'IntSwitch' and isinstance(ctx['vars'].get(branch['variable']), tuple):
+                    # A run-time PlayerData int: one arm a case, then the arm none of them matches.
+                    sym = ctx['vars'][branch['variable']]
+                    if sym[0] != 'field':
+                        raise LookupError(f'{name} switches on {sym} in {current}')
+                    for case in branch['cases']:
+                        held = fork(ctx)
+                        held['tests'].append([(('is', sym[1], case['value']), True)])
+                        held['pd'][sym[1]] = case['value']
+                        follow(current, at, case['event'], held)
+                    follow(current, at, '', fork(ctx, past_cases=True))
+                    return None
+                elif branch['action'] in ('IntSwitch', 'IntCompare'):
+                    fired = _fires(branch, {}, {k: v for k, v in ctx['vars'].items()
+                                                if not isinstance(v, tuple)})
+                    if fired is UNKNOWN:
+                        raise LookupError(f'{name} switches on a run-time int in {current}')
+                    event = fired['event']
+                else:
+                    values = [(term, value(term, ctx)) for term in branch['terms']]
+                    if any(v is UNKNOWN for _t, v in values):
+                        raise LookupError(f'{name}: undecidable test in {current}: {branch}')
+                    known = [v == t['expect'] for t, v in values if not isinstance(v, tuple)]
+                    open_terms = [(v, t['expect']) for t, v in values if isinstance(v, tuple)]
+                    if not all(known):
+                        event = branch['else_event']
+                    elif not open_terms:
+                        event = branch['event']
+                    else:
+                        # The arm where every open term holds, then the arm where one does not.
+                        held = fork(ctx)
+                        for sym, expect in open_terms:
+                            held['assumed'][sym] = expect
+                        held['tests'].append(open_terms)
+                        follow(current, at, branch['event'], held)
+                        failed = fork(ctx)
+                        # One fails: the later rows need no test for it (see above), but a
+                        # single open term is now known, which later tests may read again.
+                        if len(open_terms) == 1:
+                            failed['assumed'][open_terms[0][0]] = not open_terms[0][1]
+                        follow(current, at, branch['else_event'], failed)
+                        return None
+                destination = _target(convo, states, current, event)
+                if destination:
+                    moved = destination
+                    break
+            if moved:
+                current, index = moved, 0
+                continue
+            if blocked or waiting:
+                return finish(ctx, f'stops in {current}')
+            event = _finish_event(state)
+            destination = _target(convo, states, current, event)
+            if destination is None and _lines(state, {}):
+                destination = _target(convo, states, current, 'CONVO_FINISH')
+            if not destination:
+                return finish(ctx, f'settles in {current}')
+            current, index = destination, 0
+
+    def follow(current, at, event, ctx):
+        destination = _target(convo, states, current, event)
+        if destination:
+            return run(destination, 0, ctx)
+        return run(current, at + 1, ctx)
+
+    run(start, 0, {'pd': {}, 'vars': variables, 'assumed': {}, 'tests': [], 'entries': [],
+                   'effects': [], 'effect_entry': None, 'state_entry': 0, 'states': []})
+    return rows
+
+
 def _dream(source, scene, gid):
     """The dream nail line each npc_dream_dialogue under this NPC speaks."""
     out = []

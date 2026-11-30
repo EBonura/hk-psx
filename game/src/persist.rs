@@ -331,6 +331,17 @@ pub fn set_player(bit: u32) {
     crate::player_data::store().put(bit as usize, true);
     publish();
 }
+/// A PlayerData int by field (`hornetGreenpath`, say).
+#[cfg(not(test))]
+pub fn int(field: usize) -> i32 {
+    crate::player_data::store().get(field)
+}
+#[cfg(not(test))]
+#[inline(never)]
+pub fn set_int(field: usize, value: i32) {
+    crate::player_data::store().set(field, value);
+    publish();
+}
 /// One of the levels (`fireballLevel` and its siblings).
 #[cfg(not(test))]
 pub fn level(index: usize) -> u8 {

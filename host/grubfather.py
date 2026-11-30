@@ -152,6 +152,14 @@ def _king(sc, source, states, gid):
         raise ValueError('Gift Anim no longer rewards on the Gift trigger')
     if _one(states['Recover'], 'Tk2dWatchAnimationEvents')['animationCompleteEvent'] != 'FINISHED':
         raise ValueError('Recover no longer waits for Gift to end')
+    # His drawn slots (host/npc_sources.py DRAWN, game/src/grubfather.rs `pose`) are the clips these states play.
+    from npc_sources import DRAWN
+    loops = {state: _scalar(_one(states[state], 'Tk2dPlayAnimation')['clipName'])
+             for state in ('Alone', 'All Given', 'Beckon', 'Cheer Pause', 'Recover Pause')}
+    slots = (loops['Alone'], loops['All Given'], loops['Beckon'], 'Cheer', 'Gift')
+    if slots != DRAWN[(SCENE, OBJECT)] or loops['Cheer Pause'] != loops['All Given'] \
+            or loops['Recover Pause'] != loops['All Given']:
+        raise ValueError(f'King Control plays {loops}; the drawn slots are {DRAWN[(SCENE, OBJECT)]}')
     waits = {s: _value(_one(states[s], 'Wait')['time']) for s in ('Cheer Pause', 'Recover Pause')}
     increment = _one(states['Activate Reward'], 'IncrementPlayerDataInt')
     if _scalar(increment['intName']) != 'grubRewards':
@@ -332,7 +340,7 @@ def cook():
                   'king': king, 'origin': origin, 'fling': fling,
                   'geo': {n: r[1:] for n, r in rewards.items() if r[0] == 'geo'}, 'items': items,
                   'sha256': hashlib.sha256(OUTPUT.read_bytes()).hexdigest(),
-                  'not_reproduced': ['his art and clips (he is not drawn)', 'his voice and the gift sounds',
+                  'not_reproduced': ['his voice (the dream dialogue)',
                                      'Fat (fatGrubKing has no producer in the port)', 'StoryRecord_visited',
                                      'the items are handed over at once rather than flung out of Loose Rewards',
                                      'the dream dialogue']})

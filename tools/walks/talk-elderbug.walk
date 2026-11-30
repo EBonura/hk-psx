@@ -1,0 +1,10 @@
+# One conversation with Elderbug from the Dirtmouth street: walk into his talk trigger (x 124.8 to 129.6), UP, read every
+# page with X until the panel closes. The caller checks HK_NPC_CONVERSATION while it is open (probe/check right after UP).
+walk 127.0
+wait 10
+press up rest 20
+probe opened HK_NPC_SOURCE HK_NPC_CONVERSATION HK_NPC_PAGE HK_NPC_MET
+loop pages until HK_NPC_SOURCE == 0 max 12 timeout 900
+press cross rest 30
+end
+wait 10
