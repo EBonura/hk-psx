@@ -219,7 +219,8 @@ pub const EVENTS: &[Event] = &[
         171,
         "false_knight_land_1st_time",
         5512,
-        &["scene", "Crossroads_10", "Crossroads_48"],
+        // Tutorial_01: `Initial Fall Impact`'s `Land` plays it as the new game's drop lands.
+        &["scene", "Crossroads_10", "Crossroads_48", "Tutorial_01"],
         4,
         None,
     ),
@@ -2020,6 +2021,39 @@ pub const EVENTS: &[Event] = &[
         5512,
         &["scene", "Crossroads_38"],
         103,
+        None,
+    ),
+    // King's Pass's opening fall (Tutorial_01, `Initial Fall Impact` FSM `Control`, state `Flock`, all at volume
+    // 1): the flock's two calls, the second 0.75 s after the first, and `S75 Opening Sting-08` through the 2D
+    // actor player. The sting is 15 s of stereo, so it is the first of the three a tight scene refuses.
+    ev(
+        "pigeon_fly_away_3",
+        "sharedassets6.assets",
+        169,
+        "pigeon_fly_away_3",
+        5512,
+        &["scene", "Tutorial_01"],
+        104,
+        None,
+    ),
+    ev(
+        "pigeon_fly_away_2",
+        "sharedassets6.assets",
+        104,
+        "pigeon_fly_away_2",
+        5512,
+        &["scene", "Tutorial_01"],
+        105,
+        None,
+    ),
+    ev(
+        "opening_sting",
+        "sharedassets6.assets",
+        125,
+        "S75 Opening Sting-08",
+        5512,
+        &["scene", "Tutorial_01"],
+        106,
         None,
     ),
     // Looped AudioSources, consecutive from `buzzer_fly` to the last row (game/src/scene_sfx.rs `is_loop`). Long

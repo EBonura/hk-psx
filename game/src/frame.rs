@@ -1780,7 +1780,7 @@ pub fn simulate(
                 );
             }
         }
-        hard_landing::tick(&game.player);
+        hard_landing::tick(r.scene, &game.player);
         // The impact is the landing's only sound: no landing for the movement sounds to answer.
         audio::movement_tick(
             was_grounded || impact,

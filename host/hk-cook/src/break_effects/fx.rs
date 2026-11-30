@@ -55,6 +55,8 @@ pub const FX_FK_FIRE: i64 = FX_OWNER | 0x42;
 pub const FX_BOSS_BLEED: i64 = FX_OWNER | 0x43;
 pub const FX_BOSS_BURST: i64 = FX_OWNER | 0x44;
 pub const FX_BOSS_HIT: i64 = FX_OWNER | 0x45;
+/// King's Pass's opening fall: the crows of `Initial Fall Impact`'s `Flock` (cooked in place).
+pub const FX_OPENING_FLOCK: i64 = FX_OWNER | 0x50;
 /// Crossroads_10, the False Knight's arena (host/quality.py `scene_id`).
 pub const FK_SCENE_ID: i64 = 11;
 
@@ -84,10 +86,20 @@ pub struct Kinds {
     pub shaker: bool,
     /// The Vengefly King (`Giant Buzzer`) hangs here: its corpse's `Steam` and `Blow` raise them (`VENGEFLY_KING_LOOK`).
     pub vengefly_king: bool,
+    /// King's Pass's `Initial Fall Impact` is here: its `Flock` (`collect_opening`).
+    pub opening: bool,
 }
 impl Kinds {
     pub fn any(self) -> bool {
-        self.door || self.cocoon || self.jar || self.rocks || self.breakables || self.boss || self.shaker || self.vengefly_king
+        self.door
+            || self.cocoon
+            || self.jar
+            || self.rocks
+            || self.breakables
+            || self.boss
+            || self.shaker
+            || self.vengefly_king
+            || self.opening
     }
 }
 
@@ -101,6 +113,7 @@ pub fn detect(sc: &Scene) -> Kinds {
                 Some("Hallownest_Main_Gate") => k.door = true,
                 Some(name) if name.starts_with("Mossman_Shaker") => k.shaker = true,
                 Some("Giant Buzzer") => k.vengefly_king = true,
+                Some("Initial Fall Impact") => k.opening = true,
                 Some("Grub Bottle") => k.jar = true,
                 Some(name) if name.starts_with("Geo Rock") => k.rocks = true,
                 _ => {}
@@ -792,6 +805,9 @@ pub fn collect(
     if kinds.vengefly_king {
         push_boss_look(c, scene_id, gravity, &VENGEFLY_KING_LOOK)?;
     }
+    if kinds.opening {
+        collect_opening(source, sc, scene_id, gravity, c)?;
+    }
     Ok(())
 }
 
@@ -1266,6 +1282,190 @@ fn rock_frames(source: &Source) -> Result<Vec<(hk_pil::Image, [f64; 4])>> {
         22286,
         &["rock_01", "rock_02", "rock_03", "rock_04"],
     )
+}
+
+/// `HardLandEffect.OnEnable`'s two `Particle Rock Small Shrinker` sprays (resources.assets:4329,
+/// `SpawnAndFling` 2..3 each at speed 12..15 from (0, -0.9), angles 95..140 then 40..85): the rocks of a
+/// nail hit (`rock_frames`), raised at the Knight as `owner` in each of `scenes`. A burst holds one count,
+/// so the 2..3 is cooked as 3 then 2. The rocks lie for `FinishingRigidBody`'s 8 s and shrink away over 1 s.
+pub fn collect_hard_land_rocks(
+    source: &Source,
+    gravity: f64,
+    scenes: &[i64],
+    owner: i64,
+    c: &mut Collected,
+) -> Result<()> {
+    if scenes.is_empty() {
+        return Ok(());
+    }
+    let rocks = rock_frames(source)?;
+    for &scene_id in scenes {
+        for (count, angle) in [(3, [95.0, 140.0]), (2, [40.0, 85.0])] {
+            push_burst(
+                c,
+                scene_id,
+                owner,
+                &Burst {
+                    count,
+                    life: [540, 540],
+                    speed: [12.0, 15.0],
+                    angle,
+                    spread: [0.0, 0.0],
+                    gravity_scale: 1.0,
+                    bounce: 0.5,
+                    life_loss: 0.0,
+                    spin: 300.0,
+                    size: [2.2, 3.4],
+                    radius: 0.45,
+                    splash: None,
+                    fade_from: 8.0 / 9.0,
+                    zoom: 1.8,
+                },
+                &rocks,
+                gravity,
+                [0.0, -0.9, 0.0],
+                "rocks",
+                "Particle Rock Small Shrinker, 2..3 at the hard landing",
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The crows of King's Pass's opening fall. `Initial Fall Impact` (Tutorial_01, level6) FSM `Control`,
+/// state `Flock`, plays its child `Flock`: one ParticleSystem (no crow objects, `playOnAwake` off) of 24
+/// grey silhouettes (1 s at 24 a second) thrown up and to the left from a cone (22.6 degrees about the
+/// system's +Z) at 50..80 units a second, 4..7 units across, rising on gravity -0.18, flapping through the
+/// four tiles of `flying_bug_silhouette` 11 times over a 3 s life. The authored numbers are asserted and the
+/// style built from them; not reproduced: the cone's 1.99 radius (they start at its apex), the velocity
+/// over lifetime (x 0..-6) and the fade over the last sixth of the life (they are off screen by then).
+fn collect_opening(
+    source: &Source,
+    sc: &Scene,
+    scene_id: i64,
+    gravity: f64,
+    c: &mut Collected,
+) -> Result<()> {
+    let impact = named_go(sc, "Initial Fall Impact").ok_or("no Initial Fall Impact")?;
+    let flock = kid(&kids(sc, impact)?, "Flock").ok_or("no Flock under Initial Fall Impact")?;
+    let components = component_records(sc, flock);
+    let component = |kind: &str| -> Result<&Value> {
+        components
+            .iter()
+            .find(|r| r.1 == kind)
+            .map(|r| r.2)
+            .ok_or_else(|| format!("Flock has no {kind}"))
+    };
+    let ps = component("ParticleSystem")?;
+    let initial = get(ps, "InitialModule")?;
+    let range = |key: &str| -> Result<[f64; 2]> { Ok(sorted2(values(get(initial, key)?, 0.0)?)) };
+    let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3;
+    let emission = get(ps, "EmissionModule")?;
+    let shape = get(ps, "ShapeModule")?;
+    let uv = get(ps, "UVModule")?;
+    let authored = near(range("startLifetime")?, [3.0, 3.0])
+        && near(range("startSpeed")?, [50.0, 80.0])
+        && near(range("startSize")?, [4.0, 7.0])
+        && near(values(get(initial, "gravityModifier")?, 0.0)?, [-0.18, -0.18])
+        && near(values(get(emission, "rateOverTime")?, 0.0)?, [24.0, 24.0])
+        && (f(ps, "lengthInSec")? - 1.0).abs() < 1e-3
+        && i(ps, "looping")? == 0
+        && i(shape, "type")? == 4
+        && (f(shape, "angle")? - 22.6).abs() < 0.05
+        && i(uv, "tilesX")? == 4
+        && i(uv, "tilesY")? == 1
+        && (f(uv, "cycles")? - 11.0).abs() < 1e-3;
+    if !authored {
+        return err("Initial Fall Impact's Flock is not the authored system");
+    }
+    let rotation = range("startRotation")?.map(f64::to_degrees);
+    let colour = get(get(initial, "startColor")?, "maxColor")?;
+    let grey = f(colour, "r")?;
+    // The cone's axis is the system's +Z, seen in the plane of the screen.
+    let tid = *sc.go_transform.get(&flock).ok_or("Flock has no transform")?;
+    let m = sc.world(tid).map_err(|e| e.to_string())?;
+    let heading = m[1][2].atan2(m[0][2]).to_degrees();
+    let at = [m[0][3], m[1][3], m[2][3]];
+    // The art: the renderer's material's sheet, cut into its four tiles (left to right).
+    let renderer = component("ParticleSystemRenderer")?;
+    let materials = get(renderer, "m_Materials")?.list().unwrap_or(&[]);
+    let mo = sc.deref(materials.first().ok_or("Flock has no material")?).map_err(|e| e.to_string())?;
+    let mat = source.read(&mo).map_err(|e| e.to_string())?;
+    let props = get(&mat, "m_SavedProperties")?;
+    let tex_ref = get(pair(get(props, "m_TexEnvs")?, "_MainTex")?, "m_Texture")?;
+    let texture = source.deref(&mo.file, tex_ref).map_err(|e| e.to_string())?;
+    let sheet_image = hk_unity::texture::texture_image(source, &texture, true).map_err(|e| e.to_string())?;
+    let tile = sheet_image.width / 4;
+    let frames: Vec<(hk_pil::Image, [f64; 4])> = (0..4)
+        .map(|k| {
+            let cell = sheet_image
+                .crop_int((k * tile) as i64, 0, ((k + 1) * tile) as i64, sheet_image.height as i64)
+                .to_rgba();
+            (cell, [-0.5, -0.5, 0.5, 0.5])
+        })
+        .collect();
+    let burst = Burst {
+        count: 24,
+        life: [180, 180],
+        speed: [50.0, 80.0],
+        angle: [heading - 22.6, heading + 22.6],
+        spread: [0.0, 0.0],
+        gravity_scale: -0.18,
+        bounce: 0.0,
+        life_loss: 0.0,
+        spin: 0.0,
+        size: [4.0, 7.0],
+        radius: 0.4,
+        splash: None,
+        fade_from: 1.0,
+        zoom: 4.0,
+    };
+    let key = "flock";
+    let texture_key = format!("fx:{key}");
+    let (art, side) = sheet(&frames)?;
+    let mut style = burst_style(&burst, side, gravity, frames.len() as i64, &texture_key)?;
+    // Emitted over the second at the authored rate, flapping through the tiles over the life, through
+    // nothing: the cone throws them past the camera.
+    style.rate = q(24.0)?;
+    style.rotation = [q(rotation[0])?, q(rotation[1])?];
+    style.colors = [[py_round(grey * 128.0); 3]; 2];
+    style.additive = 1 << 2;
+    style.collision = false;
+    style.splash = 0;
+    if !c.synthetic.iter().any(|t| t.0 == texture_key) {
+        c.synthetic.push((texture_key.clone(), Arc::new(art)));
+    }
+    let mut placed_matrix = [[0.0; 4]; 4];
+    let rot = rotation_about_z(burst.angle[0]);
+    for r in 0..3 {
+        for k in 0..3 {
+            placed_matrix[r][k] = rot[r][k];
+        }
+        placed_matrix[r][3] = at[r];
+    }
+    placed_matrix[3][3] = 1.0;
+    let (origin, basis) = placement(&placed_matrix)?;
+    let style = c.style_index(style);
+    c.emitters.push(EmitterRow {
+        scene: scene_id,
+        owner: FX_OPENING_FLOCK,
+        source: sc.objects.iter().find(|o| o.typename == "ParticleSystem" && crate::common::go_of(&o.tree) == Some(flock)).map_or(0, |o| o.id),
+        style,
+        angle_offset: 0,
+        origin,
+        basis,
+    });
+    c.records.push(Json::Obj(vec![
+        ("owner".into(), Json::Str(format!("fx {FX_OPENING_FLOCK:#x}"))),
+        ("name".into(), Json::Str("Initial Fall Impact / Flock".into())),
+        ("part".into(), Json::Str(key.into())),
+        ("system".into(), Json::Str(sc.sid(flock))),
+        ("texture".into(), Json::Str(texture.sid())),
+        ("shader".into(), Json::Str("Sprites/Default".into())),
+        ("scaling_mode".into(), Json::Int(0)),
+        ("ps_sha256".into(), Json::Str(String::new())),
+    ]));
+    Ok(())
 }
 
 /// What a nail hit raises where it lands (the door's `Hit`, a Geo Rock's `Hit`): `Dust Hit Med` at

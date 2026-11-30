@@ -1,0 +1,40 @@
+name walk-opening-fall
+title King's Pass's opening fall: the crash raises the Hard Land Effect, the crows fly at 0.75 s with their calls, he gets up at 4 s
+max_ticks 14000
+sync poll
+# Tutorial_01 `Initial Fall Impact` FSM `Control`: `Land` (Hard Land Effect, BigShake, Super Hard Land,
+# false_knight_land_1st_time), 0.75 s, `Flock` (the Flock particle system, pigeon_fly_away_3, the opening sting,
+# pigeon_fly_away_2 0.75 s later), 3.25 s, `Get Up`, `Return Control`. HK_OPENING_FLOCKS counts the Flock state.
+# Still points for frames: the tick HK_OPENING_FLOCKS turns 1 plus 10 and plus 25 (the crows crossing the
+# screen up and to the left), and the landing tick plus 20 (the dust and rocks at his feet).
+# new-game.walk to the top of the shaft (it waits past the landing, so it is not included).
+wait 300                                       # the title opens its input at about 245 ticks
+press cross                                    # Start Game
+wait 40
+press cross                                    # profile 1, an empty one: a new game
+wait 540                                       # the poem's first lines
+press triangle                                 # any button: the skip prompt
+wait 40
+press triangle                                 # a second press skips the poem; the Prologue starts
+wait 120                                       # the Prologue is on and polls the pad
+press triangle                                 # the skip prompt again, for the Prologue
+wait 40
+press triangle                                 # skips the Prologue; the Intro starts
+wait 120
+press triangle                                 # the prompt, for the Intro
+wait 40
+press triangle                                 # skips the Intro
+wait until HK_REGION_ID == 79 timeout 7200     # the Knight drops in (79 = the top view of the shaft)
+wait until y gt 45.8 timeout 600               # he is at the top of the shaft
+wait until HK_OPENING_CRASHES == 1 timeout 1200   # the drop lands: the crash
+check landed HK_OPENING_CRASHES == 1 ; HK_HARD_LANDINGS == 1 ; HK_OPENING_FLOCKS == 0
+probe at-landing HK_PARTICLES_SPAWNED HK_PARTICLES_ACTIVE HK_PARTICLES_DROPPED HK_SCENE_SFX_MISSED
+wait until HK_OPENING_FLOCKS == 1 timeout 120
+check flock HK_OPENING_FLOCKS == 1 ; HK_HARD_LAND_LEFT gt 150 ; HK_PARTICLES_ACTIVE gt 0
+wait 10
+probe crows-in-flight HK_PARTICLES_SPAWNED HK_PARTICLES_ACTIVE HK_PARTICLES_DROPPED HK_SCENE_SFX_MISSED
+wait until HK_HARD_LAND_LEFT == 0 timeout 400
+check got-up HK_OPENING_FLOCKS == 1 ; HK_OPENING_CRASHES == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold right until x gt 36.5 timeout 300                 # control is back: he walks
+check walks HK_OPENING_FLOCKS == 1 ; HK_DEATHS == 0
+probe sounds HK_SCENE_SFX_MISSED HK_SCENE_SFX_BYTES
