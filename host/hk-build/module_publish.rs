@@ -784,7 +784,17 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
     if let Some((need, _, _, shadeless)) = table.first() {
         let total = need.checked_add(carried_in(*shadeless)).ok_or("carried sum")?;
         if total > limit {
-            return Err(format!("whole room plus carried package exceeds fixed pool: {total} of {limit}").into());
+            // A dev 8 MiB build (host/dev_ram.py) exists to run features before they fit: the overrun is reported
+            // for the RAM ledger, not refused. A shipping build still refuses it.
+            if crate::disc::dev_ram() {
+                eprintln!(
+                    "pool fit: DEV 8 MiB BUILD: whole room plus carried package over the fixed pool by {} B \
+                     (refused in a shipping build)",
+                    total - limit
+                );
+            } else {
+                return Err(format!("whole room plus carried package exceeds fixed pool: {total} of {limit}").into());
+            }
         }
     }
     fs::write(output.join("runtime.exe"), runtime)?;

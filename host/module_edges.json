@@ -21,13 +21,13 @@
   ],
   [
     "hk_psx::dialogue::prepare",
-    "shop",
-    "hk_psx::sly::live::prepare"
+    "shaman",
+    "hk_psx::shaman::live::prepare"
   ],
   [
     "hk_psx::dialogue::prepare",
-    "shaman",
-    "hk_psx::shaman::live::prepare"
+    "shop",
+    "hk_psx::sly::live::prepare"
   ],
   [
     "hk_psx::dialogue::prepare",
@@ -76,6 +76,11 @@
   ],
   [
     "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
+    "fat_fly",
+    "hk_psx::enemies::Actor::advance_fat_fly::world::terrain::EnemyWorld::tick::runner_event::frame::simulate"
+  ],
+  [
+    "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
     "gruz_mother",
     "hk_psx::enemies::Actor::advance_gruz::world::terrain::EnemyWorld::tick::runner_event::frame::simulate"
   ],
@@ -83,6 +88,16 @@
     "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
     "gruz_mother",
     "hk_psx::enemies::Actor::apply_gruz"
+  ],
+  [
+    "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
+    "gruz_mother",
+    "hk_psx::enemies::vengefly_king::advance::world::terrain::EnemyWorld::tick::runner_event::frame::simulate"
+  ],
+  [
+    "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
+    "gruz_mother",
+    "hk_psx::enemies::vengefly_king::dead_tick::world::terrain::EnemyWorld::tick::runner_event::frame::simulate"
   ],
   [
     "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
@@ -141,11 +156,6 @@
   ],
   [
     "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
-    "fat_fly",
-    "hk_psx::enemies::Actor::advance_fat_fly::world::terrain::EnemyWorld::tick::runner_event::frame::simulate"
-  ],
-  [
-    "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
     "moss_charger",
     "hk_psx::enemies::Actor::advance_moss_charger::world::terrain"
   ],
@@ -153,6 +163,16 @@
     "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
     "moss_walker",
     "hk_psx::enemies::Actor::advance_moss_walker::world::terrain"
+  ],
+  [
+    "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
+    "moss_walker",
+    "hk_psx::enemies::moss_knight::advance::world::terrain::EnemyWorld::tick::runner_event::frame::simulate"
+  ],
+  [
+    "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
+    "moss_walker",
+    "hk_psx::enemies::moss_knight::dead_tick"
   ],
   [
     "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
@@ -180,6 +200,11 @@
     "hk_sim::fsm_actor::turned"
   ],
   [
+    "hk_psx::enemies::Actor::local_bounds",
+    "gruz_mother",
+    "hk_psx::enemies::vengefly_king::frame_box"
+  ],
+  [
     "hk_psx::enemies::Actor::new",
     "actor_fsm",
     "hk_psx::enemies::Actor::spawn_fsm_actor"
@@ -201,8 +226,18 @@
   ],
   [
     "hk_psx::enemies::Actor::new",
+    "gruz_mother",
+    "hk_psx::enemies::vengefly_king::seat"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
     "gruzzer",
     "hk_sim::gruzzer::Gruzzer::new"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
+    "moss_walker",
+    "hk_psx::enemies::moss_knight::seat"
   ],
   [
     "hk_psx::enemies::Actor::new",
@@ -216,8 +251,23 @@
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "fat_fly",
+    "hk_sim::fat_fly::FatFly::took_damage"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
     "gruz_mother",
     "hk_psx::enemies::Actor::strike_gruz"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "gruz_mother",
+    "hk_psx::enemies::vengefly_king::died"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "gruz_mother",
+    "hk_psx::enemies::vengefly_king::took_damage"
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
@@ -241,13 +291,28 @@
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
-    "fat_fly",
-    "hk_sim::fat_fly::FatFly::took_damage"
+    "moss_charger",
+    "hk_sim::moss_charger::MossCharger::blocked_hit"
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
-    "moss_charger",
-    "hk_sim::moss_charger::MossCharger::blocked_hit"
+    "moss_walker",
+    "hk_psx::enemies::moss_knight::hurt_box"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "moss_walker",
+    "hk_psx::enemies::moss_knight::slash_hits"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "moss_walker",
+    "hk_psx::enemies::moss_knight::strike_asleep"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "moss_walker",
+    "hk_sim::moss_knight::MossKnight::blocks"
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
@@ -316,6 +381,11 @@
   ],
   [
     "hk_psx::frame::render",
+    "gruz_mother",
+    "hk_psx::enemies::vengefly_king::draw"
+  ],
+  [
+    "hk_psx::frame::render",
     "hornet_art",
     "hk_psx::enemies::hornet::convo_prepare"
   ],
@@ -333,6 +403,16 @@
     "hk_psx::frame::render",
     "lifeblood",
     "hk_psx::lifeblood::presentation::draw"
+  ],
+  [
+    "hk_psx::frame::render",
+    "moss_walker",
+    "hk_psx::enemies::moss_knight::draw"
+  ],
+  [
+    "hk_psx::frame::render",
+    "moss_walker",
+    "hk_psx::enemies::moss_knight::draw_ball"
   ],
   [
     "hk_psx::frame::render",
@@ -361,16 +441,6 @@
   ],
   [
     "hk_psx::frame::simulate",
-    "debris",
-    "hk_psx::world::owner_fragments"
-  ],
-  [
-    "hk_psx::world::State::strike",
-    "debris",
-    "hk_psx::world::debris::decode"
-  ],
-  [
-    "hk_psx::world::State::strike",
     "debris",
     "hk_psx::world::owner_fragments"
   ],
@@ -413,6 +483,16 @@
     "hk_psx::title::run",
     "title",
     "hk_psx::menu::run"
+  ],
+  [
+    "hk_psx::world::State::strike",
+    "debris",
+    "hk_psx::world::debris::decode"
+  ],
+  [
+    "hk_psx::world::State::strike",
+    "debris",
+    "hk_psx::world::owner_fragments"
   ],
   [
     "hk_psx::world::State::tick_debris",
@@ -518,50 +598,5 @@
     "main",
     "lifeblood",
     "hk_psx::lifeblood::presentation::apply"
-  ],
-  [
-    "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
-    "moss_walker",
-    "hk_psx::enemies::moss_knight::advance::world::terrain::EnemyWorld::tick::runner_event::frame::simulate"
-  ],
-  [
-    "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
-    "moss_walker",
-    "hk_psx::enemies::moss_knight::dead_tick"
-  ],
-  [
-    "hk_psx::enemies::Actor::new",
-    "moss_walker",
-    "hk_psx::enemies::moss_knight::seat"
-  ],
-  [
-    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
-    "moss_walker",
-    "hk_psx::enemies::moss_knight::hurt_box"
-  ],
-  [
-    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
-    "moss_walker",
-    "hk_psx::enemies::moss_knight::slash_hits"
-  ],
-  [
-    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
-    "moss_walker",
-    "hk_psx::enemies::moss_knight::strike_asleep"
-  ],
-  [
-    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
-    "moss_walker",
-    "hk_sim::moss_knight::MossKnight::blocks"
-  ],
-  [
-    "hk_psx::frame::render",
-    "moss_walker",
-    "hk_psx::enemies::moss_knight::draw"
-  ],
-  [
-    "hk_psx::frame::render",
-    "moss_walker",
-    "hk_psx::enemies::moss_knight::draw_ball"
   ]
 ]
