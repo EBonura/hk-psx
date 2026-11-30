@@ -22,11 +22,15 @@ create index if not exists fsm_instances_comp on fsm_instances(component_sid);
 create table scope as
 with core as (select scene from scenes where area in ('King''s Pass','Dirtmouth','Forgotten Crossroads','Greenpath')),
 rooms as (select distinct g.target_scene as scene from gates g join core c on c.scene = g.scene
-          where g.target_scene like 'Room\_%' escape '\')
+          where g.target_scene like 'Room\_%' escape '\'),
+-- Admitted: in SCENE_TABLE, or loaded additively by an admitted scene (the cook merges
+-- additive boss scenes such as Fungus1_04_boss into their room).
+adm as (select ref, scene from port_scenes
+        union select p.ref, g.target_scene from gates g join port_scenes p on p.scene = g.scene where g.kind = 'additive')
 select s.scene, s.area,
        (s.scene in (select scene from core) or s.scene in (select scene from rooms)) as first_part,
-       (s.scene in (select scene from port_scenes where ref = 'origin/main')) as admitted_main,
-       (s.scene in (select scene from port_scenes where ref = (select value from settings where key='ref'))) as admitted
+       (s.scene in (select scene from adm where ref = 'origin/main')) as admitted_main,
+       (s.scene in (select scene from adm where ref = (select value from settings where key='ref'))) as admitted
 from scenes s;
 
 -- ---------------------------------------------------------------- transitions
