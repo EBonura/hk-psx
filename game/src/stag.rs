@@ -9,7 +9,7 @@
 //! Knight arrives at the destination's door_stagExit (`CinematicPlayer.FinishVideo`), where the Stag is already
 //! present because `stagPosition` is that station's.
 //!
-//! The state machine is `Station`, run on the host in its tests; the guest half (`live`) is in the `toll` room
+//! The state machine is `Stag`, run on the host in its tests; the guest half (`live`) is in the `toll` room
 //! module, which every station room carries for its bell box (host/code_modules.py).
 //!
 //! Not reproduced: the box's disappearance, the grate and the bell's rise (art), the Stag's `Arrive` clip and dust
@@ -67,7 +67,7 @@ pub struct Event {
     pub travel: Option<u8>,
 }
 
-pub struct Station {
+pub struct Stag {
     /// The `STATIONS` row of the loaded scene, if it has one.
     here: Option<u8>,
     pub phase: Phase,
@@ -92,7 +92,7 @@ pub fn listed(fields: &impl Fields) -> impl Iterator<Item = u8> + '_ {
         .map(|(i, _)| i as u8)
 }
 
-impl Station {
+impl Stag {
     pub const fn new() -> Self {
         Self { here: None, phase: Phase::Shut, panel: None, prompt: false, previous: 0, release: false }
     }
@@ -245,7 +245,7 @@ mod live {
             pd::store().put(MET_STAG, true);
         }
     }
-    static mut STATION: Station = Station::new();
+    static mut STATION: Stag = Stag::new();
     /// A ride chosen this tick, which the frame takes as an exit (`take_travel`).
     static mut TRAVEL: Option<u8> = None;
     /// Rings of the bell, arrivals, rides, and the phase (0 shut, 1 away, 2 arriving, 3 present), for routes.
@@ -260,7 +260,7 @@ mod live {
     /// The panel: 0 none, 1 STAG_MEET, 2 the menu.
     #[no_mangle]
     pub static mut HK_STAG_PANEL: u32 = 0;
-    fn station() -> &'static mut Station {
+    fn station() -> &'static mut Stag {
         unsafe { &mut *(&raw mut STATION) }
     }
     pub fn enter_scene(scene: usize) {
@@ -307,7 +307,7 @@ mod live {
         unsafe { (*(&raw mut SLASH)).take() }
     }
     /// The ride chosen this tick: the destination's arrival point and region.
-    pub fn take_travel() -> Option<&'static super::Station> {
+    pub fn take_travel() -> Option<&'static Station> {
         unsafe { (*(&raw mut TRAVEL)).take() }.map(|i| &STATIONS[i as usize])
     }
     fn publish() {
@@ -398,7 +398,6 @@ pub use live::*;
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[derive(Default)]
     struct Pd {
         flags: [bool; 256],
         position: i32,
@@ -422,9 +421,9 @@ mod tests {
         }
     }
     fn fresh() -> Pd {
-        Pd { position: -1, ..Default::default() }
+        Pd { flags: [false; 256], position: -1, met: false }
     }
-    fn press(st: &mut Station, pd: &mut Pd, slash: Option<[i32; 4]>, body: [i32; 4], bits: u16) -> Event {
+    fn press(st: &mut Stag, pd: &mut Pd, slash: Option<[i32; 4]>, body: [i32; 4], bits: u16) -> Event {
         let e = st.step(pd, slash, body, true, bits);
         let r = st.step(pd, None, body, true, 0);
         Event { arrived: e.arrived || r.arrived, ..e }
@@ -433,7 +432,7 @@ mod tests {
     fn a_shut_station_ignores_the_bell_and_an_open_one_calls_the_stag() {
         let s = &STATIONS[0];
         let mut pd = fresh();
-        let mut st = Station::new();
+        let mut st = Stag::new();
         st.enter_scene(s.scene, &pd);
         assert_eq!(st.phase, Phase::Shut);
         assert!(!st.step(&mut pd, Some(s.bell), s.travel, true, 0).rang);
@@ -454,7 +453,7 @@ mod tests {
         let mut pd = fresh();
         pd.flags[s.opened] = true;
         pd.position = s.position;
-        let mut st = Station::new();
+        let mut st = Stag::new();
         st.enter_scene(s.scene, &pd);
         assert!(st.present());
         press(&mut st, &mut pd, None, s.travel, UP);
@@ -486,7 +485,7 @@ mod tests {
         pd.flags[b.opened] = true;
         pd.position = a.position;
         pd.met = true;
-        let mut st = Station::new();
+        let mut st = Stag::new();
         st.enter_scene(a.scene, &pd);
         press(&mut st, &mut pd, None, a.travel, UP);
         let row = listed(&pd).position(|m| MENU[m as usize].station == 1).expect("the other station is listed");
@@ -497,7 +496,7 @@ mod tests {
         assert_eq!(e.travel, Some(1));
         assert_eq!(pd.position, b.position);
         // On arrival he is there.
-        let mut there = Station::new();
+        let mut there = Stag::new();
         there.enter_scene(b.scene, &pd);
         assert!(there.present());
     }

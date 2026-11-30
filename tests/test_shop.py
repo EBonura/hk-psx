@@ -101,13 +101,29 @@ class CookedStockTests(unittest.TestCase):
 
     def test_iseldas_counter_sells_the_quill_the_bench_pin_and_the_left_mappers_maps(self):
         counters = re.search(r'COUNTERS:\[Counter;(\d+)\]', self.text)
-        self.assertEqual(int(counters.group(1)), 2)
+        self.assertEqual(int(counters.group(1)), 3)
         self.assertIn('Counter{scene:67,', self.text)
         names = [name for name, _, _ in self.rows]
         for name in ('Quill', 'Bench Pin', 'Forgotten Crossroads', 'Greenpath', 'Wayward Compass'):
             self.assertIn(name, names[14:], f'Iselda does not sell {name}')
         prices = {name: int(cost) for name, _, cost in self.rows[14:]}
         self.assertEqual((prices['Quill'], prices['Bench Pin'], prices['Greenpath']), (120, 100, 80))
+
+    def test_salubras_counter_sells_her_charms_and_notches_once_she_is_met(self):
+        # Room_Charm_Shop, scene 68: her `Shop Region` is off until metCharmSlug (player_data id 100), the
+        # Blessing row is left out (host/shops.py LEFT_OUT_TYPES), and the notches gate on charmsRequired.
+        self.assertIn('Counter{scene:68,', self.text)
+        self.assertIn('needs:Some(Flag::Field(100))', self.text)
+        names = [name for name, _, _ in self.rows]
+        salubra = {name: int(cost) for name, _, cost in self.rows[28:]}
+        self.assertEqual({k: salubra[k] for k in ('Lifeblood Heart', 'Longnail', 'Steady Body', 'Shaman Stone',
+                                                   'Quick Focus')},
+                         {'Lifeblood Heart': 250, 'Longnail': 300, 'Steady Body': 120, 'Shaman Stone': 220,
+                          'Quick Focus': 800})
+        notches = [(int(cost)) for name, _, cost in self.rows[28:] if name == 'Charm Notch']
+        self.assertEqual(notches, [120, 500, 900, 1400])
+        self.assertEqual(re.findall(r'delivery:Delivery::Notch,charms_required:(\d+)', self.text), ['5', '10', '18', '25'])
+        self.assertNotIn("Salubra's Blessing", names)
 
     @unittest.skipUnless(COOKED.is_file(), 'run host/shops.py first')
     def test_the_purchase_rules_were_read_from_the_shipped_assembly(self):

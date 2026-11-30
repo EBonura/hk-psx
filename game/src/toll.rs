@@ -204,7 +204,9 @@ mod live {
                     crate::stag::box_paid();
                     crate::persist::publish();
                 }
-                None => state.toll_paid(event.id, TOLL_WAIT),
+                None => {
+                    state.toll_paid(event.id, TOLL_WAIT);
+                }
             }
         }
         event.paid

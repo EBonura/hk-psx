@@ -298,3 +298,61 @@ mod live {
 }
 #[cfg(not(test))]
 pub use live::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn press(c: &mut Convo, flags: &mut Flags, charms: u32, bits: u16) -> Event {
+        let e = c.step(flags, charms, SALUBRA_SCENE, true, true, bits);
+        c.step(flags, charms, SALUBRA_SCENE, true, true, 0);
+        e
+    }
+    #[test]
+    fn choice_follows_the_charm_bounds_and_says_each_once_line_once() {
+        let mut flags = Flags { met: true, once: [false; 3] };
+        assert_eq!(choose(&flags, 0), (GENERIC, None));
+        assert_eq!(choose(&flags, CHOICE_BOUNDS[0]), (ONCE, Some(0)));
+        flags.once[0] = true;
+        assert_eq!(choose(&flags, CHOICE_BOUNDS[1] - 1), (GENERIC, None));
+        assert_eq!(choose(&flags, CHOICE_BOUNDS[1]), (ONCE + 1, Some(1)));
+        flags.once[1] = true;
+        assert_eq!(choose(&flags, CHOICE_BOUNDS[2]), (ONCE + 2, Some(2)));
+        flags.once[2] = true;
+        assert_eq!(choose(&flags, 40), (GENERIC, None));
+    }
+    #[test]
+    fn the_meeting_sets_met_runs_three_conversations_and_ends_at_the_shelf() {
+        for (charms, third) in [(0, MEET_3B), (1, MEET_3A)] {
+            let mut c = Convo::new();
+            let mut flags = Flags::default();
+            let e = press(&mut c, &mut flags, charms, UP);
+            assert_eq!(e.opened, Some(MEET));
+            assert!(flags.met, "Meet sets metCharmSlug as it is entered");
+            let mut seen = [c.talks[c.at as usize]; 1].to_vec();
+            let mut shop = false;
+            for _ in 0..32 {
+                let e = press(&mut c, &mut flags, charms, CROSS);
+                shop |= e.shop;
+                if !c.open() {
+                    break;
+                }
+                let talk = c.talks[c.at as usize];
+                if seen.last() != Some(&talk) {
+                    seen.push(talk);
+                }
+            }
+            assert_eq!(seen, [MEET, MEET_2, third]);
+            assert!(shop && !c.open(), "To Shop opens the shelf");
+        }
+    }
+    #[test]
+    fn a_met_talk_ends_without_the_shelf_and_circle_closes() {
+        let mut c = Convo::new();
+        let mut flags = Flags { met: true, once: [false; 3] };
+        assert_eq!(press(&mut c, &mut flags, 0, UP).opened, Some(GENERIC));
+        assert!(!press(&mut c, &mut flags, 0, CIRCLE).shop);
+        assert!(!c.open());
+        assert_eq!(press(&mut c, &mut flags, 1, UP).opened, Some(ONCE));
+        assert!(flags.once[0]);
+    }
+}
