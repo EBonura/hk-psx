@@ -29,7 +29,8 @@ semi-transparent, and an opaque texel never becomes a see-through one.
 Pure-black art (every visible texel black) keeps the cook's own quantiser so
 black-mask palettes and their material admission stay byte-identical.
 """
-import struct, hashlib
+import struct, hashlib, os, sys, zlib
+from pathlib import Path
 import numpy as np
 from PIL import Image
 
@@ -157,3 +158,83 @@ def quantize(im, w, h, fallback=None):
         plane[mask] = lab + base
     words += [0]*(16-len(words))
     return im, struct.pack('<16H', *words), plane.tolist()
+
+
+# --- Content-addressed memo -------------------------------------------------------------------
+# quantize() is about two thirds of a region cook (11-30 profile: 37 of 57 s over four
+# Crossroads_01 regions) and a pure function of the source pixels, the target size and the code
+# that runs. Branches change the cooker around it (actors.py, cook.py) far more often than the
+# pixels, so its answers are kept on disk by content and a recook mostly reads them back.
+
+MEMO_FORMAT = b'HKQM1'
+
+
+def memo_root():
+    """The cook memos' directory: HK_COOK_MEMO, else .hkpsx/cook-memo in this checkout; None when
+    HK_COOK_MEMO=off. Entries are written to a temp name and renamed, so lanes may share one, and
+    every entry is regenerable (`cargo hk-build cook-memo report|prune`)."""
+    named = os.environ.get('HK_COOK_MEMO')
+    if named == 'off':
+        return None
+    return Path(named) if named else Path(__file__).resolve().parents[1]/'.hkpsx'/'cook-memo'
+
+
+_CODE = {}
+
+
+def code_identity(extra=''):
+    """What decides quantize()'s answer besides its arguments: this file, the caller's fallback
+    code (`extra`, its source text), the locked package set (numpy, Pillow) and the Python
+    version. Any change to them is a different memo key, so no stale answer is ever read."""
+    if extra not in _CODE:
+        root = Path(__file__).resolve().parents[1]
+        digest = hashlib.sha256(MEMO_FORMAT)
+        digest.update(Path(__file__).read_bytes())
+        digest.update((root/'host/requirements.lock').read_bytes())
+        digest.update(sys.version.encode())
+        digest.update(extra.encode())
+        _CODE[extra] = digest.digest()
+    return _CODE[extra]
+
+
+def memoized(im, w, h, fallback=None, fallback_code=''):
+    """quantize(im, w, h, fallback), answered from the memo when the same pixels, size and code
+    were quantized before. HK_COOK_MEMO=off disables it; HK_COOK_MEMO_VERIFY=1 recomputes every
+    hit and fails on any difference (the byte-identity audit)."""
+    root = memo_root()
+    if root is None:
+        return quantize(im, w, h, fallback)
+    digest = hashlib.sha256(code_identity(fallback_code))
+    digest.update(f'{im.mode}|{im.size[0]}|{im.size[1]}|{w}|{h}|{fallback is not None}|'.encode())
+    digest.update(im.tobytes())
+    key = digest.hexdigest()
+    path = root/'quantize'/key[:2]/key
+    try:
+        raw = zlib.decompress(path.read_bytes())
+    except (OSError, zlib.error):
+        raw = None
+    if raw is not None and raw.startswith(MEMO_FORMAT):
+        try:os.utime(path)  # recency for `cargo hk-build cook-memo prune`
+        except OSError:pass
+        at = len(MEMO_FORMAT)
+        mode_len, rw, rh, plane_len = struct.unpack_from('<BHHI', raw, at); at += 9
+        mode = raw[at:at+mode_len].decode(); at += mode_len
+        palette = raw[at:at+32]; at += 32
+        plane = list(raw[at:at+plane_len]); at += plane_len
+        out = Image.frombytes(mode, (rw, rh), raw[at:])
+        if os.environ.get('HK_COOK_MEMO_VERIFY') == '1':
+            fresh = quantize(im, w, h, fallback)
+            if (fresh[0].mode, fresh[0].size, fresh[0].tobytes(), fresh[1], fresh[2]) != \
+                    (out.mode, out.size, out.tobytes(), palette, plane):
+                raise ValueError(f'quantize memo entry {key} differs from a fresh quantize')
+        return out, palette, plane
+    out, palette, plane = quantize(im, w, h, fallback)
+    if max(plane, default=0) < 256 and len(palette) == 32:
+        mode = out.mode.encode()
+        blob = MEMO_FORMAT + struct.pack('<BHHI', len(mode), out.size[0], out.size[1], len(plane)) \
+            + mode + palette + bytes(plane) + out.tobytes()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(f'{key}.{os.getpid()}.tmp')
+        temp.write_bytes(zlib.compress(blob, 1))
+        temp.replace(path)
+    return out, palette, plane

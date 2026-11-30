@@ -38,6 +38,29 @@ class CacheTest(unittest.TestCase):
             finally:
                 source.TYPETREE_CACHE = old
 
+    def test_a_type_another_worker_recorded_runs_no_native_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            managed = tmp / 'Managed'
+            managed.mkdir()
+            (managed / 'A.dll').write_bytes(b'not a real assembly')
+            old = source.TYPETREE_CACHE
+            source.TYPETREE_CACHE = tmp / 'cache.json'
+            try:
+                g = source.Generator('6000.0.61f1')
+                g.load_local_dll_folder(str(managed))
+                g.key()  # reads an empty file: this process knows no type
+                source.TYPETREE_CACHE.write_text(json.dumps({g.digest: {'A.dll|T': [['T', 'Base', 0, 0]]}}))
+                g.start = lambda: self.fail('the native library was started for a type on disk')
+                self.assertEqual([n.m_Name for n in g.get_nodes('A.dll', 'T')], ['Base'])
+                # A primed file answers prime() without the library too.
+                source.TYPETREE_CACHE.write_text(json.dumps({g.digest: {'|primed': True}}))
+                g.recorded = None
+                self.assertEqual(g.prime()[0], 0)
+                self.assertFalse(g.native)
+            finally:
+                source.TYPETREE_CACHE = old
+
     def test_a_changed_assembly_misses(self):
         with tempfile.TemporaryDirectory() as tmp:
             managed = Path(tmp) / 'Managed'

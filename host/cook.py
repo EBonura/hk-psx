@@ -39,6 +39,16 @@ def scenery_dimensions(width,height,cap):
 
 _SCENE_TEXELS={}
 
+def hero_values(source,reader):
+    """reader(source), read once per Source: the Hero's FSM timings are the same for every
+    region, and reading them again cost about 1.4 s of each region's cook (11-30 profile).
+    The retail files a Source reads never change under it; each caller gets its own copy."""
+    import copy
+    memo=source.__dict__.setdefault('_hero_values',{})
+    if reader not in memo:memo[reader]=reader(source)
+    return copy.deepcopy(memo[reader])
+
+
 def scene_sprite_texels(s,sc,cap,shared_geometry):
     """(sprite id, renderer alpha) -> the one texel size its scenery texture has in this scene.
 
@@ -593,8 +603,9 @@ class Atlas:
         GPU displays. Pure-black art keeps the octree path below so black-mask
         palettes and their material admission are unchanged.
         """
-        from quantize import quantize
-        return quantize(im,w,h,fallback=lambda i,ww,hh:Atlas._quantize_octree(None,i,ww,hh))
+        from quantize import memoized
+        return memoized(im,w,h,fallback=lambda i,ww,hh:Atlas._quantize_octree(None,i,ww,hh),
+                        fallback_code=_OCTREE_SOURCE)
     def _quantize_octree(self,im,w,h):
         """The original octree quantiser, kept for pure-black mask art."""
         im=im.resize((w,h),Image.Resampling.LANCZOS)
@@ -965,7 +976,7 @@ def cook(source=None,scene=None,region=None,output=None,shared_pixels=None,share
     # Set in HeroController::.ctor rather than serialized, so it is not in the
     # typetree prefix: `ldc.i4.2; stfld JUMP_QUEUE_STEPS`. A jump pressed this
     # many fixed steps before landing still fires.
-    superdash=source_superdash_values(s)
+    superdash=hero_values(s,source_superdash_values)
     JUMP_QUEUE_STEPS=2
     # Also .ctor literals: `ldc.i4.s 10; stfld DOUBLE_JUMP_QUEUE_STEPS`, and
     # DoubleJump()'s `ldc.i4.3; ble` that spends the first steps on the wings
@@ -1089,9 +1100,9 @@ def cook(source=None,scene=None,region=None,output=None,shared_pixels=None,share
     secrets=bind_secrets(secrets,draws,edges)
     params+=generated_params(constants,dt,nails,grass,draws)
     params+=generated_nail_response_params(constants,dt)
-    params+=generated_dream_nail_params(source_dream_nail_values(s))
-    params+=generated_spell_params(source_spell_values(s))
-    params+=generated_quake_scream_params(source_quake_scream_values(s))
+    params+=generated_dream_nail_params(hero_values(s,source_dream_nail_values))
+    params+=generated_spell_params(hero_values(s,source_spell_values))
+    params+=generated_quake_scream_params(hero_values(s,source_quake_scream_values))
     if write_shared:
         vital_values=source_vital_values(s,constants)
         params+=generated_vital_params(vital_values)
@@ -1139,3 +1150,9 @@ def cook(source=None,scene=None,region=None,output=None,shared_pixels=None,share
     print('cooked',len(pack),'bytes',len(edges),'edges',flush=True)
     return report
 if __name__=='__main__':cook()
+
+
+import inspect
+# The fallback quantiser's own code, part of host/quantize.py's memo key (only its source decides
+# its answers, so a change elsewhere in this file keeps the memo).
+_OCTREE_SOURCE=inspect.getsource(Atlas._quantize_octree)

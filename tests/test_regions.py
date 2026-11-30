@@ -154,10 +154,11 @@ class RegionTests(unittest.TestCase):
 
 
 class CookReuseTests(unittest.TestCase):
-    """A region's reuse survives the provenance list growing, not a file changing."""
+    """A region's reuse survives the provenance list growing, not a file or an imported module changing."""
     def test_growth_keeps_a_cook_and_a_changed_input_drops_it(self):
         import hashlib,json,tempfile
-        from regions import cook_cache_key,cached_cook,record_cook,inputs_digest
+        import regions
+        from regions import cook_cache_key,cached_cook,record_cook
         region={'scene_id':3,'activation_bounds':[0,0,1,1]}
         with tempfile.TemporaryDirectory() as temp:
             d=Path(temp)
@@ -165,15 +166,40 @@ class CookReuseTests(unittest.TestCase):
             (d/'room.hk').write_bytes(b'pack')
             cooked={'pack_sha256':hashlib.sha256(b'pack').hexdigest()}
             first={'code':'c','inputs':{'a':'1','b':'2'}}
-            # A pack cooked before inputs were recorded is kept once, and rewritten.
+            # A pack cooked before imported modules were recorded proves nothing about them: recooked.
             legacy=cook_cache_key(region,first)['legacy']
             (d/'cook-cache.json').write_text(json.dumps({'key':legacy,'cooked':cooked}))
+            self.assertIsNone(cached_cook(d,cook_cache_key(region,first)))
+            record_cook(d,cook_cache_key(region,first),cooked)
+            receipt=json.loads((d/'cook-cache.json').read_text())
+            self.assertIn('input_names',receipt)
+            self.assertIn('host/cook.py',receipt['cooked']['_code_modules'])
+            # Files the list marks postpass-only stay out of a region's key, as before.
+            self.assertNotIn('host/regions.py',receipt['cooked']['_code_modules'])
             self.assertEqual(cached_cook(d,cook_cache_key(region,first)),cooked)
-            self.assertIn('input_names',json.loads((d/'cook-cache.json').read_text()))
             grown={'code':'c','inputs':{'a':'1','b':'2','new':'3'}}
             self.assertEqual(cached_cook(d,cook_cache_key(region,grown)),cooked)
             self.assertIsNone(cached_cook(d,cook_cache_key(region,{'code':'c','inputs':{'a':'1','b':'9','new':'3'}})))
             self.assertIsNone(cached_cook(d,cook_cache_key(region,{'code':'other','inputs':grown['inputs']})))
+            # An imported module the hand-kept list does not name still decides reuse.
+            module='host/cook.py'
+            saved=regions._MODULE_SHAS[module]
+            try:
+                regions._MODULE_SHAS[module]='0'*64
+                self.assertIsNone(cached_cook(d,cook_cache_key(region,grown)))
+            finally:
+                regions._MODULE_SHAS[module]=saved
+
+    def test_precook_splits_large_scenes_and_runs_region_one_alone(self):
+        from regions import precook_items
+        misses={0:list(range(1,87)),5:[200,201],9:list(range(300,330))}
+        first,rest=precook_items(misses,8)
+        self.assertEqual(first,[(0,1,1)])
+        covered=sorted(c for scene,lo,hi in rest for c in misses[scene] if lo<=c<=hi)
+        self.assertEqual(covered,sorted(c for v in misses.values() for c in v if c!=1))
+        self.assertGreater(sum(1 for item in rest if item[0]==0),1)
+        sizes=[sum(1 for c in misses[s] if lo<=c<=hi) for s,lo,hi in rest]
+        self.assertEqual(sizes,sorted(sizes,reverse=True))
 
 if __name__ == '__main__':
     unittest.main()

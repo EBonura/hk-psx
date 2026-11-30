@@ -184,10 +184,31 @@ fn read_json(path: &Path) -> Result<Value> {
     Ok(serde_json::from_slice(&std::fs::read(path)?)?)
 }
 
+/// When this driver started: every step line carries its offset from here, so a build log reads
+/// as a per-stage time table (`[t+  123.4s] + step` and `[t+  456.7s]   step: 333.3s`).
+static BUILD_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// Seconds since the driver started, for the step lines.
+fn build_clock() -> f64 {
+    BUILD_START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+}
+
+/// Print the line that ends a timed step: its offset and how long it took.
+fn step_done(name: &str, start: std::time::Instant) {
+    println!("[t+{:7.1}s]   {name}: {:.1}s", build_clock(), start.elapsed().as_secs_f64());
+}
+
+/// Print a phase boundary (`== phase ==`) with its offset, for the per-stage table.
+fn phase(name: &str) {
+    println!("[t+{:7.1}s] == {name} ==", build_clock());
+}
+
 fn run(program: impl AsRef<Path>, args: &[&str], cwd: &Path) -> Result<()> {
     let program = program.as_ref();
-    println!("+ {} {}", program.display(), args.join(" "));
+    println!("[t+{:7.1}s] + {} {}", build_clock(), program.display(), args.join(" "));
+    let start = std::time::Instant::now();
     let status = Command::new(program).args(args).current_dir(cwd).status()?;
+    step_done(&step_name(program, args), start);
     if !status.success() {
         return Err(format!("{} failed with {status}", program.display()).into());
     }
@@ -217,6 +238,15 @@ fn build_hk_cook(root: &Path) -> Result<()> {
     )
 }
 
+/// A short name for a step line: the program's file name and its first argument that is not a flag.
+fn step_name(program: &Path, args: &[&str]) -> String {
+    let base = program.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    match args.iter().find(|a| !a.starts_with('-')) {
+        Some(first) => format!("{base} {}", first.rsplit('/').next().unwrap_or(first)),
+        None => base,
+    }
+}
+
 fn venv_python(root: &Path) -> PathBuf {
     root.join(".venv/bin/python")
 }
@@ -236,11 +266,13 @@ fn run_python(root: &Path, args: &[&str]) -> Result<()> {
     use std::os::unix::process::ExitStatusExt;
     let program = venv_python(root);
     for attempt in 1..=3 {
-        println!("+ {} {}", program.display(), args.join(" "));
+        println!("[t+{:7.1}s] + {} {}", build_clock(), program.display(), args.join(" "));
+        let start = std::time::Instant::now();
         let status = Command::new(&program)
             .args(args)
             .current_dir(root)
             .status()?;
+        step_done(&step_name(&program, args), start);
         if status.success() {
             return Ok(());
         }
@@ -498,6 +530,7 @@ fn cook_cached(root: &Path, force: bool) -> Result<()> {
         };
         if prov["source"].as_str() == source.to_str()
             && old["code"] == code
+            && imported_modules_unchanged(root, &old["imported"])
             && old["source_manifest_sha256"].as_str() == Some(&source_manifest_sha256)
             && inputs_unchanged(&source, &prov)
             && stale.as_ref().is_some_and(Vec::is_empty)
@@ -515,7 +548,14 @@ fn cook_cached(root: &Path, force: bool) -> Result<()> {
     // host/npc_dialogue.py, run by regions.py, reads data/font-metrics.json, which only the
     // dialogue-art cooker writes. It cooks from the source alone, so it can run first.
     rust_step(root, "dialogue-art")?;
+    // regions.py merges what each of its processes imported into this file: start it empty so
+    // it holds this cook's set and nothing an earlier cook imported.
+    match std::fs::remove_file(root.join(IMPORTED_MODULES)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
     python_step(root, "host/regions.py", region_cook_args(&provenance))?;
+    phase("region scene cookers (mossman, shaman runner, hornet)");
     hk_cook::mossman_scene::cook(root)?;
     hk_cook::shaman_runner_scene::cook(root)?;
     // Hornet's sprite clips join Fungus1_04's banks once the scene is admitted (host/hk-cook hornet_scene.rs).
@@ -528,13 +568,32 @@ fn cook_cached(root: &Path, force: bool) -> Result<()> {
     // cook left it: keep that copy and record it instead of the live file.
     std::fs::copy(root.join("data/regions.json"), root.join(REGIONS_BASE))?;
     let outputs = region_outputs(root)?;
+    let imported = read_json(&root.join(IMPORTED_MODULES))?;
     std::fs::write(
         &cache,
-        serde_json::to_string_pretty(
-            &serde_json::json!({"code": code, "source_manifest_sha256": source_manifest_sha256, "outputs": outputs}),
-        )?,
+        serde_json::to_string_pretty(&serde_json::json!({"code": code, "imported": imported,
+            "source_manifest_sha256": source_manifest_sha256, "outputs": outputs}))?,
     )?;
     Ok(())
+}
+
+/// Every repository Python module the region cook imported, with its sha256, written by
+/// host/regions.py (`record_imported_modules`). host/cook_inputs.txt is kept by hand and missed
+/// modules the cook imports (a new recognizer, a new draw helper), so a change to one of those
+/// reused a stale cook; the recorded set closes that.
+const IMPORTED_MODULES: &str = ".hkpsx/region-imported-modules.json";
+
+/// True when `recorded` is a table of module paths to sha256 and every file still has that hash.
+/// A cache written before modules were recorded has none, and is a miss.
+fn imported_modules_unchanged(root: &Path, recorded: &Value) -> bool {
+    let Some(table) = recorded.as_object() else {
+        return false;
+    };
+    !table.is_empty()
+        && table.iter().all(|(path, hash)| {
+            hash.as_str()
+                .is_some_and(|hash| sha256_file(&root.join(path)).ok().as_deref() == Some(hash))
+        })
 }
 
 /// A fresh worktree can precook in parallel once the build driver has hashed
@@ -912,6 +971,94 @@ fn assets_cached(root: &Path, force: bool) -> Result<bool> {
     Ok(false)
 }
 
+/// Re-record the asset cache's outputs after the steps that write into data/ behind it on every
+/// build (the FSM banks, the boot art, the module tables, the scene specs).
+///
+/// Those files sit among the asset outputs, so the record taken when the asset stage ended held
+/// the previous build's versions of them: when one of them changed (data/modules.rs after a
+/// module_edges.json edit, data/vengefly_fsm3.rs), the next build saw "2 generated output(s)
+/// differ" and reran the whole asset stage (hk-feat build2, 11-30: 25 minutes for nothing). Only
+/// done when the key still matches, so it never vouches for outputs of other cooker code.
+fn restamp_assets(root: &Path) -> Result<()> {
+    let cache = root.join(".hkpsx/assets-cache.json");
+    if !cache.exists() {
+        return Ok(());
+    }
+    let old = read_json(&cache)?;
+    let key = assets_key(root)?;
+    if old["key"].as_str() != Some(key.as_str()) {
+        return Ok(());
+    }
+    let outputs = asset_outputs(root)?;
+    std::fs::write(
+        &cache,
+        serde_json::to_string_pretty(&serde_json::json!({"key": key, "outputs": outputs}))?,
+    )?;
+    Ok(())
+}
+
+/// The directory the cook memos live in (host/quantize.py `memo_root`): HK_COOK_MEMO, else
+/// .hkpsx/cook-memo. `quantize/` holds texture quantiser answers, `scene-read/` retail scene reads.
+fn cook_memo_dir(root: &Path) -> PathBuf {
+    match std::env::var_os("HK_COOK_MEMO") {
+        Some(dir) if !dir.is_empty() && dir != "off" => PathBuf::from(dir),
+        _ => root.join(".hkpsx/cook-memo"),
+    }
+}
+
+/// `cook-memo report`: entries and bytes. `cook-memo prune --keep-gb N [--apply]`: delete the
+/// least recently used entries (a hit touches its entry) until at most N GB remain; without
+/// `--apply` it only says what it would delete. Every entry is regenerable: a deleted one is
+/// computed again on its next use.
+fn cook_memo_command(root: &Path, args: &[String]) -> Result<()> {
+    let dir = cook_memo_dir(root);
+    let mut entries: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
+    if dir.is_dir() {
+        let mut files = Vec::new();
+        collect_files(&dir, &mut files)?;
+        for path in files {
+            let meta = std::fs::metadata(&path)?;
+            entries.push((meta.modified()?, meta.len(), path));
+        }
+    }
+    let total: u64 = entries.iter().map(|e| e.1).sum();
+    println!("cook memo {}: {} entries, {:.2} GB", dir.display(), entries.len(), total as f64 / 1e9);
+    match args.first().map(String::as_str) {
+        None | Some("report") => Ok(()),
+        Some("prune") => {
+            let keep_gb: f64 = args
+                .iter()
+                .position(|a| a == "--keep-gb")
+                .and_then(|i| args.get(i + 1))
+                .and_then(|v| v.parse().ok())
+                .ok_or("prune needs --keep-gb N")?;
+            let apply = args.iter().any(|a| a == "--apply");
+            entries.sort();
+            let keep = (keep_gb * 1e9) as u64;
+            let (mut left, mut removed, mut freed) = (total, 0usize, 0u64);
+            for (_, size, path) in &entries {
+                if left <= keep {
+                    break;
+                }
+                if apply {
+                    std::fs::remove_file(path)?;
+                }
+                left -= size;
+                removed += 1;
+                freed += size;
+            }
+            println!(
+                "{} {removed} entries ({:.2} GB), {:.2} GB left",
+                if apply { "removed" } else { "would remove (add --apply)" },
+                freed as f64 / 1e9,
+                left as f64 / 1e9
+            );
+            Ok(())
+        }
+        Some(other) => Err(format!("unknown cook-memo command {other}").into()),
+    }
+}
+
 /// Whether a build carries the opening movies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum IntroPlan {
@@ -1000,7 +1147,7 @@ fn package_disc(root: &Path, work: &Path, library: &Path, intro: Option<&disc::I
 
 /// Run one of the cookers already ported to Rust (host/hk-cook), in-process.
 fn rust_step(root: &Path, tool: &str) -> Result<()> {
-    println!("+ hk-cook {tool}");
+    println!("[t+{:7.1}s] + hk-cook {tool}", build_clock());
     let start = std::time::Instant::now();
     match tool {
         "actor-persistence" => hk_cook::actor_persistence::main(root, None)?,
@@ -1025,7 +1172,7 @@ fn rust_step(root: &Path, tool: &str) -> Result<()> {
         "scene-certificates" => hk_cook::scene_certificates::main(root, &[])?,
         other => return Err(format!("no Rust cooker named {other}").into()),
     }
-    println!("  hk-cook {tool}: {:.1?}", start.elapsed());
+    step_done(&format!("hk-cook {tool}"), start);
     Ok(())
 }
 
@@ -1056,9 +1203,13 @@ fn prepare_cook(root: &Path, options: &Options) -> Result<()> {
     std::env::set_var("HK_SDK_SOURCE", sdk_source(root, options));
     // Hornet's boss trees come first: the cook below appends her sprite clips to Fungus1_04's banks and reads which clips
     // each of her objects plays from the manifests this writes (data/hornet3_art.json).
+    phase("hornet boss trees");
     hk_fsm_cook::cook3::cook_hornet3(root).map_err(|e| e.to_string())?;
+    phase("cook store restore");
     cook_store_restore(root);
+    phase("region cook");
     cook_cached(root, options.recook)?;
+    phase("region cook done");
     Ok(())
 }
 
@@ -1092,8 +1243,11 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     // The title styles' backgrounds and logos, which the title art cooked next is made from.
     rust_step(root, "title-style")?;
     menu_cached(root, options.recook)?;
+    phase("asset stage");
     let asset_hit = assets_cached(root, options.recook)?;
+    phase("cook store publish");
     cook_store_publish(root, asset_hit);
+    phase("FSM banks, boot art, module tables, scene specs");
     // Every HKFSM03 bank the guest links: the enemies' original graphs and the scene scripts.
     hk_fsm_cook::cook3::cook_all(root).map_err(|e| e.to_string())?;
     // The boot art chunk and its offsets (data/boot_art.rs) are generated data
@@ -1110,6 +1264,8 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     scene_specs::pack(root)?;
     scene_specs::test(root)?;
     guest_manifest::pack(root)?;
+    restamp_assets(root)?;
+    phase("host tests");
     // The host suite is cheap and nothing else ran it, so a cooker regression
     // used to survive whole builds: adding a required constant to
     // `generated_params` broke a fixture and nine builds shipped before anyone
@@ -1157,6 +1313,7 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     // assets_cached has run the prepass or proven its outputs current either
     // way, so the guest build never repeats it (it ran pack_scenes a second
     // time on every build that recooked assets).
+    phase("guest build and disc");
     let mut guest_args = telemetry.to_vec();
     guest_args.push("--no-prepass");
     if pgo {
@@ -1170,6 +1327,7 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
         // Its own report file: docs/BUDGET.md pins the ordinary build's figures.
         report_args.push("--pgo");
     }
+    phase("build report");
     python_step(root, "host/build_report.py", &report_args)?;
     // The doc pins the shipping build. A disc built with guest features (the route-input test
     // disc, card-diag) has other figures and must not rewrite it.
@@ -2542,6 +2700,7 @@ fn usage() -> ! {
          disc --intro  the same disc with the opening movies (the shipping disc has them already; a\n          \
          disc built with guest features, the replay gates' route-input one, or --no-intro, has not)\n\
          store status|key|restore [--force]|publish [--label L]|dedupe|gc [--keep N] [--apply]|verify|phys DIR...  the shared cook store\n          \
+         cook-memo report|prune --keep-gb N [--apply]  the cook memos (HK_COOK_MEMO, else .hkpsx/cook-memo)\n          \
          (HK_COOK_STORE=DIR; docs/COOK-STORE.md): restore exits 3 when it holds no snapshot for this checkout\n\
          scene-specs cut the ActorSpec statics out of data/regions.rs and pack them (data/scene-specs, data/scene_specs.rs,\n          data/regions_guest.rs; a build does this itself, after the asset stage)\n         intro-cook  encode the install's Prologue and Intro clips into .hkpsx/intro (host/hk-intro-cook; --recook\n          cooks again) and compile the player into data/intro.exe\n\
          walk-compile  compile every walk script into tests/<name>.toml (git-ignored), the gate journey for the disc in --library\n          (its link map as <library>/game.map), for psoxide-test to play"
@@ -2635,6 +2794,7 @@ fn store_command(root: &Path, args: &[String]) -> Result<i32> {
 }
 
 fn main() {
+    build_clock();
     let mut args = std::env::args().skip(1);
     let action = args.next().unwrap_or_else(|| "build".into());
     if action == "card-check" {
@@ -2759,6 +2919,14 @@ fn main() {
                 std::process::exit(1);
             }
         }
+    }
+    if action == "cook-memo" {
+        let rest: Vec<String> = args.collect();
+        if let Err(error) = cook_memo_command(&root(), &rest) {
+            eprintln!("error: {error}");
+            std::process::exit(1);
+        }
+        return;
     }
     if action == "region-cache-check" || action == "region-cache-record" {
         let region = args.next().unwrap_or_else(|| usage());

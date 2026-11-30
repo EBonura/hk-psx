@@ -212,6 +212,31 @@ class CookTests(unittest.TestCase):
         grass[0]['box']=(0,0,513,1)
         with self.assertRaisesRegex(ValueError,'Q16 bound'):
             generated_params(constants,.02,nails,grass,[])
+class QuantizeMemoTests(unittest.TestCase):
+    """host/quantize.py memoized(): a hit returns exactly what a fresh quantize returns."""
+    def test_hit_equals_fresh_and_another_size_misses(self):
+        import os,tempfile,quantize
+        im=Image.new('RGBA',(40,24))
+        for x in range(40):
+            for y in range(24):im.putpixel((x,y),(x*6,y*10,(x*y)%256,255 if (x+y)%5 else 120))
+        saved=os.environ.get('HK_COOK_MEMO')
+        with tempfile.TemporaryDirectory() as temp:
+            os.environ['HK_COOK_MEMO']=temp
+            try:
+                fresh=quantize.quantize(im,20,12)
+                fill=quantize.memoized(im,20,12)
+                hit=quantize.memoized(im,20,12)
+                for got in (fill,hit):
+                    self.assertEqual((got[0].mode,got[0].size,got[0].tobytes(),got[1],got[2]),
+                                     (fresh[0].mode,fresh[0].size,fresh[0].tobytes(),fresh[1],fresh[2]))
+                self.assertEqual(sum(1 for _ in (Path(temp)/'quantize').rglob('*') if _.is_file()),1)
+                quantize.memoized(im,10,6)
+                self.assertEqual(sum(1 for _ in (Path(temp)/'quantize').rglob('*') if _.is_file()),2)
+            finally:
+                if saved is None:os.environ.pop('HK_COOK_MEMO',None)
+                else:os.environ['HK_COOK_MEMO']=saved
+
+
 if __name__=='__main__':unittest.main()
 
 

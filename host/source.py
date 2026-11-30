@@ -93,10 +93,35 @@ class Generator(TypeTreeGenerator):
         self.key();name=f'{assembly}|{fullname}'
         rows=self.recorded.get(name)
         if rows is None:
+            # Another worker may have recorded it since this process read the file: look again
+            # before starting the native library (each start is a chance of the crash above).
+            try:self.recorded.update(json.loads(TYPETREE_CACHE.read_text()).get(self.digest,{}))
+            except (OSError,ValueError):pass
+            rows=self.recorded.get(name)
+        if rows is None:
             self.start()
             rows=[[n.m_Type,n.m_Name,n.m_Level,n.m_MetaFlag] for n in super().get_nodes(assembly,fullname)]
             self.recorded[name]=rows;self.fresh[name]=rows;self.save()
         return [TypeTreeNode(m_Type=a,m_Name=b,m_Level=c,m_MetaFlag=d) for a,b,c,d in rows]
+    def prime(self):
+        """Record every MonoBehaviour type the assemblies define, once per assemblies digest.
+
+        Run in a process of its own before the parallel cook (regions.py --prime-typetrees): a
+        cook that reads a type the file lacks otherwise starts the native library in every worker
+        at once, which is when it crashes. Returns (types recorded now, types already known)."""
+        self.key()
+        if self.recorded.get('|primed'):return 0,len(self.recorded)
+        self.start()
+        known=len(self.recorded)
+        for module,fullname in super().get_monobehaviour_definitions():
+            assembly=module if module.endswith('.dll') else f'{module}.dll'
+            name=f'{assembly}|{fullname}'
+            if name in self.recorded:continue
+            try:rows=[[n.m_Type,n.m_Name,n.m_Level,n.m_MetaFlag] for n in super().get_nodes(assembly,fullname)]
+            except AssertionError:continue  # the cook would fail on it the same way; leave it to ask
+            self.recorded[name]=rows;self.fresh[name]=rows
+        self.fresh['|primed']=True;self.recorded['|primed']=True;self.save()
+        return len(self.recorded)-known-1,known
     def save(self):
         """Merge what this process learnt into the file; atomic, and safe beside other workers."""
         import fcntl
