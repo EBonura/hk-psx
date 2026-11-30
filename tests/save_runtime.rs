@@ -408,6 +408,27 @@ fn every_field_survives_the_round_trip() {
 }
 
 #[test]
+fn map_scene_items_of_an_older_record_become_the_scene_bits() {
+    // Before `port.scenesVisited_*` and `port.scenesMapped_*`, a scene's map state was a `MapScene` item (bit 0
+    // visited, bit 1 mapped). Such a record loads onto the PlayerData words and frees its item slots.
+    let store = world();
+    let mut items: Vec<u32> = store.items().to_vec();
+    items.push(persist::pack(Kind::MapScene, 40, 0, 3).unwrap());
+    items.push(persist::pack(Kind::MapScene, 66, 0, 1).unwrap());
+    items.sort();
+    let bytes = encode(&record(), &PlayerData::new(), &items);
+    let (_, pd, loaded, restored) = load(&bytes, &bank()).expect("decodes");
+    assert_eq!(loaded.items(), store.items(), "no MapScene item is installed");
+    assert_eq!(restored.items, store.items().len());
+    let (visited, mapped) = (player_data::PORT_SCENES_VISITED, player_data::PORT_SCENES_MAPPED);
+    assert_eq!(pd.get(visited + 1) as u32, 1 << 8, "scene 40 is word 1 bit 8");
+    assert_eq!(pd.get(mapped + 1) as u32, 1 << 8);
+    assert_eq!(pd.get(visited + 2) as u32, 1 << 2, "scene 66 is word 2 bit 2");
+    assert_eq!(pd.get(mapped + 2), 0);
+    assert_eq!((pd.get(visited), pd.get(mapped)), (0, 0));
+}
+
+#[test]
 fn a_new_game_is_the_shortest_record_and_the_longest_fits_the_buffer() {
     let empty = encode(&record(), &PlayerData::new(), &[]);
     assert_eq!(empty.len(), LEN, "a field at its default is not written");

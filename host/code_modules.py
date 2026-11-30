@@ -177,7 +177,7 @@ MODULES = {
                    'retry', 'restore', 'upload_style', 'upload_ornaments', 'upload_font')
              # The boot's one read of the chosen save and its migration (game/src/save.rs `load`, `migrate`):
              # run once, between the title and its eviction (title.rs `load_player`).
-             + ('*6hk_psx4save4load*', '*6hk_psx4save7migrate*')
+             + ('*6hk_psx4save4load*', '*6hk_psx4save7migrate*', '*6hk_psx4save15fold_map_scenes*')
              # The Cheats page's style unlock (save.rs `unlock_styles`): its one caller is the title's settings page
              # (menu.rs `run`), so it runs only while this module is installed. A caller outside the title (an
              # ending, the Zote fight) would need it resident again, or a forwarder that checks `loaded(TITLE)`.
@@ -233,8 +233,9 @@ if HORNET:
 MODULES['dev_reset'] = ('*6hk_psx5frame11debug_reset*', '*6hk_psx7persist5reset*')
 # Room logic modules by the room that runs them: (data file, constant) holding
 # the room's scene id, or a list of them for a module more than one room runs.
-ROOM_MODULES = {'shop': [('shop.rs', 'SHOP_SCENE'), ('sly.rs', 'SLY_SCENE')], 'shaman': ('shaman.rs', 'SHAMAN_SCENE'),
-                'cornifer': ('cornifer.rs', 'CORNIFER_SCENE'),
+ROOM_MODULES = {'shop': [('shop.rs', r'Counter\{scene:(\d+),'), ('sly.rs', 'SLY_SCENE')], 'shaman': ('shaman.rs', 'SHAMAN_SCENE'),
+                # Every Cornifer scene: one `Site{scene:N,` row each (host/cornifer.py SITES).
+                'cornifer': ('cornifer.rs', r'Site\{scene:(\d+),'),
                 'grubfather': ('grubfather.rs', 'GRUBFATHER_SCENE'),
                 # Every scene that places a Toll Machine: one `Machine { scene: N,` row each.
                 'toll': ('toll.rs', r'Machine \{ scene: (\d+),'),

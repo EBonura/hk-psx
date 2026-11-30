@@ -68,8 +68,10 @@ pub enum Kind {
     /// taken. Local id is its index in its scene (host/pickups.py numbers the
     /// chests first, then the pickups).
     Pickup = 10,
-    /// The map's per-scene PlayerData: `scenesVisited` in bit 0 and
-    /// `scenesMapped` in bit 1 of the value (`game_map.rs`). Local id 0.
+    /// Retired: the map's per-scene PlayerData, `scenesVisited` in bit 0 and
+    /// `scenesMapped` in bit 1 of the value, local id 0. A record that still
+    /// carries these is folded onto `player_data::PORT_SCENES_VISITED` and
+    /// `PORT_SCENES_MAPPED` as it loads (`save::migrate`); nothing writes them.
     /// 8, 9 and 10 are fix/slice-gaps-3's (soul totems, title cards, pickups).
     MapScene = 11,
 }
@@ -138,6 +140,8 @@ pub const MET_CORNIFER: u32 = 20;
 pub const CORNIFER_INTRODUCED: u32 = 21;
 pub const OPENED_MAPPER_SHOP: u32 = 39;
 pub const MET_ISELDA: u32 = 23;
+/// `mapGreenpath`, Cornifer's Greenpath map (`player_data::MAP_GREENPATH`).
+pub const MAP_GREENPATH: u32 = 79;
 /// `hornet1Defeated`: Greenpath's Hornet beaten. The Cloak Corpse's shiny (the
 /// Mothwing Cloak) is offered once it is set.
 pub const HORNET_1_DEFEATED: u32 = 26;

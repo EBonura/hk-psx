@@ -412,12 +412,16 @@ pub fn migrate(
     let mut installed = 0;
     for item in Save::items(items) {
         let (kind, scene, local, value) = persist::unpack(item).expect("validated by decode");
-        installed += usize::from(store.set(kind, scene, local, value));
+        // Retired: the map's scenes are PlayerData bits now (`fold_map_scenes`).
+        if kind != persist::Kind::MapScene {
+            installed += usize::from(store.set(kind, scene, local, value));
+        }
     }
     if save.version == 6 {
         pd.decode(player);
         // An HKS6 record from before the merge may still name the retired ids.
         pd.fold_retired(build.area_ids);
+        fold_map_scenes(items, pd);
         return Restored { items: installed, scripts: true };
     }
     let b = player;
@@ -483,7 +487,29 @@ pub fn migrate(
         }
     }
     p.fold_retired(build.area_ids);
+    fold_map_scenes(items, p);
     Restored { items: installed, scripts }
+}
+/// A record written while `scenesVisited` and `scenesMapped` were
+/// `persist::Kind::MapScene` items (value bit 0 visited, bit 1 mapped): onto
+/// the PlayerData words that hold them now, the same bits `game_map` sets.
+fn fold_map_scenes(items: &[u8], pd: &mut PlayerData) {
+    for item in Save::items(items) {
+        let Some((persist::Kind::MapScene, scene, _, value)) = persist::unpack(item) else {
+            continue;
+        };
+        let (word, bit) = (scene / 32, scene % 32);
+        if word >= player_data::MAP_SCENE_WORDS {
+            continue;
+        }
+        for (flag, field) in
+            [(1, player_data::PORT_SCENES_VISITED), (2, player_data::PORT_SCENES_MAPPED)]
+        {
+            if value & flag != 0 {
+                pd.set(field + word, (pd.get(field + word) as u32 | 1 << bit) as i32);
+            }
+        }
+    }
 }
 /// Frame retries before an error stands. A silicon card read under load has
 /// dropped an `/ACK` once in a dozen frames (hardware-tests v2.1) and a write

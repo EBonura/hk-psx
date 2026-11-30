@@ -46,6 +46,11 @@ class GameMapLayout(unittest.TestCase):
         names = {s['scene_id']: s['scene_name'] for s in regions['scenes']}
         charted = {names[int(sid)] for sid, flag in re.findall(r'MapRoom\{scene:(\d+),area:\d+,charted:(true)', text)}
         self.assertTrue({'Town', 'Tutorial_01', 'Crossroads_33', 'Crossroads_10'} <= charted)
+        # Each area names the PlayerData field that owns it (Dirtmouth's is a new-save default).
+        self.assertEqual(re.findall(r'MapArea\{name:"[^"]*",owner:(\d+),', text), ['255', '17'])
+        # Every admitted scene so far joins scenesVisited as it loads (no manualMapTrigger, no zone 21 or 50).
+        words = [int(w) for w in re.search(r'MAP_AUTO_VISIT:\[u32;\d+\]=\[([0-9,]*)\]', text).group(1).split(',')]
+        self.assertEqual(sum(bin(w).count('1') for w in words), len(regions['scenes']))
 
 
 if __name__ == '__main__':

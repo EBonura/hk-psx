@@ -48,8 +48,15 @@ one store of named fields. What persists, and who owns it in a session:
 | NPC conversation cursors (two bits per NPC) | the NPCs' own PlayerData bools | `dialogue` | id 67 (`port.npcCursors`) |
 | The Grubfather's rewards paid, his last one | `grubRewards`, `finalGrubRewardCollected` | `player_data` (`grubfather.rs`) | ids 68, 69 |
 | Relics and Pale Ore picked up | `trinket1` to `trinket3`, `ore` | `player_data` (the pickups' and the Grubfather's grant) | ids 70 to 73 |
-| Broken walls, mined rocks, cocoon, secrets, arenas, enemy deaths, grubs, totems, area titles seen, pickups, map scenes | SceneData persistent items | `persist::Store` (walls and rocks from `world::State` and `geo::World`) | item list after PlayerData |
+| The Greenpath map and the mappers (`mapGreenpath`, `corn_crossroadsEncountered`, `corn_greenpathEncountered`, `corn_greenpathLeft`) | PlayerData bools | `player_data` (`mapper.rs`) | ids 79 to 82 |
+| `scenesVisited`, `scenesMapped` | PlayerData string lists | `player_data`, a bit per catalogue scene id (`game_map.rs`) | ids 83 to 88 (`port.scenesVisited_*`, `port.scenesMapped_*`) |
+| Iselda's pins and markers (`hasPin`, `hasMarker`, `hasPinCocoon`, ... `hasMarker_w`) | PlayerData bools | `player_data` (`shop.rs` `Flag::Field`) | ids 89 to 99 |
+| Broken walls, mined rocks, cocoon, secrets, arenas, enemy deaths, grubs, totems, area titles seen, pickups | SceneData persistent items | `persist::Store` (walls and rocks from `world::State` and `geo::World`) | item list after PlayerData |
 | Title style unlocks | roaming shared data | `save::UNLOCKED` | its own file (below) |
+
+Records written before ids 83 to 88 kept the map's scenes as `persist::Kind::MapScene` items (value bit 0
+visited, bit 1 mapped); `save::migrate` folds them onto those words as the record loads and installs none of them,
+so they no longer take slots in the item list.
 
 Not on the card: the title menu's settings and the Cheats page (chosen at each boot), the charm cheat's grant,
 and every `HK_*` telemetry word. `grubsCollected` is the count of `Grub` items rather than a stored number.

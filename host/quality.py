@@ -317,6 +317,14 @@ SCENE_TABLE = (
     # four views. No actors; its one NPC is Sly.
     {'scene_id': 66, 'scene_name': 'Room_ruinhouse', 'file': 'level20',
      'runtime_bounds': [-1, -5, 31, 26], 'camera_global_bounds': [0, 0, 30, 25]},
+    # Iselda's shop, behind Dirtmouth's door_mapper: a `Door Control` door under Mappers_house/open, which `Check
+    # Opened` shows once openedMapperShop is set (Cornifer's `Open map Shop`, the False Knight's `Open Map Shop and
+    # Journal`); host/regions.py RUNTIME_GATES. Envelope and camera are tools/cook_scene_pack.py's `envelope`
+    # (2026-11-30, scene id 67): the plain grid is four views, each 3 of 5 pages, 85 of 416 CLUT slots, 86 textures
+    # and about 135,400 of 393,216 room bytes before her NPC art; the pack stage was not run (it needs a full cook's
+    # data/regions). Her shop is host/shops.py's `mapper_shop`, her conversation the NPC chain.
+    {'scene_id': 67, 'scene_name': 'Room_mapper', 'file': 'level12',
+     'runtime_bounds': [-1, -5, 36, 26], 'camera_global_bounds': [0, 0, 35, 25]},
 )
 SCENE_COUNT = len(SCENE_TABLE)
 SCENE_FILES = tuple(scene['file'] for scene in SCENE_TABLE)

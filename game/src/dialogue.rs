@@ -331,16 +331,36 @@ pub fn npc_speaking() -> Option<u32> {
         .or_else(crate::mapper::speaking)
         .or_else(crate::sly::speaking)
 }
+/// A scene has loaded: the NPCs that read PlayerData once as their scene
+/// loads decide whether they are there (Sly's `Active?`, Cornifer's `Init`).
+pub fn npc_enter_scene(scene: usize) {
+    crate::sly::enter_scene(scene);
+    crate::mapper::enter_scene(scene);
+}
+/// Whether a cooked NPC of this scene had left when it loaded: neither drawn
+/// nor talked to.
+pub fn npc_gone(scene: usize, source: u32) -> bool {
+    crate::sly::gone(scene, source) || crate::mapper::gone(scene, source)
+}
 /// One tick of the NPC panel. `in_range` is the cooked NPC whose talk trigger
-/// the hero body is inside; the state machine is npc_state.rs.
+/// the hero body is inside; the state machine is npc_state.rs. `body` is the
+/// hero body (left, bottom, right, top; Q16), for Cornifer's `Encounter Range`.
 /// Returns the Geo a purchase in conversation took (Cornifer's map).
-pub fn npc_tick(scene: usize, in_range: Option<u32>, eligible: bool, bits: u16, geo: u32) -> u32 {
+pub fn npc_tick(
+    scene: usize,
+    body: [i32; 4],
+    in_range: Option<u32>,
+    eligible: bool,
+    bits: u16,
+    geo: u32,
+) -> u32 {
     // Cornifer speaks through his own module; every other NPC through the chain.
-    // Cornifer's conversation is room logic carried by his room (modules.rs).
+    // Cornifer's conversation is room logic carried by his rooms (modules.rs).
     let paid = if crate::modules::loaded(crate::modules::CORNIFER) {
         crate::mapper::tick(
             scene,
-            in_range.is_some_and(crate::mapper::owns),
+            body,
+            in_range.is_some_and(|s| crate::mapper::owns(scene, s)),
             eligible && unsafe { !STATE.open() && CONVO.active.is_none() },
             bits,
             geo,
@@ -360,7 +380,7 @@ pub fn npc_tick(scene: usize, in_range: Option<u32>, eligible: bool, bits: u16, 
     } else {
         crate::sly::idle(bits);
     }
-    let in_range = in_range.filter(|&s| !crate::mapper::owns(s) && !crate::sly::owns(s));
+    let in_range = in_range.filter(|&s| !crate::mapper::owns(scene, s) && !crate::sly::owns(s));
     unsafe {
         let eligible = eligible && !STATE.open() && !crate::mapper::open() && !crate::sly::open();
         let convo = &mut *(&raw mut CONVO);

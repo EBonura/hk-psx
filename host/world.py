@@ -372,7 +372,7 @@ def entry_ground_y(scene_file, x, y):
 # The PlayerData fields a gate may need (host/regions.py RUNTIME_GATES), in the order the guest numbers them: a gate's
 # need is its index here plus one, 0 for none, in the top four bits of its bank object's state word, and
 # game/src/world.rs binds each name to its player_data field (`GATE_NEEDS` in data/regions.rs).
-GATE_NEEDS = ('slyRescued',)
+GATE_NEEDS = ('slyRescued', 'openedMapperShop')
 
 
 def gate_need(gate):

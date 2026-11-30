@@ -771,6 +771,7 @@ pub fn interact(
     // Cornifer's map is paid for here, like Sly's stock below.
     let paid = dialogue::npc_tick(
         r.scene,
+        body,
         npc_in_range,
         // `Inert` while the first-visit area title is up (title_card::npcs_inert).
         can_inspect && !title_card::npcs_inert(),

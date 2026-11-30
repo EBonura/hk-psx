@@ -48,6 +48,9 @@ ADMITTED = {
     ('Town', 'Elderbug'): ('Idle', 'Talk Left', 'Talk Right'),
     ('Crossroads_45', 'Miner'): ('Idle', 'Talk', 'Talk'),
     ('Crossroads_33', 'Cornifer'): ('Idle', 'Idle', 'Idle'),
+    # Cornifer in Greenpath: the same object, art library, scale and FSM template as the Crossroads one (host/cornifer.py
+    # checks the two conversations against one table), so the same binding.
+    ('Fungus1_06', 'Cornifer'): ('Idle', 'Idle', 'Idle'),
     # Sly, dazed in the ruined house off Crossroads_04. He stays slumped through the rescue: the source's `Meet 2`
     # plays his `Wake` clip and turns the steam off, which the port does not reproduce, so all three slots hold
     # `Dazed`, his default clip.
@@ -61,7 +64,7 @@ ADMITTED = {
 # Cornifer's ends in a yes/no purchase: host/cornifer.py and game/src/mapper.rs.
 # Sly's rescue is not a chain either: his conversation is one choice on slyRescued that writes the field the
 # Dirtmouth door reads at run time, and he leaves the room once it is set. host/sly.py and game/src/sly.rs.
-SCRIPTED = {('Crossroads_33', 'Cornifer'), ('Room_ruinhouse', 'Sly Dazed'), ('Room_shop', 'Sly Shop')}
+SCRIPTED = {('Crossroads_33', 'Cornifer'), ('Fungus1_06', 'Cornifer'), ('Room_ruinhouse', 'Sly Dazed'), ('Room_shop', 'Sly Shop')}
 # NPCs that talk to no one: no npc_control, no talk trigger, no prompt. They stand in the view that holds them
 # playing the clips their own FSM chooses, so the binding is those clips in the order the guest's owner names
 # them as slots. The Grubfather (Crossroads_38 `Grub King`, FSM `King Control`): `Cry` by default and in `Alone`,

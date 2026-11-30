@@ -1366,18 +1366,20 @@ fn main() {
         // The view's cooked NPC, read once: the bank record cannot change while
         // this region is resident, and the tick and the draw both want it.
         // One per view, which host/regions.py refuses to exceed.
-        // Sly's `Active?` reads slyRescued as his room loads (game/src/sly.rs).
+        // Sly's `Active?` and Cornifer's `Init` read PlayerData as their rooms load (dialogue::npc_enter_scene).
         if scene_npcs_scene != r.scene {
-            sly::enter_scene(r.scene);
+            dialogue::npc_enter_scene(r.scene);
+            // `SceneManager.Start`: the scene joins `scenesVisited` (game_map.rs).
+            game_map::visit(r.scene);
         }
-        let region_npc = world::npcs(r).next().filter(|n| !sly::gone(r.scene, n.source_id));
+        let region_npc = world::npcs(r).next().filter(|n| !dialogue::npc_gone(r.scene, n.source_id));
         // Every NPC of the scene and its view, once per scene: one standing in a
         // neighbouring view is drawn when the camera shows it.
         if scene_npcs_scene != r.scene {
             scene_npcs = [None; 4];
             let mut n = 0;
             world::scene_npcs(r.scene, input::checkpoint, |slot, npc| {
-                if n < scene_npcs.len() && !sly::gone(r.scene, npc.source_id) {
+                if n < scene_npcs.len() && !dialogue::npc_gone(r.scene, npc.source_id) {
                     scene_npcs[n] = Some((slot, npc));
                     n += 1;
                 }

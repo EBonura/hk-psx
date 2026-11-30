@@ -1,4 +1,7 @@
-//! Sly's shop: what is on the shelf, what it costs and what a purchase hands over.
+//! The shops: what is on the shelf, what it costs and what a purchase hands over.
+//! Sly's in Room_shop and Iselda's in Room_mapper run the same code over their
+//! own `Counter` row (the trigger, the prompt and the stock lists) and one
+//! table of items.
 //!
 //! The source spreads one purchase across four places and this module is all
 //! four. `ShopMenuStock::Start` picks the base or the alternate list from two
@@ -22,7 +25,7 @@
 //! four mask shards serialize the first one's 150. The cooked table carries the
 //! sheet value, and `host/shops.py` refuses to cook if it cannot read the sheet.
 //!
-//! Where it stands: `Room_shop` is admitted, so `SHOP_REGION` is the strip of
+//! Where it stands: `Room_shop` is admitted, so Sly's `Counter::region` is the strip of
 //! floor in front of the counter that Sly's own `Shop Region` FSM watches. That
 //! FSM is the counter-side twin of `npc_control`, so the port answers it the
 //! same way it answers an NPC: the prompt goes up inside the trigger, UP opens
@@ -67,9 +70,25 @@ pub enum Flag {
     /// A `gotCharm_N` bool. `charms::State` already holds that set, so a charm
     /// row points at the charm instead of keeping a second copy of its bool.
     Charm(usize),
-    /// Any other shop bool, in the bitmask `State` below owns. The port has no
-    /// general PlayerData store, so these live here until it grows one.
+    /// One of Sly's own bools, in the bitmask `State` below owns (saved through
+    /// `player_data::SHOP_FLAGS`).
     Slot(usize),
+    /// Any other shop's bool: a `player_data` field by id (`hasQuill`,
+    /// `hasPinBench`, `mapGreenpath`, ...).
+    Field(u8),
+}
+/// One shop counter: `Shop Region`'s trigger, prompt marker and label in its
+/// scene (Q16 world units), and its `ShopMenuStock` lists, as indices into
+/// `ITEMS`.
+pub struct Counter {
+    pub scene: usize,
+    pub region: [i32; 4],
+    pub marker: [i32; 2],
+    pub prompt: &'static str,
+    pub base: &'static [u8],
+    pub alternate: &'static [u8],
+    /// `ShopMenuStock::Start` swaps in the alternate list when either is set.
+    pub alternate_when: &'static [Flag],
 }
 /// The `Special Type?` branch of `Confirm Control`, for the six types Sly's
 /// stock uses. The other twelve belong to shops in scenes the port has not
@@ -89,8 +108,47 @@ pub enum Delivery {
     SimpleKey,
     /// Type 11: increments `rancidEggs`.
     RancidEgg,
+    /// Type 9: `Got Map?`. With `hasMap` already set, `Update Map`
+    /// (`UpdateGameMap`); otherwise `Get F Map` sets it and raises the first
+    /// map's prompt, which waits for confirm or cancel (`Map Input`).
+    Map,
+    /// Type 16: `Pin Update` sets this field (`hasPin`).
+    Pin(u8),
+    /// Type 17: `Marker Update` sets this field (`hasMarker`).
+    Marker(u8),
 }
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/shop.rs"));
+
+/// `Flag::Field`: the guest's PlayerData store.
+#[cfg(not(test))]
+mod fields {
+    pub fn get(field: u8) -> bool {
+        crate::player_data::store().flag(usize::from(field))
+    }
+    pub fn set(field: u8) {
+        crate::player_data::store().put(usize::from(field), true);
+    }
+}
+/// `Flag::Field` in the native tests, which link no PlayerData store: one
+/// bitmask per test thread.
+#[cfg(test)]
+pub mod fields {
+    use std::cell::Cell;
+    std::thread_local!(static FIELDS: Cell<u128> = const { Cell::new(0) });
+    pub fn get(field: u8) -> bool {
+        FIELDS.with(|f| f.get() >> field & 1 != 0)
+    }
+    pub fn set(field: u8) {
+        FIELDS.with(|f| f.set(f.get() | 1 << field));
+    }
+    pub fn clear() {
+        FIELDS.with(|f| f.set(0));
+    }
+}
+/// The counter in this scene, if it has one.
+pub fn counter_of(scene: usize) -> Option<usize> {
+    COUNTERS.iter().position(|c| c.scene == scene)
+}
 
 /// Why the shop refused, in the terms the source refuses in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +180,10 @@ impl Refusal {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Delivered {
     pub charm: Option<usize>,
+    /// A map's `Got Map?`: `first_map` took `Get F Map` (it set `hasMap`, the
+    /// prompt follows), `update_map` took `Update Map`.
+    pub first_map: bool,
+    pub update_map: bool,
     pub masks: u8,
     pub soul_reserve: u16,
     pub simple_keys: u8,
@@ -194,22 +256,28 @@ impl State {
         match flag {
             Flag::Charm(charm) => charms.owns(charm),
             Flag::Slot(slot) => self.slots & 1 << slot != 0,
+            Flag::Field(field) => fields::get(field),
         }
     }
     fn set_bool(&mut self, flag: Flag, charms: &mut charms::State) {
         match flag {
             Flag::Charm(charm) => charms.give(charm),
             Flag::Slot(slot) => self.slots |= 1 << slot,
+            Flag::Field(field) => fields::set(field),
         }
     }
     /// `ShopMenuStock::Start`: the alternate list once either key bool is set.
     /// `UpdateStock` rechecks only the first, which is why the two are separate
     /// bools rather than one; the shop is rebuilt on entry either way.
-    pub fn stock(&self, charms: &charms::State) -> &'static [u8] {
-        if ALTERNATE_WHEN.iter().any(|&f| self.bool_set(f, charms)) {
-            ALTERNATE_STOCK
+    pub fn stock(&self, counter: &Counter, charms: &charms::State) -> &'static [u8] {
+        if counter
+            .alternate_when
+            .iter()
+            .any(|&f| self.bool_set(f, charms))
+        {
+            counter.alternate
         } else {
-            BASE_STOCK
+            counter.base
         }
     }
     /// `BuildItemList`, per row. An item with no `playerDataBoolName` would
@@ -222,9 +290,13 @@ impl State {
             && item.removed_by.map_or(true, |f| !self.bool_set(f, charms))
     }
     /// The rows of the current list that are on the shelf, in source order.
-    pub fn shelf(&self, charms: &charms::State) -> impl Iterator<Item = usize> + '_ {
+    pub fn shelf<'a>(
+        &'a self,
+        counter: &Counter,
+        charms: &charms::State,
+    ) -> impl Iterator<Item = usize> + 'a {
         let owned = *charms;
-        self.stock(charms)
+        self.stock(counter, charms)
             .iter()
             .map(|&i| i as usize)
             .filter(move |&i| self.listed(i, &owned))
@@ -311,6 +383,15 @@ impl State {
                 self.rancid_eggs += 1;
                 delivered.rancid_eggs = 1;
             }
+            Delivery::Map => {
+                if fields::get(HAS_MAP_FIELD) {
+                    delivered.update_map = true;
+                } else {
+                    fields::set(HAS_MAP_FIELD);
+                    delivered.first_map = true;
+                }
+            }
+            Delivery::Pin(field) | Delivery::Marker(field) => fields::set(field),
         }
         Ok(Receipt { paid, delivered })
     }
@@ -444,12 +525,9 @@ fn player_data(s: &State, mut base: VitalParams) -> VitalParams {
 
 /// The hero body inside `Shop Region`'s own trigger, which is the
 /// `Trigger2dEvent` its `Out Of Range`/`In Range` pair answers.
-pub fn in_region(scene: usize, body: [i32; 4]) -> bool {
-    scene == SHOP_SCENE
-        && SHOP_REGION[0] <= body[2]
-        && SHOP_REGION[2] >= body[0]
-        && SHOP_REGION[1] <= body[3]
-        && SHOP_REGION[3] >= body[1]
+pub fn in_region(counter: &Counter, body: [i32; 4]) -> bool {
+    let r = counter.region;
+    r[0] <= body[2] && r[2] >= body[0] && r[1] <= body[3] && r[3] >= body[1]
 }
 
 /// One tick of the counter against the live wallet, returning the Geo the
@@ -466,14 +544,36 @@ pub fn tick(
     wallet: u32,
 ) -> u32 {
     let mut balance = wallet;
+    let here = counter_of(scene);
+    if let Some(counter) = here.filter(|_| !screen.open) {
+        screen.counter = counter;
+    }
     let event = screen.step(
-        in_region(scene, body),
+        here == Some(screen.counter) && in_region(&COUNTERS[screen.counter], body),
         eligible,
         bits,
         &mut balance,
         state(),
         crate::charms::state(),
     );
+    // Iselda's shelf: `Shop Anim`'s `Shop Start` and `shop_control`'s `Iselda` speak as it opens. Only
+    // Room_mapper's bank holds the clips, so Sly's counter stays as quiet as before.
+    #[cfg(not(test))]
+    if event.opened {
+        crate::scene_sfx::voice(&[crate::scene_sfx::ISELDA_SHOP_OPEN]);
+        crate::scene_sfx::voice(&[crate::scene_sfx::ISELDA_SHOP_TALK_02]);
+    }
+    #[cfg(not(test))]
+    if let Some(receipt) = event.bought {
+        // `Update Map`: UpdateGameMap; `Get F Map` changed what is owned. `Pin Update` and a charm need
+        // nothing more here (the map reads the pin fields as it draws).
+        if receipt.delivered.update_map {
+            crate::game_map::update_game_map();
+        } else if receipt.delivered.first_map {
+            crate::game_map::publish();
+        }
+        crate::persist::publish();
+    }
     event.bought.map_or(0, |receipt| u32::from(receipt.paid))
 }
 
@@ -514,9 +614,19 @@ pub static mut HK_SHOP_OPEN: u32 = 0;
 /// presses UP.
 #[no_mangle]
 pub static mut HK_SHOP_PROMPT: u32 = 0;
+/// The `COUNTERS` row the shelf or its prompt is for, plus one (1 Sly, 2 Iselda); 0 when neither is up.
+#[no_mangle]
+pub static mut HK_SHOP_COUNTER: u32 = 0;
+/// `Get F Map`'s prompt is over the shelf.
+#[no_mangle]
+pub static mut HK_SHOP_FIRST_MAP: u32 = 0;
 
 pub struct Screen {
     pub open: bool,
+    /// The `COUNTERS` row the shelf (or its prompt) is for.
+    pub counter: usize,
+    /// `Get F Map` raised the first map's prompt over the shelf (`Map Input`).
+    pub first_map: bool,
     pub row: usize,
     pub message: Option<Refusal>,
     pub last: Option<Receipt>,
@@ -538,6 +648,8 @@ impl Screen {
     pub const fn new() -> Self {
         Self {
             open: false,
+            counter: 0,
+            first_map: false,
             row: 0,
             message: None,
             last: None,
@@ -554,6 +666,7 @@ impl Screen {
     /// the way `dialogue::cancel` does for a conversation panel.
     fn cancel(&mut self) {
         self.open = false;
+        self.first_map = false;
         self.prompt = false;
         self.message = None;
         self.release = self.previous & ACTIONS != 0;
@@ -578,6 +691,12 @@ impl Screen {
         unsafe {
             HK_SHOP_OPEN = u32::from(self.open);
             HK_SHOP_PROMPT = u32::from(self.prompt);
+            HK_SHOP_COUNTER = if self.open || self.prompt {
+                self.counter as u32 + 1
+            } else {
+                0
+            };
+            HK_SHOP_FIRST_MAP = u32::from(self.first_map);
         }
         // A purchase is the only thing that moves the PlayerData above, so the
         // counters are republished here rather than every frame the counter is
@@ -618,7 +737,21 @@ impl Screen {
             }
             return event;
         }
-        let rows = state.shelf(charms).count();
+        let counter = &COUNTERS[self.counter];
+        // `Map Input`: ListenForMenuActions, submit or cancel, then `Prompt Down` and back to the shelf.
+        if self.first_map {
+            if !in_region {
+                self.cancel();
+                event.closed = true;
+                unsafe {
+                    HK_SHOP_CLOSED += 1;
+                }
+            } else if pressed & (CONFIRM | BACK) != 0 {
+                self.first_map = false;
+            }
+            return event;
+        }
+        let rows = state.shelf(counter, charms).count();
         // `BuildItemList` spawns no row when nothing is listed, so a shelf the
         // player has emptied closes rather than standing there blank. Leaving
         // the trigger closes it too: the Knight cannot walk out while the shelf
@@ -645,7 +778,7 @@ impl Screen {
         }
         if pressed & CONFIRM != 0 {
             let index = state
-                .shelf(charms)
+                .shelf(counter, charms)
                 .nth(self.row)
                 .expect("cursor is inside the shelf");
             match state.buy(index, geo, charms) {
@@ -653,6 +786,7 @@ impl Screen {
                     self.last = Some(receipt);
                     self.message = None;
                     event.bought = Some(receipt);
+                    self.first_map = receipt.delivered.first_map;
                     unsafe {
                         HK_SHOP_PURCHASES += 1;
                         HK_SHOP_GEO_SPENT += u32::from(receipt.paid);
@@ -685,17 +819,6 @@ const fn glyphs(text: &str) -> usize {
     }
     drawn
 }
-const fn widest_name() -> usize {
-    let (mut i, mut most) = (0, 0);
-    while i < ITEM_COUNT {
-        let width = glyphs(ITEMS[i].name);
-        if width > most {
-            most = width;
-        }
-        i += 1;
-    }
-    most
-}
 const fn widest_description() -> usize {
     let (mut i, mut most) = (0, 0);
     while i < ITEM_COUNT {
@@ -706,6 +829,17 @@ const fn widest_description() -> usize {
         }
         if total > most {
             most = total;
+        }
+        i += 1;
+    }
+    most
+}
+const fn widest_prompt() -> usize {
+    let (mut i, mut most) = (0, 0);
+    while i < COUNTERS.len() {
+        let width = glyphs(COUNTERS[i].prompt);
+        if width > most {
+            most = width;
         }
         i += 1;
     }
@@ -728,12 +862,48 @@ const fn widest_footer() -> usize {
     }
     most
 }
-/// A loose upper bound on one frame of the panel: the widest description, plus
-/// `VISIBLE` rows all as wide as the widest name with a cursor and a five digit
+/// The `n` widest names together: no shelf shows the same row twice.
+const fn widest_names(n: usize) -> usize {
+    let (mut taken, mut total, mut k) = ([false; ITEM_COUNT], 0, 0);
+    while k < n && k < ITEM_COUNT {
+        let (mut i, mut best, mut at) = (0, 0, ITEM_COUNT);
+        while i < ITEM_COUNT {
+            let width = glyphs(ITEMS[i].name);
+            if !taken[i] && (at == ITEM_COUNT || width > best) {
+                best = width;
+                at = i;
+            }
+            i += 1;
+        }
+        taken[at] = true;
+        total += best;
+        k += 1;
+    }
+    total
+}
+/// Digits of the dearest row's price (a discount only lowers one).
+const fn widest_price() -> usize {
+    let (mut i, mut most) = (0, 0);
+    while i < ITEM_COUNT {
+        let (mut cost, mut digits) = (ITEMS[i].cost, 1);
+        while cost >= 10 {
+            cost /= 10;
+            digits += 1;
+        }
+        if digits > most {
+            most = digits;
+        }
+        i += 1;
+    }
+    most
+}
+/// An upper bound on one frame of the panel: the widest description, plus
+/// `VISIBLE` rows holding the widest names with a cursor and the dearest
 /// price, plus the heading and the footer.
 const PANEL_GLYPHS: usize = widest_description()
-    + VISIBLE * (widest_name() + 1 + 5)
-    + glyphs(SHOP_PROMPT)
+    + widest_names(VISIBLE)
+    + VISIBLE * (1 + widest_price())
+    + widest_prompt()
     + widest_footer();
 /// `dialogue::prepare` has already drawn the HUD wallet by the time the panel
 /// composes, and `dialogue::text` panics rather than truncating, so the two
@@ -761,10 +931,16 @@ mod presentation {
         if paused {
             return;
         }
+        let counter = &COUNTERS[screen.counter];
         if !screen.open {
             if screen.prompt {
-                panel_prompt(camera, SHOP_MARKER, SHOP_PROMPT);
+                panel_prompt(camera, counter.marker, counter.prompt);
             }
+            return;
+        }
+        // `Get F Map`'s prompt, over the shelf until `Map Input` hears confirm or cancel.
+        if screen.first_map {
+            crate::mapper::first_map_prompt();
             return;
         }
         let state = state();
@@ -772,10 +948,15 @@ mod presentation {
         // The charm board's box, because the shelf is the same shape of list
         // and the HUD it has to share the screen with has not moved.
         panel_frame(14, 28, 292, 204);
-        panel_text(160 - panel_width(SHOP_PROMPT) / 2, 36, SHOP_PROMPT);
+        panel_text(160 - panel_width(counter.prompt) / 2, 36, counter.prompt);
         let top = screen.row / VISIBLE * VISIBLE;
         let mut selected = None;
-        for (offset, index) in state.shelf(charms).skip(top).take(VISIBLE).enumerate() {
+        for (offset, index) in state
+            .shelf(counter, charms)
+            .skip(top)
+            .take(VISIBLE)
+            .enumerate()
+        {
             let y = 56 + offset as i16 * 15;
             if top + offset == screen.row {
                 panel_text(26, y, ">");
@@ -805,6 +986,7 @@ pub use presentation::prepare;
 mod tests {
     use super::*;
     use crate::charms::State as Charms;
+    const SLY: usize = 0;
 
     /// The cooked row that sets a named PlayerData bool, so a test names an
     /// item the way the source does rather than by a position that could move.
@@ -826,15 +1008,18 @@ mod tests {
         let (_, state, charms) = rich();
         // Sly opens on the base list, and the second mask shard is behind the
         // first, so it is not on the shelf until the first is bought.
-        assert_eq!(state.stock(&charms), BASE_STOCK);
+        assert_eq!(state.stock(&COUNTERS[SLY], &charms), BASE_STOCK);
         assert!(
             !state.listed(find("slyShellFrag2"), &charms),
             "a required bool must gate its row"
         );
         assert!(state.listed(find("slyShellFrag1"), &charms));
-        assert_eq!(state.shelf(&charms).count(), BASE_STOCK.len() - 1);
+        assert_eq!(
+            state.shelf(&COUNTERS[SLY], &charms).count(),
+            BASE_STOCK.len() - 1
+        );
         assert!(state
-            .shelf(&charms)
+            .shelf(&COUNTERS[SLY], &charms)
             .all(|i| BASE_STOCK.contains(&(i as u8))));
     }
 
@@ -842,12 +1027,12 @@ mod tests {
     fn the_alternate_list_arrives_with_slys_key() {
         let (_, state, charms) = rich();
         let mut owned = Charms::new();
-        assert_eq!(state.stock(&charms), BASE_STOCK);
+        assert_eq!(state.stock(&COUNTERS[SLY], &charms), BASE_STOCK);
         for &flag in ALTERNATE_WHEN {
             let mut with = state;
             with.set_bool(flag, &mut owned);
             assert_eq!(
-                with.stock(&charms),
+                with.stock(&COUNTERS[SLY], &charms),
                 ALTERNATE_STOCK,
                 "{flag:?} did not swap the list"
             );
@@ -1031,20 +1216,22 @@ mod tests {
         // Q16 world units, the same as world::Gate. The strip is the floor in
         // front of the counter, so a hero body standing on that floor overlaps
         // it and one standing a room away does not.
-        assert_eq!(SHOP_SCENE, 45);
-        assert!(SHOP_REGION[0] < SHOP_REGION[2] && SHOP_REGION[1] < SHOP_REGION[3]);
+        let sly = &COUNTERS[SLY];
+        assert_eq!(sly.scene, 45);
+        assert_eq!(counter_of(45), Some(SLY));
+        assert_eq!(counter_of(46), None);
+        let region = sly.region;
+        assert!(region[0] < region[2] && region[1] < region[3]);
         let at = |x: i32, y: i32| [x - 16384, y - 91136, x + 16384, y - 7168];
-        let middle = (SHOP_REGION[0] + SHOP_REGION[2]) / 2;
+        let middle = (region[0] + region[2]) / 2;
         // The Room_shop floor is at world y 5, so a Knight standing on it has
         // his feet there and his body reaches up past the strip.
-        assert!(in_region(SHOP_SCENE, at(middle, 5 * 65536 + 91136)));
-        assert!(!in_region(SHOP_SCENE + 1, at(middle, 5 * 65536 + 91136)));
-        assert!(!in_region(
-            SHOP_SCENE,
-            at(SHOP_REGION[0] - 65536, 5 * 65536 + 91136)
-        ));
+        assert!(in_region(sly, at(middle, 5 * 65536 + 91136)));
+        assert!(!in_region(sly, at(region[0] - 65536, 5 * 65536 + 91136)));
         // And a Knight four world units above the floor is over it, not in it.
-        assert!(!in_region(SHOP_SCENE, at(middle, 9 * 65536 + 91136)));
+        assert!(!in_region(sly, at(middle, 9 * 65536 + 91136)));
+        // Iselda's counter is Room_mapper's, scene 67.
+        assert_eq!(counter_of(67), Some(1));
     }
 
     #[test]
@@ -1052,7 +1239,7 @@ mod tests {
         let (mut geo, mut state, mut charms) = rich();
         let mut screen = Screen::new();
         open(&mut screen, &mut geo, &mut state, &mut charms);
-        let rows = state.shelf(&charms).count();
+        let rows = state.shelf(&COUNTERS[SLY], &charms).count();
         tick(&mut screen, DOWN, &mut geo, &mut state, &mut charms);
         assert_eq!(screen.row, 1);
         tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
@@ -1067,12 +1254,15 @@ mod tests {
         assert_eq!(screen.message, Some(Refusal::TooPoor));
         assert!(refused.bought.is_none() && screen.last.is_none());
         assert_eq!(
-            state.shelf(&charms).count(),
+            state.shelf(&COUNTERS[SLY], &charms).count(),
             rows,
             "a refusal sells nothing"
         );
         geo = 100_000;
-        let bought = state.shelf(&charms).next().expect("a first row");
+        let bought = state
+            .shelf(&COUNTERS[SLY], &charms)
+            .next()
+            .expect("a first row");
         tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
         let sale = tick(&mut screen, CONFIRM, &mut geo, &mut state, &mut charms);
         assert!(sale.bought.is_some() && screen.last.is_some() && screen.message.is_none());
@@ -1083,16 +1273,16 @@ mod tests {
         // cursor bug, so the count is unchanged rather than one shorter.
         assert_eq!(bought, find("slyShellFrag1"));
         assert!(state.listed(find("slyShellFrag2"), &charms));
-        assert_eq!(state.shelf(&charms).count(), rows);
+        assert_eq!(state.shelf(&COUNTERS[SLY], &charms).count(), rows);
         // A row with nothing behind it does shorten the shelf.
         let egg = state
-            .shelf(&charms)
+            .shelf(&COUNTERS[SLY], &charms)
             .position(|i| i == find("slyRancidEgg"))
             .expect("on sale");
         screen.row = egg;
         tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
         tick(&mut screen, CONFIRM, &mut geo, &mut state, &mut charms);
-        assert_eq!(state.shelf(&charms).count(), rows - 1);
+        assert_eq!(state.shelf(&COUNTERS[SLY], &charms).count(), rows - 1);
         tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
         assert!(tick(&mut screen, BACK, &mut geo, &mut state, &mut charms).closed);
         assert!(!screen.open);
@@ -1130,7 +1320,7 @@ mod tests {
             tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
             tick(&mut screen, CONFIRM, &mut geo, &mut state, &mut charms);
         }
-        assert_eq!(state.shelf(&charms).count(), 0);
+        assert_eq!(state.shelf(&COUNTERS[SLY], &charms).count(), 0);
         assert!(!screen.open, "an empty shelf is a closed shop");
     }
 
@@ -1143,7 +1333,8 @@ mod tests {
             "{PANEL_GLYPHS} glyphs against {}",
             crate::dialogue::CAP
         );
-        assert_eq!(widest_name(), glyphs("Vessel Fragment"));
+        // Iselda's "Forgotten Crossroads" is the widest row name now.
+        assert_eq!(widest_names(1), glyphs("Forgotten Crossroads"));
         assert!(VISIBLE <= BASE_STOCK.len());
     }
 
@@ -1267,5 +1458,97 @@ mod tests {
             .sum();
         assert_eq!(total, 9260);
         assert!(total > 230 * 40);
+    }
+
+    const ISELDA: usize = 1;
+    // player_data ids (game/src/player_data.rs NAMES).
+    const MAP_CROSSROADS: u8 = 17;
+    const HAS_QUILL: u8 = 18;
+    const HAS_PIN_BENCH: u8 = 19;
+    const CORN_CROSSROADS_LEFT: u8 = 38;
+    const MAP_GREENPATH: u8 = 79;
+    const CORN_GREENPATH_LEFT: u8 = 82;
+    const HAS_PIN: u8 = 89;
+    /// Iselda's row that sets this field.
+    fn iselda(field: u8) -> usize {
+        COUNTERS[ISELDA]
+            .base
+            .iter()
+            .map(|&i| i as usize)
+            .find(|&i| ITEMS[i].sets == Flag::Field(field))
+            .unwrap_or_else(|| panic!("Iselda sells nothing that sets field {field}"))
+    }
+
+    #[test]
+    fn iselda_sells_the_quill_and_the_bench_pin_on_a_fresh_save() {
+        fields::clear();
+        let (mut geo, mut state, mut charms) = rich();
+        let shelf: Vec<usize> = state.shelf(&COUNTERS[ISELDA], &charms).collect();
+        let (quill, pin) = (iselda(HAS_QUILL), iselda(HAS_PIN_BENCH));
+        assert!(shelf.contains(&quill) && shelf.contains(&pin));
+        // Wayward Compass is hers too.
+        assert!(shelf.iter().any(|&i| ITEMS[i].sets == Flag::Charm(2)));
+        // A Cornifer who has not left keeps his map off her shelf.
+        assert!(!shelf.contains(&iselda(MAP_CROSSROADS)));
+        assert!(!shelf.contains(&iselda(MAP_GREENPATH)));
+        // ITEM_QUILL and PIN_BENCH on the Prices sheet.
+        assert_eq!((ITEMS[quill].cost, ITEMS[pin].cost), (120, 100));
+        let receipt = state.buy(quill, &mut geo, &mut charms).expect("affordable");
+        assert_eq!(receipt.paid, 120);
+        assert!(fields::get(HAS_QUILL));
+        state.buy(pin, &mut geo, &mut charms).expect("affordable");
+        // `Pin Update`: the pin's own bool and hasPin.
+        assert!(fields::get(HAS_PIN_BENCH) && fields::get(HAS_PIN));
+        assert!(!state.listed(quill, &charms) && !state.listed(pin, &charms));
+        // Sly's shelf is untouched by any of it.
+        assert_eq!(state.stock(&COUNTERS[SLY], &charms), BASE_STOCK);
+    }
+
+    #[test]
+    fn a_left_cornifer_puts_his_map_on_her_shelf_and_the_first_map_raises_the_prompt() {
+        fields::clear();
+        let (mut geo, mut state, mut charms) = rich();
+        fields::set(CORN_CROSSROADS_LEFT);
+        let crossroads = iselda(MAP_CROSSROADS);
+        assert!(state.listed(crossroads, &charms));
+        // MAP_CROSSROADS on the Prices sheet: Cornifer charges three quarters of it.
+        assert_eq!(ITEMS[crossroads].cost, 40);
+        let receipt = state
+            .buy(crossroads, &mut geo, &mut charms)
+            .expect("affordable");
+        assert!(receipt.delivered.first_map && !receipt.delivered.update_map);
+        assert!(fields::get(MAP_CROSSROADS) && fields::get(HAS_MAP_FIELD));
+        fields::set(CORN_GREENPATH_LEFT);
+        let receipt = state
+            .buy(iselda(MAP_GREENPATH), &mut geo, &mut charms)
+            .expect("affordable");
+        assert!(receipt.delivered.update_map && !receipt.delivered.first_map);
+    }
+
+    #[test]
+    fn the_first_map_prompt_holds_the_shelf_until_confirm_or_cancel() {
+        fields::clear();
+        fields::set(CORN_CROSSROADS_LEFT);
+        let (mut geo, mut state, mut charms) = rich();
+        let mut screen = Screen::new();
+        screen.counter = ISELDA;
+        tick(&mut screen, UP, &mut geo, &mut state, &mut charms);
+        tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
+        assert!(screen.open);
+        let crossroads = iselda(MAP_CROSSROADS);
+        while state.shelf(&COUNTERS[ISELDA], &charms).nth(screen.row) != Some(crossroads) {
+            tick(&mut screen, DOWN, &mut geo, &mut state, &mut charms);
+            tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
+        }
+        let event = tick(&mut screen, CONFIRM, &mut geo, &mut state, &mut charms);
+        assert!(event.bought.is_some() && screen.first_map);
+        tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
+        // Down does nothing while the prompt is up.
+        let row = screen.row;
+        tick(&mut screen, DOWN, &mut geo, &mut state, &mut charms);
+        tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
+        assert!(screen.first_map && screen.row == row);
+        tick(&mut screen, CONFIRM, &mut geo, &mut state, &mut charms);
+        assert!(!screen.first_map && screen.open);
     }
 }
