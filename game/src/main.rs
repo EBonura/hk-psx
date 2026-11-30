@@ -534,6 +534,14 @@ pub static mut HK_CRAWLER_Y: i32 = 0;
 pub static mut HK_CRAWLER_HP: i32 = 0;
 #[no_mangle]
 pub static mut HK_ENEMY_HITS: u32 = 0;
+/// The damage of the last nail swing built (Fury of the Fallen included), Thorns of Agony's strikes, and the enemy hits
+/// Thorns of Agony's strikes made (not a nail hit landing on the same tick).
+#[no_mangle]
+pub static mut HK_NAIL_DAMAGE: u32 = 0;
+#[no_mangle]
+pub static mut HK_THORNS: u32 = 0;
+#[no_mangle]
+pub static mut HK_THORN_HITS: u32 = 0;
 /// 1 while the nail cannot start a swing (mid-swing or cooling down, the Knight in a hit's recoil or freeze or a hard
 /// landing: a press held through those is never seen as a new one). The walk expressions derive the rest.
 #[no_mangle]
@@ -607,6 +615,7 @@ fn hero_attacks(
     dream: &hk_sim::DreamNail,
     player: &Player,
     cheats: &cheats::Settings,
+    health: u16,
 ) -> HeroAttacks {
     let mut attacks = HeroAttacks::new();
     let hero = hero_params::get(*cheats);
@@ -620,7 +629,11 @@ fn hero_attacks(
     }
     player.spell_hits(&QUAKE_PARAMS, &SCREAM_PARAMS, &mut attacks);
     if nail.hitting(hero.attack) {
-        let damage = hero.vitals.nail_damage;
+        // Fury of the Fallen is the one per-swing modifier: it reads the live health.
+        let damage = hero.fury_damage(hero.vitals.nail_damage, health);
+        unsafe {
+            HK_NAIL_DAMAGE = damage as u32;
+        }
         // `Slash Size Modifiers`: Longnail and Mark of Pride scale each slash about its pivot.
         if let Some(hit) = HeroHit::nail_scaled(
             nail,

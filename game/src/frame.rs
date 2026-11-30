@@ -1032,6 +1032,7 @@ pub fn debug_reset(game: &mut Game, target: &mut Option<usize>) {
     game.reveals = reveal_masks::State::new();
     game.enemies = enemies::EnemyWorld::new();
     game.vitals = game.settings.cheats.new_vitals(VITAL_PARAMS);
+    thorns_reset();
     // The pool is resident rather than a field of the world state, so replacing
     // that state no longer empties it. Same clearing, now said out loud.
     *world::particles::pool() = world::particles::Pool::new();
@@ -1165,6 +1166,28 @@ pub fn camera_hero(game: &Game) -> camera::Hero {
         transitioning: game.door.entering(),
     }
 }
+/// Thorns of Agony's `Thorn Hit` around the Knight: its four `Hit U/R/D/L` wedges make a disc of about 5.3 units, here one
+/// 12-gon of that radius (Q16, Knight-local), centred `THORN_Y` below him.
+const THORN_POLYGON: [[i32; 2]; 12] = {
+    const R: i32 = 347_341; // 5.3 units
+    const C: i32 = 300_806; // R * cos 30
+    const S: i32 = 173_670; // R * sin 30
+    [[R, 0], [C, S], [S, C], [0, R], [-S, C], [-C, S], [-R, 0], [-C, -S], [-S, -C], [0, -R], [S, -C], [C, -S]]
+};
+const THORN_Y: i32 = -34_079; // -0.52 units
+/// Thorns of Agony's `Thorn Counter` (hk_sim::thorns): the strike still due, if any. Dropped (`thorns_reset`) wherever the
+/// Knight's life or scene ends: a death respawn, a hazard respawn, a gate, a session reset.
+static mut THORNS: hk_sim::thorns::Counter = hk_sim::thorns::Counter::new();
+/// The strike's damage on the tick it lands, else 0; `damage` is the composed `HeroParams::thorns` (0 without the charm).
+#[inline(never)]
+fn thorns_due(vitals: &hk_sim::Vitals, damage: u16) -> u16 {
+    // SAFETY: single-threaded guest; only the simulation tick touches it.
+    unsafe { (*core::ptr::addr_of_mut!(THORNS)).tick(vitals, damage) }
+}
+fn thorns_reset() {
+    // SAFETY: as `thorns_due`.
+    unsafe { (*core::ptr::addr_of_mut!(THORNS)).reset() }
+}
 /// UPDATE: one simulation tick that the player's input drives. Death and the
 /// hazard respawn take the tick instead when they are owed one.
 #[inline(never)]
@@ -1271,6 +1294,7 @@ pub fn simulate(
         game.enemies.reset_scene(r.scene);
         runner_audio::reset();
         game.vitals = game.settings.cheats.new_vitals(VITAL_PARAMS);
+        thorns_reset();
         // Respawn at the last bench (standing at its seat) or the new-game spawn.
         let (spawn, facing, slot) = game
             .respawn
@@ -1313,6 +1337,8 @@ pub fn simulate(
         focus_audio::interrupt();
         game.vitals
             .finish_hazard_respawn(game.settings.cheats.params());
+        // A strike due when the hazard hit is not struck after the respawn.
+        thorns_reset();
         *target = Some(game.safe.2);
     } else if !game.vitals.dead {
         let door_exit = game.door.tick(r.scene);
@@ -1785,13 +1811,31 @@ pub fn simulate(
         // Every hero attack live this tick, transformed once for all the
         // receivers below. The Knight does not move again before the last of
         // them; a hit he takes in between ends the swing (`end_swing`).
+        let thorns = thorns_due(&game.vitals, hero_params::get(game.settings.cheats).thorns);
         let mut attacks = hero_attacks(
             &game.nail,
             &game.cast,
             &game.dream,
             &game.player,
             &game.settings.cheats,
+            game.vitals.health,
         );
+        if thorns != 0 {
+            let mut hit = HeroHit::polygon(
+                hk_sim::hero_attack::Source::Thorns,
+                hk_sim::hero_attack::Class::Spell,
+                &THORN_POLYGON,
+                [game.player.x, game.player.y + THORN_Y],
+                1,
+            );
+            hit.damage = thorns;
+            attacks.push(hit);
+            // `Counter`'s `AverageShake`.
+            camera::request(camera::Shake::Average);
+            unsafe {
+                HK_THORNS = HK_THORNS.saturating_add(1);
+            }
+        }
         // HeroController.Bounce returns early while cState.shroomBouncing,
         // so an ordinary pogo cannot cut a shroom's rise short.
         if game.vitals.can_control()
@@ -1806,10 +1850,18 @@ pub fn simulate(
             game.player.x + PARAMS.half_width,
             game.player.y + PARAMS.top,
         ];
-        let strike = match attacks.slash() {
-            Some(hit) => game.state.strike(r, hit, game.player.x, game.attacks, hero_body),
+        let mut strike = match attacks.slash() {
+            Some(hit) => game.state.strike(r, hit, game.player.x, game.attacks, hero_body, false),
             None => world::Strike::default(),
         };
+        // Thorns' strike breaks a Breakable as the nail does (`Breakable.Hit` takes attack type Generic); nothing else the
+        // swing reaches here answers it. An object the swing broke this tick is already broken.
+        if let Some(hit) = attacks.iter().find(|h| h.source == hk_sim::hero_attack::Source::Thorns) {
+            let thorns = game.state.strike(r, hit, game.player.x, game.attacks, hero_body, true);
+            strike.broken += thorns.broken;
+            strike.door_sounds += thorns.door_sounds;
+            strike.last_broken = thorns.last_broken.or(strike.last_broken);
+        }
         unsafe {
             HK_BREAK_COUNT = HK_BREAK_COUNT.saturating_add(strike.broken as u32);
         }
@@ -1826,9 +1878,11 @@ pub fn simulate(
         if let Some(e) = strike.secret {
             secret_feedback(game, r, e);
         }
-        // Vengeful Spirit breaks a hidden wall outright (`Spell Destroy`).
+        // Vengeful Spirit breaks a hidden wall outright (`Spell Destroy`). Thorns' strike is attack type Generic,
+        // which no hidden wall answers.
         let spell_break = attacks
             .of(hk_sim::hero_attack::Class::Spell)
+            .filter(|hit| hit.source != hk_sim::hero_attack::Source::Thorns)
             .find_map(|hit| game.state.spell_strike(r, hit.bounds));
         if let Some(e) = spell_break {
             secret_feedback(game, r, e);
@@ -2187,13 +2241,15 @@ pub fn simulate(
                 game.player.x + PARAMS.half_width,
                 game.player.y + PARAMS.top,
             ];
-            let params = game.settings.cheats.params();
+            // The swing's own damage, as every other receiver reads it, rather than the composed nail
+            // record: a per-swing modifier (Fury of the Fallen) is in the hit and not in the record.
+            let slash = attacks.slash();
             let roller = blocker_roller::tick(
                 r.scene,
                 [game.player.x, game.player.y],
                 hero_body,
-                attacks.slash().map(HeroHit::points),
-                params.nail_damage,
+                slash.map(HeroHit::points),
+                slash.map_or(0, |hit| hit.damage),
                 room.counts[5],
                 game.state.edge_reader(r, room),
             );
@@ -2316,6 +2372,7 @@ pub fn simulate(
         presentation::checkpoint();
         unsafe {
             HK_ENEMY_HITS += enemy_events.hits as u32;
+            HK_THORN_HITS += enemy_events.thorn_hits as u32;
             HK_ENEMY_KILLS += enemy_events.kills as u32;
             HK_SOUL = game.vitals.soul as u32;
         }
@@ -2569,6 +2626,7 @@ fn take_gate(
     };
     hit_fx::clear();
     ability_fx::clear();
+    thorns_reset();
     game.geo.leave_scene(r.scene, geo::GEO_PARAMS);
     game.geo.reset_enemies(r.scene);
     game.vitals.add_blue_health(game.life.leave_scene());

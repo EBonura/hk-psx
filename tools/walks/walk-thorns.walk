@@ -1,0 +1,18 @@
+name walk-thorns
+title Thorns of Agony equipped, King's Pass: the Crawler's hit ends its recoil and the vines strike around the Knight once, hitting the Crawler without a swing
+max_ticks 12000
+sync poll
+# charms-kp-thorns.mcd is charms-kp-fury.mcd's record (the pit's far rim in Tutorial_01, beside the Crawler) with Thorns of Agony
+# equipped instead (port.equippedCharm_1to32 = 2048). HK_THORNS counts the strikes, HK_THORN_HITS the enemy hits the strikes made
+# (never a nail hit on the same tick), HK_CRAWLER_* the Crawler.
+card charms-kp-thorns.mcd
+include title-continue.walk
+check five-masks HK_HEALTH == 5 ; HK_CHARMS_EQUIPPED == 1 ; HK_THORNS == 0 ; HK_ENEMY_HITS == 0 ; HK_CHEATS == 0
+# Walk at the Crawler until it hits the Knight (no swing).
+loop chase until expr u32(HK_HEALTH) < 5 max 100 timeout 4000
+hold right until expr i32(HK_CRAWLER_X) < i32(HK_PLAYER_X) || u32(HK_HEALTH) < 5 || (u32(HK_INPUT_POLLS) & 31) == 0 timeout 120   # towards the Crawler while it is on the right
+hold left until expr i32(HK_CRAWLER_X) > i32(HK_PLAYER_X) || u32(HK_HEALTH) < 5 || (u32(HK_INPUT_POLLS) & 31) == 16 timeout 120   # and while it is on the left
+end
+check hurt HK_HEALTH == 4 ; HK_THORNS == 0 ; HK_ENEMY_HITS == 0
+wait 120                                       # the freeze, the recoil, then the counter
+check thorns HK_THORNS == 1 ; HK_THORN_HITS ge 1 ; expr u32(HK_ENEMY_HITS) == u32(HK_THORN_HITS) ; HK_DEATHS == 0 ; HK_CHEATS == 0

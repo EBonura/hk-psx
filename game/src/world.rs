@@ -1340,6 +1340,12 @@ impl State {
     /// A hidden wall or cracked floor counts its hits instead (secret_breaks):
     /// `swing` names the nail swing, which lands once per target, and `body`
     /// is the Knight's box for a floor's `Hero Range`.
+    ///
+    /// With `generic` the hit is Thorns of Agony's `Thorn Hit` (attack type Generic, no tag). `Breakable.Hit` breaks on it
+    /// exactly as on the nail, its effects keyed by the direction of the wedge (Hit R/U/L/D) that reaches the object. Every
+    /// other receiver here wants the `Nail Attack` tag or the nail's attack type and ignores it: grass (`GrassCut`,
+    /// `GrassBehaviour`), a vine's `VinePlatformCut`, a switch's `Switch Control` trigger (host/world_links.py cooks only the
+    /// `Nail Attack` variant), a toll, and a secret's `Check If Nail` (0 and 2 only).
     pub fn strike(
         &mut self,
         region: &Region,
@@ -1347,12 +1353,16 @@ impl State {
         hero_x: i32,
         swing: u32,
         body: [i32; 4],
+        generic: bool,
     ) -> Strike {
         let mut result = Strike::default();
         let (polygon, bounds) = (hit.points(), hit.bounds);
         for object in region_breakables(region) {
             let id = object.id();
             let flags = object.object.flags();
+            if generic && flags & (8 | 16 | 32) != 0 {
+                continue;
+            }
             if flags & 8 != 0 {
                 if let Some(e) = self.strike_secret(object, bounds, polygon, swing, body) {
                     result.broken += u16::from(e.broke);
@@ -1386,7 +1396,18 @@ impl State {
                     }
                     continue;
                 }
-                particles::pool().spawn_break(region.scene, id, hit.kind as u8, hit.facing);
+                let (kind, facing) = if generic {
+                    let (at, ob) = (hit.centre(), object.bounds());
+                    match hk_sim::thorns::cardinal(ob[0] / 2 + ob[2] / 2 - at[0], ob[1] / 2 + ob[3] / 2 - at[1]) {
+                        0 => (0, 1),
+                        1 => (2, hit.facing),
+                        2 => (0, -1),
+                        _ => (3, hit.facing),
+                    }
+                } else {
+                    (hit.kind, hit.facing)
+                };
+                particles::pool().spawn_break(region.scene, id, kind as u8, facing);
                 // `Breakable.Hit`: the nail's impact at the mid-point between it and the object,
                 // and Dust Hit Med there.
                 let ob = object.bounds();
@@ -1408,7 +1429,7 @@ impl State {
                 );
                 if debris_here() {
                     self.debris
-                        .spawn(region.scene, owner_fragments(id), hit.kind as u8, hit.facing);
+                        .spawn(region.scene, owner_fragments(id), kind as u8, facing);
                 }
                 result.broken += 1;
                 result.last_broken = Some(id);
@@ -1416,7 +1437,8 @@ impl State {
             }
         }
         for patch in region_grass(region) {
-            if !self.cut(patch.state)
+            if !generic
+                && !self.cut(patch.state)
                 && overlap(bounds, patch.grass.bounds)
                 && hk_sim::polygon_hits_box(polygon, patch.grass.bounds)
             {

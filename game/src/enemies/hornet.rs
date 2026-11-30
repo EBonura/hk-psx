@@ -16,6 +16,9 @@ use hk_sim::Player;
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/hornet_art.rs"));
 // Her greeting, `HORNET_GREENPATH` of the Hornet sheet, as the panel's pages (host/npc_dialogue.py `cook_hornet`).
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/hornet_convo.rs"));
+// Her clips by (tree, the tree cooker's string id) as scene-bank events, and her Control FSM's `Run` state (host/hk-cook
+// scene_sfx.rs `hornet_table`).
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/hornet_sfx.rs"));
 
 const MAGIC: u32 = 0x484f_524e;
 
@@ -101,6 +104,20 @@ fn saved() -> [i32; 8] {
 }
 
 #[cfg_attr(target_arch = "mips", optimize(size))]
+/// One of her clips, by the tree that asked for it: on a pool voice, or the corpse's long explosion on the shared boss voice
+/// (as the False Knight's dying roar). A clip id the table does not hold (her run loop's -1) plays nothing.
+fn sound(tree: u8, clip: i32) {
+    let Ok(clip) = u8::try_from(clip) else { return };
+    let Ok(at) = HORNET_SFX.binary_search_by_key(&(tree, clip), |&(t, c, _)| (t, c)) else { return };
+    let event = HORNET_SFX[at].2;
+    if event == crate::scene_sfx::HORNET_EXPLODE {
+        crate::scene_sfx::play_shared(event);
+    } else {
+        crate::scene_sfx::play(event);
+    }
+}
+
+#[cfg_attr(target_arch = "mips", optimize(size))]
 /// One 60 Hz tick of the fight: the Knight against her, and her against the Knight. The resident tick only calls this while
 /// Fungus1_04's room module is resident.
 #[inline(never)]
@@ -171,12 +188,19 @@ pub fn tick(
     if s.fight.phase == Phase::Gone {
         return;
     }
-    // She answers the nail only; spells and the Dream Nail pass through her.
+    // She answers the nail and Thorns of Agony's strike (attack type Generic); Vengeful Spirit and the Dream Nail pass through
+    // her.
     let strike = attacks.slash().map(|hit| Strike {
         polygon: hit.points(),
         kind: hit.kind as u8,
         damage: hit.damage as i32,
         facing: hit.facing,
+    });
+    let thorns = attacks.iter().find(|h| h.source == hk_sim::hero_attack::Source::Thorns).map(|hit| Strike {
+        polygon: hit.points(),
+        kind: 0,
+        damage: hit.damage as i32,
+        facing: 0,
     });
     let input = Input {
         hero: [player.x, player.y],
@@ -185,9 +209,13 @@ pub fn tick(
         dt_scaled: crate::ONE,
         dt_real: crate::ONE,
         strike,
+        thorns,
         conversation_done: core::mem::take(&mut s.done),
     };
-    let (mut hits, mut kills, mut hurt, mut convo) = (0u16, 0u16, None, false);
+    let (mut hits, mut thorn_hits, mut kills, mut hurt, mut convo) = (0u16, 0u16, 0u16, None, false);
+    // Which tree a sound comes from: the corpse's from the tick she dies (`Died` comes first, and the corpse's first requests
+    // follow it in the same tick).
+    let mut tree = u8::from(s.fight.phase == Phase::Dying);
     let scene = region.scene;
     // The terrain as the actors read it (one copy per room and epoch, `actor_edges`): `State::edge` is used by nothing else, and
     // keeping it linked for her cost 1,768 bytes of resident code.
@@ -198,11 +226,24 @@ pub fn tick(
             if field == hf::field::HORNET1_DEFEATED && value != 0 {
                 crate::persist::set_player(crate::persist::HORNET_1_DEFEATED);
             }
-        } else if let Effect::Struck { .. } = e {
+        } else if let Effect::Struck { nail, .. } = e {
             hits += 1;
+            thorn_hits += u16::from(!nail);
         } else if let Effect::Tink = e {
             crate::scene_sfx::tink();
+        } else if let Effect::Audio { clip, .. } = e {
+            sound(tree, clip);
+        } else if let Effect::Music { .. } = e {
+            // `Control`'s `Music` state, after her leap back and landing: cue `BossHornet` (S45 HORNET-110), the only cue
+            // either tree applies.
+            crate::music::boss_track(crate::music::HORNET_TRACK);
+        } else if let Effect::Snapshot { .. } = e {
+            // The corpse's `Blow`: the mixer to `Silent` over 1 s. The fight's own snapshots (`Normal`) change nothing here.
+            if tree == 1 {
+                crate::music::boss_silence(60);
+            }
         } else if let Effect::Died = e {
+            tree = 1;
             kills += 1;
             unsafe { super::HK_HORNET_CLOAK_WAIT = u16::MAX };
         } else if let Effect::CloakLeaves = e {
@@ -213,7 +254,6 @@ pub fn tick(
             unsafe { super::HK_HORNET_HURT += 1 };
         } else if let Effect::GatesClose = e {
             crate::battle_gates::close(scene);
-            crate::music::boss(true);
         } else if let Effect::GatesOpen = e {
             crate::battle_gates::open(scene);
             crate::music::boss(false);
@@ -226,6 +266,14 @@ pub fn tick(
             convo = true;
         }
     });
+    // `Run`'s `AudioPlayInState`: her own AudioSource's footstep loop sounds while the state lasts. The tree asks for it on
+    // entry only and stops it explicitly on three of Run's exits, so the state itself is what keys it here.
+    if s.fight.phase == Phase::Fighting && s.fight.boss.tree().state(0) == HORNET_RUN_STATE {
+        crate::scene_sfx::loop_tick(crate::scene_sfx::HORNET_RUN_LOOP, 4096);
+    } else {
+        // Only her own loop: the slot may be another source's.
+        crate::scene_sfx::loop_stop(crate::scene_sfx::HORNET_RUN_LOOP);
+    }
     if convo {
         if HORNET_CONVO.is_empty() {
             s.done = true;
@@ -245,8 +293,10 @@ pub fn tick(
         }
     }
     events.hits += hits;
+    events.thorn_hits += thorn_hits;
     events.kills += kills;
-    if hits != 0 {
+    // `SoulGain` is the nail's alone.
+    if hits != thorn_hits {
         crate::hero_params::soul_gain(vitals, cheats);
     }
     if s.fight.reached {

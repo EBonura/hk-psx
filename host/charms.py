@@ -746,13 +746,10 @@ UNIMPLEMENTED = {
     1: 'no loose-Geo attractor: geo.rs collects on hero overlap only',
     2: 'no map or compass system in the port',
     5: 'no Baldur Shell actor, and Focus has no absorbing shell state',
-    6: 'the 1.75 multiplier is chosen per swing against live health, which the '
-       'HeroParams composition point cannot see',
     8: 'Lifeblood masks are granted by lifeblood.rs cocoons, not by a bench charm hook',
     9: 'Lifeblood masks are granted by lifeblood.rs cocoons, not by a bench charm hook',
     10: 'no spore cloud actor and no Defender’s Crest trail',
     11: 'no Fluke spell variant; Vengeful Spirit is the only cast the port has',
-    12: 'no contact-damage retaliation path on the hero',
     15: 'enemy knockback is per-actor recoil in hk-sim, with no hero modifier',
     16: 'no dash shadow damage volume',
     17: 'no spore cloud actor',
@@ -812,6 +809,15 @@ def _effect(charm_id, shell, bonuses, heart, nails, grub, numeric):
     if charm_id == 25:
         numerator, denominator = _ratio(nails['fragile_strength'])
         return 'Effect::NailScale{numerator:%d,denominator:%d}' % (numerator, denominator)
+    if charm_id == 6:
+        # `Fury`'s `Activate` sets the slashes' `damages_enemy` Multiplier while `health` is exactly `fury_at_health`;
+        # `HealthManager.TakeDamage` rounds damage times it. The guest applies it per swing (main.rs `hero_attacks`).
+        numerator, denominator = _ratio(nails['fury_of_the_fallen'])
+        return 'Effect::Fury{numerator:%d,denominator:%d,health:%d}' % (numerator, denominator, nails['fury_at_health'])
+    if charm_id == 12:
+        # `Thorn Counter`: as a hit's recoil ends, `Thorn Hit` strikes around the Knight for PlayerData `nailDamage`
+        # (`set_thorn_damage`), the nail before Fragile Strength. No freeze, art or sound here (frame.rs `thorns_due`).
+        return 'Effect::Thorns'
     return None
 
 

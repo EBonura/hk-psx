@@ -152,7 +152,7 @@ pub fn upload(scene: usize, bytes: &[u8]) {
             let _ = spu::upload_adpcm(SpuAddr::new(address + (slice * UPLOAD_SLICE) as u32), part);
             crate::input::checkpoint();
         }
-        if event == MINER_IDLE_HUM || event == ZOMBIE_GUARD_RUN_LOOP {
+        if event == MINER_IDLE_HUM || event == ZOMBIE_GUARD_RUN_LOOP || event == HORNET_RUN_LOOP {
             make_loop(address, clip);
         }
         total += len;
@@ -203,10 +203,23 @@ fn remember(claim: Claim) {
         }
     }
 }
-/// How much `event` matters when every pool voice is sounding: a boss's or an arena's sounds
-/// outweigh an enemy's, an enemy's the world's, and an enemy's footsteps go first, so a rustle
-/// or a step never cuts a roar.
-const fn weight(event: u8) -> Weight {
+/// How much `event` matters when every pool voice is sounding (`weight_of`), one byte per event:
+/// read from a table rather than the match, which compiled to three jump tables.
+static WEIGHTS: [Weight; EVENTS] = {
+    let mut table = [Weight::World; EVENTS];
+    let mut event = 0;
+    while event < EVENTS {
+        table[event] = weight_of(event as u8);
+        event += 1;
+    }
+    table
+};
+fn weight(event: u8) -> Weight {
+    WEIGHTS[event as usize]
+}
+/// A boss's or an arena's sounds outweigh an enemy's, an enemy's the world's, and an enemy's
+/// footsteps go first, so a rustle or a step never cuts a roar.
+const fn weight_of(event: u8) -> Weight {
     match event {
         ZOMBIE_GUARD_FOOTSTEP => Weight::Ambient,
         FALSE_KNIGHT_STRIKE_GROUND
@@ -242,6 +255,8 @@ const fn weight(event: u8) -> Weight {
         | HERO_QUAKE_SPELL_PREPARE
         | HERO_QUAKE_SPELL_IMPACT
         | HERO_SCREAM_SPELL => Weight::Boss,
+        // Hornet's, consecutive in the catalogue (host/hk-cook/src/scene_sfx.rs).
+        HORNET_YELL_04..=HORNET_EXPLODE => Weight::Boss,
         ZOMBIE_SHIELD_RAISE
         | ZOMBIE_SHIELD_MOVE
         | ZOMBIE_GUARD_CLUB
@@ -396,11 +411,10 @@ pub fn tink() {
 #[inline(never)]
 fn lookup(event: u8) -> Option<(u32, u32, i16, u16, u32)> {
     let current = unsafe { CURRENT };
-    // The spells' rows follow every other event's (host/hk-cook/src/scene_sfx.rs SPELLS).
-    let found = if event >= HERO_QUAKE_SPELL_PREPARE {
-        SPELL_ROWS
-            .get(usize::from(event - HERO_QUAKE_SPELL_PREPARE))
-            .filter(|_| spell_ready())
+    // The spells' rows are consecutive events (host/hk-cook/src/scene_sfx.rs SPELLS).
+    let spell = usize::from(event.wrapping_sub(HERO_QUAKE_SPELL_PREPARE));
+    let found = if spell < SPELL_ROWS.len() {
+        SPELL_ROWS.get(spell).filter(|_| spell_ready())
     } else if current == NONE {
         None
     } else {
@@ -497,10 +511,16 @@ pub fn loop_tick(event: u8, level: i32) {
         }
     }
 }
-/// Stop a looped scene sound that `loop_tick` started (the source went away).
-pub fn loop_stop() {
-    if let Some((_, claim)) = unsafe { LOOPING.take() } {
-        audio::pool_stop(claim);
+/// Stop `event`'s loop, if `loop_tick` started it and it still holds the loop slot (the source went away). The one slot is
+/// shared by every looping source, so a source stops only its own loop: another's keeps playing.
+pub fn loop_stop(event: u8) {
+    unsafe {
+        if let Some((looping, claim)) = LOOPING {
+            if looping == event {
+                LOOPING = None;
+                audio::pool_stop(claim);
+            }
+        }
     }
 }
 /// Myla, the `Miner` of Crossroads_45. Her AudioSource hums (`Miner_idle_hum`, looped, volume
@@ -517,7 +537,9 @@ fn myla_level(camera: (i32, i32), at: [i32; 2]) -> i32 {
 pub fn myla_hum(camera: (i32, i32), at: Option<[i32; 2]>) {
     match at {
         Some(at) if resident(MINER_IDLE_HUM) => loop_tick(MINER_IDLE_HUM, myla_level(camera, at)),
-        _ => loop_stop(),
+        // Only her own hum: this runs every frame in every scene, and the one loop voice may be another source's
+        // (Hornet's or a Husk Guard's run), which its owner stops.
+        _ => loop_stop(MINER_IDLE_HUM),
     }
 }
 /// Each frame her `Idle` clip is at `frame` (its own index within the clip): one pickaxe clip

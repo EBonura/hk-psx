@@ -1,0 +1,22 @@
+name walk-fury
+title Fury of the Fallen equipped, King's Pass: a swing at five masks deals 5; the Crawler on the pit's far rim takes the Knight to one mask, and the same swing then deals RoundToInt(5 * 1.75) = 9
+max_ticks 14000
+sync poll
+# charms-kp-fury.mcd is a seeded record (tools/seed_card.py, then hks6): secret-kp.mcd's, seated in Tutorial_01 (scene 0, region 17)
+# on the pit's far rim at (120.0, 11.39) beside the Crawler there (HK_CRAWLER_*), with new-game PlayerData plus Fury of the Fallen and
+# Thorns of Agony owned (port.gotCharm_1to32 = 2080) and Fury equipped (port.equippedCharm_1to32 = 32). HK_NAIL_DAMAGE is the
+# damage of the last swing built, whether or not it lands.
+card charms-kp-fury.mcd
+include title-continue.walk
+check five-masks HK_HEALTH == 5 ; HK_CHARMS_EQUIPPED == 1 ; HK_CHEATS == 0
+press square for 2 rest 40                     # a swing at five masks: Fury idle
+check bare HK_NAIL_DAMAGE == 5
+# Walk through the Crawler (no swing) until the Knight is down to one mask.
+loop hurt until expr u32(HK_HEALTH) <= 1 max 40 timeout 9000
+hold right until expr i32(HK_CRAWLER_X) < i32(HK_PLAYER_X) || u32(HK_HEALTH) <= 1 timeout 120   # towards the Crawler while it is on the right
+hold left until expr i32(HK_CRAWLER_X) > i32(HK_PLAYER_X) || u32(HK_HEALTH) <= 1 timeout 120   # and while it is on the left
+wait 10                                        # every pass takes time, even while both holds end at once
+end
+wait 30                                        # out of the hit's recoil (12 ticks), still inside its invulnerability
+press square for 2 rest 10                     # the same swing at one mask
+check fury HK_NAIL_DAMAGE == 9 ; HK_HEALTH == 1 ; HK_CHARMS_EQUIPPED == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0

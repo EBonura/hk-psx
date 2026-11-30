@@ -82,7 +82,7 @@ const LATE_PRIORITY: i64 = 60;
 const NOMINAL_RATE: u32 = 22050;
 const LIMITATIONS: [&str; 3] = [
     "Every scene clip plays at source gain 1.0 and pitch 1.0 on a voice of the shared pool (game/src/audio.rs POOL_VOICES); when every pool voice is sounding, the lightest sound is cut, never a heavier one.",
-    "Arena gate sounds are cooked only for the arena the port drives (the False Knight).",
+    "Arena gate sounds are cooked only for the arenas the port drives (the False Knight, Brooding Mawlek, Gruz Mother, Hornet).",
     "The spells' sounds play only where their block's SPU bytes are free and after a scene that carries them was entered; elsewhere the stand-ins play.",
 ];
 
@@ -1137,15 +1137,294 @@ pub const EVENTS: &[Event] = &[
         99,
         None,
     ),
+    // Greenpath's Hornet (Fungus1_04): every clip her two trees play (the fight's `Control` and `Encounter`, the corpse's
+    // `Control`), one row each; `HORNET_SFX` (data/hornet_sfx.rs) maps each tree's clip id to its row. They follow the
+    // spell rows so every earlier event keeps its index, and they are late (priority 62 on, after the arena's two gate
+    // sounds at 60 and 61, `LATE_IN`), so the scene's existing clips keep their fit. Order of admission: the attacks'
+    // sounds, the landings and her voice, then the clips a random pick shares with a sibling. Rates by kind, not measured
+    // per clip: 11,025 Hz for the short broadband noises, 8,000 Hz for the voices, 5,512 Hz for the needle, the sphere and
+    // the run loop, 3,000 Hz for the corpse's explosion as for `boss_explode`; the allocator lowers any that does not fit.
+    ev(
+        "hornet_yell_04",
+        "sharedassets133.assets",
+        8,
+        "Hornet_Fight_Yell_04",
+        8000,
+        &["scene", "Fungus1_04"],
+        68,
+        None,
+    ),
+    ev(
+        "hornet_yell_05",
+        "sharedassets133.assets",
+        15,
+        "Hornet_Fight_Yell_05",
+        8000,
+        &["scene", "Fungus1_04"],
+        81,
+        None,
+    ),
+    ev(
+        "hornet_yell_06",
+        "sharedassets133.assets",
+        19,
+        "Hornet_Fight_Yell_06",
+        8000,
+        &["scene", "Fungus1_04"],
+        69,
+        None,
+    ),
+    ev(
+        "hornet_yell_07",
+        "sharedassets133.assets",
+        7,
+        "Hornet_Fight_Yell_07",
+        8000,
+        &["scene", "Fungus1_04"],
+        82,
+        None,
+    ),
+    ev(
+        "hornet_yell_03",
+        "sharedassets105.assets",
+        12,
+        "Hornet_Fight_Yell_03",
+        8000,
+        &["scene", "Fungus1_04"],
+        80,
+        None,
+    ),
+    ev(
+        "hornet_yell_08",
+        "sharedassets133.assets",
+        13,
+        "Hornet_Fight_Yell_08",
+        8000,
+        &["scene", "Fungus1_04"],
+        83,
+        None,
+    ),
+    ev(
+        "hornet_yell_09",
+        "sharedassets133.assets",
+        16,
+        "Hornet_Fight_Yell_09",
+        8000,
+        &["scene", "Fungus1_04"],
+        84,
+        None,
+    ),
+    ev(
+        "hornet_laugh_01",
+        "sharedassets133.assets",
+        10,
+        "Hornet_Fight_Laugh_01",
+        8000,
+        &["scene", "Fungus1_04"],
+        75,
+        None,
+    ),
+    ev(
+        "hornet_laugh_02",
+        "sharedassets133.assets",
+        17,
+        "Hornet_Fight_Laugh_02",
+        8000,
+        &["scene", "Fungus1_04"],
+        85,
+        None,
+    ),
+    ev(
+        "hornet_stun_01",
+        "sharedassets133.assets",
+        12,
+        "Hornet_Fight_Stun_01",
+        8000,
+        &["scene", "Fungus1_04"],
+        70,
+        None,
+    ),
+    ev(
+        "hornet_stun_03",
+        "sharedassets133.assets",
+        20,
+        "Hornet_Fight_Stun_03",
+        8000,
+        &["scene", "Fungus1_04"],
+        86,
+        None,
+    ),
+    ev(
+        "hornet_flourish",
+        "sharedassets133.assets",
+        11,
+        "Hornet_Fight_Flourish_02",
+        8000,
+        &["scene", "Fungus1_04"],
+        74,
+        None,
+    ),
+    ev(
+        "hornet_greeting",
+        "sharedassets133.assets",
+        9,
+        "Hornet_Greenpath_01",
+        8000,
+        &["scene", "Fungus1_04"],
+        73,
+        None,
+    ),
+    ev(
+        "hornet_dash",
+        "sharedassets34.assets",
+        105,
+        "hornet_dash",
+        11025,
+        &["scene", "Fungus1_04"],
+        62,
+        None,
+    ),
+    ev(
+        "hornet_jump",
+        "resources.assets",
+        1268,
+        "hornet_jump",
+        11025,
+        &["scene", "Fungus1_04"],
+        67,
+        None,
+    ),
+    ev(
+        "hornet_land",
+        "sharedassets28.assets",
+        9,
+        "hornet_ground_land",
+        11025,
+        &["scene", "Fungus1_04"],
+        66,
+        None,
+    ),
+    ev(
+        "hornet_wall_land",
+        "sharedassets15.assets",
+        19,
+        "hornet_wall_land",
+        11025,
+        &["scene", "Fungus1_04"],
+        78,
+        None,
+    ),
+    ev(
+        "hornet_small_jump",
+        "sharedassets15.assets",
+        18,
+        "hornet_small_jump",
+        11025,
+        &["scene", "Fungus1_04"],
+        79,
+        None,
+    ),
+    ev(
+        "hornet_cast",
+        "sharedassets133.assets",
+        14,
+        "hornet_cast_multiple_attack",
+        5512,
+        &["scene", "Fungus1_04"],
+        65,
+        None,
+    ),
+    ev(
+        "hornet_needle_throw",
+        "sharedassets133.assets",
+        5,
+        "hornet_needle_thow",
+        5512,
+        &["scene", "Fungus1_04"],
+        63,
+        None,
+    ),
+    ev(
+        "hornet_needle_return",
+        "sharedassets133.assets",
+        18,
+        "hornet_needle_throw_and_return",
+        5512,
+        &["scene", "Fungus1_04"],
+        64,
+        None,
+    ),
+    ev(
+        "hornet_needle_catch",
+        "sharedassets133.assets",
+        6,
+        "hornet_needle_catch",
+        11025,
+        &["scene", "Fungus1_04"],
+        77,
+        None,
+    ),
+    ev(
+        "hornet_run_loop",
+        "sharedassets130.assets",
+        5,
+        "hornet_footstep_run_loop",
+        5512,
+        &["scene", "Fungus1_04"],
+        76,
+        None,
+    ),
+    ev(
+        "hornet_death_cry",
+        "sharedassets105.assets",
+        10,
+        "Hornet_Fight_Death_01",
+        8000,
+        &["scene", "Fungus1_04"],
+        71,
+        None,
+    ),
+    ev(
+        "hornet_stun_02",
+        "sharedassets105.assets",
+        14,
+        "Hornet_Fight_Stun_02",
+        8000,
+        &["scene", "Fungus1_04"],
+        87,
+        None,
+    ),
+    ev(
+        "hornet_needle_spin",
+        "sharedassets105.assets",
+        15,
+        "hornet_needle_thow_spin",
+        5512,
+        &["scene", "Fungus1_04"],
+        88,
+        None,
+    ),
+    ev(
+        "hornet_explode",
+        "resources.assets",
+        1219,
+        "boss_explode_clean",
+        3000,
+        &["scene", "Fungus1_04"],
+        72,
+        None,
+    ),
 ];
 
-/// Gruz Mother's arena gates sound like every other arena's. The Husk Guard of Crossroads_21 plays the
+/// Gruz Mother's and Hornet's arena gates sound like every other arena's. The Husk Guard of Crossroads_21 plays the
 /// clips the one in Crossroads_48 has (hk-sound PROPOSAL: 41,744 bytes at their rows' rates against the
 /// 26,912 the scene had spare, before the rain loop left its cue), late there, enemy sounds before the
 /// grass and drips of the rows above.
-const LATE_IN: [(&str, &str, i64); 9] = [
+const LATE_IN: [(&str, &str, i64); 11] = [
     ("gate_slam", "Crossroads_04", 60),
     ("gate_open", "Crossroads_04", 61),
+    ("gate_slam", "Fungus1_04", 60),
+    ("gate_open", "Fungus1_04", 61),
     ("zombie_guard_awake", "Crossroads_21", 72),
     ("zombie_guard_club", "Crossroads_21", 73),
     ("zombie_guard_club_prepare", "Crossroads_21", 74),
@@ -2017,14 +2296,14 @@ fn place_spells(
     report: &J,
     clips: &mut dyn Audio,
 ) -> Result<(Spells, SpellPlan)> {
-    // The guest finds a spell's row by its event (game/src/scene_sfx.rs `lookup`): they are the last rows.
-    let first = EVENTS.len() - SPELLS.len();
+    // The guest finds a spell's row by its event (game/src/scene_sfx.rs `lookup`): they are consecutive rows, in SPELLS order.
+    let first = EVENTS.iter().position(|e| e.name == SPELLS[0]).ok_or("spell row")?;
     if SPELLS
         .iter()
         .enumerate()
-        .any(|(i, n)| EVENTS[first + i].name != *n)
+        .any(|(i, n)| EVENTS.get(first + i).is_none_or(|e| e.name != *n))
     {
-        return err("the spell rows are not the catalogue's last, in SPELLS order");
+        return err("the spell rows are not consecutive in SPELLS order");
     }
     let (mut block, mut offsets) = (Vec::new(), Vec::new());
     for name in SPELLS {
@@ -2927,6 +3206,73 @@ fn check_fields(c: &Check) -> Vec<(String, Json)> {
     ]
 }
 
+/// Hornet's two boss trees (host/hk-fsm `cook3::cook_hornet3`): the cooked label, its tree number in the guest (0 the
+/// fight, 1 the corpse) and the file whose PPtrs its string table spells (`obj:F:P`, F 0 that file, else its F-th external).
+const HORNET_TREES: [(&str, u8, &str); 2] = [("hornet3", 0, "level133"), ("hornet_corpse3", 1, "sharedassets105.assets")];
+/// Unity's class id of an AudioClip.
+const AUDIO_CLIP: i32 = 83;
+
+/// The tree cooker's string table (`data/<label>_names.txt`): `string<TAB>id<TAB>text` rows, and `state<TAB>fsm<TAB>id<TAB>name`.
+fn tree_names(text: &str, kind: &str) -> Vec<Vec<String>> {
+    text.lines()
+        .filter_map(|l| l.strip_prefix(kind).and_then(|r| r.strip_prefix('\t')))
+        .map(|r| r.split('\t').map(str::to_owned).collect())
+        .collect()
+}
+
+/// data/hornet_sfx.rs: every AudioClip Hornet's trees name, as (tree, clip string id, event) sorted for a binary search, and
+/// the `Control` FSM's `Run` state, whose own AudioSource loop (`AudioPlayInState`) the guest keys while she is in it. Derived
+/// from the trees' string tables and the source, so a clip with no catalogue row is a cook error, never a silent drop.
+fn hornet_table(root: &Path, source: &Source) -> Result<String> {
+    let mut rows = Vec::new();
+    let mut run_state = None;
+    for (label, tree, owner) in HORNET_TREES {
+        let path = root.join(format!("data/{label}_names.txt"));
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if tree == 0 {
+            run_state = tree_names(&text, "state")
+                .iter()
+                .find(|r| r.len() == 3 && r[0] == "0" && r[2] == "Run")
+                .and_then(|r| r[1].parse::<u8>().ok());
+        }
+        let file = source.file(owner).map_err(|e| e.to_string())?;
+        for row in tree_names(&text, "string") {
+            let Some((f, p)) = row.get(1).and_then(|t| t.strip_prefix("obj:")).and_then(|t| t.split_once(':')) else {
+                continue;
+            };
+            let (f, p): (usize, i64) = (f.parse().map_err(|_| "obj file")?, p.parse().map_err(|_| "obj path id")?);
+            if p == 0 {
+                continue;
+            }
+            let target = if f == 0 {
+                file.clone()
+            } else {
+                let ext = file.externals.get(f - 1).ok_or_else(|| format!("{label}: no external {f}"))?;
+                source.file(&ext.path).map_err(|e| e.to_string())?
+            };
+            let obj = source.object(&target, p).map_err(|e| e.to_string())?;
+            if obj.class_id() != AUDIO_CLIP {
+                continue;
+            }
+            let name = target.name.rsplit(['/', '\\']).next().unwrap_or(&target.name);
+            let event = EVENTS
+                .iter()
+                .position(|e| e.file == name && e.path_id == p)
+                .ok_or_else(|| format!("{label}: the clip {name}:{p} (string {}) has no catalogue row", row[0]))?;
+            let id: u8 = row[0].parse().map_err(|_| format!("{label}: string id {} is not a byte", row[0]))?;
+            rows.push((tree, id, u8::try_from(event).map_err(|_| "event id")?));
+        }
+    }
+    rows.sort();
+    let run_state = run_state.ok_or("hornet3: no Control state named Run")?;
+    Ok(format!(
+        "// Generated by hk-cook scene-sfx: Hornet's clips by (tree, string id), and her Control FSM's Run state.\n\
+         pub static HORNET_SFX:[(u8,u8,u8);{}]=[{}];\npub const HORNET_RUN_STATE:u8={run_state};\n",
+        rows.len(),
+        rows.iter().map(|(t, c, e)| format!("({t},{c},{e}),")).collect::<String>()
+    ))
+}
+
 /// The cook: writes data/scene-sfx/, data/scene_sfx.rs and .hkpsx/scene-sfx.json
 /// under `root`, and returns the summary it prints.
 pub fn cook(root: &Path, source: &Source) -> Result<String> {
@@ -2959,6 +3305,8 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
         ),
     )
     .map_err(|e| e.to_string())?;
+    std::fs::write(root.join("data/hornet_sfx.rs"), hornet_table(root, source)?)
+        .map_err(|e| e.to_string())?;
     let mut events = Vec::new();
     for e in EVENTS {
         let bytes = clips.payload(e, e.rate)?.len();

@@ -1781,6 +1781,43 @@ impl Actor {
     fn buried(&self) -> bool {
         matches!(self.runtime, Runtime::MossWalker(m) if m.controller.hidden())
     }
+    /// `HealthManager.IsBlockingByDirection` for a hit from `cardinal` (0 right, 1 up, 2 left, 3 down) that no
+    /// `Spell Vulnerable` tag lets through: the nail's, and Thorns of Agony's (attack type Generic). The live
+    /// `SetInvincible` of a Zombie Shield, a shut Blocker, a Moss Charger or a buried Moss Walker, and the Acid Flyer's
+    /// `invincibleFromDirection`, ride in as the `invincible` flag `ActorHealth` tests.
+    #[inline(never)]
+    fn blocking_params(&self, spec: &ActorSpec, cardinal: u8) -> hk_sim::EnemyParams {
+        match (self.zombie_shield(), self.blocker()) {
+            (Some(shield), _) => hk_sim::EnemyParams {
+                invincible: shield.controller.blocks(cardinal),
+                ..spec.health
+            },
+            // The Blocker's shell is the same live `SetInvincible`, but
+            // it leaves `invincibleFromDirection` at the authored 0 and
+            // `IsBlockingByDirection` answers true for every cardinal in
+            // that case, so a shut Blocker blocks the pogo too.
+            (_, Some(blocker)) => hk_sim::EnemyParams {
+                invincible: blocker.controller.invincible(),
+                ..spec.health
+            },
+            // `invincibleFromDirection` 7: up and down slashes bounce
+            // off; the body is never invincible otherwise.
+            _ if self.acid_flyer_shell(spec).is_some() => hk_sim::EnemyParams {
+                invincible: hk_sim::acid_flyer::blocks(cardinal, false),
+                ..spec.health
+            },
+            _ if self.buried() => hk_sim::EnemyParams {
+                invincible: true,
+                ..spec.health
+            },
+            // `HealthManager.invincible` from the start; `In Air` clears it.
+            _ if matches!(self.runtime, Runtime::MossCharger(_)) => hk_sim::EnemyParams {
+                invincible: self.moss_charger().is_some_and(|m| m.controller.invincible()),
+                ..spec.health
+            },
+            _ => spec.health,
+        }
+    }
     /// The detached `Shell`'s world box: it follows the body and never mirrors.
     fn acid_flyer_shell(&self, spec: &ActorSpec) -> Option<[i32; 4]> {
         let ActorController::AcidFlyer { shell, .. } = spec.controller else {
@@ -3032,7 +3069,7 @@ impl Actor {
             husk_guard_heard(HG_RUN);
             guard.run_loop = true;
         } else if guard.run_loop {
-            crate::scene_sfx::loop_stop();
+            crate::scene_sfx::loop_stop(crate::scene_sfx::ZOMBIE_GUARD_RUN_LOOP);
             guard.run_loop = false;
         }
         self.walk.direction = facing;
@@ -5353,6 +5390,8 @@ pub struct Events {
     pub hurt: Hurt,
     /// SOUL taken by a Dream Nail slash this tick, summed over the actors hit.
     pub dream_soul: u16,
+    /// Of `hits`, the ones Thorns of Agony's strike made.
+    pub thorn_hits: u16,
 }
 // The pieces of an enemy's answer to the Knight that every family shares (shared/hk-sim
 // components.rs holds the rest): each family tests its own boxes, then calls these.
@@ -6047,7 +6086,7 @@ impl EnemyWorld {
             a.scene == scene && matches!(a.runtime, Runtime::HuskGuard(g) if g.run_loop)
         });
         if guard_running {
-            crate::scene_sfx::loop_stop();
+            crate::scene_sfx::loop_stop(crate::scene_sfx::ZOMBIE_GUARD_RUN_LOOP);
         }
         for slot in &mut self.actors {
             if slot.as_ref().is_some_and(|a| a.scene == scene) {
@@ -6425,6 +6464,7 @@ impl EnemyWorld {
             kills: 0,
             hurt: Hurt::Ignored,
             dream_soul: 0,
+            thorn_hits: 0,
         };
         let body = [
             player.x - crate::PARAMS.half_width,
@@ -6665,6 +6705,7 @@ impl EnemyWorld {
                     reached |= slash && hit_box;
                     if hit.landed() {
                         events.hits += 1;
+                        events.thorn_hits += u16::from(attack.source == hk_sim::hero_attack::Source::Thorns);
                         if slash {
                             crate::hero_params::soul_gain(vitals, cheats);
                         }
@@ -6733,6 +6774,7 @@ impl EnemyWorld {
                     reached |= slash && hit_box;
                     if hit.landed() {
                         events.hits += 1;
+                        events.thorn_hits += u16::from(attack.source == hk_sim::hero_attack::Source::Thorns);
                         if slash {
                             crate::hero_params::soul_gain(vitals, cheats);
                         }
@@ -6800,6 +6842,7 @@ impl EnemyWorld {
                     reached |= slash && hit_box;
                     if hit.landed() {
                         events.hits += 1;
+                        events.thorn_hits += u16::from(attack.source == hk_sim::hero_attack::Source::Thorns);
                         if slash {
                             crate::hero_params::soul_gain(vitals, cheats);
                             // The nail's centre is where hkref's streaks start (`boss_fx::HIT`).
@@ -6834,23 +6877,35 @@ impl EnemyWorld {
             for attack in attacks.of(Class::Spell) {
                 let damage = attack.damage;
                 if attack.hits(bounds) {
-                    // A shut Blocker's shell turns the ball the way it turns
-                    // the nail: `IsBlockingByDirection` answers for every
-                    // cardinal while `SetInvincible` is up.
-                    let params = match actor.blocker() {
-                        Some(blocker) => hk_sim::EnemyParams {
-                            invincible: blocker.controller.invincible(),
-                            ..spec.health
-                        },
-                        None => spec.health,
+                    let thorns = attack.source == hk_sim::hero_attack::Source::Thorns;
+                    let params = if thorns {
+                        // Thorns' `Thorn Hit` is attack type Generic, which no `Spell Vulnerable` tag lets past
+                        // `IsBlockingByDirection`: it is refused as the nail is, from the side of the Knight the actor
+                        // is on (the wedge, Hit R/U/L/D, that reaches it).
+                        let (at, b) = (attack.centre(), bounds);
+                        let cardinal = hk_sim::thorns::cardinal(b[0] / 2 + b[2] / 2 - at[0], b[1] / 2 + b[3] / 2 - at[1]);
+                        actor.blocking_params(spec, cardinal)
+                    } else {
+                        // A shut Blocker's shell turns the ball the way it turns
+                        // the nail: `IsBlockingByDirection` answers for every
+                        // cardinal while `SetInvincible` is up.
+                        match actor.blocker() {
+                            Some(blocker) => hk_sim::EnemyParams {
+                                invincible: blocker.controller.invincible(),
+                                ..spec.health
+                            },
+                            None => spec.health,
+                        }
                     };
                     match actor.health.hit(params, damage) {
                         Hit::Damaged => {
                             events.hits += 1;
+                            events.thorn_hits += u16::from(thorns);
                             actor.health.flash = FLASH_TICKS;
                         }
                         Hit::Killed => {
                             events.hits += 1;
+                            events.thorn_hits += u16::from(thorns);
                             events.kills += 1;
                             crate::actor_persistence::killed(actor.scene, actor.source_id);
                             if let Runtime::Blocker(b) = &mut actor.runtime {
@@ -6891,36 +6946,7 @@ impl EnemyWorld {
                 // would have produced: 0 right, 1 up, 2 left, 3 down. A raised
                 // front shield leaves the down one open, which is the pogo.
                 let cardinal = hit.cardinal();
-                let health_params = match (actor.zombie_shield(), actor.blocker()) {
-                    (Some(shield), _) => hk_sim::EnemyParams {
-                        invincible: shield.controller.blocks(cardinal),
-                        ..spec.health
-                    },
-                    // The Blocker's shell is the same live `SetInvincible`, but
-                    // it leaves `invincibleFromDirection` at the authored 0 and
-                    // `IsBlockingByDirection` answers true for every cardinal in
-                    // that case, so a shut Blocker blocks the pogo too.
-                    (_, Some(blocker)) => hk_sim::EnemyParams {
-                        invincible: blocker.controller.invincible(),
-                        ..spec.health
-                    },
-                    // `invincibleFromDirection` 7: up and down slashes bounce
-                    // off; the body is never invincible otherwise.
-                    _ if shell.is_some() => hk_sim::EnemyParams {
-                        invincible: hk_sim::acid_flyer::blocks(cardinal, false),
-                        ..spec.health
-                    },
-                    _ if actor.buried() => hk_sim::EnemyParams {
-                        invincible: true,
-                        ..spec.health
-                    },
-                    // `HealthManager.invincible` from the start; `In Air` clears it.
-                    _ if matches!(actor.runtime, Runtime::MossCharger(_)) => hk_sim::EnemyParams {
-                        invincible: actor.moss_charger().is_some_and(|m| m.controller.invincible()),
-                        ..spec.health
-                    },
-                    _ => spec.health,
-                };
+                let health_params = actor.blocking_params(spec, cardinal);
                 match actor.health.strike(health_params, hit.damage) {
                     Hit::Damaged | Hit::Killed => {
                         events.hits += 1;
@@ -6955,7 +6981,7 @@ impl EnemyWorld {
                                 Runtime::HuskGuard(g) => {
                                     g.controller.die();
                                     if g.run_loop {
-                                        crate::scene_sfx::loop_stop();
+                                        crate::scene_sfx::loop_stop(crate::scene_sfx::ZOMBIE_GUARD_RUN_LOOP);
                                         g.run_loop = false;
                                     }
                                     // The corpse's `Sound` state, as it spawns.

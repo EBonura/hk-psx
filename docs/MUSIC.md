@@ -10,13 +10,23 @@ The disc has no audio tracks and its cue is one data track. Area music is
 unchanged: it still streams as mono ADPCM through the SPU ring, because XA
 keeps the drive for itself (below).
 
+Hornet's song (`S45 HORNET-110`, the one layer of her `BossHornet` cue) is a
+fifth song with no channel of its own: the four channels already fill what a
+single-speed drive reads. The sting fills only the head of channel 3, so her
+song follows it there after 38 sectors (2 s) of silence, which keep it out of
+the second a one-shot sting can play past its span before the guest's poll
+sees the end. `XaSong::start` is where a song begins in the file and the guest
+hands the player the file from there, so the file's size and layout are
+otherwise as before: `MUSIC.XA` did not grow. The cook scores each segment of
+a shared channel on its own (`segment_score`).
+
 Cook: `hk-cook xa-music` (host/hk-cook/src/xa_music.rs, in-process from
 `hk-psx-build`) decodes the four clips with FMOD, pads the longest with three
 seconds of silence so the head is still inside the file when the guest's
 one-second poll sees the song end, and runs the SDK's `xa-encode` and the
 reference decoder's `xa-score`. It writes `data/music.xa`, `data/xa_music.rs`
-(each song's channel and the sectors from the file start to the end of its own
-audio) and `.hkpsx/xa-music.json`. The encoder comes from the SDK revision in
+(each song's channel, its first sector and the sectors from there to the end
+of its own audio) and `.hkpsx/xa-music.json`. The encoder comes from the SDK revision in
 `xa-encoder.lock.json`, exported once under `.hkpsx/xa-encoder` (the guest's own pin,
 sdk.lock.json, is a later SDK revision that has the player and the encoder both).
 

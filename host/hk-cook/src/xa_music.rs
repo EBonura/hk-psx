@@ -1,10 +1,14 @@
-//! The Title, Boss Battle 1, Enemy Battle and Boss Defeat tracks as one
-//! XA-ADPCM file, replacing the Red Book tracks host/title_music.py and the
+//! The Title, Boss Battle 1, Enemy Battle, Boss Defeat and Hornet's tracks as
+//! one XA-ADPCM file, replacing the Red Book tracks host/title_music.py and the
 //! fight half of host/area_music.py cooked.
 //!
-//! The four songs are the four channels of one 37.8 kHz stereo file at single
+//! The songs share the four channels of one 37.8 kHz stereo file at single
 //! speed (`psx-audio-cook xa-encode`): the drive plays one sector in four, so
-//! the file holds four songs for the disc a single CD-DA song would take. The
+//! the file holds four channels for the disc a single CD-DA song would take.
+//! A channel can carry more than one song back to back (`Song::channel`): the
+//! Boss Defeat sting fills only the head of its channel, so Hornet's song
+//! follows it there, `JOIN_GAP_SECTORS` of silence later, and the guest starts
+//! that song at its own first sector (`XaSong::start`). The
 //! drive is busy while XA plays, which is how CD-DA was already used here: the
 //! title and the fights read nothing while they play. Area music, which has to
 //! survive room loads, stays on the SPU ring (docs/MUSIC.md).
@@ -32,18 +36,21 @@ pub struct Song {
     pub file: &'static str,
     pub path_id: i64,
     pub clip: &'static str,
-    /// The `music.rs` constant that names its channel.
+    /// The `music.rs` constant that names it.
     pub constant: &'static str,
+    /// Its XA channel. Songs of one channel are consecutive here and follow each other in it, in this order.
+    pub channel: usize,
 }
 
-/// Channel order is the order here: the guest's song numbers.
-pub const SONGS: [Song; 4] = [
+/// The guest's song numbers are the order here.
+pub const SONGS: [Song; 5] = [
     Song {
         key: "title",
         file: "sharedassets1.assets",
         path_id: 94,
         clip: "Title",
         constant: "TITLE_TRACK",
+        channel: 0,
     },
     Song {
         key: "boss",
@@ -51,6 +58,7 @@ pub const SONGS: [Song; 4] = [
         path_id: 42,
         clip: "Boss Battle 1",
         constant: "BOSS_TRACK",
+        channel: 1,
     },
     Song {
         key: "mawlek",
@@ -58,6 +66,7 @@ pub const SONGS: [Song; 4] = [
         path_id: 28,
         clip: "S18 Enemy Battle-02 LOOP",
         constant: "MAWLEK_TRACK",
+        channel: 2,
     },
     Song {
         key: "defeat",
@@ -65,9 +74,25 @@ pub const SONGS: [Song; 4] = [
         path_id: 30,
         clip: "Boss Defeat",
         constant: "BOSS_DEFEAT_TRACK",
+        channel: 3,
+    },
+    // Hornet's `Control` applies cue `BossHornet` (sharedassets133 object 56), whose one layer is this clip.
+    Song {
+        key: "hornet",
+        file: "sharedassets133.assets",
+        path_id: 22,
+        clip: "S45 HORNET-110",
+        constant: "HORNET_TRACK",
+        channel: 3,
     },
 ];
+/// Channels of the file.
+pub const CHANNELS: usize = 4;
+/// Silence between two songs of one channel, in that channel's own sectors (2,016 samples each, 18.75 a second). The
+/// guest sees a song's end at a poll once a second (game/src/music.rs `boss_service`), so a one-shot sting plays on
+/// for up to a second past its span: 38 sectors (2.03 s) of silence keep the next song out of it.
 
+pub const JOIN_GAP_SECTORS: u64 = 38;
 /// Silence after the longest song, so a late poll still finds the head in the file.
 pub const TAIL_SECONDS: u32 = 3;
 /// The CD input gain the Red Book tracks played at: one third of full scale.
@@ -215,23 +240,53 @@ fn sectors_of(samples: u64) -> u64 {
 pub struct Layout {
     /// Sectors of the whole file, the end guard included.
     pub file_sectors: u64,
-    /// Sectors from the file start to the end of each song's own audio.
+    /// Sectors from the file start to each song's first sector (a whole number of strides: 0 for a channel's first).
+    pub starts: Vec<u64>,
+    /// Sectors from each song's start to the end of its own audio.
     pub spans: Vec<u64>,
-    /// The longest song, which the tail follows.
+    /// The channel with the most audio, which the tail follows.
     pub longest: usize,
 }
 
-/// The layout for songs of `(frames, source rate)`: `tail_seconds` of silence
-/// goes after the longest, and the encoder pads every other song to match.
-pub fn layout(clips: &[(usize, u32)], tail_seconds: u32) -> Layout {
-    let samples: Vec<u64> = clips.iter().map(|&(f, r)| encoded_samples(f, r)).collect();
-    let longest = (0..samples.len())
-        .max_by_key(|&i| (sectors_of(samples[i]), std::cmp::Reverse(i)))
+/// The frames of a clip at `rate` that fill whole channel sectors: what a song that another follows in its channel is
+/// padded to, so the next starts on a sector of its own. Exact for 44.1 and 48 kHz.
+pub fn padded_frames(samples: u64, rate: u32) -> Result<usize> {
+    let sectors = sectors_of(samples) + JOIN_GAP_SECTORS;
+    let scaled = sectors * SECTOR_SAMPLES as u64 * rate as u64;
+    if scaled % RATE != 0 {
+        return err(format!("{rate} Hz does not fill a whole XA sector"));
+    }
+    Ok((scaled / RATE) as usize)
+}
+
+/// The layout for songs of `(frames, source rate, channel)`: songs of one channel follow each other `JOIN_GAP_SECTORS`
+/// apart, `tail_seconds` of silence goes after the channel with the most audio, and the encoder pads every other
+/// channel to match.
+pub fn layout(clips: &[(usize, u32, usize)], tail_seconds: u32) -> Layout {
+    let mut channel_samples = vec![0u64; CHANNELS];
+    let (mut starts, mut spans) = (Vec::new(), Vec::new());
+    for (i, &(frames, rate, channel)) in clips.iter().enumerate() {
+        let samples = encoded_samples(frames, rate);
+        // A song another follows ends on whole sectors plus the gap (`padded_frames`).
+        let start = channel_samples[channel];
+        starts.push(start / SECTOR_SAMPLES as u64 * STRIDE);
+        spans.push(sectors_of(samples) * STRIDE);
+        let followed = clips[i + 1..].iter().any(|c| c.2 == channel);
+        channel_samples[channel] = start
+            + if followed {
+                (sectors_of(samples) + JOIN_GAP_SECTORS) * SECTOR_SAMPLES as u64
+            } else {
+                samples
+            };
+    }
+    let longest = (0..CHANNELS)
+        .max_by_key(|&c| (sectors_of(channel_samples[c]), std::cmp::Reverse(c)))
         .unwrap_or(0);
-    let total = sectors_of(samples[longest] + tail_seconds as u64 * RATE);
+    let total = sectors_of(channel_samples[longest] + tail_seconds as u64 * RATE);
     Layout {
         file_sectors: total * STRIDE + GUARD_SECTORS,
-        spans: samples.iter().map(|&s| sectors_of(s) * STRIDE).collect(),
+        starts,
+        spans,
         longest,
     }
 }
@@ -240,8 +295,8 @@ pub fn layout(clips: &[(usize, u32)], tail_seconds: u32) -> Layout {
 pub fn rust_manifest(layout: &Layout, file_number: u8) -> String {
     let mut lines = vec![
         "// Generated by hk-cook xa-music; descriptors only, the songs are channels of MUSIC.XA on the disc.".to_string(),
-        "/// One song of the XA file: its channel and the sectors from the file start to the end of its audio.".to_string(),
-        "#[derive(Clone,Copy)] pub struct XaSong {pub channel:u8,pub span:u32}".to_string(),
+        "/// One song of the XA file: its channel, the sectors from the file start to its first, and from there to the end of its audio.".to_string(),
+        "#[derive(Clone,Copy)] pub struct XaSong {pub channel:u8,pub start:u32,pub span:u32}".to_string(),
         "pub const XA_NAME:&str=\"MUSIC.XA\";".to_string(),
         format!("pub const XA_FILE_NUMBER:u8={file_number};"),
         format!("pub const XA_SECTORS:u32={};", layout.file_sectors),
@@ -249,12 +304,15 @@ pub fn rust_manifest(layout: &Layout, file_number: u8) -> String {
         format!("pub const TITLE_GAIN:i16={GAIN};"),
         format!("pub const BOSS_GAIN:i16={GAIN};"),
     ];
-    for (channel, song) in SONGS.iter().enumerate() {
-        lines.push(format!("pub const {}:u8={channel};", song.constant));
+    for (id, song) in SONGS.iter().enumerate() {
+        lines.push(format!("pub const {}:u8={id};", song.constant));
     }
     lines.push(format!("pub const XA_SONGS:[XaSong;{}]=[", SONGS.len()));
-    for (channel, span) in layout.spans.iter().enumerate() {
-        lines.push(format!("    XaSong{{channel:{channel},span:{span}}},"));
+    for (song, (start, span)) in SONGS.iter().zip(layout.starts.iter().zip(&layout.spans)) {
+        lines.push(format!(
+            "    XaSong{{channel:{},start:{start},span:{span}}},",
+            song.channel
+        ));
     }
     lines.push("];".to_string());
     lines.join("\n") + "\n"
@@ -392,6 +450,50 @@ fn score(binary: &Path, wav: &Path, xa: &Path, channel: usize) -> Result<Vec<f64
         .collect()
 }
 
+/// Signal energy per channel (left, right) of interleaved 16-bit stereo PCM bytes.
+fn energy(data: &[u8]) -> [f64; 2] {
+    let mut e = [0.0; 2];
+    for (i, s) in data.chunks_exact(2).enumerate() {
+        let v = i16::from_le_bytes([s[0], s[1]]) as f64;
+        e[i % 2] += v * v;
+    }
+    e
+}
+
+/// The reference decoder's SNR of song `i` alone, left and right. A song alone in its channel is scored whole. In a shared
+/// channel `xa-score` compares the decoded channel with a reference cut at the end of each song (it scores the shorter
+/// length), and one segment's signal and noise energies are the differences of two such prefixes: the signal from the PCM
+/// (resampling to 37.8 kHz scales every prefix alike), the noise from signal / SNR.
+fn segment_score(binary: &Path, work: &Path, xa: &Path, channel: &Pcm, ends: &[usize], i: usize) -> Result<Vec<f64>> {
+    let song = &SONGS[i];
+    let shared: Vec<usize> = (0..SONGS.len()).filter(|&k| SONGS[k].channel == song.channel).collect();
+    let prefix = |end: usize, tag: &str| -> Result<([f64; 2], Vec<f64>)> {
+        let path = work.join(format!("score-{}-{tag}.wav", song.key));
+        let cut = Pcm { rate: channel.rate, channels: channel.channels, data: channel.data[..end].to_vec() };
+        std::fs::write(&path, cut.wav()).map_err(|e| e.to_string())?;
+        let snr = score(binary, &path, xa, song.channel)?;
+        let _ = std::fs::remove_file(&path);
+        Ok((energy(&cut.data), snr))
+    };
+    if shared.len() == 1 {
+        return Ok(prefix(channel.data.len(), "all")?.1);
+    }
+    let at = shared.iter().position(|&k| k == i).unwrap_or(0);
+    let (signal, snr) = prefix(ends[i], "to")?;
+    let (before_signal, before_snr) = match at {
+        0 => ([0.0; 2], vec![f64::INFINITY; 2]),
+        _ => prefix(ends[shared[at - 1]], "before")?,
+    };
+    Ok((0..2)
+        .map(|c| {
+            let noise = |e: f64, db: f64| if db.is_finite() { e / 10f64.powf(db / 10.0) } else { 0.0 };
+            let s = signal[c] - before_signal[c];
+            let n = noise(signal[c], snr[c]) - noise(before_signal[c], before_snr[c]);
+            if n > 0.0 && s > 0.0 { (100.0 * 10.0 * (s / n).log10()).round() / 100.0 } else { f64::INFINITY }
+        })
+        .collect())
+}
+
 /// Cook the XA file and its descriptors, unless the inputs and outputs of the
 /// last cook are intact.
 pub fn cook(root: &Path, source: &Source) -> Result<String> {
@@ -412,7 +514,8 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
     let layout = layout(
         &clips
             .iter()
-            .map(|c| (c.frames(), c.rate))
+            .zip(&SONGS)
+            .map(|(c, s)| (c.frames(), c.rate, s.channel))
             .collect::<Vec<_>>(),
         TAIL_SECONDS,
     );
@@ -433,11 +536,38 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
     }
     let work = root.join(".hkpsx/xa-music");
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
-    clips[layout.longest].pad(TAIL_SECONDS);
+    // Each channel's PCM: its songs back to back, every one another follows padded to whole sectors and the gap. `ends`
+    // holds, per song, the channel's PCM up to the end of that song's padding: the reference each song's score is cut at.
+    let mut channels: Vec<Option<Pcm>> = (0..CHANNELS).map(|_| None).collect();
+    let mut ends = Vec::new();
+    for (i, (song, clip)) in SONGS.iter().zip(&clips).enumerate() {
+        let followed = SONGS[i + 1..].iter().any(|s| s.channel == song.channel);
+        let mut data = clip.data.clone();
+        if followed {
+            let frames = padded_frames(encoded_samples(clip.frames(), clip.rate), clip.rate)?;
+            data.resize(frames * 2 * clip.channels as usize, 0);
+        }
+        let pcm = channels[song.channel].get_or_insert(Pcm {
+            rate: clip.rate,
+            channels: clip.channels,
+            data: Vec::new(),
+        });
+        if pcm.rate != clip.rate {
+            return err(format!("{} shares channel {} at another rate", song.clip, song.channel));
+        }
+        pcm.data.extend_from_slice(&data);
+        ends.push(pcm.data.len());
+    }
+    let mut channels: Vec<Pcm> = channels
+        .into_iter()
+        .enumerate()
+        .map(|(c, p)| p.ok_or_else(|| format!("channel {c} has no song")))
+        .collect::<std::result::Result<_, _>>()?;
+    channels[layout.longest].pad(TAIL_SECONDS);
     let mut wavs = Vec::new();
-    for (song, clip) in SONGS.iter().zip(&clips) {
-        let path = work.join(format!("{}.wav", song.key));
-        std::fs::write(&path, clip.wav()).map_err(|e| e.to_string())?;
+    for (c, pcm) in channels.iter().enumerate() {
+        let path = work.join(format!("channel{c}.wav"));
+        std::fs::write(&path, pcm.wav()).map_err(|e| e.to_string())?;
         wavs.push(path);
     }
     std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
@@ -456,12 +586,12 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
         &layout,
     )?;
     let mut rows = Vec::new();
-    for (channel, (song, wav)) in SONGS.iter().zip(&wavs).enumerate() {
-        let snr = score(&binary, wav, &xa_path, channel)?;
-        let (sha, rate, frames) = &sources[channel];
+    for (i, song) in SONGS.iter().enumerate() {
+        let snr = segment_score(&binary, &work, &xa_path, &channels[song.channel], &ends, i)?;
+        let (sha, rate, frames) = &sources[i];
         rows.push(json!({"key": song.key, "clip": song.clip, "source": format!("{}:{}", song.file, song.path_id), "source_sha256": sha,
-            "source_rate": rate, "source_seconds": *frames as f64 / *rate as f64, "channel": channel,
-            "span_sectors": layout.spans[channel], "seconds": layout.spans[channel] as f64 / 75.0, "snr_db": snr}));
+            "source_rate": rate, "source_seconds": *frames as f64 / *rate as f64, "channel": song.channel,
+            "start_sectors": layout.starts[i], "span_sectors": layout.spans[i], "seconds": layout.spans[i] as f64 / 75.0, "snr_db": snr}));
     }
     std::fs::write(&manifest_path, rust_manifest(&layout, 1)).map_err(|e| e.to_string())?;
     let report = json!({"format": "hk-xa-music-v1", "key": key, "encoder_sha256": sha_file(&binary)?, "file": "data/music.xa",
@@ -474,7 +604,7 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
     )
     .map_err(|e| e.to_string())?;
     Ok(format!(
-        "XA music: {} songs, {} sectors ({} bytes of raw sectors)",
+        "XA music: {} songs in {CHANNELS} channels, {} sectors ({} bytes of raw sectors)",
         SONGS.len(),
         layout.file_sectors,
         layout.file_sectors * 2336
@@ -489,7 +619,7 @@ fn check_encoder(text: &str, layout: &Layout) -> Result<()> {
         && m["sample_rate"].as_u64() == Some(RATE)
         && m["songs"]
             .as_array()
-            .is_some_and(|s| s.len() == layout.spans.len());
+            .is_some_and(|s| s.len() == CHANNELS);
     if ok {
         Ok(())
     } else {
@@ -523,20 +653,20 @@ mod tests {
     #[test]
     fn a_song_is_whole_sectors_and_one_stride_apart() {
         // 2016 samples fill one song sector; one more takes a second.
-        let l = layout(&[(2016 * 100 * 7 / 6, 44_100)], 0);
+        let l = layout(&[(2016 * 100 * 7 / 6, 44_100, 0)], 0);
         assert_eq!(l.spans, [100 * STRIDE]);
         assert_eq!(l.file_sectors, 100 * STRIDE + GUARD_SECTORS);
-        let l = layout(&[(44_100 * 2, 44_100)], 0);
+        let l = layout(&[(44_100 * 2, 44_100, 0)], 0);
         assert_eq!(l.spans, [38 * STRIDE]); // 75,600 samples is 37.5 sectors
     }
 
     #[test]
-    fn the_longest_song_gets_the_tail_and_the_rest_are_padded_to_it() {
+    fn the_longest_channel_gets_the_tail_and_the_rest_are_padded_to_it() {
         let l = layout(
             &[
-                (44_100 * 10, 44_100),
-                (44_100 * 40, 44_100),
-                (48_000 * 5, 48_000),
+                (44_100 * 10, 44_100, 0),
+                (44_100 * 40, 44_100, 1),
+                (48_000 * 5, 48_000, 2),
             ],
             3,
         );
@@ -548,18 +678,37 @@ mod tests {
         );
         assert_eq!(l.spans[1], (40 * 37_800_u64).div_ceil(2016) * STRIDE);
         assert!(l.spans[0] < l.spans[1] && l.spans[2] < l.spans[0]);
+        assert_eq!(l.starts, [0, 0, 0]);
     }
 
     #[test]
-    fn a_tie_picks_the_first_song() {
-        assert_eq!(layout(&[(44_100, 44_100), (44_100, 44_100)], 1).longest, 0);
+    fn a_tie_picks_the_first_channel() {
+        assert_eq!(layout(&[(44_100, 44_100, 0), (44_100, 44_100, 1)], 1).longest, 0);
     }
 
     #[test]
-    fn the_manifest_names_every_channel_and_span() {
+    fn a_second_song_of_a_channel_starts_after_the_first_and_the_gap() {
+        // 10 s is 187.5 sectors, so the first song spans 188 and the second starts 188 + the gap sectors in.
+        let l = layout(&[(44_100 * 10, 44_100, 3), (44_100 * 20, 44_100, 3), (44_100 * 25, 44_100, 1)], 0);
+        assert_eq!(l.starts, [0, (188 + JOIN_GAP_SECTORS) * STRIDE, 0]);
+        assert_eq!(l.spans[..2], [188 * STRIDE, 375 * STRIDE]);
+        // Channel 3 holds 188 + gap + 375 sectors, more than channel 1's 469: it sets the file.
+        assert_eq!(l.longest, 3);
+        assert_eq!(l.file_sectors, (188 + JOIN_GAP_SECTORS + 375) * STRIDE + GUARD_SECTORS);
+        // The first song's PCM is padded to whole sectors and the gap: 2,352 frames a sector at 44.1 kHz.
+        assert_eq!(padded_frames(encoded_samples(44_100 * 10, 44_100), 44_100).unwrap(), (188 + JOIN_GAP_SECTORS as usize) * 2352);
+        assert_eq!(encoded_samples((188 + JOIN_GAP_SECTORS as usize) * 2352, 44_100), (188 + JOIN_GAP_SECTORS) * 2016);
+        // 32 kHz fills whole sectors only three at a time: 2 sectors and the gap are not a multiple of 3.
+        assert_ne!((2 + JOIN_GAP_SECTORS) % 3, 0);
+        assert!(padded_frames(2 * 2016, 32_000).is_err());
+    }
+
+    #[test]
+    fn the_manifest_names_every_song_and_its_start_and_span() {
         let l = Layout {
             file_sectors: 1000,
-            spans: vec![40, 80, 60, 20],
+            starts: vec![0, 0, 0, 0, 120],
+            spans: vec![40, 80, 60, 20, 500],
             longest: 1,
         };
         let text = rust_manifest(&l, 1);
@@ -569,7 +718,9 @@ mod tests {
             "pub const BOSS_TRACK:u8=1;",
             "pub const MAWLEK_TRACK:u8=2;",
             "pub const BOSS_DEFEAT_TRACK:u8=3;",
-            "XaSong{channel:1,span:80},",
+            "pub const HORNET_TRACK:u8=4;",
+            "XaSong{channel:1,start:0,span:80},",
+            "XaSong{channel:3,start:120,span:500},",
         ] {
             assert!(text.contains(line), "{line} missing from\n{text}");
         }
@@ -595,7 +746,8 @@ mod tests {
     fn the_encoder_manifest_must_match_the_layout() {
         let l = Layout {
             file_sectors: 1000,
-            spans: vec![40, 80, 60, 20],
+            starts: vec![0; 5],
+            spans: vec![40, 80, 60, 20, 10],
             longest: 1,
         };
         let good = r#"{"file":1,"stereo":true,"sample_rate":37800,"drive_speed":1,"stride":4,"song_sectors":246,"sectors":1000,"songs":[{},{},{},{}]}"#;
