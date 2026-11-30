@@ -44,8 +44,9 @@ def from_map(path):
     stack_init = 0x80000000 + assigned('RAM_SIZE_OVERRIDE', 0x200000) - 0x100
     pool_base = stack_init - assigned('STACK_RESERVE_OVERRIDE') - assigned('POOL_BYTES', 0)
     linked = pool_base - (bss[0] + bss[1])
-    high = section('.hk_dev_high')
-    return linked, high[1] if high else 0
+    # A dev 8 MiB link assigns the moved buffers' bounds as absolute symbols (host/dev_ram.py).
+    high = assigned('__hk_dev_high_end', 0) - assigned('__hk_dev_high_start', 0)
+    return linked, high
 
 
 def from_report(path):

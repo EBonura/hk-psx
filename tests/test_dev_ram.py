@@ -1,6 +1,7 @@
 """HK_DEV_RAM=8 (host/dev_ram.py): the dev 8 MiB link layer, the disc name and the refused values."""
 import importlib
 import os
+import re
 from pathlib import Path
 import sys
 import unittest
@@ -42,15 +43,25 @@ class DevRam(unittest.TestCase):
             self.assertEqual(dev_ram.layer(SCRIPT), SCRIPT)
             self.assertEqual(dev_ram.disc_name('Hollow Knight (hk-psx)'), 'Hollow Knight (hk-psx)')
 
-    def test_on_places_the_buffers_above_2_mib_before_bss_sees_them(self):
+    def test_on_gives_the_buffers_addresses_above_2_mib_and_allocates_nothing_there(self):
         dev_ram = load('8')
         out = dev_ram.layer(SCRIPT)
-        self.assertIn('    DEVHIGH (rw) : ORIGIN = 0x80200000, LENGTH = 0x600000\n', out)
-        high = out.index('.hk_dev_high (NOLOAD)')
-        self.assertLess(high, out.index('    .text : {'))
-        self.assertLess(out.index('*(.bss.HK_MUSIC_FIFO)'), out.index('*(.bss .bss.*)'))
-        self.assertIn('} > DEVHIGH', out)
+        # No section and no memory region above 2 MiB: the shared publisher refuses any allocated section
+        # outside the resident image's bounds.
+        self.assertNotIn('NOLOAD) : {\n        __hk', out)
+        self.assertNotIn('DEVHIGH', out)
+        self.assertIn('    __hk_dev_high_start = 0x80200000;\n', out)
+        self.assertIn('    HK_MUSIC_FIFO = 0x80200000;\n', out)
+        self.assertIn(f'    __hk_dev_high_end = {0x80200000 + dev_ram.high_bytes():#x};\n', out)
+        self.assertLess(out.index('HK_MUSIC_FIFO ='), out.index('    .text : {'))
         self.assertEqual(dev_ram.disc_name('Hollow Knight (hk-psx)'), 'Hollow Knight (hk-psx) DEV-8MB')
+
+    def test_the_moved_sizes_match_the_guest(self):
+        dev_ram = load('8')
+        src = (ROOT / 'game/src/audio_stream.rs').read_text()
+        sectors = int(re.search(r'const FIFO_SECTORS: usize = (\d+);', src)[1])
+        sector = int(re.search(r'const SECTOR: usize = (\d+);', src)[1])
+        self.assertEqual(dict(dev_ram.HIGH_BUFFERS)['HK_MUSIC_FIFO'], sectors * sector)
 
     def test_other_values_are_refused(self):
         with self.assertRaises(ValueError):
@@ -59,7 +70,7 @@ class DevRam(unittest.TestCase):
     def test_a_changed_script_is_refused(self):
         dev_ram = load('8')
         with self.assertRaises(ValueError):
-            dev_ram.layer(SCRIPT.replace('MODLINK', 'OTHER'))
+            dev_ram.layer(SCRIPT.replace('    .text : {', '    .code : {'))
 
 
 if __name__ == '__main__':

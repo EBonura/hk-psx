@@ -79,8 +79,9 @@ def memory_budget(link_map,exe,arena_bytes,coverage_bytes=0):
     biggest_size, biggest_name = max(functions, default=(None, None))
     # HK_DEV_RAM=8 (host/dev_ram.py): buffers linked above the retail 2 MiB. Back in .bss they would come out of the
     # free figure byte for byte (each is 4-aligned, as .bss's own rows are), so the retail figure is the difference.
-    high=re.search(r'^([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+\d+\s+\.hk_dev_high$',text,re.M)
-    high_bytes=int(high[2],16) if high else 0
+    # The layer assigns their bounds as absolute symbols (no section is allocated above 2 MiB).
+    bounds=[re.search(r'\b'+n+r' = (0x[0-9a-fA-F]+)',text) for n in ('__hk_dev_high_start','__hk_dev_high_end')]
+    high_bytes=int(bounds[1][1],16)-int(bounds[0][1],16) if all(bounds) else 0
     pc16 = 1 << 17
     return {'largest_text_bytes':biggest_size,'largest_text_symbol':biggest_name,
             'pc16_branch_range_bytes':pc16,
@@ -130,7 +131,7 @@ def main():
     import dev_ram
     if dev_ram.ON or report['memory']['dev_high_bytes']:
         report['dev_ram']={'ram_mib':8,'ships':False,'disc':dev_ram.disc_name('Hollow Knight (hk-psx)'),
-                           'high_sections':list(dev_ram.HIGH_SECTIONS),'high_bytes':report['memory']['dev_high_bytes'],
+                           'high_buffers':[name for name,_ in dev_ram.HIGH_BUFFERS],'high_bytes':report['memory']['dev_high_bytes'],
                            'retail_free_below_pool_bytes':report['memory']['retail_free_below_pool_bytes'],
                            'note':'Needs a dev kit (8 MiB). Never install, burn or release this disc.'}
     report['ambience']=json.load(open(ROOT/'.hkpsx/ambience.json'))

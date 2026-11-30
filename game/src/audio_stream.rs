@@ -254,8 +254,14 @@ mod hardware {
     pub struct Buffer(pub [u8; FIFO_BYTES]);
     /// The FIFO's bytes. The CD writes sectors into it from its interrupt and
     /// the ring reads halves out of it; `Fifo` says which sectors are whose.
+    #[cfg(not(feature = "dev-ram-8m"))]
     #[no_mangle]
     pub static mut HK_MUSIC_FIFO: Buffer = Buffer([0; FIFO_BYTES]);
+    // A dev 8 MiB build (host/dev_ram.py HIGH_BUFFERS) links the FIFO at an absolute address above 2 MiB.
+    #[cfg(feature = "dev-ram-8m")]
+    unsafe extern "C" {
+        pub static mut HK_MUSIC_FIFO: Buffer;
+    }
     static mut STATE: State = State::new();
     static mut BASE: u32 = 0;
     static mut FIRST_ARM_TICK: u32 = 0;
