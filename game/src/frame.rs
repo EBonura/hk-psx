@@ -384,19 +384,20 @@ pub fn render(
         // Conversation Control reaches Talk Right through Hero Is Right
         // and Talk Left through Hero Is Left, because the NPC's own
         // localScale.x is positive; Idle is what it stands in.
-        let slot = if dialogue::npc_speaking() == Some(npc.source_id) {
-            if game.player.x >= npc.position[0] {
-                2
-            } else {
-                1
-            }
+        let (slot, age) = if npc.source_id == grubfather::GRUBFATHER_SOURCE {
+            // The Grubfather talks to no one: his King Control picks the clip.
+            let (slot, age) = grubfather::pose();
+            (slot as usize, age)
+        } else if dialogue::npc_speaking() == Some(npc.source_id) {
+            (if game.player.x >= npc.position[0] { 2 } else { 1 }, sim_clock)
         } else {
-            0
+            (0, sim_clock)
         };
-        crate::scene_sfx::myla_sing(slot != 0);
-        let frame = clip_frame(room, npc.clip_base as usize + slot, sim_clock);
+        let talks = npc.source_id != grubfather::GRUBFATHER_SOURCE;
+        crate::scene_sfx::myla_sing(slot != 0 && talks);
+        let frame = clip_frame(room, npc.clip_base as usize + slot, age);
         // Myla's pickaxe: the strike frame of her Idle clip (scene_sfx::myla_strike).
-        if slot == 0 {
+        if slot == 0 && talks {
             let first = room.clip(npc.clip_base as usize)[0] as usize;
             crate::scene_sfx::myla_strike(camera, npc.position, frame - first);
         }
@@ -407,11 +408,13 @@ pub fn render(
     let view_npc_frame = other_npc
         .filter(|(v, _)| npc.is_none_or(|n| n.source_id != v.source_id))
         .map(|(v, vroom)| {
-            (
-                v.position,
-                clip_frame(vroom, v.clip_base as usize, sim_clock),
-                vroom,
-            )
+            let (slot, age) = if v.source_id == grubfather::GRUBFATHER_SOURCE {
+                let (slot, age) = grubfather::pose();
+                (slot as usize, age)
+            } else {
+                (0, sim_clock)
+            };
+            (v.position, clip_frame(vroom, v.clip_base as usize + slot, age), vroom)
         });
     // One key per slot the cache can be asked for in a frame. A tiled
     // actor or NPC contributes one key per tile, so twelve no longer

@@ -15,8 +15,14 @@
 //! with its message (pickups' grant): the source flings the item out of
 //! `Loose Rewards` to be picked up, and those items have no art in this room.
 //!
-//! Not reproduced: his art, clips and sounds (he is not drawn), `Fat` (nothing
-//! in the port sets `fatGrubKing`), the dream dialogue, `StoryRecord_visited`.
+//! He is drawn as a talk-less NPC of his view (host/npc_sources.py `DRAWN`):
+//! his room bank holds `Cry`, `Idle`, `Beckon`, `Cheer` and `Gift`, and `pose`
+//! picks the one his state plays (`Alone` and the default `Cry`; `All Given`,
+//! `Cheer Pause` and `Recover Pause` `Idle`; `Beckon`; `Cheer?` `Cheer`; `Gift
+//! Anim` `Gift`, which `Recover` and the last reward let run on).
+//!
+//! Not reproduced: `Fat` (nothing in the port sets `fatGrubKing`), the dream
+//! dialogue, `StoryRecord_visited`.
 use crate::pickups::Grant;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -45,6 +51,22 @@ pub const RECOVER: u8 = 8;
 pub const RECOVER_PAUSE: u8 = 9;
 /// `Final Reward?` at the last reward: nothing leaves it.
 pub const DONE: u8 = 10;
+/// His drawn slots, in host/npc_sources.py `DRAWN` order.
+pub const SLOT_CRY: u8 = 0;
+pub const SLOT_IDLE: u8 = 1;
+pub const SLOT_BECKON: u8 = 2;
+pub const SLOT_CHEER: u8 = 3;
+pub const SLOT_GIFT: u8 = 4;
+/// The slot each state plays, by state number (0, out of his room, is the default `Cry`).
+const SLOTS: [u8; 11] = [
+    SLOT_CRY, SLOT_CRY, SLOT_CRY, SLOT_IDLE, SLOT_BECKON, SLOT_CHEER, SLOT_IDLE, SLOT_GIFT, SLOT_GIFT,
+    SLOT_IDLE, SLOT_GIFT,
+];
+/// Whether entering this state starts its clip again: `Recover` only watches `Gift` end and
+/// `Final Reward?` plays nothing, so both let `Gift` run on.
+const fn restarts(state: u8) -> bool {
+    state != RECOVER && state != DONE
+}
 /// Each state's length in ticks; 0 is untimed.
 const TICKS: [u16; 11] =
     [0, 0, 0, 0, 0, CHEER_TICKS, CHEER_PAUSE_TICKS, GIFT_TRIGGER_TICKS, GIFT_REST_TICKS, RECOVER_PAUSE_TICKS, 0];
@@ -191,6 +213,24 @@ mod live {
         }
     }
     static mut KING: King = King::new();
+    /// Ticks since his clip started (`restarts`), for `pose`.
+    static mut CLIP_AGE: u32 = 0;
+    /// The clip slot he plays and its age, for drawing him. Resident: the drawing does not
+    /// need the room module.
+    pub fn pose() -> (u8, u32) {
+        let slot = unsafe { SLOTS[KING.state as usize] };
+        unsafe {
+            HK_GRUBFATHER_CLIP = u32::from(slot) + 1;
+            HK_GRUBFATHER_DRAWS = HK_GRUBFATHER_DRAWS.wrapping_add(1);
+        }
+        (slot, unsafe { CLIP_AGE })
+    }
+    /// The slot plus one he was last drawn in (`SLOT_CRY` is 1), and the frames he has been
+    /// drawn, for routes.
+    #[no_mangle]
+    pub static mut HK_GRUBFATHER_CLIP: u32 = 0;
+    #[no_mangle]
+    pub static mut HK_GRUBFATHER_DRAWS: u32 = 0;
     /// Rewards paid this session, for routes.
     #[no_mangle]
     pub static mut HK_GRUB_REWARDS_PAID: u32 = 0;
@@ -201,6 +241,7 @@ mod live {
     pub fn idle() {
         unsafe {
             KING = King::new();
+            CLIP_AGE = 0;
             HK_GRUBFATHER_PHASE = 0;
         }
     }
@@ -211,6 +252,9 @@ mod live {
         let at_cap = geo.active() >= crate::geo::MAX_COINS;
         let before = king.state;
         let paid = king.step(&mut Store, hero_x, at_cap);
+        unsafe {
+            CLIP_AGE = if king.state != before && restarts(king.state) { 0 } else { CLIP_AGE + 1 };
+        }
         {
             use crate::scene_sfx as sfx;
             // `Beckon` waves, `Cheer?` cheers, `Gift Anim` plays one of two cheers; his belly loop plays from the

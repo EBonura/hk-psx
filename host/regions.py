@@ -782,7 +782,9 @@ def postpack_npc_bank(report, source, scenes):
         for npc in npcs:npc['clip_base']+=clip_base
         npc_bank_bytes=len(pack)-len(raw)
         pack,deduplication=deduplicate_room(bytes(pack))
-        if len(pack)>ROOM_BYTE_BUDGET:raise ValueError('NPC bank exceeds host staging budget')
+        # A view's static pages live in the scene's VRAM atlas, not the staged pack (quality.py ROOM_BYTE_BUDGET,
+        # over_budget and cook.py count it the same way).
+        if len(pack)-deduplication['pages_after']*32768>ROOM_BYTE_BUDGET:raise ValueError('NPC bank exceeds host staging budget')
         (ROOT/row['path']).write_bytes(pack)
         row.update(base_path=str(base.relative_to(ROOT)),base_sha256=hashlib.sha256(raw).hexdigest(),
                    bytes=len(pack),sha256=hashlib.sha256(pack).hexdigest(),textures=deduplication['textures_after'],
