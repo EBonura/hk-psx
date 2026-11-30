@@ -84,7 +84,7 @@ pub struct Kinds {
     pub boss: bool,
     /// A Mossman_Shaker stands here: its gas attack and its death burst raise the scene's boss emitters (`SHAKER_LOOK`).
     pub shaker: bool,
-    /// The Vengefly King (`Giant Buzzer`) hangs here: its corpse's `Steam` and `Blow` raise them (`VENGEFLY_KING_LOOK`).
+    /// The Vengefly King (`Giant Buzzer`) hangs here: its corpse's `Steam` and `Blow` raise them (`collect_vengefly_king`).
     pub vengefly_king: bool,
     /// King's Pass's `Initial Fall Impact` is here: its `Flock` (`collect_opening`).
     pub opening: bool,
@@ -290,9 +290,27 @@ fn push_burst(
     key: &str,
     what: &str,
 ) -> Result<()> {
+    push_burst_with(c, scene_id, owner, b, frames, gravity, origin, key, what, |_| {})
+}
+
+/// `push_burst` with a last change to the style before it is kept.
+#[allow(clippy::too_many_arguments)]
+fn push_burst_with(
+    c: &mut Collected,
+    scene_id: i64,
+    owner: i64,
+    b: &Burst,
+    frames: &[(hk_pil::Image, [f64; 4])],
+    gravity: f64,
+    origin: [f64; 3],
+    key: &str,
+    what: &str,
+    adjust: impl FnOnce(&mut Style),
+) -> Result<()> {
     let (image, side) = sheet(frames)?;
     let texture = format!("fx:{key}");
-    let style = burst_style(b, side, gravity, frames.len() as i64, &texture)?;
+    let mut style = burst_style(b, side, gravity, frames.len() as i64, &texture)?;
+    adjust(&mut style);
     if !c.synthetic.iter().any(|t| t.0 == texture) {
         c.synthetic.push((texture.clone(), Arc::new(image)));
     }
@@ -374,6 +392,12 @@ struct Glow {
     /// Lands on the terrain and bounces (`bounce`), like the rigid pieces.
     collision: bool,
     bounce: f64,
+    /// Fraction of its life a collision costs (1: it dies where it hits).
+    life_loss: f64,
+    /// A Limit Velocity module: the speed it eases down to (negative: none) and the share of the excess it
+    /// loses a tick.
+    limit: f64,
+    dampen: f64,
     /// The cells are the frames of a clip, shown in turn over the particle's life.
     anim: bool,
 }
@@ -399,6 +423,9 @@ impl Glow {
             spin: 0.0,
             collision: false,
             bounce: 0.0,
+            life_loss: 0.0,
+            limit: -1.0,
+            dampen: 0.0,
             anim: false,
         }
     }
@@ -559,7 +586,7 @@ fn push_glow_art(
         spread: g.spread,
         gravity_scale: g.gravity_scale,
         bounce: g.bounce,
-        life_loss: 0.0,
+        life_loss: g.life_loss,
         spin: g.spin,
         // A bar keeps the rows it lights (see `art_bank`), which are a fifth of the canvas: half the
         // quad's old width puts that band at about a pixel and a half.
@@ -576,6 +603,10 @@ fn push_glow_art(
     // falloff stretches without showing its texels, and a bar or petal keeps only its lit rows.
     style.art_size = if matches!(g.art, "disc" | "bar" | "leaf") { q(DISC_CELL)? } else { q(g.cell.min(g.size[0].max(g.size[1])))? };
     style.collision = g.collision;
+    if g.limit >= 0.0 {
+        style.limit = q(g.limit)?;
+        style.dampen = q(g.dampen)?;
+    }
     style.additive = 1 | i64::from(g.front) << 1 | i64::from(g.anim) << 2;
     style.stretch = q(g.stretch)?;
     style.colors = soft_colors(g.tint);
@@ -803,7 +834,7 @@ pub fn collect(
         push_boss_look(c, scene_id, gravity, &SHAKER_LOOK)?;
     }
     if kinds.vengefly_king {
-        push_boss_look(c, scene_id, gravity, &VENGEFLY_KING_LOOK)?;
+        collect_vengefly_king(source, scene_id, gravity, c)?;
     }
     if kinds.opening {
         collect_opening(source, sc, scene_id, gravity, c)?;
@@ -1129,79 +1160,6 @@ const FALSE_KNIGHT_LOOK: BossLook = BossLook {
         },
     ],
 };
-/// `Corpse Giant Buzzer`. `Steam` (3 s): SpawnBloodTime every 0.1 s, 12 to 15 drops of the infected orange at 24 to 30
-/// units/s all round, and the `Smoker` puffing; raised every twelve ticks, the drops thinned to a share of a raise.
-/// `Blow`: FlingObjects of the eight `Chunks` at 5 to 20 units/s between 40 and 140 degrees, dark shell pieces, with the
-/// last orange spray. The particle cells are the soft discs every boss look uses; sizes and colours are an estimate
-/// from the source's numbers, not matched to frames of the original.
-const VENGEFLY_KING_LOOK: BossLook = BossLook {
-    name: "Vengefly King",
-    bleed: &[
-        Layer {
-            count: 8,
-            size: [0.35, 0.45],
-            cell: 0.35,
-            speed: [24.0, 30.0],
-            angle: [0.0, 360.0],
-            life: [14, 24],
-            spread: [0.6, 0.6],
-            alpha: 1.0,
-            tint: [235.0, 120.0, 30.0],
-            gravity_scale: 0.6,
-            lift: 0.6,
-            stretch: 0.0,
-            front: true,
-        },
-        Layer {
-            count: 2,
-            size: [1.6, 2.2],
-            cell: 2.2,
-            speed: [1.0, 3.0],
-            angle: [60.0, 120.0],
-            life: [40, 60],
-            spread: [0.8, 0.5],
-            alpha: 0.35,
-            tint: [120.0, 110.0, 120.0],
-            gravity_scale: 0.0,
-            lift: 1.0,
-            stretch: 0.0,
-            front: false,
-        },
-    ],
-    burst: &[
-        Layer {
-            count: 8,
-            size: [0.7, 1.0],
-            cell: 0.35,
-            speed: [5.0, 20.0],
-            angle: [40.0, 140.0],
-            life: [50, 80],
-            spread: [0.6, 0.6],
-            alpha: 1.0,
-            tint: [70.0, 60.0, 75.0],
-            gravity_scale: 1.0,
-            lift: 0.6,
-            stretch: 0.0,
-            front: true,
-        },
-        Layer {
-            count: 24,
-            size: [0.35, 0.45],
-            cell: 0.35,
-            speed: [10.0, 26.0],
-            angle: [0.0, 360.0],
-            life: [20, 36],
-            spread: [0.8, 0.8],
-            alpha: 1.0,
-            tint: [235.0, 120.0, 30.0],
-            gravity_scale: 0.6,
-            lift: 0.6,
-            stretch: 0.0,
-            front: true,
-        },
-    ],
-    hit: &[],
-};
 /// The Mossman_Shaker's spores. The original's gas is three ParticleSystems (Gas Antic, Gas Attack, Gas Idle) this port has no
 /// presentation for: the gas attack raises `bleed` every twelve ticks (soft yellow-green clouds that spread from the body and
 /// thin out), the corpse's `CorpseFungusExplode` spore burst is not raised yet. The look is an estimate, not matched
@@ -1227,6 +1185,185 @@ const SHAKER_LOOK: BossLook = BossLook {
     burst: &[],
     hit: &[],
 };
+/// Physics2DSettings' gravity, which every Rigidbody2D falls by (the particle systems' is `scene_gravity`'s).
+fn physics2d_gravity(source: &Source) -> Result<f64> {
+    let file = source.file("globalgamemanagers").map_err(|e| e.to_string())?;
+    let info = file.objects.iter().find(|o| o.class_id == 19).ok_or("no Physics2DSettings")?;
+    let t = source.read(&Obj { file: file.clone(), info: *info }).map_err(|e| e.to_string())?;
+    f(get(&t, "m_Gravity")?, "y")
+}
+
+/// A Sprite object's image and bounds, refused unless it carries the name the cook was written against.
+fn named_sprite(source: &Source, file: &str, id: i64, name: &str) -> Result<(hk_pil::Image, [f64; 4])> {
+    let o = prefab_obj(source, file, id)?;
+    let tree = source.read(&o).map_err(|e| e.to_string())?;
+    if get(&tree, "m_Name")?.str().as_deref() != Some(name) {
+        return err(format!("{file}:{id} is not the sprite {name}"));
+    }
+    let (im, b) = native_sprite(source, &o)?;
+    Ok((im.to_rgba(), b))
+}
+
+/// The cells of a texture-sheet animation `tiles` frames across one row, left to right (Unity's frame order),
+/// as light cells (`light_frames`).
+fn sheet_row_frames(source: &Source, file: &str, id: i64, name: &str, tiles: i64) -> Result<Vec<(hk_pil::Image, [f64; 4])>> {
+    let o = prefab_obj(source, file, id)?;
+    let tree = source.read(&o).map_err(|e| e.to_string())?;
+    if get(&tree, "m_Name")?.str().as_deref() != Some(name) {
+        return err(format!("{file}:{id} is not the texture {name}"));
+    }
+    let im = hk_unity::texture::texture_image(source, &o, true).map_err(|e| e.to_string())?.to_rgba();
+    let w = im.width as i64 / tiles;
+    let frames: Vec<_> = (0..tiles)
+        .map(|n| (im.crop_int(n * w, 0, (n + 1) * w, im.height as i64), [0.0, 0.0, 1.0, 1.0]))
+        .collect();
+    Ok(light_frames(&frames))
+}
+
+/// `Corpse Giant Buzzer`, the Vengefly King's corpse (Fungus1_20_v02 `Giant Buzzer`'s EnemyDeathEffects.corpsePrefab,
+/// sharedassets148:38; its FSM `corpse` is pinned by digest in host/vengefly_king.py), read from the install:
+///
+/// - `Steam` (3 s; raised as `FX_BOSS_BLEED` every twelve ticks): `SpawnBloodTime` every 0.1 s of 12 to 15 at 24 to 30
+///   units/s all round, and `Death Puff Boss` (sharedassets32:216) as the `Smoker`, its emission rate 50 a second plus 2
+///   a frame and its speed 5 plus 0.5 a frame (clamped to 110).
+/// - `Blow` (raised as `FX_BOSS_BURST` once): `Death Explode Boss` (sharedassets32:234, whose own FSM `Additional
+///   Effects` does `SpawnBlood` 90 at 5 to 25 all round), and `FlingObjects` of the nine children of `Chunks`
+///   (sharedassets148:22) at 5 to 20 units/s between 40 and 140 degrees. Each chunk is a SpriteRenderer sprite on a
+///   Rigidbody2D of gravity scale 0.75 with ObjectBounce 0.65 and no FinishingRigidBody: they lie where they land.
+///
+/// `SpawnBlood` is GlobalPrefabDefaults (resources.assets:26104) spawning `particle_orange blood` (resources.assets:7991)
+/// with its burst at the count times `amountMultiplier` 1.3 and its speed times `speedMultiplier` 1.2: force down 40
+/// to 50, speed limited to 40, life 4 to 5 s, killed by the terrain (EnergyLossOnCollision 1). The two puff systems
+/// share `Particle_orange_smoke` (resources.assets:168, `orange_puff_animated`, nine frames across played once over the
+/// life), start colours between (0.89, 0.42, 0) and (1, 0.90, 0.71), sizes 0.5 to 2.5 times 0.78, speeds limited to
+/// 0.1 losing a fifth of the excess a frame.
+///
+/// Cut to the guest's 224-slot pool, as a secret's bursts are: the numbers kept are the counts below, the original's
+/// are 600 explosion puffs, 117 drops at the burst and 2 x 16..20 drops and about 10..80 puffs per twelve ticks of
+/// `Steam`. Not presented: each chunk's `Corpse Steam` trail (a particle cannot follow another), `Death Explode
+/// Boss`'s `Splat Explode Orange`, `Orange Flash` and `Impact Lines` sprites, `Death Puff Boss`'s ramp (a style is
+/// fixed: its middle values are kept) and the chunks' Box2D contact spin (they tumble while they fly, then lie still).
+fn collect_vengefly_king(source: &Source, scene_id: i64, gravity: f64, c: &mut Collected) -> Result<()> {
+    const PUFF_FILE: &str = "resources.assets";
+    let puff = sheet_row_frames(source, PUFF_FILE, 292, "orange_puff_animated", 9)?;
+    // `particle_orange blood`: start colours (1, 0.47, 0.13) to (0.73, 0.29, 0.09), size 0.45 to 0.5 at the prefab's
+    // scale 0.81, force down 40 to 50 (world), drawn as a stretched billboard (`white_hit_particle`).
+    let blood = |count: i64, speed: [f64; 2]| Glow {
+        count,
+        life: [240, 300],
+        angle: Some([0.0, 360.0]),
+        speed,
+        size: [0.37, 0.41],
+        cell: 0.4,
+        alpha: 1.0,
+        hold: 1.0,
+        tint: [235.0, 104.0, 30.0],
+        stretch: 0.02,
+        gravity_scale: -45.0 / gravity,
+        front: true,
+        collision: true,
+        life_loss: 1.0,
+        limit: 40.0,
+        dampen: 1.0,
+        ..Glow::new("bar")
+    };
+    // The two puff systems' particles, in the light of their two start colours.
+    let puffs = |count: i64, life: [i64; 2], speed: [f64; 2], lift: f64, tint: [f64; 3]| Glow {
+        count,
+        life,
+        angle: Some([0.0, 360.0]),
+        speed,
+        spread: [1.25, 1.25],
+        size: [0.39, 1.95],
+        cell: 1.0,
+        grow: 0.797 / 0.77,
+        // Colour over life: an opacity between 0.27 and 1 held from an eighth of the life to nine tenths.
+        alpha: 0.65,
+        hold: 0.9,
+        tint,
+        gravity_scale: lift / gravity,
+        front: true,
+        limit: 0.1,
+        dampen: 0.2,
+        anim: true,
+        ..Glow::new("puff")
+    };
+    let deep = [227.0, 107.0, 0.0];
+    let pale = [255.0, 229.0, 182.0];
+    // Steam, per twelve ticks: two SpawnBloodTime rounds of 16..20 at 28.8..36, and the Smoker's puffs (life 0.3 to
+    // 0.6 s, rising on gravity modifier -8, its speed in the middle of the ramp).
+    push_glow(c, scene_id, FX_BOSS_BLEED, &blood(6, [28.8, 36.0]), gravity, [0.0; 3], "Corpse Giant Buzzer Steam SpawnBloodTime")?;
+    for (count, tint, what) in [(3, deep, "deep"), (3, pale, "pale")] {
+        push_glow_art(
+            c,
+            scene_id,
+            FX_BOSS_BLEED,
+            &puffs(count, [18, 36], [5.0, 50.0], -8.0 * gravity, tint),
+            &puff,
+            "orange_puff",
+            gravity,
+            [0.0; 3],
+            &format!("Corpse Giant Buzzer Steam Death Puff Boss {what}"),
+        )?;
+    }
+    // Blow: Death Explode Boss (life 0.5 to 1 s, speed 1 to 70, force up 10 to 50) and its SpawnBlood 90.
+    for (count, tint, what) in [(24, deep, "deep"), (24, pale, "pale")] {
+        push_glow_art(
+            c,
+            scene_id,
+            FX_BOSS_BURST,
+            &puffs(count, [30, 60], [1.0, 70.0], 30.0, tint),
+            &puff,
+            "orange_puff",
+            gravity,
+            [0.0; 3],
+            &format!("Corpse Giant Buzzer Blow Death Explode Boss {what}"),
+        )?;
+    }
+    push_glow(c, scene_id, FX_BOSS_BURST, &blood(32, [6.0, 30.0]), gravity, [0.0; 3], "Death Explode Boss SpawnBlood")?;
+    // The chunks: the five sprites the nine children show (death_chunks_0000_a three times, 0002_a and 0004_a twice,
+    // 0001_a and 0003_a once; the burst picks a cell for each).
+    let file = "sharedassets148.assets";
+    let chunks = [(14, "death_chunks_0000_a"), (13, "death_chunks_0001_a"), (17, "death_chunks_0002_a"), (15, "death_chunks_0003_a"), (16, "death_chunks_0004_a")]
+        .iter()
+        .map(|&(id, name)| named_sprite(source, file, id, name))
+        .collect::<Result<Vec<_>>>()?;
+    let rigid = physics2d_gravity(source)?;
+    push_burst_with(
+        c,
+        scene_id,
+        FX_BOSS_BURST,
+        &Burst {
+            count: 9,
+            // They lie for the rest of the visit in the original; a minute here, then they shrink away.
+            life: [3600, 3600],
+            speed: [5.0, 20.0],
+            angle: [40.0, 140.0],
+            spread: [0.0, 0.0],
+            gravity_scale: 0.75 * rigid / gravity,
+            bounce: 0.65,
+            life_loss: 0.0,
+            spin: 240.0,
+            size: [1.0, 1.0],
+            radius: 0.35,
+            splash: None,
+            fade_from: 0.97,
+            zoom: 1.0,
+        },
+        &chunks,
+        gravity,
+        [0.0; 3],
+        "vk_chunks",
+        "Corpse Giant Buzzer Chunks x9",
+        |style| {
+            // Tumbling only while they fly (the first thirty-second of the life, about two seconds).
+            for s in style.samples.iter_mut().skip(1) {
+                s.spin = [0, 0];
+            }
+        },
+    )
+}
+
 fn push_boss_look(c: &mut Collected, scene_id: i64, gravity: f64, look: &BossLook) -> Result<()> {
     for (owner, layers, what) in [
         (FX_BOSS_BLEED, look.bleed, "bleeding"),
