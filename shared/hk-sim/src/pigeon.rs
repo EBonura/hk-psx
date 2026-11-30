@@ -45,6 +45,9 @@ use crate::ONE;
 pub const HERO_RANGE_CENTER: [i32; 2] = [0, 39426];
 /// 5.072 world units: the authored 6.34 radius through the placement's scale.
 pub const HERO_RANGE_RADIUS: i32 = 332399;
+/// The generic range `FSM` five Fungus1_01b placements carry (host/pigeon.py): one frame after the scene starts,
+/// `Check` destroys the bird if the hero is within `Distance` 10 units of it (GetDistance, FloatCompare equal or less).
+pub const NEAR_GONE: i32 = 10 * crate::ONE;
 /// `Fly`'s `Translate` of +0.5 in `Space.Self`, which `Transform.Translate`
 /// resolves through `TransformDirection` and so does not scale: a plain half
 /// unit of world lift on the takeoff frame.

@@ -165,7 +165,10 @@ pub fn recognize(sc: &Scene, source: &Source, gid: i64) -> Result<Json> {
     check_transitions(&sts, &TRANSITIONS, "Vengefly chaser")?;
     check_actions(&sts, ACTIONS, "Vengefly")?;
     let matrix = u(sc.world(*sc.go_transform.get(&gid).ok_or("actor has no transform")?))?;
-    if !unit_rotation(&matrix) {
+    // Unrotated, or mirrored in x alone (host/vengefly.py): only the starting facing changes.
+    let mut unmirrored = matrix;
+    unmirrored[0][0] = unmirrored[0][0].abs();
+    if !unit_rotation(&unmirrored) {
         return err("unsupported Vengefly initial rotation or scale");
     }
     let body = body_box(&records, "Vengefly")?;
@@ -236,6 +239,7 @@ pub fn recognize(sc: &Scene, source: &Source, gid: i64) -> Result<Json> {
         ("guest_enabled", Json::Bool(true)),
         ("alert_radius", Json::Float(ALERT_RADIUS)),
         ("body_bounds_local", floats(&bounds)),
+        ("initial_direction", Json::Int(if matrix[0][0] < 0.0 { 1 } else { -1 })),
         (
             "limitations",
             strings(&[

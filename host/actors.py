@@ -868,9 +868,9 @@ def generated_actor_records(region):
                 raise ValueError(f'Vengefly is missing cooked clips or corpse: {actor["source"]}')
             controller = 'hk_sim::ActorController::Vengefly {' + ','.join(f'{key}:{actor[key]}' for key in vengefly_clips) \
                 + f',reserve:{str(bool(actor.get("reserve"))).lower()}' + '}'
-            # The controller owns velocity; the walker fields are unused.
+            # The controller owns velocity; the walker fields are unused. The facing is the placement's mirror.
             speed, turn_ticks, turn_cooldown_ticks = 0, 0, 0
-            initial_direction, random_start_direction = -1, False
+            initial_direction, random_start_direction = control.get('initial_direction', -1), False
         elif control['kind'] == 'Baldur':
             baldur_clips = ('start_clip', 'roll_clip', 'stop_clip')
             if any(key not in actor for key in baldur_clips) or not actor.get('corpse'):
@@ -948,7 +948,8 @@ def generated_actor_records(region):
                 raise ValueError(f'Moss Charger is missing cooked clips or corpse: {actor["source"]}')
             clips = '[' + ','.join(str(actor[key]) for key in charger_clips) + ']'
             rng = '[' + ','.join(map(str, control['range_q16'])) + ']'
-            controller = 'hk_sim::ActorController::MossCharger {' + f'clips:{clips},range:{rng}' + '}'
+            controller = ('hk_sim::ActorController::MossCharger {' + f'clips:{clips},range:{rng},'
+                          + f'scale_y:{control.get("scale_y_q16", 65536)}' + '}')
             speed, turn_ticks, turn_cooldown_ticks = 0, 0, 0
             # Scale +1 faces right, the art's authored side.
             initial_direction, random_start_direction = 1, False
@@ -1037,6 +1038,8 @@ def generated_actor_records(region):
             # common spec and are never read.
             speed, turn_ticks, turn_cooldown_ticks = 0, 0, 0
             initial_direction, random_start_direction = control['initial_direction'], False
+            # The generic range `FSM` (host/pigeon.py) rides the start-alert word, as the Moss Walker's `Roams` does.
+            start_alert = bool(control.get('near_gone'))
         elif control['kind'] == 'HornetEncounter':
             from hornet_encounter import EXTRA_SLOTS as HORNET_SLOTS, VARIANTS as HORNET_VARIANTS
             names = HORNET_VARIANTS[control['sighting']]['clips']

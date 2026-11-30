@@ -235,7 +235,10 @@ def recognize(sc, actor):
     if damage['damageDealt'] != 1 or damage['hazardType'] != 1 or not damage['m_Enabled']:
         raise ValueError('unsupported Moss Charger contact damage')
     sprite = actor['tk2dSprite']
-    if sprite['_color'] != {'r': 1., 'g': 1., 'b': 1., 'a': 1.} or sprite['_scale'] != {'x': 1., 'y': 1., 'z': 1.} \
+    # A sprite `_scale.y` other than 1 (Fungus1_21's `Moss Charger`, 0.9404) is drawn through `visual_scale` and
+    # carried to the controller, which scales the frame boxes by it as `tk2dBaseSprite.UpdateCollider` does.
+    if sprite['_color'] != {'r': 1., 'g': 1., 'b': 1., 'a': 1.} or sprite['_scale']['x'] != 1. \
+            or sprite['_scale']['z'] != 1. or not 0. < sprite['_scale']['y'] <= 1. \
             or sprite['boxCollider2D']['m_PathID'] or sprite['polygonCollider2D']:
         raise ValueError('unsupported Moss Charger sprite')
     if any(t == 'BoxCollider2D' or t == 'PolygonCollider2D' for _, t, _ in records):
@@ -245,6 +248,7 @@ def recognize(sc, actor):
     range_q16, reach_q16 = _range_box(sc, gid, actor['position'][:2])
     return {
         'kind': 'MossCharger', 'guest_enabled': True, 'range_q16': range_q16, 'reach_q16': reach_q16,
+        'scale_y_q16': _q16(sprite['_scale']['y']),
         'fsm_sha256': {CONTROL_FSM: CONTROL_SHA256}, 'library_source': source.sid(library_o),
         # Hidden and harmless in its tuft; the controller switches the box (and so the hurt) on.
         'invincible': True, 'contact_damage': 1, 'no_body_collider': True,

@@ -21,6 +21,9 @@ use hk_unity::{Source, Value};
 const FSM_NAME: &str = "Pigeon";
 /// Structural fingerprints of the three FSMs a Pigeon carries.
 const FSM_SHA256: &str = "e55f8f77ea3171e357ce1170c79029898cff3afb25f6ee3b373e4a13a5c6b095";
+/// The generic range `FSM` five Fungus1_01b Pigeons carry (host/pigeon.py `RANGE_FSM_SHA256`).
+const RANGE_FSM_SHA256: &str = "d1d9c992fdfdaa6a1819899a0f5f424cefe2ded9750e537746e2f7fb3b71e3f5";
+const NEAR_GONE_DISTANCE: f64 = 10.0;
 const HERO_RANGE_SHA256: &str = "1049dc3ecf7356b8320a5b3ef07d476ffb84f0ce1ba9ebd00906b586d60f7ebb";
 const ENEMY_RANGE_SHA256: &str = "31f41df6835d30fde2436c6e601e9800205bb58c995162a619f62b26ee03f21b";
 const WAKER_SHA256: &str = "e8e8ffc84583e9c97ffe988a9eb606531456935602c500d9af0fb81d1730684e";
@@ -297,6 +300,41 @@ fn flight(fsm: &Value) -> Result<()> {
 }
 
 /// A perched bird that lifts off away from the hero and does not come back.
+/// Prove the generic range `FSM` (host/pigeon.py `_near_gone`): pinned, measuring to the global `Hero`, at 10.
+fn near_gone_fsm(component: &Value) -> Result<()> {
+    let fsm = get(component, "fsm")?;
+    if !get(component, "m_Enabled")?.truthy() || fsm_fingerprint(fsm)? != RANGE_FSM_SHA256 {
+        return err("unverified Pigeon range FSM variant");
+    }
+    let check = get(fsm, "states")?
+        .list()
+        .unwrap_or(&[])
+        .iter()
+        .find(|st| st.get("name").and_then(Value::str).as_deref() == Some("Check"))
+        .ok_or("Pigeon range FSM has no Check")?;
+    let data = get(check, "actionData")?;
+    let first = get(data, "actionNames")?.list().and_then(|l| l.first()).and_then(Value::str);
+    let targets = get(data, "fsmGameObjectParams")?.list().unwrap_or(&[]);
+    if first.as_deref().and_then(|n| n.rsplit('.').next()) != Some("GetDistance")
+        || targets.len() != 1
+        || !get(&targets[0], "useVariable")?.truthy()
+        || get(&targets[0], "name")?.str().as_deref() != Some("Hero")
+    {
+        return err("Pigeon range FSM measures to something other than the hero");
+    }
+    let distance = get(get(fsm, "variables")?, "floatVariables")?
+        .list()
+        .unwrap_or(&[])
+        .iter()
+        .find(|v| v.get("name").and_then(Value::str).as_deref() == Some("Distance"))
+        .and_then(|v| v.get("value"))
+        .and_then(Value::float)
+        .ok_or("Pigeon range FSM has no Distance")?;
+    if (distance - NEAR_GONE_DISTANCE).abs() > 1e-6 {
+        return err("unsupported Pigeon range FSM distance");
+    }
+    Ok(())
+}
 pub fn recognize(
     sc: &Scene,
     source: &Source,
@@ -306,24 +344,19 @@ pub fn recognize(
 ) -> Result<Json> {
     check_assemblies(source, "Pigeon")?;
     let records = component_records(sc, gid);
-    // The FSM set first, because it is the difference that carries a reason.
+    // The FSM set first, because it is the difference that carries a reason: the `Pigeon` FSM alone, or beside the
+    // generic range `FSM` (host/pigeon.py `_near_gone`).
     let fsm_records: Vec<&Value> = records
         .iter()
         .filter(|r| r.1 == "PlayMakerFSM")
         .map(|r| r.2)
         .collect();
-    if fsm_records.len() != 1
-        || get(get(fsm_records[0], "fsm")?, "name")?.str().as_deref() != Some(FSM_NAME)
-    {
-        let mut present: Vec<String> = fsm_records
-            .iter()
-            .filter_map(|d| {
-                d.get("fsm")
-                    .and_then(|f| f.get("name"))
-                    .and_then(Value::str)
-            })
-            .collect();
-        present.sort();
+    let mut present: Vec<String> = fsm_records
+        .iter()
+        .filter_map(|d| d.get("fsm").and_then(|f| f.get("name")).and_then(Value::str))
+        .collect();
+    present.sort();
+    if present != [FSM_NAME] && present != ["FSM", FSM_NAME] {
         return err(format!(
             "unsupported Pigeon FSM set: {}",
             if present.is_empty() {
@@ -333,13 +366,27 @@ pub fn recognize(
             }
         ));
     }
-    let fsm = get(fsm_records[0], "fsm")?;
-    if !get(fsm_records[0], "m_Enabled")?.truthy() || fsm_fingerprint(fsm)? != FSM_SHA256 {
+    let mut near_gone = false;
+    let mut pigeon = None;
+    for d in &fsm_records {
+        if get(get(d, "fsm")?, "name")?.str().as_deref() == Some(FSM_NAME) {
+            pigeon = Some(*d);
+        } else {
+            near_gone_fsm(d)?;
+            near_gone = true;
+        }
+    }
+    let pigeon = pigeon.ok_or("no Pigeon FSM")?;
+    let fsm = get(pigeon, "fsm")?;
+    if !get(pigeon, "m_Enabled")?.truthy() || fsm_fingerprint(fsm)? != FSM_SHA256 {
         return err("unverified Pigeon FSM variant");
     }
     let mut kinds: Vec<&str> = records.iter().map(|r| r.1).collect();
     kinds.sort();
     let mut want = COMPONENTS.to_vec();
+    if near_gone {
+        want.push("PlayMakerFSM");
+    }
     want.sort();
     if kinds != want {
         return err("unsupported Pigeon component set");
@@ -593,6 +640,7 @@ pub fn recognize(
             "initial_direction",
             Json::Int(if m[0][0] < 0.0 { 1 } else { -1 }),
         ),
+        ("near_gone", Json::Bool(near_gone)),
         ("art_bindings", Json::Obj(art)),
         (
             "limitations",

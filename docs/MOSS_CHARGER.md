@@ -3,8 +3,9 @@
 `host/moss_charger.py` recognises it, `shared/hk-sim/src/moss_charger.rs` runs it and
 `game/src/enemies.rs` (`MossChargerRuntime`, `advance_moss_charger`, room module `moss_charger`) carries it.
 Placed four times in Fungus1_10 (`level139`) and three times in Fungus1_21 (`level149`), all with one
-`Mossy Control` digest. Fungus1_21's lower one (`level149:1665`) has a tk2d sprite scale of 0.94 in y and is
-refused (its frame boxes would scale with it).
+`Mossy Control` digest. Fungus1_21's lower one (`level149:1665`) has a tk2d sprite `_scale.y` of 0.9404: it is drawn
+at that scale (the actor art cooks through `visual_scale`) and its frame boxes scale with it, as
+`tk2dBaseSprite.UpdateCollider` builds them (`ActorController::MossCharger::scale_y`, `MossCharger::scaled`).
 
 ## `Mossy Control` (33 states)
 

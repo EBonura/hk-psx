@@ -3659,6 +3659,7 @@ const MOSS_CHARGER: ActorSpec = ActorSpec {
     controller: ActorController::MossCharger {
         clips: [0, 1, 2, 3, 4, 5, 6],
         range: [-1078067, -141783, 1078067, -51235],
+        scale_y: 65536,
     },
     bounds: [0; 4],
     health: EnemyParams {
