@@ -113,7 +113,8 @@ pub enum Trim {
 /// `sword_hit_reject`, or a TinkEffect the port carries), ["gate_openings"]
 /// (scenes whose switch opens a gate that plays the row's clip) or
 /// ["vine_platforms"] (scenes with a vine platform), ["environment", type, ...] (scenes whose
-/// SceneManager sets one of those footstep surfaces) or ["spells"] (no scene: the spell block, `spell_block`).
+/// SceneManager sets one of those footstep surfaces) or ["spells"] (no scene: the spell block, `spell_block`;
+/// ["spells", name, ...] also gives the named scenes a row of their own, for scenes the block is not free in).
 /// A clip two scenes need is one row
 /// naming both. Rates follow the measured share of source energy above the new
 /// Nyquist (hk-audit/audio-census/prices.json).
@@ -1255,14 +1256,15 @@ pub const EVENTS: &[Event] = &[
     // Fury of the Fallen's activation: the Knight's `Charm Effects` `Fury` FSM (resources.assets 4333) plays
     // `hero_fury_charm_burst` (1344) with `AudioPlayerOneShotSingle` (`Audio Player UI`, volume 1, pitch 1) entering
     // `Activate`. Fury wakes in any scene, so it rides the spell block. 2.80 s; loss -19.1 dB at 3000 Hz (-22.1 at
-    // 5512, -24.5 at 8000), less than the Dive's two lose at 3000.
+    // 5512, -24.5 at 8000), less than the Dive's two lose at 3000. Tutorial_01's bank uses the block's bytes, so King's
+    // Pass, where the charms are first worn, holds a row of its own (this one and `hero_thorn_counter`).
     ev(
         "hero_fury_charm_burst",
         "resources.assets",
         1344,
         "hero_fury_charm_burst",
         3000,
-        &["spells"],
+        &["spells", "Tutorial_01"],
         99,
         None,
     ),
@@ -1275,7 +1277,7 @@ pub const EVENTS: &[Event] = &[
         1251,
         "hero_thorn_counter",
         3000,
-        &["spells"],
+        &["spells", "Tutorial_01"],
         99,
         None,
     ),
@@ -3118,7 +3120,9 @@ fn scene_needs(
                     .map(|(s, _)| *s)
                     .collect()
             }
-            "spells" => HashSet::new(),
+            // The spell block itself is no scene's; a scene named after it also holds the row in its own bank, for
+            // where the block is not free (`lookup` in the guest falls back to the scene's row).
+            "spells" => named()?,
             "family" => families.get(kind[1]).cloned().unwrap_or_default(),
             // Scenes with a supported actor named any of the prefixes (the whole name, or it and a space).
             "actor" => regions

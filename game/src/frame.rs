@@ -208,7 +208,9 @@ impl Game {
         let here = crate::disc::manifest_index(current);
         let wants = u8::from(ability_fx::wants_move(&self.player))
             | u8::from(ability_fx::wants_spell(self.cast.has_fireball)) << 1
-            | u8::from(ability_fx::wants_quake_scream(&self.cast)) << 2;
+            | u8::from(ability_fx::wants_quake_scream(&self.cast)) << 2
+            // Thorns of Agony worn: its counter's `Thorn Attack` (`art_thorns`).
+            | u8::from(hero_params::get(self.settings.cheats).thorns != 0) << 3;
         let wants = wants & here.map_or(0, |scene| crate::modules::fx_fit(scene, self.shade.art_wanted(current)));
         if unsafe { ASKED } == (current, wants) {
             return;
@@ -219,6 +221,7 @@ impl Game {
         crate::modules::carry(crate::modules::ART_FX, here.filter(|_| wants & 1 != 0));
         crate::modules::carry(crate::modules::ART_FX_SPELL, here.filter(|_| wants & 2 != 0));
         crate::modules::carry(crate::modules::ART_SPELL, here.filter(|_| wants & 4 != 0));
+        crate::modules::carry(crate::modules::ART_THORNS, here.filter(|_| wants & 8 != 0));
     }
     /// Screen darkness for the death fade, 0 (none) to 255 (black).
     pub fn death_shade(&self) -> u8 {
@@ -323,6 +326,7 @@ pub fn render(
     } else {
         game.death_pose()
             .or_else(|| game.bench.ability_animation())
+            .or_else(thorns_pose)
             .or_else(|| ability_pose(&game.player, &game.dream, &game.cast))
             .or_else(|| game.look.pose())
     };
@@ -1213,6 +1217,13 @@ fn thorns_due(vitals: &hk_sim::Vitals, damage: u16) -> u16 {
         scene_sfx::play(scene_sfx::HERO_THORN_COUNTER);
     }
     strike
+}
+/// `Counter Start` plays `Thorn Attack` on the Knight (`StopAnimationControl` until `Counter End`): the clip and its age
+/// while the counter runs and its `art_thorns` pack is resident; elsewhere his own pose stays.
+fn thorns_pose() -> Option<(usize, u32)> {
+    // SAFETY: as `thorns_due`.
+    let elapsed = unsafe { (*core::ptr::addr_of!(THORNS)).elapsed() }?;
+    ability_art::ready(ability_art::THORN_ATTACK).then_some((ability_art::THORN_ATTACK, u32::from(elapsed)))
 }
 /// Ticks the Knight was held by Thorns of Agony's counter, for the walks.
 #[no_mangle]
