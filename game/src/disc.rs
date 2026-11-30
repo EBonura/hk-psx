@@ -2042,6 +2042,7 @@ impl Cache {
             let blob = self.audio_bank(MAP_BANK)?;
             crate::game_map::upload(blob);
         }
+        crate::game_map::restore_second();
         Ok(())
     }
     /// The title art's common part, staged in the arena front: before the title (nothing
@@ -2127,6 +2128,10 @@ impl Cache {
     /// arena front like an ambience clip, before the scene's own reads.
     #[inline(never)]
     fn prepare_map(&mut self, scene: usize) -> Result<(), LoadError> {
+        // The second page comes back from RAM, before this scene's atlases, which leave it alone.
+        if scene_pages(scene) < hk_cache::residency::STATIC_PAGES - 1 {
+            crate::game_map::restore_second();
+        }
         if crate::game_map::ready() || scene_pages(scene) >= hk_cache::residency::STATIC_PAGES {
             return Ok(());
         }
@@ -2572,9 +2577,13 @@ impl Cache {
                 }
             }
             crate::gate_probe::set(crate::gate_probe::UPLOAD);
-            // Page 18 is the quick map's until a nineteen-page scene takes it.
+            // Page 18 is the quick map's until a nineteen-page scene takes it, page 17 its second until an
+            // eighteen-page one does.
             if a.kind == 0 && a.first + a.count >= hk_cache::residency::STATIC_PAGES {
                 crate::game_map::lose();
+            }
+            if a.kind == 0 && a.first + a.count >= hk_cache::residency::STATIC_PAGES - 1 {
+                crate::game_map::lose_second();
             }
             crate::vram_cache::upload_atlas(&a, &arena[..a.raw_len]);
             self.loaded_atlases += 1;

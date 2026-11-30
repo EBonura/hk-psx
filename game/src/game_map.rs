@@ -15,6 +15,13 @@
 //! pages, the False Knight's arena: while it is admitted the map is not there
 //! and the button does nothing, and the next gate out reads the art back.
 //!
+//! Greenpath's rooms are on a second page, `MAP_PAGE_2` (static page 17,
+//! `MapArea::page` 1), under their own palette in that page's last row. The
+//! scenes with eighteen or more static pages (Dirtmouth, Crossroads_04, the
+//! Mound, the arena) write over it, so its bytes are linked (`PAGE_2`, the
+//! cooked data/game-map-2.bin) and `restore_second` uploads them again from
+//! RAM at the next gate into a scene that leaves page 17 alone: no disc read.
+//!
 //! What it shows follows `Quick Map`: only the area the Knight stands in, only
 //! if that area's map is owned (`mapDirtmouth` is a new-save default,
 //! `mapCrossroads` is Cornifer's), otherwise `NO_MAP`. Inside an owned area a
@@ -43,6 +50,8 @@ pub struct MapArea {
     /// The PlayerData field whose map this area is (`Quick Map`'s `Check
     /// Area`), or `OWNED_ALWAYS` for Dirtmouth's, a new-save default.
     pub owner: u8,
+    /// 0: the rooms are on `MAP_PAGE`; 1: on `MAP_PAGE_2`.
+    pub page: u8,
     pub first: u8,
     pub count: u8,
     pub w: i16,
@@ -59,11 +68,21 @@ pub struct MapRoom {
     pub rough_dy: i16,
     pub full: MapTex,
 }
+/// A pin child of a room (`pin_bench`, `pin_spa`, `pin_grub_king`, ...): its
+/// `FSM` shows it while `field` (`Pin Type Bool`) is set and `specific` is
+/// `NO_FIELD` or set, and `completed` is `NO_FIELD` or not set.
 pub struct MapPin {
     pub room: u8,
     pub x: i16,
     pub y: i16,
+    /// Index into `MAP_PIN_SPRITES`.
+    pub sprite: u8,
+    pub field: u8,
+    pub specific: u8,
+    pub completed: u8,
 }
+/// `MapPin` field for a bool the pin's FSM does not read.
+pub const NO_FIELD: u8 = 255;
 /// A scene's room and its tilemap rectangle (Q16 world units), or its door in
 /// the scene its only gate leads to (`GameMap.PositionCompass`'s inRoom case).
 pub struct SceneMap {
@@ -87,6 +106,31 @@ const _: () = assert!(
             == hk_cache::residency::MAP_PAGE.1 + hk_cache::residency::MAP_PAGE.3 - 1
 );
 const _: () = assert!((MAP_ROWS as usize) < hk_cache::residency::MAP_PAGE.3);
+const _: () = assert!(
+    MAP_PAGE_2_XY.0 as usize == hk_cache::residency::MAP_PAGE_2.0
+        && MAP_PAGE_2_XY.1 as usize == hk_cache::residency::MAP_PAGE_2.1
+        && MAP_CLUT_XY[4].0 == MAP_PAGE_2_XY.0
+        && MAP_CLUT_XY[4].1 as usize
+            == hk_cache::residency::MAP_PAGE_2.1 + hk_cache::residency::MAP_PAGE_2.3 - 1
+        && (MAP_ROWS_2 as usize) < hk_cache::residency::MAP_PAGE_2.3
+        && BANK_2_BYTES == 128 * MAP_ROWS_2 as usize + 32
+);
+/// The second page's rows and palette, linked so a scene that wrote over page
+/// 17 costs no disc read to undo.
+#[repr(C, align(4))]
+struct Aligned<T: ?Sized>(T);
+static PAGE_2: &Aligned<[u8; BANK_2_BYTES]> = &Aligned(*include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../data/game-map-2.bin"
+)));
+/// The CLUT index (`MAP_CLUT_XY`) of a page's rooms.
+const fn room_clut(page: u8) -> usize {
+    if page == 0 {
+        0
+    } else {
+        4
+    }
+}
 
 /// `Map Control`'s `Button Down Time`, 0.1 s at the 60 Hz tick.
 pub const BUTTON_DOWN_TICKS: u16 = 6;
@@ -114,7 +158,7 @@ pub static mut HK_MAP_OPEN: u32 = 0;
 pub static mut HK_MAP_ROOMS_DRAWN: u32 = 0;
 #[no_mangle]
 pub static mut HK_MAP_MARKER: u32 = 0;
-/// Bench pins drawn by the last open frame.
+/// Pins drawn by the last open frame.
 #[no_mangle]
 pub static mut HK_MAP_PINS_DRAWN: u32 = 0;
 /// `scenesVisited` and `scenesMapped` counts, for routes.
@@ -127,9 +171,44 @@ pub static mut HK_MAP_MAPPED: u32 = 0;
 pub static mut HK_MAP_AREAS: u32 = 0;
 
 static mut READY: bool = false;
+static mut READY_2: bool = false;
 pub fn ready() -> bool {
     unsafe { READY }
 }
+/// A scene's atlas is about to overwrite page 17: Greenpath's rooms are gone
+/// until `restore_second`.
+pub fn lose_second() {
+    unsafe {
+        READY_2 = false;
+    }
+    cancel();
+}
+/// Page 17's rooms and palette from RAM, when a scene wrote over them. Call
+/// only while no admitted scene owns page 17 (disc.rs, at a gate into a scene
+/// of seventeen pages or fewer, and before the title).
+pub fn restore_second() {
+    if unsafe { READY_2 } {
+        return;
+    }
+    let (page, palette) = PAGE_2.0.split_at(128 * MAP_ROWS_2 as usize);
+    upload_bytes(
+        VramRect::new(MAP_CLUT_XY[4].0, MAP_CLUT_XY[4].1, 16, 1),
+        palette,
+    );
+    if MAP_ROWS_2 > 0 {
+        upload_bytes(
+            VramRect::new(MAP_PAGE_2_XY.0, MAP_PAGE_2_XY.1, 64, MAP_ROWS_2),
+            page,
+        );
+    }
+    unsafe {
+        READY_2 = true;
+        HK_MAP_RESTORES_2 = HK_MAP_RESTORES_2.wrapping_add(1);
+    }
+}
+/// Times the second page was restored from RAM.
+#[no_mangle]
+pub static mut HK_MAP_RESTORES_2: u32 = 0;
 /// A scene's atlas is about to overwrite page 18: the map (and the Shaman)
 /// cannot be drawn until disc::Cache::prepare_map reads it back.
 pub fn lose() {
@@ -319,7 +398,7 @@ static mut BACKDROP: QuadGouraudBlended = QuadGouraudBlended::new(
     BlendMode::Subtract,
 );
 static mut SHOW_BACKDROP: bool = false;
-fn sprite(x: i16, y: i16, t: &MapTex, clut: usize) {
+fn sprite(x: i16, y: i16, t: &MapTex, clut: usize, page: u8) {
     if x >= 320 || y >= 240 || x + (t.w as i16) <= 0 || y + (t.h as i16) <= 0 {
         return;
     }
@@ -329,9 +408,14 @@ fn sprite(x: i16, y: i16, t: &MapTex, clut: usize) {
         }
         let p = &mut SPRITES[USED];
         USED += 1;
-        p.mode = psx_hw::gpu::gp0::draw_mode_from_texpage(
-            TexturePage::new(MAP_PAGE_XY.0, MAP_PAGE_XY.1, TextureDepth::Bit4).uv_word(0) as u32,
-        );
+        p.mode = psx_hw::gpu::gp0::draw_mode_from_texpage({
+            let (px, py) = if page == 0 {
+                MAP_PAGE_XY
+            } else {
+                MAP_PAGE_2_XY
+            };
+            TexturePage::new(px, py, TextureDepth::Bit4).uv_word(0) as u32
+        });
         p.color = psx_hw::gpu::packet::TEXTURED_RECT | psx_hw::gpu::pack_color(0x80, 0x80, 0x80);
         p.xy = x as u16 as u32 | ((y as u16 as u32) << 16);
         p.uv = t.u as u32
@@ -379,14 +463,16 @@ pub fn prepare(scene: usize, hero: [i32; 2]) {
         a.name,
     );
     let quill = persist::player(persist::HAS_QUILL);
-    let pins = persist::player(persist::HAS_PIN_BENCH);
+    // The second page is restored at the gate into any scene that leaves it alone; drawing it before then
+    // would show whatever a scene left there.
+    let rooms_ready = a.page == 0 || unsafe { READY_2 };
     let mut drawn = 0;
     let rooms = &MAP_ROOMS[a.first as usize..a.first as usize + a.count as usize];
     let mut shown = [false; 64];
     for (i, room) in rooms.iter().enumerate() {
         let mapped = room.scene != 255 && scene_bits(room.scene as usize) & MAPPED != 0;
         // SetupMap switches the room on; RoughMapRoom picks the sprite.
-        if !(room.charted || (quill && mapped)) {
+        if !(room.charted || (quill && mapped)) || !rooms_ready {
             continue;
         }
         shown[i.min(63)] = true;
@@ -396,24 +482,38 @@ pub fn prepare(scene: usize, hero: [i32; 2]) {
                 ox + room.x + room.rough_dx,
                 oy + room.y + room.rough_dy,
                 t,
-                0,
+                room_clut(a.page),
+                a.page,
             ),
-            _ => sprite(ox + room.x, oy + room.y, &room.full, 0),
+            _ => sprite(
+                ox + room.x,
+                oy + room.y,
+                &room.full,
+                room_clut(a.page),
+                a.page,
+            ),
         }
     }
     let mut pins_drawn = 0;
-    if pins {
-        for pin in MAP_PINS {
-            let local = pin.room as usize - a.first as usize;
-            if (pin.room as usize) < a.first as usize
-                || local >= rooms.len()
-                || !shown[local.min(63)]
-            {
-                continue;
-            }
-            sprite(ox + pin.x, oy + pin.y, &MAP_BENCH_PIN, 1);
-            pins_drawn += 1;
+    let set = |field: u8| persist::player(u32::from(field));
+    for pin in MAP_PINS {
+        let local = (pin.room as usize).wrapping_sub(a.first as usize);
+        if local >= rooms.len()
+            || !shown[local.min(63)]
+            || !set(pin.field)
+            || (pin.specific != NO_FIELD && !set(pin.specific))
+            || (pin.completed != NO_FIELD && set(pin.completed))
+        {
+            continue;
         }
+        sprite(
+            ox + pin.x,
+            oy + pin.y,
+            &MAP_PIN_SPRITES[pin.sprite as usize],
+            1,
+            0,
+        );
+        pins_drawn += 1;
     }
     let mut marker = false;
     if crate::charms::state().equipped(2) {
@@ -436,6 +536,7 @@ pub fn prepare(scene: usize, hero: [i32; 2]) {
                 oy + room.y + fy - (MAP_MARKER.h as i16) / 2,
                 &MAP_MARKER,
                 1,
+                0,
             );
             marker = true;
         }
