@@ -122,6 +122,36 @@ class SpecTests(unittest.TestCase):
         self.assertEqual(actor_placements({'actors': [record('Gp2')]})[0]['initial_direction'], 1)
 
 
+class CameraLockTests(unittest.TestCase):
+    """GP1's `Remove Cam` reaches the scene's lock record as flag 16, and only that lock."""
+
+    def report(self, removes):
+        lock = lambda name, source: {'enabled': True, 'name': name, 'source': source,
+                                     'trigger_bounds': [15.4, 55.5, 25.2, 70.9],
+                                     'serialized_limits': {'cameraXMin': -1, 'cameraXMax': -1, 'cameraYMin': 59.3,
+                                                           'cameraYMax': -1}}
+        actor = {'movement_supported': True,
+                 'movement_control': {'kind': 'HornetEncounter', 'removes_camera_lock': removes}}
+        return {'regions': [{'scene_id': 48, 'actors': [actor]}],
+                'scenes': [{'scene_id': 48, 'scene_name': 'Fungus1_02',
+                            'camera_tilemap': {'width': 60, 'height': 80},
+                            'camera_locks': [lock('CameraLockArea H', 'level130:5574'),
+                                             lock('CameraLockArea', 'level130:5576')]}]}
+
+    def test_only_the_named_lock_is_marked(self):
+        from regions import postpack_camera_locks
+        report = self.report('CameraLockArea H')
+        postpack_camera_locks(report)
+        marks = {lock['name']: lock['hornet_gp1'] for lock in report['scenes'][0]['camera_lock_objects']}
+        self.assertEqual(marks, {'CameraLockArea H': True, 'CameraLockArea': False})
+
+    def test_no_sighting_marks_nothing(self):
+        from regions import postpack_camera_locks
+        report = self.report(None)
+        postpack_camera_locks(report)
+        self.assertFalse(any(lock['hornet_gp1'] for lock in report['scenes'][0]['camera_lock_objects']))
+
+
 HKD = os.environ.get('HKD')
 
 

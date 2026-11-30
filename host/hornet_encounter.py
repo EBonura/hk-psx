@@ -316,6 +316,9 @@ def recognize(sc, actor, fsm):
         'library_source': source.sid(library_object),
         # The authored pose: a positive scale is the art as authored, which the guest writes as -1.
         'initial_direction': -scale,
+        # GP1's `Remove Cam`: `Init` above the gate destroys this scene object before the first frame
+        # (host/regions.py postpack_camera_locks marks the lock; game/src/camera.rs skips it on load).
+        'removes_camera_lock': 'CameraLockArea H' if variant == 'Gp1' else None,
         'art_bindings': art,
         'limitations': [
             "GP1's `Grass` particle burst (`PlayParticleEmitter` in `Evade`) is not presented.",
