@@ -258,14 +258,23 @@ def cook(regions=None):
     stag_sheet = language.sheet(source, 'Stag')
     advances = font_advances(source)
 
+    # One byte string with line and page tables, as Sly's and Salubra's: the whole text rides the `toll` module.
+    text, line_starts, page_starts = [''], [], []
+
     def pages_of(key):
         pages = _pages(stag_sheet[key], advances)
         if not 1 <= len(pages) <= MAX_PAGES:
             raise ValueError(f'{key} needs {len(pages)} pages')
+        first = len(page_starts)
         for page in pages:
             if sum(len(line.replace(' ', '')) for line in page) + len(FOOTER) > MAX_PAGE_GLYPHS:
                 raise ValueError(f'{key} exceeds the panel glyph budget')
-        return '&[' + ','.join('&[' + ','.join(_quote(l) for l in p) + ']' for p in pages) + ']'
+            page_starts.append(len(line_starts))
+            for line in page:
+                _quote(line)  # printable ASCII only: the guest reads the bytes as a str
+                line_starts.append(len(text[0]))
+                text[0] += line
+        return f'[{first}, {len(page_starts)}]'
     pages = pages_of(MEET_KEY)
     # `Exhausted`: what he says once this visit's location line is said.
     control = catalog.fsm(catalog.scene('Crossroads_47'), catalog.object(catalog.scene('Crossroads_47'), 'Stag'),
@@ -298,8 +307,8 @@ def cook(regions=None):
            '    /// His own `npc_control` box (`Listen`) and its `Prompt Marker`.',
            '    pub listen: [i32; 4],',
            '    pub listen_marker: [i32; 2],',
-           '    /// `Convo Choice`\'s line for this station, a page each.',
-           '    pub location: &\'static [&\'static [&\'static str]],',
+           '    /// `Convo Choice`\'s line for this station: its first page and the page after its last.',
+           '    pub location: [u8; 2],',
            '}',
            'pub struct Row {',
            '    pub label: &\'static str,',
@@ -325,10 +334,21 @@ def cook(regions=None):
         out.append(f'    Row {{ label: {_quote(r["label"])}, station: {r["station"]}, listed_when: {listed} }},')
     out.append('];')
     out.append(f'pub static TITLE: &str = {_quote(words["STATIONS"])};')
-    out.append('/// STAG_MEET, the `Meeting` conversation (and `Conversation Control`\'s `Meet`), one panel page each.')
-    out.append('pub static MEET: &[&[&str]] = ' + pages + ';')
+    end_pages = pages_of(end_key)
+    out.append('/// STAG_MEET, the `Meeting` conversation (and `Conversation Control`\'s `Meet`): first page, page after.')
+    out.append('pub const MEET: [u8; 2] = ' + pages + ';')
     out.append(f'/// {end_key}, `Exhausted`.')
-    out.append('pub static END_SPEAK: &[&[&str]] = ' + pages_of(end_key) + ';')
+    out.append('pub const END_SPEAK: [u8; 2] = ' + end_pages + ';')
+    line_starts.append(len(text[0]))
+    page_starts.append(len(line_starts) - 1)
+    if len(text[0]) >= 1 << 16 or len(page_starts) >= 255:
+        raise ValueError('the stag text tables outgrew their index types')
+    blob = text[0].replace('\\', '\\\\').replace('"', '\\"')
+    out.append('pub const MAX_LINES: usize = %d;' % max(page_starts[i + 1] - page_starts[i]
+                                                        for i in range(len(page_starts) - 1)))
+    out.append(f'pub static STAG_TEXT: [u8; {len(text[0])}] = *b"{blob}";')
+    out.append(f'pub static STAG_LINES: [u16; {len(line_starts)}] = [{", ".join(map(str, line_starts))}];')
+    out.append(f'pub static STAG_PAGES: [u8; {len(page_starts)}] = [{", ".join(map(str, page_starts))}];')
     OUTPUT.write_text('\n'.join(out) + '\n')
     dump(REPORT, {'format': 'HKSTAG01', 'stations': stations, 'menu': menu_rows, 'left_out': left_out,
                   'sha256': hashlib.sha256(OUTPUT.read_bytes()).hexdigest(),

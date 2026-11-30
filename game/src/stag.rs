@@ -99,6 +99,28 @@ pub struct Stag {
     release: bool,
 }
 
+/// A `Listen` line's pages in the text tables: its first and the one after its last.
+pub fn line_pages(line: Line, s: &Station) -> [u8; 2] {
+    match line {
+        Line::Meet => MEET,
+        Line::Location => s.location,
+        Line::End => END_SPEAK,
+    }
+}
+/// One page's lines out of the text tables, into `out`; returns how many.
+#[inline(always)]
+pub fn page_lines(page: u8, out: &mut [&'static str; MAX_LINES]) -> usize {
+    let first = STAG_PAGES[page as usize] as usize;
+    let last = STAG_PAGES[page as usize + 1] as usize;
+    let mut n = 0;
+    while n < last - first && n < MAX_LINES {
+        let (a, b) = (STAG_LINES[first + n] as usize, STAG_LINES[first + n + 1] as usize);
+        // The cook writes printable ASCII only (host/npc_dialogue.py `_quote`'s rule).
+        out[n] = unsafe { core::str::from_utf8_unchecked(&STAG_TEXT[a..b]) };
+        n += 1;
+    }
+    n
+}
 /// The `STATIONS` row of a scene.
 pub fn station_of(scene: usize) -> Option<u8> {
     STATIONS.iter().position(|s| s.scene == scene).map(|i| i as u8)
@@ -239,12 +261,8 @@ impl Stag {
         };
         match panel {
             Panel::Line(line, page) => {
-                let pages = match line {
-                    Line::Meet => MEET,
-                    Line::Location => s.location,
-                    Line::End => END_SPEAK,
-                };
-                if pressed & CIRCLE != 0 || (pressed & CROSS != 0 && page as usize + 1 >= pages.len()) {
+                let pages = line_pages(line, s);
+                if pressed & CIRCLE != 0 || (pressed & CROSS != 0 && page + 1 >= pages[1] - pages[0]) {
                     // `Talk End Anim`, `Box Down`: back to him, no menu.
                     self.cancel();
                 } else if pressed & CROSS != 0 {
@@ -256,7 +274,7 @@ impl Stag {
                     self.cancel();
                 } else if pressed & CROSS != 0 {
                     // `Box Down` goes on to `Open map`.
-                    self.panel = Some(if (page as usize) + 1 < MEET.len() {
+                    self.panel = Some(if page + 1 < MEET[1] - MEET[0] {
                         Panel::Meet(page + 1)
                     } else {
                         Panel::Menu(0)
@@ -436,17 +454,16 @@ mod live {
         let s = station();
         match s.panel {
             Some(Panel::Meet(page)) => {
-                panel_lines(MEET[page as usize], true);
+                let mut lines = [""; MAX_LINES];
+                let n = page_lines(MEET[0] + page, &mut lines);
+                panel_lines(&lines[..n], true);
                 true
             }
             Some(Panel::Line(line, page)) => {
-                let here = &STATIONS[s.here.unwrap_or(0) as usize];
-                let pages = match line {
-                    Line::Meet => MEET,
-                    Line::Location => here.location,
-                    Line::End => END_SPEAK,
-                };
-                panel_lines(pages[page as usize], page as usize + 1 < pages.len());
+                let pages = line_pages(line, &STATIONS[s.here.unwrap_or(0) as usize]);
+                let mut lines = [""; MAX_LINES];
+                let n = page_lines(pages[0] + page, &mut lines);
+                panel_lines(&lines[..n], pages[0] + page + 1 < pages[1]);
                 true
             }
             Some(Panel::Menu(cursor)) => {
@@ -547,7 +564,7 @@ mod tests {
         press(&mut st, &mut pd, None, s.travel, UP);
         assert_eq!(st.panel, Some(Panel::Meet(0)));
         assert!(pd.met);
-        for _ in 0..MEET.len() {
+        for _ in MEET[0]..MEET[1] {
             press(&mut st, &mut pd, None, s.travel, CROSS);
         }
         assert_eq!(st.panel, Some(Panel::Menu(0)));

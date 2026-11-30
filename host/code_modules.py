@@ -163,7 +163,8 @@ MODULES = {
     # The stag stations ride it too (game/src/stag.rs: the bell, the Stag, his menu): every station room places a bell
     # box, which is a toll machine row, so it carries the module. Guarded by `modules::loaded(TOLL)` the same way.
     'toll': ('*6hk_psx4toll4live4tick*', '*6hk_psx4toll4live7prepare*', '*6hk_psx4stag4live4tick*',
-             '*6hk_psx4stag4live7prepare*'),
+             '*6hk_psx4stag4live7prepare*', '*6hk_psx4stag9STAG_TEXT*', '*6hk_psx4stag10STAG_LINES*',
+             '*6hk_psx4stag10STAG_PAGES*'),
     'crawler': _sim('crawler_fsm') + _actor('advance_crawler_fsm'),
     # The shared HKFSM03 runtime's action code (hk_sim::fsm3_*, one source file per PlayMaker action family). The
     # kernel itself is resident: the simulation runs on the 1 KiB scratchpad stack, where the stack guard refuses
