@@ -921,7 +921,7 @@ enum IntroPlan {
 
 /// True when the guest is built without features: the shipping disc.
 fn shipping_guest() -> bool {
-    std::env::var_os("HK_GUEST_FEATURES").is_none_or(|f| f.is_empty())
+    std::env::var_os("HK_GUEST_FEATURES").is_none_or(|f| f.is_empty()) && !disc::dev_ram()
 }
 
 fn intro_plan(options: &Options, shipping: bool) -> IntroPlan {
@@ -2831,6 +2831,18 @@ fn main() {
         }
     }
     let root = root();
+    // A dev 8 MiB build (HK_DEV_RAM=8, host/dev_ram.py) runs only on a dev kit: its disc goes to a library the
+    // command names, never the user's disc library, which is what a console burn or an install reads.
+    if disc::dev_ram() {
+        let library = selected_library(&options);
+        let home = disc_library();
+        if options.library.is_none()
+            || library.canonicalize().ok().zip(home.canonicalize().ok()).is_some_and(|(a, b)| a == b)
+        {
+            eprintln!("error: HK_DEV_RAM=8 builds a dev-kit disc that never ships: pass --library <a lane directory>, not the disc library ({})", home.display());
+            std::process::exit(1);
+        }
+    }
     std::env::set_var("HK_DISC_LIBRARY", selected_library(&options));
     let result = match action.as_str() {
         "cook" => build(&root, &options, BuildMode::CookOnly),

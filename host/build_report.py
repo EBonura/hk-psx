@@ -77,6 +77,11 @@ def memory_budget(link_map,exe,arena_bytes,coverage_bytes=0):
         if span and code <= at < data and not name.startswith(('/', '.')):
             functions.append((span, name))
     biggest_size, biggest_name = max(functions, default=(None, None))
+    # HK_DEV_RAM=8 (host/dev_ram.py): buffers linked above the retail 2 MiB. Back in .bss they would come out of the
+    # free figure byte for byte (each is 4-aligned, as .bss's own rows are), so the retail figure is the difference.
+    # The layer assigns their bounds as absolute symbols (no section is allocated above 2 MiB).
+    bounds=[re.search(r'\b'+n+r' = (0x[0-9a-fA-F]+)',text) for n in ('__hk_dev_high_start','__hk_dev_high_end')]
+    high_bytes=int(bounds[1][1],16)-int(bounds[0][1],16) if all(bounds) else 0
     pc16 = 1 << 17
     return {'largest_text_bytes':biggest_size,'largest_text_symbol':biggest_name,
             'pc16_branch_range_bytes':pc16,
@@ -87,6 +92,7 @@ def memory_budget(link_map,exe,arena_bytes,coverage_bytes=0):
             'static_end':hex(static_end),'stack_reserved_bytes':stack_bytes,'stack_floor':hex(stack_floor),
             'unallocated_before_stack_bytes':gap,'module_pool_bytes':pool_bytes,
             'free_below_pool_bytes':gap-pool_bytes,'main_frame_bytes':main_frame,
+            'dev_high_bytes':high_bytes,'retail_free_below_pool_bytes':gap-pool_bytes-high_bytes,
             'reserved_bytes_beyond_main_frame':stack_bytes-main_frame,
             'scene_arena_bytes':arena_bytes,'scene_arena_count':arena_total//arena_bytes,
             'scene_arenas_total_bytes':arena_total,'coverage_arena_bytes':coverage_bytes,
@@ -122,6 +128,12 @@ def main():
     link_map=link_map_path(telemetry)
     report['link_map']={'path':str(link_map),'sha256':sha(link_map)}
     report['memory']=memory_budget(link_map,outputs['exe'],report['packed_scenes']['scene_arena_bytes'],report['scene_coverage']['arena_bytes'])
+    import dev_ram
+    if dev_ram.ON or report['memory']['dev_high_bytes']:
+        report['dev_ram']={'ram_mib':8,'ships':False,'disc':dev_ram.disc_name('Hollow Knight (hk-psx)'),
+                           'high_buffers':[name for name,_ in dev_ram.HIGH_BUFFERS],'high_bytes':report['memory']['dev_high_bytes'],
+                           'retail_free_below_pool_bytes':report['memory']['retail_free_below_pool_bytes'],
+                           'note':'Needs a dev kit (8 MiB). Never install, burn or release this disc.'}
     report['ambience']=json.load(open(ROOT/'.hkpsx/ambience.json'))
     report['focus_audio']=json.load(open(ROOT/'.hkpsx/focus-audio.json'))
     report['disc_chunk_count']=len(report['packed_scenes']['scenes'])+len(report['ambience']['clips'])+len(report['packed_scenes']['atlases'])+1+len(report['scene_coverage']['bundles'])+len(report['packed_scenes'].get('world_metadata',[]))
@@ -137,5 +149,10 @@ def main():
               f"{memory['pc16_branch_range_bytes']:,} a MIPS PC16 branch reaches. It links only "
               'while no branch pair inside it spans too far.',flush=True)
     print('Build report:',build_report_path(telemetry,pgo=args.pgo),flush=True)
+    if 'dev_ram' in report:
+        retail=report['dev_ram']['retail_free_below_pool_bytes']
+        print(f"DEV 8 MiB BUILD (HK_DEV_RAM=8): not a shipping disc. {report['dev_ram']['high_bytes']:,} B linked above 2 MiB; "
+              f"on a retail console the image would be {'under' if retail>=0 else 'OVER'} budget by {abs(retail):,} B "
+              '(free below the module pool).',flush=True)
 
 if __name__=='__main__':main()

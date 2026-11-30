@@ -308,7 +308,9 @@ def build(telemetry=False, candidate=False, residency="scene_gate", run_prepass=
     # Ordinary publication uses the shared SDK tool; profiling retains its own path.
     if profile is None:os.environ["HK_SHARED_PUBLISHER"]="1"
     if code_modules.MEASURE_OVERLAP and not work:raise ValueError('HK_MEASURE_OVERLAP is for measurement builds under --work only')
-    layered=code_modules.layer(base_linker.read_text())
+    import dev_ram
+    # HK_DEV_RAM=8 (host/dev_ram.py) moves the listed buffers above 2 MiB; off, the script is the same text.
+    layered=dev_ram.layer(code_modules.layer(base_linker.read_text()))
     linker=out/f'hk-psx-ovl-{hashlib.sha256(layered.encode()).hexdigest()[:16]}.ld'
     linker.write_text(layered)
     # The boot splash's memory (the SDK's psoxide-boot.ld) runs from the module pool before the title module installs.
@@ -366,7 +368,7 @@ def build(telemetry=False, candidate=False, residency="scene_gate", run_prepass=
     if not link_map.exists():
         run(['cargo','clean','--release','--target','mipsel-sony-psx','-p','hk-psx'],cwd=ROOT/'game',env=env)
     cmd=['cargo','build','--locked','--release']
-    features=(['emulator-telemetry'] if telemetry else [])+[f for f in os.environ.get('HK_GUEST_FEATURES','').split(',') if f]+(['audio-probe'] if os.environ.get('HK_AUDIO_PROBE') else [])+(['intro'] if os.environ.get('HK_INTRO')=='1' else [])+(['hornet'] if code_modules.HORNET else [])
+    features=(['emulator-telemetry'] if telemetry else [])+[f for f in os.environ.get('HK_GUEST_FEATURES','').split(',') if f]+(['audio-probe'] if os.environ.get('HK_AUDIO_PROBE') else [])+(['intro'] if os.environ.get('HK_INTRO')=='1' else [])+(['hornet'] if code_modules.HORNET else [])+([dev_ram.FEATURE] if dev_ram.ON else [])
     if features:cmd+=['--features',','.join(features)]
     run(cmd,cwd=ROOT/'game',env=env)
     linked=guest_target/'mipsel-sony-psx/release/hk-psx.exe'

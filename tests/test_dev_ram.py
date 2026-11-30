@@ -1,0 +1,77 @@
+"""HK_DEV_RAM=8 (host/dev_ram.py): the dev 8 MiB link layer, the disc name and the refused values."""
+import importlib
+import os
+import re
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'host'))
+
+SCRIPT = ('MEMORY {\n'
+          '    IMAGE (rwx) : ORIGIN = 0, LENGTH = 1\n'
+          '    MODLINK (rwx) : ORIGIN = 0x90000000, LENGTH = 0x10000\n'
+          '}\n'
+          'SECTIONS {\n'
+          '    .text : {\n'
+          '    }\n'
+          '    .bss (NOLOAD) : {\n'
+          '        *(.bss .bss.*);\n'
+          '    }\n'
+          '}\n')
+
+
+def load(value):
+    env = {k: v for k, v in os.environ.items() if k != 'HK_DEV_RAM'}
+    if value is not None:
+        env['HK_DEV_RAM'] = value
+    with patch.dict(os.environ, env, clear=True):
+        import dev_ram
+        return importlib.reload(dev_ram)
+
+
+class DevRam(unittest.TestCase):
+    def tearDown(self):
+        load(None)
+
+    def test_off_leaves_the_script_and_the_name(self):
+        for value in (None, '', '0', '2'):
+            dev_ram = load(value)
+            self.assertFalse(dev_ram.ON)
+            self.assertEqual(dev_ram.layer(SCRIPT), SCRIPT)
+            self.assertEqual(dev_ram.disc_name('Hollow Knight (hk-psx)'), 'Hollow Knight (hk-psx)')
+
+    def test_on_gives_the_buffers_addresses_above_2_mib_and_allocates_nothing_there(self):
+        dev_ram = load('8')
+        out = dev_ram.layer(SCRIPT)
+        # No section and no memory region above 2 MiB: the shared publisher refuses any allocated section
+        # outside the resident image's bounds.
+        self.assertNotIn('NOLOAD) : {\n        __hk', out)
+        self.assertNotIn('DEVHIGH', out)
+        self.assertIn('    __hk_dev_high_start = 0x80200000;\n', out)
+        self.assertIn('    HK_MUSIC_FIFO = 0x80200000;\n', out)
+        self.assertIn(f'    __hk_dev_high_end = {0x80200000 + dev_ram.high_bytes():#x};\n', out)
+        self.assertLess(out.index('HK_MUSIC_FIFO ='), out.index('    .text : {'))
+        self.assertEqual(dev_ram.disc_name('Hollow Knight (hk-psx)'), 'Hollow Knight (hk-psx) DEV-8MB')
+
+    def test_the_moved_sizes_match_the_guest(self):
+        dev_ram = load('8')
+        src = (ROOT / 'game/src/audio_stream.rs').read_text()
+        sectors = int(re.search(r'const FIFO_SECTORS: usize = (\d+);', src)[1])
+        sector = int(re.search(r'const SECTOR: usize = (\d+);', src)[1])
+        self.assertEqual(dict(dev_ram.HIGH_BUFFERS)['HK_MUSIC_FIFO'], sectors * sector)
+
+    def test_other_values_are_refused(self):
+        with self.assertRaises(ValueError):
+            load('4')
+
+    def test_a_changed_script_is_refused(self):
+        dev_ram = load('8')
+        with self.assertRaises(ValueError):
+            dev_ram.layer(SCRIPT.replace('    .text : {', '    .code : {'))
+
+
+if __name__ == '__main__':
+    unittest.main()

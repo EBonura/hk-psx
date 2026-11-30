@@ -5,6 +5,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # The disc's name in the library, as in host/hk-build/disc.rs (DISC_NAME).
 DISC_NAME = 'Hollow Knight (hk-psx)'
+# HK_DEV_RAM=8 (host/dev_ram.py): a dev kit's disc, never the shipping pair's name.
+import dev_ram as _dev_ram
+DISC_NAME = _dev_ram.disc_name(DISC_NAME)
 DISC_LIBRARY = Path(os.environ['HK_DISC_LIBRARY']) if 'HK_DISC_LIBRARY' in os.environ else Path.home() / 'Downloads' / 'ps1 games'
 
 

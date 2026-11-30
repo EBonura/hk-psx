@@ -1,0 +1,76 @@
+"""HK_DEV_RAM=8: a development build that needs a dev kit's 8 MiB of main RAM. It never ships.
+
+Development boards (DTL-H2000 class) had 8 MiB of main RAM where a retail console has 2 MiB, mirrored
+four times across 0x80000000..0x80800000. A build made this way runs only on such a board, or on an
+emulator built to model one (PSoXide's `devkit-ram` feature): it lets a feature be run and checked
+while the resident image is still over the retail budget, before the RAM is won back.
+
+What changes, and nothing else:
+
+* The link. A few large zero-initialised buffers (`HIGH_BUFFERS`) are not defined by the guest at all in
+  this mode: it declares them `extern`, and the layered linker script gives each an absolute address from
+  0x80200000 up, above the retail RAM. No section is allocated there, so the shared module publisher (SDK
+  psoxide-hazard `overlay_pack`, which refuses any allocated section above 2 MiB or outside its
+  resident/cold ownership) sees the same sections as a retail link. The EXE is unchanged in kind: no byte
+  of it lands above 2 MiB, and the stack, the module pool, the scene core's window and every other address
+  the retail layout fixes stay where they are. The low image gains the buffers' room, so code and data
+  that no longer fit 2 MiB still link. Nothing clears them: the buffers moved are ones the game fills
+  before it reads them, and an emulator powers on with RAM zeroed. `__hk_dev_high_start` and
+  `__hk_dev_high_end` bound them in the map (tools/ram_ledger.py, host/build_report.py read them).
+* The guest: feature `dev-ram-8m`, which makes `main` stop at once (a BREAK, the fault the gates
+  count) when the RAM above 2 MiB is a mirror of the RAM below it, as on a retail console.
+* The name: the disc is `Hollow Knight (hk-psx) DEV-8MB` with volume `HKDEV8`, so it can never replace
+  or pass for the shipping pair. (dist/hk-psx.exe, an internal copy, keeps its name; its gate receipt names
+  the feature.)
+* The refusals: hk-build will not write a DEV disc to the user's disc library (the default `--library`),
+  and does not pin docs/BUDGET.md from it. The build report carries `dev_ram` with `ships: false` and
+  the retail figure: how far over or under the 2 MiB budget the image would be with the buffers back
+  in `.bss` (tools/ram_ledger.py prints it for any build).
+"""
+import os
+
+_VALUE = os.environ.get('HK_DEV_RAM', '').strip()
+if _VALUE not in ('', '0', '2', '8'):
+    raise ValueError(f'HK_DEV_RAM={_VALUE!r}: 8 (a dev kit\'s 8 MiB) or unset/0/2 (the retail console)')
+ON = _VALUE == '8'
+
+FEATURE = 'dev-ram-8m'
+DISC_SUFFIX = ' DEV-8MB'
+VOLUME = 'HKDEV8'
+# The RAM a dev kit has past the retail 2 MiB, as KSEG0 addresses.
+HIGH_BASE = 0x80200000
+HIGH_END = 0x80800000
+# Buffers moved above 2 MiB, by their `#[no_mangle]` name and size in bytes (the guest declares each one `extern`
+# under `dev-ram-8m`). Zero-initialised buffers only, each one the game writes before it reads (the music FIFO:
+# the CD fills a sector before the ring uploads it; its size is audio_stream.rs FIFO_BYTES, which
+# tests/test_dev_ram.py checks). Another buffer joins the list only when the overrun outgrows these.
+HIGH_BUFFERS = (('HK_MUSIC_FIFO', 90_112),)
+
+
+def high_bytes():
+    """The bytes the moved buffers take above 2 MiB (each 4-aligned)."""
+    return sum((size + 3) & ~3 for _, size in HIGH_BUFFERS)
+
+
+def layer(script):
+    """The layered linker script (code_modules.layer's output) with each moved buffer's absolute address assigned
+    before `.text`. Unchanged when the mode is off."""
+    if not ON:
+        return script
+    import re
+
+    at = HIGH_BASE
+    rows = ['    /* hk-psx HK_DEV_RAM=8 (host/dev_ram.py): buffers above the retail 2 MiB. A dev kit only. */',
+            f'    __hk_dev_high_start = {at:#x};']
+    for name, size in HIGH_BUFFERS:
+        rows.append(f'    {name} = {at:#x};')
+        at += (size + 3) & ~3
+    if at > HIGH_END:
+        raise ValueError('the moved buffers do not fit the dev kit\'s RAM')
+    rows += [f'    __hk_dev_high_end = {at:#x};', '']
+    out, count = re.subn(r'^(    \.text : \{)$', '\n'.join(rows) + r'\n\1', script, flags=re.M)
+    if count != 1:
+        raise ValueError('linker script changed; review the dev 8 MiB layer: .text')
+    return out
+def disc_name(name):
+    return name + DISC_SUFFIX if ON else name
