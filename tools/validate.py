@@ -228,8 +228,38 @@ def main():
     if word(state/'combat-ram.bin','__psx_rt_fault_count'):raise ValueError('Combat runtime exception')
     combat.update(grass_cut_mask=cut,nail_attacks=swings,sfx=sfx(state/'combat-ram.bin'))
     if combat['sfx']['nail']!=swings:raise ValueError('Accepted nail attack did not play exactly one swing sound')
-    reset=launch('final-reset',paths['cue'],['--stop-at-poll',170,'--dump-display',out/'reset.ppm',
-                 '--dump-ram',state/'reset-ram.bin'],presses=COMBAT_ROUTE+',104:start:1,107:up:1,110:up:1,113:cross:1,116:up:1,119:up:1,122:cross:1,125:cross:1')
+    # Reset session is a test disc's row (game/src/pause.rs `reset_row`): this disc carries the development reset as a code
+    # module read on demand (host/code_modules.py ON_DEMAND) but has no row that asks for it, and its pause list ends with
+    # Quit to Menu, which these presses would otherwise walk into. The rows are one byte of data, HK_PAUSE_ROWS, so a copy of
+    # this disc whose EXE holds the route-input twin's value has the twin's rows and this disc's code and chunks: the presses
+    # below (recorded on that layout) confirm the reset, and the module is read from this disc.
+    pause_rs=ROOT/'game/src/pause.rs'
+    ship_rows,twin_rows=rustsrc.const_int(pause_rs,'QUIT'),rustsrc.const_int(pause_rs,'RESET')
+    rows_symbol=re.search(r'^([0-9a-f]+)\s+.*\sHK_PAUSE_ROWS$',link_map,re.MULTILINE)
+    if not rows_symbol:raise ValueError('Missing validation symbol: HK_PAUSE_ROWS')
+    exe_bytes=paths['exe'].read_bytes()
+    rows_at=2048+int(rows_symbol[1],16)-struct.unpack_from('<I',exe_bytes,0x18)[0]
+    if exe_bytes[rows_at]!=ship_rows:raise ValueError(f'HK_PAUSE_ROWS is {exe_bytes[rows_at]} in the shipping EXE, not {ship_rows}')
+    with tempfile.TemporaryDirectory(prefix='.hk-psx-reset-',dir=DISC_LIBRARY) as temp:
+        reset_bin=Path(temp)/'hk-psx-reset.bin'
+        reset_cue=reset_bin.with_suffix('.cue')
+        shutil.copyfile(paths['bin'],reset_bin)
+        with reset_bin.open('r+b') as disc:
+            # The EXE's file on the disc: the sector whose user data is its first 2048 bytes, the rest following it.
+            sector=0
+            while True:
+                disc.seek(sector*2352+24);user=disc.read(2048)
+                if len(user)<2048:raise ValueError('The shipping EXE is not on the disc')
+                if user==exe_bytes[:2048]:break
+                sector+=1
+            patched=(sector+rows_at//2048)*2352+24+rows_at%2048
+            disc.seek(patched-rows_at%2048)
+            if disc.read(2048)!=exe_bytes[rows_at//2048*2048:rows_at//2048*2048+2048]:
+                raise ValueError('The EXE on the disc differs from the shipping EXE')
+            disc.seek(patched);disc.write(bytes([twin_rows]))
+        reset_cue.write_text('FILE "hk-psx-reset.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n')
+        reset=launch('final-reset',reset_cue,['--stop-at-poll',170,'--dump-display',out/'reset.ppm',
+                     '--dump-ram',state/'reset-ram.bin'],presses=COMBAT_ROUTE+',104:start:1,107:up:1,110:up:1,113:cross:1,116:up:1,119:up:1,122:cross:1,125:cross:1')
     if word(state/'reset-ram.bin','HK_GRASS_CUT_MASK') or word(state/'reset-ram.bin','HK_NAIL_ATTACK_COUNT'):
         raise ValueError('The Cheats page Reset session failed to clear grass/nail state')
     if word(state/'reset-ram.bin','__psx_rt_fault_count'):raise ValueError('Reset runtime exception')
