@@ -1202,11 +1202,42 @@ static mut THORNS: hk_sim::thorns::Counter = hk_sim::thorns::Counter::new();
 #[inline(never)]
 fn thorns_due(vitals: &hk_sim::Vitals, damage: u16) -> u16 {
     // SAFETY: single-threaded guest; only the simulation tick touches it.
-    unsafe { (*core::ptr::addr_of_mut!(THORNS)).tick(vitals, damage) }
+    let counter = unsafe { &mut *core::ptr::addr_of_mut!(THORNS) };
+    let strike = counter.tick(vitals, damage);
+    // `Counter Start`'s `AudioPlayerOneShotSingle`: `hero_thorn_counter`, from the spell block where it is in SPU.
+    if counter.started() {
+        scene_sfx::play(scene_sfx::HERO_THORN_COUNTER);
+    }
+    strike
+}
+/// Ticks the Knight was held by Thorns of Agony's counter, for the walks.
+#[no_mangle]
+pub static mut HK_THORN_HELD: u32 = 0;
+/// `Counter Start` to `Counter End`: the Knight is held where he is (hk_sim::thorns::Counter::holding).
+fn thorns_holding() -> bool {
+    // SAFETY: as `thorns_due`.
+    unsafe { (*core::ptr::addr_of!(THORNS)).holding() }
 }
 fn thorns_reset() {
     // SAFETY: as `thorns_due`.
     unsafe { (*core::ptr::addr_of_mut!(THORNS)).reset() }
+}
+/// Fury of the Fallen's `Fury` FSM (hk_sim::fury): ticked at the start of a simulation tick, so it sees the hits of the
+/// tick before, as the FSM's one-frame `Pause` after `HERO DAMAGED` does.
+static mut FURY: hk_sim::fury::Fury = hk_sim::fury::Fury::new();
+/// Times the charm woke (`Activate`), for the walks.
+#[no_mangle]
+pub static mut HK_FURY_WAKES: u32 = 0;
+#[inline(never)]
+fn fury_tick(vitals: &hk_sim::Vitals, fury: (u16, u16, u16)) {
+    let at = if fury.0 == 0 { 0 } else { fury.2 };
+    // SAFETY: single-threaded guest; only the simulation tick touches it.
+    let change = unsafe { (*core::ptr::addr_of_mut!(FURY)).tick(at, vitals.health, vitals.blue_health) };
+    if change == Some(hk_sim::fury::Change::Woke) {
+        // `Activate`'s `AudioPlayerOneShotSingle`: `hero_fury_charm_burst`, from the spell block where it is in SPU.
+        scene_sfx::play(scene_sfx::HERO_FURY_CHARM_BURST);
+        unsafe { HK_FURY_WAKES = HK_FURY_WAKES.wrapping_add(1) };
+    }
 }
 /// UPDATE: one simulation tick that the player's input drives. Death and the
 /// hazard respawn take the tick instead when they are owed one.
@@ -1223,6 +1254,7 @@ pub fn simulate(
 ) {
     battle_gates::tick();
     hit_fx::tick();
+    fury_tick(&game.vitals, hero_params::get(game.settings.cheats).fury);
     crate::hud::tick(game.vitals.health, game.vitals.soul, game.geo.wallet());
     crate::hurt_fx::tick(game.vitals.health, game.vitals.dead, [game.player.x, game.player.y]);
     ability_fx::tick();
@@ -1371,7 +1403,8 @@ pub fn simulate(
         // and the Focus starts instead. One button, two moves.
         let cast_button =
             pad.is_held(input::bind::CAST) && !read_consumes && game.vitals.can_control();
-        let cast_blocked = !game.vitals.can_control() || game.door.pending() || read_consumes;
+        let cast_blocked =
+            !game.vitals.can_control() || game.door.pending() || read_consumes || thorns_holding();
         game.cast.has_fireball =
             game.settings.cheats.spell || persist::level(persist::FIREBALL_LEVEL) > 0;
         // Dive and Wraiths: a level above 1 plays as level 1 (host/spells.py).
@@ -1451,6 +1484,7 @@ pub fn simulate(
                 can_start: game.vitals.can_control()
                     && !game.player.casting()
                     && !game.door.pending()
+                    && !thorns_holding()
                     && (!game.nail.active || game.nail.age >= hero.focus.attack_recovery_ticks),
             },
             &mut game.vitals,
@@ -1524,7 +1558,8 @@ pub fn simulate(
             pad.is_held(input::bind::SUPER_DASH)
                 && game.vitals.can_control()
                 && !locked_for_dash(&game.focus, &game.door, &game.bench)
-                && !game.player.hard_landing(),
+                && !game.player.hard_landing()
+                && !thorns_holding(),
         );
         // Dashmaster's `DASH_COOLDOWN_CH` is armed here.
         game.player.dash_input(
@@ -1532,7 +1567,8 @@ pub fn simulate(
             pad.is_held(input::bind::DASH)
                 && game.vitals.can_control()
                 && !locked_for_dash(&game.focus, &game.door, &game.bench)
-                && !game.player.hard_landing(),
+                && !game.player.hard_landing()
+                && !thorns_holding(),
         );
         // The seated prompt owns input while it is up, so the bench
         // neither reads a leave press nor starts another rest.
@@ -1651,7 +1687,9 @@ pub fn simulate(
             || game.pickups.kneeling()
             // `Update` skips LookForInput in `hard_landing`, and CanJump, CanAttack and CanDash
             // refuse the state: no steering, jump, dash or strike until the timer runs out.
-            || game.player.hard_landing();
+            || game.player.hard_landing()
+            // Thorns of Agony's `Counter Start` relinquishes control until `Counter End`.
+            || thorns_holding();
         // Take Control: the Dream Nail owns the Knight from Start to End.
         game.dream.has_dream_nail =
             game.settings.cheats.dream || persist::player(persist::HAS_DREAM_NAIL);
@@ -1682,6 +1720,13 @@ pub fn simulate(
         }
         if game.door.apply_entry(&mut game.player) {
             // Source entry owns position/animation while input is locked.
+        } else if thorns_holding() {
+            // `Thorn Counter`: `SetPosition` and a zero `SetVelocity2d` every frame and no gravity, so not even a
+            // recoil moves him until `Counter End`.
+            game.player.vy = 0;
+            game.player.jumping = false;
+            game.player.was_jump = pad.is_held(button::CROSS);
+            unsafe { HK_THORN_HELD = HK_THORN_HELD.wrapping_add(1) };
         } else if game.bench.locks_control() {
             // Seated or getting off: the bench owns position and animation.
             game.player.grounded = true;
