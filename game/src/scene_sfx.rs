@@ -195,10 +195,10 @@ pub fn upload(scene: usize, bytes: &[u8]) {
         HK_SCENE_SFX_BYTES = HK_SCENE_SFX_BYTES.saturating_add(total);
     }
 }
-/// The events whose clip is a looped AudioSource: the three older ones, and the catalogue's run of family and NPC
+/// The events whose clip is a looped AudioSource: the four older ones, and the catalogue's run of family and NPC
 /// loops (host/hk-cook/src/scene_sfx.rs, consecutive from `buzzer_fly`).
 const fn is_loop(event: u8) -> bool {
-    matches!(event, MINER_IDLE_HUM | ZOMBIE_GUARD_RUN_LOOP | HORNET_RUN_LOOP)
+    matches!(event, MINER_IDLE_HUM | ZOMBIE_GUARD_RUN_LOOP | HORNET_RUN_LOOP | BIG_BUZZER_FLYING_LOOP)
         || (event >= BUZZER_FLY && event <= FAT_GRUBFATHER_GRUBS_BELLY_LOOP)
 }
 /// Turn an uploaded one-shot into a looping sample. The cook ends every clip with a silent

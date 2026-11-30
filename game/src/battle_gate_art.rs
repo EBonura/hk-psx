@@ -8,7 +8,7 @@
 //! this only turns that into quads. An open gate is not invisible: `BG Opened`
 //! is the gate's tip under its lintel, and the closed pose is the whole gate.
 use crate::battle_gates::{
-    self, ART, EFFECT_OFFSET, GATES, POSITION, SHEETS, SPRITE_BOX, SPRITE_RECT,
+    self, ART, BONE, EFFECT_OFFSET, GATES, MIRROR, POSITION, SHEETS, SPRITE_BOX, SPRITE_RECT,
 };
 use hk_format::Room;
 
@@ -39,6 +39,9 @@ pub struct Draws {
     texture: [u16; SHEETS],
     origin: [[i32; 2]; MAX_DRAWS],
     sprite: [u8; MAX_DRAWS],
+    /// Draw i is mirrored in x (a gate at scale x -1, and its flash). Up to 40 draws, past
+    /// a 32-bit mask, and the guest names no wider integer.
+    mirror: [bool; MAX_DRAWS],
 }
 
 impl Draws {
@@ -47,11 +50,13 @@ impl Draws {
         texture: [0; SHEETS],
         origin: [[0; 2]; MAX_DRAWS],
         sprite: [0; MAX_DRAWS],
+        mirror: [false; MAX_DRAWS],
     };
-    fn push(&mut self, origin: [i32; 2], sprite: usize) {
+    fn push(&mut self, origin: [i32; 2], sprite: usize, mirror: bool) {
         if self.count < MAX_DRAWS {
             self.origin[self.count] = origin;
             self.sprite[self.count] = sprite as u8;
+            self.mirror[self.count] = mirror;
             self.count += 1;
         }
     }
@@ -84,9 +89,12 @@ pub fn prepare(
             continue;
         }
         let (sprite, effect) = battle_gates::sprites(gate);
-        draws.push(p, sprite);
+        let mirror = MIRROR >> gate & 1 != 0;
+        draws.push(p, sprite, mirror);
         if let Some(effect) = effect {
-            draws.push([p[0] + EFFECT_OFFSET[0], p[1] + EFFECT_OFFSET[1]], effect);
+            let offset = EFFECT_OFFSET[(BONE >> gate & 1) as usize];
+            let dx = if mirror { -offset[0] } else { offset[0] };
+            draws.push([p[0] + dx, p[1] + offset[1]], effect, mirror);
         }
     }
     // Each sheet a drawn sprite sits on, once; a sheet with no room drops its
@@ -118,6 +126,7 @@ pub fn prepare(
             if kept & (1 << SPRITE_RECT[draws.sprite[i] as usize][0]) != 0 {
                 draws.origin[n] = draws.origin[i];
                 draws.sprite[n] = draws.sprite[i];
+                draws.mirror[n] = draws.mirror[i];
                 n += 1;
             }
         }
@@ -136,7 +145,10 @@ impl Draws {
             let sprite = self.sprite[i] as usize;
             let b = SPRITE_BOX[sprite];
             let r = SPRITE_RECT[sprite];
-            let coords = [(b[0], b[3]), (b[2], b[3]), (b[0], b[1]), (b[2], b[1])];
+            // A mirrored gate (scale x -1) shows its sprite flipped about its origin: each corner's
+            // x negated, so the texture's left column lands on the right.
+            let sx = if self.mirror[i] { -1 } else { 1 };
+            let coords = [(sx * b[0], b[3]), (sx * b[2], b[3]), (sx * b[0], b[1]), (sx * b[2], b[1])];
             let mut v = [(0i16, 0i16); 4];
             for (k, (x, y)) in coords.iter().enumerate() {
                 v[k] = (

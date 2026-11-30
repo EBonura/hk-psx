@@ -82,10 +82,12 @@ pub struct Kinds {
     pub boss: bool,
     /// A Mossman_Shaker stands here: its gas attack and its death burst raise the scene's boss emitters (`SHAKER_LOOK`).
     pub shaker: bool,
+    /// The Vengefly King (`Giant Buzzer`) hangs here: its corpse's `Steam` and `Blow` raise them (`VENGEFLY_KING_LOOK`).
+    pub vengefly_king: bool,
 }
 impl Kinds {
     pub fn any(self) -> bool {
-        self.door || self.cocoon || self.jar || self.rocks || self.breakables || self.boss || self.shaker
+        self.door || self.cocoon || self.jar || self.rocks || self.breakables || self.boss || self.shaker || self.vengefly_king
     }
 }
 
@@ -98,6 +100,7 @@ pub fn detect(sc: &Scene) -> Kinds {
             "GameObject" => match o.tree.get("m_Name").and_then(Value::str).as_deref() {
                 Some("Hallownest_Main_Gate") => k.door = true,
                 Some(name) if name.starts_with("Mossman_Shaker") => k.shaker = true,
+                Some("Giant Buzzer") => k.vengefly_king = true,
                 Some("Grub Bottle") => k.jar = true,
                 Some(name) if name.starts_with("Geo Rock") => k.rocks = true,
                 _ => {}
@@ -786,6 +789,9 @@ pub fn collect(
     if kinds.shaker {
         push_boss_look(c, scene_id, gravity, &SHAKER_LOOK)?;
     }
+    if kinds.vengefly_king {
+        push_boss_look(c, scene_id, gravity, &VENGEFLY_KING_LOOK)?;
+    }
     Ok(())
 }
 
@@ -1106,6 +1112,79 @@ const FALSE_KNIGHT_LOOK: BossLook = BossLook {
             front: true,
         },
     ],
+};
+/// `Corpse Giant Buzzer`. `Steam` (3 s): SpawnBloodTime every 0.1 s, 12 to 15 drops of the infected orange at 24 to 30
+/// units/s all round, and the `Smoker` puffing; raised every twelve ticks, the drops thinned to a share of a raise.
+/// `Blow`: FlingObjects of the eight `Chunks` at 5 to 20 units/s between 40 and 140 degrees, dark shell pieces, with the
+/// last orange spray. The particle cells are the soft discs every boss look uses; sizes and colours are an estimate
+/// from the source's numbers, not matched to frames of the original.
+const VENGEFLY_KING_LOOK: BossLook = BossLook {
+    name: "Vengefly King",
+    bleed: &[
+        Layer {
+            count: 8,
+            size: [0.35, 0.45],
+            cell: 0.35,
+            speed: [24.0, 30.0],
+            angle: [0.0, 360.0],
+            life: [14, 24],
+            spread: [0.6, 0.6],
+            alpha: 1.0,
+            tint: [235.0, 120.0, 30.0],
+            gravity_scale: 0.6,
+            lift: 0.6,
+            stretch: 0.0,
+            front: true,
+        },
+        Layer {
+            count: 2,
+            size: [1.6, 2.2],
+            cell: 2.2,
+            speed: [1.0, 3.0],
+            angle: [60.0, 120.0],
+            life: [40, 60],
+            spread: [0.8, 0.5],
+            alpha: 0.35,
+            tint: [120.0, 110.0, 120.0],
+            gravity_scale: 0.0,
+            lift: 1.0,
+            stretch: 0.0,
+            front: false,
+        },
+    ],
+    burst: &[
+        Layer {
+            count: 8,
+            size: [0.7, 1.0],
+            cell: 0.35,
+            speed: [5.0, 20.0],
+            angle: [40.0, 140.0],
+            life: [50, 80],
+            spread: [0.6, 0.6],
+            alpha: 1.0,
+            tint: [70.0, 60.0, 75.0],
+            gravity_scale: 1.0,
+            lift: 0.6,
+            stretch: 0.0,
+            front: true,
+        },
+        Layer {
+            count: 24,
+            size: [0.35, 0.45],
+            cell: 0.35,
+            speed: [10.0, 26.0],
+            angle: [0.0, 360.0],
+            life: [20, 36],
+            spread: [0.8, 0.8],
+            alpha: 1.0,
+            tint: [235.0, 120.0, 30.0],
+            gravity_scale: 0.6,
+            lift: 0.6,
+            stretch: 0.0,
+            front: true,
+        },
+    ],
+    hit: &[],
 };
 /// The Mossman_Shaker's spores. The original's gas is three ParticleSystems (Gas Antic, Gas Attack, Gas Idle) this port has no
 /// presentation for: the gas attack raises `bleed` every twelve ticks (soft yellow-green clouds that spread from the body and

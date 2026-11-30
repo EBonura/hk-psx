@@ -22,6 +22,7 @@ def corpse_source(source, scene, actor):
     if kind=='AcidFlyer':return _acid_flyer_corpse_source(source,scene,actor)
     if kind=='EggSac':return _egg_sac_corpse_source(source,scene,actor)
     if kind=='HuskGuard':return _guard_corpse_source(source,scene,actor)
+    if kind=='MossKnight':return _moss_knight_corpse_source(source,scene,actor)
     # A controller whose recognizer states it leaves no corpse is answered, not
     # refused. The False Knight is admitted invincible because Check Health
     # restores its body rather than letting it die, so nothing of it ever falls.
@@ -119,6 +120,53 @@ def corpse_source(source, scene, actor):
             'spawn_offset':[round(offset['x']*65536),round(offset['y']*65536)], 'gravity':48*65536,'breaker':False,'fling_speed':round(death['corpseFlingSpeed']*65536),'bounce_factor':round(expected_bounce*65536),'land_delay_ticks':60,
             'limitations':['Corpse Steam/Flame and infected wave/spatter remain separate particle/effect work',
                             'Fixed-point terrain solver is not complete Box2D; bounce RNG is deterministic per source, not Unity global RNG']}
+
+def _moss_knight_corpse_source(source,scene,actor):
+    """`Corpse Moss Knight`: fling 16 from (0, 1), gravity 0.8, ObjectBounce 0.3, Death Air (3 at 12) and
+    Death Land (4 at 12) both once, drawn at the knight's tk2d scale 1.18. Its sprites define no collider,
+    so the serialized box is the corpse's body as authored."""
+    components=list(_components(scene,actor['game_object']))
+    deaths=[d for _,typ,d in components if typ=='EnemyDeathEffects']
+    if len(deaths)!=1:raise ValueError('actor needs exactly one EnemyDeathEffects')
+    death=deaths[0]
+    if any(death[k] for k in ('isCorpseRecyclable','corpseFacesRight','lowCorpseArc','rotateCorpse')) or death['corpseFlingSpeed']!=16 \
+            or death['corpseSpawnPoint']!={'x':0.,'y':1.,'z':0.} or death['playerDataName']!='MossKnight':
+        raise ValueError('unsupported Moss Knight corpse launch')
+    obj=source.ref(scene.file,death['corpsePrefab']);go=source.read(obj)
+    if go['m_Name']!='Corpse Moss Knight':raise ValueError('unvalidated Moss Knight corpse prefab '+go['m_Name'])
+    parts={}
+    for ref in go['m_Component']:
+        component=source.ref(obj.assets_file,ref['component']);typ=source.typename(component)
+        if typ in parts:raise ValueError('duplicate corpse component')
+        parts[typ]=(component,source.read(component))
+    required=('Corpse','tk2dSprite','tk2dSpriteAnimator','Rigidbody2D','BoxCollider2D','ObjectBounce','Transform')
+    if any(k not in parts for k in required):raise ValueError('incomplete corpse prefab')
+    corpse=parts['Corpse'][1];body=parts['Rigidbody2D'][1];bounce=parts['ObjectBounce'][1]
+    # `deathStun` is set: the source corpse shows its single `Death Stun` frame for a moment on landing (Corpse.cs);
+    # the guest corpse plays Death Land straight away (a limitation, below).
+    special=('breaker','bigBreaker','chunker','fungusExplode','goopExplode','hatcher','instantChunker','massless','spineBurst','zomHive','resetRotation')
+    if any(corpse[k] for k in special) or not corpse['deathStun'] or corpse['landEffects']['m_PathID']:raise ValueError('unsupported special corpse')
+    if body['m_BodyType']!=0 or body['m_LinearDamping']!=0 or abs(body['m_GravityScale']-.8)>1e-6 or body['m_Constraints']!=4:
+        raise ValueError('unsupported corpse body')
+    if abs(bounce['bounceFactor']-.3)>1e-6 or bounce['speedThreshold']!=1 or any(bounce[k] for k in ('playSound','playAnimationOnBounce','sendFSMEvent')):
+        raise ValueError('unsupported corpse bounce')
+    sprite=parts['tk2dSprite'][1];anim=parts['tk2dSpriteAnimator'][1];transform=parts['Transform'][1]
+    if sprite['_color']!={'r':1.0,'g':1.0,'b':1.0,'a':1.0} or any(abs(sprite['_scale'][k]-1.18)>1e-6 for k in 'xy') \
+            or transform['m_LocalScale']!={'x':1.0,'y':1.0,'z':1.0}:
+        raise ValueError('unsupported Moss Knight corpse scale/color')
+    library_o=source.ref(obj.assets_file,anim['library']);library=source.read(library_o)
+    selected=[next(c for c in library['clips'] if c['name']==name) for name in ('Death Air','Death Land')]
+    if [(c['fps'],c['wrapMode'],len(c['frames'])) for c in selected]!=[(12,2,3),(12,2,4)]:raise ValueError('unvalidated corpse clip timing')
+    if any(f.get('triggerEvent',False) for c in selected for f in c['frames']):raise ValueError('unsupported corpse animation events')
+    matrix=scene.world(scene.go_transform[actor['game_object']])
+    if abs(abs(matrix[0][0])-1)>1e-6 or abs(matrix[1][1]-1)>1e-6:raise ValueError('unsupported Moss Knight corpse actor transform')
+    box=parts['BoxCollider2D'][1];off=box['m_Offset'];size=box['m_Size']
+    if not box['m_Enabled'] or box['m_IsTrigger'] or box['m_EdgeRadius']!=0:raise ValueError('unsupported corpse collider')
+    bounds=[off['x']-size['x']/2,off['y']-size['y']/2,off['x']+size['x']/2,off['y']+size['y']/2]
+    return {'source':source.sid(obj),'library':source.sid(library_o),'library_object':library_o,'clips':selected,'scale':[1.18,1.18],
+            'bounds':[round(v*65536) for v in bounds],'spawn_offset':[0,65536],'gravity':48*65536,'breaker':False,
+            'fling_speed':16*65536,'bounce_factor':round(.3*65536),'land_delay_ticks':60,'tiled':True,
+            'limitations':['Corpse Steam and the infected wave/spatter are not presented','deathStun: the Death Stun pose on landing is not shown']}
 
 def _breaker_corpse_source(source,scene,actor,kind):
     # Buzzer: smashes on the first landing, no bounce. Gruzzer (Corpse Fly):

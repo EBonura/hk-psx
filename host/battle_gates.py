@@ -50,17 +50,19 @@ MAX_GATES = 32
 
 
 def _upright(sc, gid):
-    """Whether the gate is drawn as the runtime draws every gate: upright,
-    unscaled, untinted, with its sprite, animator and an enabled renderer.
-    Fungus1_04's `Battle Gate (1)` is mirrored and scaled 1.155, so it is a
-    collider only until the gate draw learns a scale."""
+    """Whether the gate is drawn as the runtime draws every gate: unscaled,
+    untinted, upright or mirrored in x alone (Fungus1_32's left Bone Gate), with
+    its sprite, animator and an enabled renderer. Fungus1_04's `Battle Gate (1)`
+    is mirrored and scaled 1.155, so it is a collider only until the gate draw
+    learns a scale."""
     from breakables import _components
     found = {t: c for _, t, c in _components(sc, gid)}
     sprite, animator, renderer = found.get('tk2dSprite'), found.get('tk2dSpriteAnimator'), found.get('MeshRenderer')
     if sprite is None or animator is None or renderer is None or not renderer['m_Enabled']:
         return False
     matrix = sc.world(sc.go_transform[gid])
-    return not (any(abs(matrix[i][j] - (1 if i == j else 0)) > 1e-6 for i in range(2) for j in range(2))
+    return not (abs(abs(matrix[0][0]) - 1) > 1e-6 or abs(matrix[1][1] - 1) > 1e-6
+                or abs(matrix[0][1]) > 1e-6 or abs(matrix[1][0]) > 1e-6
                 or any(abs(sprite['_scale'][k] - 1) > 1e-6 for k in 'xy')
                 or any(abs(sprite['_color'][k] - 1) > 1e-6 for k in 'rgba'))
 
@@ -68,12 +70,14 @@ def _upright(sc, gid):
 def all_gates(sc, errors=None):
     """Every active arena gate of the scene that is terrain: the family's.
 
-    The Bone variant (breakables.BONE_GATE_SHA256) is admitted without art; any refusal
-    goes to `errors`, or raises when there is none.
+    The Bone variant (breakables.BONE_GATE_SHA256) draws the same library's `Bone Gate`
+    clips (family 1); any refusal goes to `errors`, or raises when there is none.
     """
-    from breakables import BG_CONTROL_SHA256, battle_gates
+    from breakables import BG_CONTROL_SHA256, BONE_GATE_SHA256, battle_gates
     refused = []
-    found = [dict(g, art=_upright(sc, g['gid']) and g['fsm_sha256'] == BG_CONTROL_SHA256)
+    found = [dict(g, art=_upright(sc, g['gid']) and g['fsm_sha256'] in (BG_CONTROL_SHA256, BONE_GATE_SHA256),
+                  family=int(g['fsm_sha256'] == BONE_GATE_SHA256),
+                  mirror=sc.world(sc.go_transform[g['gid']])[0][0] < 0)
              for g in battle_gates(sc, refused)]
     for error in refused:
         if errors is None:
@@ -140,6 +144,7 @@ def survey(source, report):
     owns has to survive a rename in the source.
     """
     from breakables import TERRAIN_LAYER
+    from moss_knight import DRIVEN_ARENAS
     from scene import Scene
     gates = []
     refused = []
@@ -152,11 +157,13 @@ def survey(source, report):
             gates.append({'scene': meta['scene_id'], 'scene_name': meta['scene_name'],
                           'name': record['name'], 'source': record['source'],
                           'collider_source': record['collider_source'],
-                          # A Soft Terrain gate (Fungus1_21's Moss Knights arena) belongs to a
-                          # `Battle Control` the port does not run, so nothing would ever send
-                          # its BG OPEN: it loads open, and stays a row the day an arena drives it.
-                          'solid_on_load': record['solid_on_load'] and record['layer'] == TERRAIN_LAYER,
-                          'art': record['art'],
+                          # A Soft Terrain gate loads solid only where the port runs the
+                          # `Battle Control` that sends its BG OPEN (Fungus1_21's, the Moss
+                          # Knight's: host/moss_knight.py DRIVEN_ARENAS); elsewhere nothing
+                          # would ever open it, so it loads open.
+                          'solid_on_load': record['solid_on_load'] and (record['layer'] == TERRAIN_LAYER
+                                                                         or meta['scene_name'] in DRIVEN_ARENAS),
+                          'art': record['art'], 'family': record['family'], 'mirror': record['mirror'],
                           'box': record['box'], 'position': list(record['position'])})
     if refused:
         raise ValueError(f'unreadable BG Control gates: {refused}')
@@ -243,41 +250,60 @@ def generate(gates, rows, report=None):
 
 
 def generate_art(gates, report):
-    """The art half of the table: gate positions, clips and each view's frames."""
+    """The art half of the table: gate positions, each family's clips and each view's frames.
+
+    Two clip families share one library: the `Battle Gate`'s `BG ...` clips (family 0) and the
+    `Battle Gate Bone`'s `Bone Gate ...` clips (family 1). A scene's gates are one family, and each
+    view carries that family's sheets only, so the sprite table is the families' tables end to end
+    and a family's clips index its own part of it."""
     art = [(slot, row['battle_gate_art']) for slot, row in enumerate((report or {}).get('regions', []))
            if row.get('battle_gate_art')]
-    names = list(GATE_CLIPS) + [SLAM_EFFECT_CLIP]
-    clips = art[0][1]['clips'] if art else [{'name': name, 'fps': 0, 'frames': []} for name in names]
-    if [c['name'] for c in clips] != names:
-        raise ValueError('gate art clips are not in the runtime order')
-    first = art[0][1] if art else {'rects': [], 'boxes': [], 'sheets': 0, 'effect_offset': [0, 0]}
-    if any(a['clips'] != clips or a['sprites'] != first['sprites'] or a['rects'] != first['rects']
-           or a['sheets'] != first['sheets'] for _, a in art):
-        raise ValueError('views disagree about the gate frames')
-    if any(c['fps'] != int(c['fps']) or not 0 <= c['fps'] < 256 for c in clips):
-        raise ValueError('gate clip rate is not a whole number of frames per second')
     if any(slot >= 65536 or a['frame_base'] + a['sheets'] >= 65536 for slot, a in art):
         raise ValueError('gate art binding exceeds u16')
+    families = []
+    for family in range(len(FAMILY_CLIPS)):
+        views = [a for _, a in art if a.get('family', 0) == family]
+        names = list(FAMILY_CLIPS[family]) + [SLAM_EFFECT_CLIP]
+        first = views[0] if views else {'rects': [], 'boxes': [], 'sheets': 0, 'effect_offset': [0, 0],
+                                         'clips': [{'name': name, 'fps': 0, 'frames': []} for name in names]}
+        if [c['name'] for c in first['clips']] != names:
+            raise ValueError('gate art clips are not in the runtime order')
+        if any(a['clips'] != first['clips'] or a['sprites'] != first['sprites'] or a['rects'] != first['rects']
+               or a['sheets'] != first['sheets'] for a in views):
+            raise ValueError('views disagree about the gate frames')
+        if any(c['fps'] != int(c['fps']) or not 0 <= c['fps'] < 256 for c in first['clips']):
+            raise ValueError('gate clip rate is not a whole number of frames per second')
+        families.append(first)
+    offsets = [sum(len(f['rects']) for f in families[:i]) for i in range(len(families))]
+    if sum(len(f['rects']) for f in families) > 256:
+        raise ValueError('gate sprites exceed a u8 index')
     q16 = lambda v: round(v * 65536)
+    mask = lambda bits: '0b' + format(bits, '0%db' % max(len(gates), 1))
+    clip_rows = ''.join('[' + ''.join('&[{}],'.format(','.join(str(s + offsets[i]) for s in c['frames'])) for c in f['clips']) + '],'
+                        for i, f in enumerate(families))
     return [
         '/// Each gate\'s transform origin on the gameplay plane (q16 world units).',
         '/// host/battle_gates.py refuses a gate that is rotated, scaled or tinted.',
         'pub static POSITION:[[i32;2];GATES]=['
         + ''.join(f'[{q16(g["position"][0])},{q16(g["position"][1])}],' for g in gates) + '];',
-        '/// `BG Opened`, `BG Close 1`, `BG Close 2`, `BG Closed`, `BG Open` and the',
-        '/// slam effect\'s `BG Effect`: each clip\'s sprites (indices into SPRITE_RECT),',
-        '/// and its rate in whole frames per second.',
-        f'pub const CLIP_FRAMES:[&[u8];{len(clips)}]=['
-        + ''.join('&[{}],'.format(','.join(map(str, c['frames']))) for c in clips) + '];',
-        f'pub const CLIP_FPS:[u8;{len(clips)}]=[' + ''.join(f'{int(c["fps"])},' for c in clips) + '];',
+        '/// The gates that play the `Bone Gate` clips (family 1), and the gates mirrored in x (scale -1).',
+        f'pub const BONE:u32={mask(sum(1 << i for i, g in enumerate(gates) if g.get("family")))};',
+        f'pub const MIRROR:u32={mask(sum(1 << i for i, g in enumerate(gates) if g.get("mirror")))};',
+        '/// Per family, `BG Opened`, `BG Close 1`, `BG Close 2`, `BG Closed`, `BG Open` (or the',
+        '/// `Bone Gate` clips those states play) and the slam effect\'s `BG Effect`: each clip\'s',
+        '/// sprites (indices into SPRITE_RECT), and its rate in whole frames per second.',
+        f'pub static CLIP_FRAMES:[[&[u8];6];{len(families)}]=[' + clip_rows + '];',
+        f'pub const CLIP_FPS:[[u8;6];{len(families)}]=['
+        + ''.join('[' + ''.join(f'{int(c["fps"])},' for c in f['clips']) + '],' for f in families) + '];',
         '/// Each sprite\'s sheet and texel rectangle [sheet, x, y, w, h], and its box',
         '/// around its origin [x0, y0, x1, y1] (q16 units, the effect\'s already scaled).',
-        'pub static SPRITE_RECT:&[[u8;5]]=&[' + ''.join('[{}],'.format(','.join(map(str, r))) for r in first['rects']) + '];',
-        'pub static SPRITE_BOX:&[[i32;4]]=&[' + ''.join('[{}],'.format(','.join(str(q16(v)) for v in b)) for b in first['boxes']) + '];',
-        '/// The sheets one view carries (consecutive frames from its ART entry).',
-        f'pub const SHEETS:usize={first["sheets"]};',
-        '/// The `Close Effect` child\'s offset from its gate (q16 units).',
-        f'pub const EFFECT_OFFSET:[i32;2]=[{q16(first["effect_offset"][0])},{q16(first["effect_offset"][1])}];',
+        'pub static SPRITE_RECT:&[[u8;5]]=&[' + ''.join('[{}],'.format(','.join(map(str, r))) for f in families for r in f['rects']) + '];',
+        'pub static SPRITE_BOX:&[[i32;4]]=&[' + ''.join('[{}],'.format(','.join(str(q16(v)) for v in b)) for f in families for b in f['boxes']) + '];',
+        '/// The sheets one view carries (consecutive frames from its ART entry), at most.',
+        f'pub const SHEETS:usize={max([f["sheets"] for f in families] + [1])};',
+        '/// The `Close Effect` child\'s offset from its gate, per family (q16 units).',
+        f'pub const EFFECT_OFFSET:[[i32;2];{len(families)}]=['
+        + ''.join(f'[{q16(f["effect_offset"][0])},{q16(f["effect_offset"][1])}],' for f in families) + '];',
         '/// (catalogue slot, the view\'s first gate sheet frame): every view of a',
         '/// scene with gates carries the sheets in its actor bank, sorted by slot.',
         'pub static ART:&[(u16,u16)]=&[' + ''.join(f'({slot},{a["frame_base"]}),' for slot, a in art) + '];',
@@ -302,10 +328,16 @@ def generate_art(gates, report):
 # and, when that clip finishes, `Close 2` plays `BG Close 2`; `Open` plays
 # `BG Open`.
 GATE_CLIPS = ('BG Opened', 'BG Close 1', 'BG Close 2', 'BG Closed', 'BG Open')
+# The Bone Gate's `BG Control` (breakables.BONE_GATE_SHA256) plays the same library's bone clips in the
+# same states: `Close 1` plays `Bone Gate Close`, `Close 2`, `Quick Close` and `Double Close` all play
+# `Bone Gate Closed`. Family 1 in the generated table.
+BONE_CLIPS = ('Bone Gate Opened', 'Bone Gate Close', 'Bone Gate Closed', 'Bone Gate Closed', 'Bone Gate Open')
+FAMILY_CLIPS = (GATE_CLIPS, BONE_CLIPS)
 # What the runtime assumes of them: one held frame each for the two poses, and
 # play-once clips for the three transitions (tk2d wrap modes 6 Single and 2
 # Once), so a clip's last frame is the pose it leaves the gate in.
-GATE_CLIP_WRAPS = {'BG Opened': 6, 'BG Close 1': 2, 'BG Close 2': 2, 'BG Closed': 2, 'BG Open': 2}
+GATE_CLIP_WRAPS = {'BG Opened': 6, 'BG Close 1': 2, 'BG Close 2': 2, 'BG Closed': 2, 'BG Open': 2,
+                   'Bone Gate Opened': 6, 'Bone Gate Close': 2, 'Bone Gate Closed': 6, 'Bone Gate Open': 2}
 
 
 def _gate_parts(source, sc, gid):
@@ -317,11 +349,12 @@ def _gate_parts(source, sc, gid):
     if not renderer['m_Enabled']:
         raise ValueError('arena gate renderer is disabled')
     matrix = sc.world(sc.go_transform[gid])
-    if any(abs(matrix[i][j] - (1 if i == j else 0)) > 1e-6 for i in range(2) for j in range(2)) \
+    if abs(abs(matrix[0][0]) - 1) > 1e-6 or abs(matrix[1][1] - 1) > 1e-6 or abs(matrix[0][1]) > 1e-6 \
+            or abs(matrix[1][0]) > 1e-6 \
             or any(abs(sprite['_scale'][k] - 1) > 1e-6 for k in 'xy') \
             or any(abs(sprite['_color'][k] - 1) > 1e-6 for k in 'rgba'):
-        # Every gate in the shipped scenes is upright, unscaled and untinted;
-        # the runtime draws exactly that, so anything else is refused here.
+        # Every drawn gate is unscaled and untinted, upright or mirrored in x
+        # (the runtime flips a MIRROR gate); anything else is refused here.
         raise ValueError('arena gate is rotated, scaled or tinted')
     collection_o = source.ref(sc.file, sprite['collection'])
     library_o = source.ref(sc.file, animator['library'])
@@ -340,6 +373,9 @@ def append_art(source, sc, atlas, frames):
     gates = [g for g in all_gates(sc) if g['art']]
     if not gates:
         return None
+    if len({g['family'] for g in gates}) != 1:
+        raise ValueError('arena gates of two families in one scene')
+    family = gates[0]['family']
     parts = [_gate_parts(source, sc, g['gid']) for g in gates]
     if len({(source.sid(c), source.sid(l)) for c, l in parts}) != 1:
         raise ValueError('arena gates in one scene use different art')
@@ -347,7 +383,7 @@ def append_art(source, sc, atlas, frames):
     collection, library = source.read(collection_o), source.read(library_o)
     clips = {c['name']: c for c in library['clips']}
     order, table = [], []
-    for name in GATE_CLIPS:
+    for name in FAMILY_CLIPS[family]:
         clip = clips.get(name)
         if clip is None:
             raise ValueError(f'arena gate library has no {name!r}')
@@ -364,13 +400,19 @@ def append_art(source, sc, atlas, frames):
     scale = FOCAL / -CAM_Z
     if any(abs(g['position'][2]) > 0.01 for g in gates):
         raise ValueError('arena gate off the gameplay plane')
-    effect = slam_effect(source, sc, gates, library_o, collection_o, clips)
+    # The Bone Gate's `Close Effect` is scaled unevenly (1.7625 by 1.5), which the sheets do not
+    # cook: its slam flash is not drawn (an empty clip).
+    effect = slam_effect(source, sc, gates, library_o, collection_o, clips) if family == 0 else \
+        {'sprites': [], 'scale': 1.0, 'offset': [0, 0], 'fps': 12}
     # The flash's three frames are 30-31 by 36-38 texels at full density, so
     # they need two sheets; at 0.8 they share one. The False Knight's views have
     # room for two gate texture records and no more (host/pickups.py
     # LEVEL_FLOOR refused three), and the flash is on screen for a quarter of
     # a second, so it is cooked at 0.8 texels per pixel and drawn full size.
-    sprites = [(index, 1.0, 1.0) for index in order] \
+    # The Bone Gate stands 75 texels tall at full density, past a 64-texel slot: its frames are
+    # cooked at the one density that fits the tallest (None, below) and drawn full size.
+    density = 1.0 if family == 0 else None
+    sprites = [(index, 1.0, density) for index in order] \
         + [(index, effect['scale'], SLAM_EFFECT_DENSITY) for index in effect['sprites']]
     sheets, rects, boxes = gate_sheets(source, collection_o, collection, sprites, scale)
     # A handful of streamed sheets rather than a frame per sprite: one texture
@@ -385,7 +427,7 @@ def append_art(source, sc, atlas, frames):
                        'sprite': f'{source.sid(collection_o)}:gate-sheet-{i}'})
     effect_clip = {'name': 'BG Effect', 'fps': effect['fps'],
                    'frames': [len(order) + i for i in range(len(effect['sprites']))]}
-    return {'scene': Path(sc.file.name).name, 'first': first, 'sheets': len(sheets),
+    return {'scene': Path(sc.file.name).name, 'first': first, 'sheets': len(sheets), 'family': family,
             'sprites': order + effect['sprites'], 'clips': table + [effect_clip],
             'rects': rects, 'boxes': boxes, 'effect_offset': effect['offset'],
             'collection': source.sid(collection_o), 'library': source.sid(library_o)}
@@ -458,7 +500,13 @@ def gate_sheets(source, collection_o, collection, sprites, scale, slot=64):
     from PIL import Image
     from cook import tk_sprite
     textures, sized = {}, []
+    # A density of None: the largest at most 1 that fits every such sprite in a slot, shared by
+    # all of them so the frames of one clip keep one texel size.
+    fit = [tk_sprite(source, collection_o.assets_file, collection, index, textures)[1] for index, _, d in sprites if d is None]
+    fit = min([1.0] + [(slot - 0.01) / (max(b[2] - b[0], b[3] - b[1]) * k * scale)
+                       for b, k in zip(fit, [k for _, k, d in sprites if d is None])])
     for index, k, density in sprites:
+        density = fit if density is None else density
         image, box = tk_sprite(source, collection_o.assets_file, collection, index, textures)
         box = [v * k for v in box]
         w = max(1, math.ceil((box[2] - box[0]) * scale * density))
@@ -535,7 +583,7 @@ def bind_art(record, row, frame_base):
     """A view's own frame index of the first gate frame, for the generated table."""
     if record is None:
         return None
-    return {'frame_base': frame_base + record['first'], 'sprites': record['sprites'],
+    return {'frame_base': frame_base + record['first'], 'sprites': record['sprites'], 'family': record['family'],
             'clips': record['clips'], 'rects': record['rects'], 'boxes': record['boxes'],
             'sheets': record['sheets'], 'effect_offset': record['effect_offset'],
             'collection': record['collection'], 'library': record['library']}

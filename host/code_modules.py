@@ -113,11 +113,17 @@ MODULES = {
     'actor_fsm': _sim('fsm_actor') + _actor('spawn_fsm_actor', 'advance_fsm_actor', 'advance_fsm_dead', 'fsm_bounds', 'fsm_draw'),
     # Gruz Mother: its controller, its arena handling and its corpse and
     # burster; the seven reserve flies it releases are the Gruzzer module's.
-    'gruz_mother': _sim('gruz_mother') + _actor('apply_gruz', 'advance_gruz', 'advance_gruz_dead',
-                                                'strike_gruz'),
+    # The module also holds the Vengefly King (game/src/enemies/vengefly_king.rs, its controller and its
+    # bank's tables): Fungus1_20_v02 carries it for the King alone, and the resident set has no code id to
+    # spare for a module of its own (31 of 31). Its summons are Vengeflies, the `vengefly` module's.
+    'gruz_mother': _sim('gruz_mother', 'vengefly_king') + _actor('apply_gruz', 'advance_gruz', 'advance_gruz_dead',
+                                                'strike_gruz') + ('*7enemies13vengefly_king*',),
     # The Mosquito's module also holds the Acid Flyer (one room, 1.6 KB): the resident mask has 32 bits.
     'mosquito': _sim('mosquito', 'acid_flyer') + _actor('advance_mosquito', 'advance_acid_flyer'),
-    'moss_walker': _sim('moss_walker') + _actor('advance_moss_walker'),
+    # The Moss Walker's module also holds the Moss Knight (game/src/enemies/moss_knight.rs, its controller and its
+    # bank's tables): Fungus1_21 and Fungus1_32 carry it for their knights, and the resident set has no code id to
+    # spare for a module of its own (31 of 31).
+    'moss_walker': _sim('moss_walker', 'moss_knight') + _actor('advance_moss_walker') + ('*7enemies11moss_knight*',),
     'fat_fly': _sim('fat_fly') + _actor('advance_fat_fly'),
     'moss_charger': _sim('moss_charger') + _actor('advance_moss_charger', 'step_moss_charger'),
     # The Baldur's module also holds the Elder Baldur's Blocker (its rooms carry both modules, so the merge costs no pool
@@ -278,7 +284,7 @@ BOOT_MODULES = tuple(m for m in ('title',) if m not in ALWAYS_RESIDENT)
 KIND_MODULE = {'Crawler': 'crawler', 'FalseKnight': 'false_knight', 'Mawlek': 'mawlek', 'HuskGuard': 'husks', 'ZombieShield': 'husks',
                'Vengefly': 'vengefly', 'Gruzzer': 'gruzzer', 'Baldur': 'baldur', 'Aspid': 'aspid',
                'Hatcher': 'hatcher', 'HatcherBaby': 'hatcher', 'Pigeon': 'pigeon', 'Climber': 'climber',
-               'GruzMother': ('gruz_mother', 'gruzzer'), 'GruzzerReserve': 'gruzzer', 'AcidFlyer': 'mosquito', 'Mosquito': 'mosquito', 'MossWalker': 'moss_walker', 'MossCharger': 'moss_charger', 'FatFly': 'fat_fly',
+               'GruzMother': ('gruz_mother', 'gruzzer'), 'GruzzerReserve': 'gruzzer', 'AcidFlyer': 'mosquito', 'Mosquito': 'mosquito', 'MossWalker': 'moss_walker', 'MossKnight': 'moss_walker', 'VengeflyKing': 'gruz_mother', 'MossCharger': 'moss_charger', 'FatFly': 'fat_fly',
                # The Elder Baldur spits Rollers, which run the Baldur's FSM
                # (blocker_roller.rs); both live in the `baldur` module.
                'Blocker': 'baldur', 'FsmActor': 'actor_fsm'}

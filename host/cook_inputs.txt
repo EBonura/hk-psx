@@ -22,6 +22,18 @@ host/gruzzer.py
 host/baldur.py
 host/aspid.py
 host/husk_guard.py
+# Imported by actors.py: it admits the Moss Knight and decides its ActorSpec and the arena rows.
+host/moss_knight.py
+# Imported by actors.py: it admits the Moss Charger and binds its clip slots.
+host/moss_charger.py
+# Imported by actors.py the same way (each recognizer decides its ActorSpec and clip slots).
+host/fat_fly.py
+host/hatcher.py
+host/blocker.py
+host/pigeon.py
+host/zombie_shield.py
+# Imported by actors.py: it admits the Vengefly King and seats its twenty summons.
+host/vengefly_king.py
 host/benches.py
 host/shade.py
 host/particles.py
@@ -43,6 +55,15 @@ host/similarity_dedup.py
 host/constant_textures.py
 host/region_delta.py
 host/focus.py
+# Imported by cook.py: the Dream Nail, spell and Crystal Heart values it appends to
+# data/params.rs. Only chunk 1's cook writes that file, so a reused chunk 1 would
+# keep stale params if these sat below the divider.
+host/dream_nail.py
+host/spells.py
+host/superdash.py
+# Imported by cook.py (tk2d_art: the idle art of every switch and gate, drawn into
+# the region) and by regions.py (postpack_links).
+host/world_links.py
 host/alpha_covers.py
 host/materials.py
 host/ramps.py

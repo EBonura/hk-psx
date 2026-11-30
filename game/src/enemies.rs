@@ -7,6 +7,10 @@ use crate::world::{terrain, Region, State};
 use hk_format::{i32_at, u32_at, Room};
 #[cfg(feature = "hornet")]
 pub(crate) mod hornet;
+#[path = "enemies/moss_knight.rs"] // the same file from the host tests, which include enemies.rs by path
+mod moss_knight;
+#[path = "enemies/vengefly_king.rs"]
+mod vengefly_king;
 /// Ticks until the Cloak Corpse's shiny wakes: `Cloak Corpse Control` waits for `HORNET LEAVE`, then `Fall Pause` (0.5 s) and
 /// `Fall` (0.4 s) before `Activate Item`. u16::MAX while Hornet has not left yet; the fight sets both, a later visit finds
 /// the shiny already active (`Check PD`).
@@ -804,6 +808,13 @@ struct VengeflyRuntime {
     controller: hk_sim::vengefly::Vengefly,
     animation_tick: u32,
     clip: hk_sim::vengefly::Clip,
+    /// One of the Vengefly King's summons still waiting below the room (no tick, draw or hit).
+    parked: bool,
+    /// Released by a `Buzzer Summon` (`chaser`'s `Start Alert`): its next tick startles it.
+    alert: bool,
+    /// Ticks left of the `Buzzer Summon` that carries it in: iTween MoveBy 8 down over 1 s (easeOutSine)
+    /// while its colour lerps from black. It has no FSM, collider or DamageHero until then.
+    descend: u8,
 }
 impl VengeflyRuntime {
     fn clip(&self, spec: &ActorSpec) -> u16 {
@@ -812,6 +823,7 @@ impl VengeflyRuntime {
             startle_clip,
             chase_clip,
             turn_fly_clip,
+            ..
         } = spec.controller
         else {
             panic!("Vengefly runtime with other metadata")
@@ -1269,6 +1281,8 @@ const SHOT_GRAVITY: i32 = 3 * ONE; // .05 * 60
 const GOOP_GRAVITY: i32 = 36 * ONE; // .6 * 60
 const SHOT_HALF: [i32; 2] = [20992, 18432]; // .640625 x .5625 box at scale .7 * .8... kept at source size
 const IMPACT_TICKS: u32 = 18; // six frames at 20 fps
+/// The Grass Ball's CircleCollider2D radius 0.4, as the pool's box.
+const GRASS_BALL_HALF: [i32; 2] = [26214, 26214];
 /// Which source prefab a pooled projectile is. All three are a box on a
 /// dynamic body that damages the hero and ends on terrain; they differ in
 /// gravity, and the barrel also in size, damage and having no Impact clip.
@@ -1283,6 +1297,10 @@ enum ShotKind {
     /// `Shot Mawlek NoDrip`, the Blocker's goop under another prefab, drawn
     /// from the Mawlek's own bank rather than the scene's clip table.
     Mawlek,
+    /// The Moss Knight's `Grass Ball`: gravity 1, a 0.4 radius, it hurts the
+    /// Knight without ending and breaks on terrain; drawn from the knight's
+    /// bank (`shot_clip` is the bank's anchor clip).
+    GrassBall,
 }
 #[derive(Clone, Copy)]
 struct Shot {
@@ -1303,11 +1321,14 @@ impl Shot {
             ShotKind::Spit => SHOT_GRAVITY,
             ShotKind::Goop | ShotKind::Mawlek => GOOP_GRAVITY,
             ShotKind::Barrel => hk_sim::false_knight::BARREL_GRAVITY,
+            ShotKind::GrassBall => hk_sim::moss_knight::GRAVITY,
         }
     }
     fn half(&self) -> [i32; 2] {
         if self.kind == ShotKind::Barrel {
             hk_sim::false_knight::BARREL_HALF
+        } else if self.kind == ShotKind::GrassBall {
+            GRASS_BALL_HALF
         } else {
             SHOT_HALF
         }
@@ -1639,6 +1660,8 @@ enum Runtime {
     Hatcher(HatcherRuntime),
     HatcherBaby(BabyRuntime),
     ZombieShield(ZombieShieldRuntime),
+    MossKnight(moss_knight::Knight),
+    VengeflyKing(vengefly_king::King),
     HuskGuard(HuskGuardRuntime),
     Blocker(BlockerRuntime),
     Pigeon(PigeonRuntime),
@@ -1776,6 +1799,23 @@ impl Actor {
             _ => None,
         }
     }
+    /// The Moss Knight, while its module (`moss_walker`) is in. Out of line: the module test is
+    /// resident code at each of its dozen sites otherwise.
+    #[inline(never)]
+    fn moss_knight(&self) -> Option<&moss_knight::Knight> {
+        match &self.runtime {
+            Runtime::MossKnight(k) if crate::modules::require(crate::modules::MOSS_WALKER) => Some(k),
+            _ => None,
+        }
+    }
+    /// The Vengefly King, while its module (`gruz_mother`) is in.
+    #[inline(never)]
+    fn vengefly_king(&self) -> Option<&vengefly_king::King> {
+        match &self.runtime {
+            Runtime::VengeflyKing(k) if crate::modules::require(crate::modules::GRUZ_MOTHER) => Some(k),
+            _ => None,
+        }
+    }
     /// A buried Moss Walker: `SetInvincible` with preventInvincibleEffect (no
     /// recoil, no effect), NonBouncer active and DamageHero 0.
     fn buried(&self) -> bool {
@@ -1811,6 +1851,11 @@ impl Actor {
                 ..spec.health
             },
             // `HealthManager.invincible` from the start; `In Air` clears it.
+            // The Moss Knight's shield is the same live `SetInvincible` and direction.
+            _ if self.moss_knight().is_some() => hk_sim::EnemyParams {
+                invincible: self.moss_knight().is_some_and(|k| k.controller.blocks(cardinal, false)),
+                ..spec.health
+            },
             _ if matches!(self.runtime, Runtime::MossCharger(_)) => hk_sim::EnemyParams {
                 invincible: self.moss_charger().is_some_and(|m| m.controller.invincible()),
                 ..spec.health
@@ -1951,6 +1996,7 @@ impl Actor {
     /// A reserve fly still waiting under the room.
     fn parked_reserve(&self) -> bool {
         self.gruzzer().is_some_and(|f| f.parked)
+            || matches!(self.runtime, Runtime::Vengefly(f) if f.parked || f.descend != 0)
     }
     fn seat_gruz(&mut self, boss: GruzRuntime) {
         self.runtime = Runtime::GruzMother(boss);
@@ -2102,11 +2148,15 @@ impl Actor {
                     clip: hk_sim::climber::Clip::Walk,
                     end_token: None,
                 }),
-                ActorController::Vengefly { .. } => Runtime::Vengefly(VengeflyRuntime {
+                ActorController::Vengefly { reserve, .. } => Runtime::Vengefly(VengeflyRuntime {
                     controller: hk_sim::vengefly::Vengefly::new([placement.x, placement.y], seed),
                     animation_tick: 0,
                     clip: hk_sim::vengefly::Clip::Idle,
+                    parked: reserve,
+                    alert: false,
+                    descend: 0,
                 }),
+                ActorController::VengeflyKing => Runtime::VengeflyKing(vengefly_king::seat(seed)),
                 ActorController::FsmActor { family, .. } => Self::spawn_fsm_actor(family, seed, placement.state),
                 ActorController::Gruzzer => Runtime::Gruzzer(GruzzerRuntime {
                     controller: hk_sim::gruzzer::Gruzzer::new(seed),
@@ -2234,6 +2284,12 @@ impl Actor {
                     controller: hk_sim::hatcher::Baby::new(seed),
                     animation_tick: 0,
                 }),
+                ActorController::MossKnight { flags, .. } => Runtime::MossKnight(moss_knight::seat(
+                    scene,
+                    placement.initial_direction,
+                    flags,
+                    seed,
+                )),
                 ActorController::ZombieShield { .. } => {
                     // Its Walker carries the Runner's own `rightScale` of -1,
                     // so the cooked sign is the placement's transform mirror.
@@ -2382,6 +2438,9 @@ impl Actor {
         let b = spec.bounds;
         if self.fsm_ready() {
             return self.fsm_bounds();
+        }
+        if let Some(k) = self.vengefly_king() {
+            return vengefly_king::frame_box(k, spec);
         }
         if let Some(m) = self.moss_charger() {
             return m.controller.collider_or(NO_FRAME_BOX);
@@ -2636,6 +2695,17 @@ impl Actor {
             if self.fsm_ready() {
                 self.advance_fsm_dead();
             }
+            // A Moss Knight's own arena counts its death and opens the gates after it.
+            let scene = self.scene;
+            if let (Runtime::MossKnight(k), true) =
+                (&mut self.runtime, crate::modules::require(crate::modules::MOSS_WALKER))
+            {
+                moss_knight::dead_tick(scene, k);
+            }
+            // The Vengefly King's corpse, its summons still descending and Zote.
+            if self.vengefly_king().is_some() {
+                vengefly_king::dead_tick(self, count, &edge, emit);
+            }
         } else {
             self.advance(spec, room, count, edge, context, emit);
         }
@@ -2763,6 +2833,10 @@ impl Actor {
             );
             return;
         }
+        if self.vengefly_king().is_some() {
+            vengefly_king::advance(self, spec, count, &edge, context, emit);
+            return;
+        }
         if let Some(mut boss) = self.gruz() {
             self.advance_gruz(&mut boss, spec, count, &edge, context, emit);
             self.seat_gruz(boss);
@@ -2845,6 +2919,9 @@ impl Actor {
         let foot_skin = 983;
         let gravity = if let ActorController::Runner { params, .. } = spec.controller {
             params.gravity
+        } else if self.moss_knight().is_some_and(|k| k.controller.dormant()) {
+            // `Sleep` sets the body kinematic; `Wake` makes it dynamic again.
+            0
         } else {
             60 * ONE
         };
@@ -2881,6 +2958,8 @@ impl Actor {
             vx
         } else if let Some(mut shield) = self.zombie_shield() {
             self.advance_zombie_shield(&mut shield, spec, room, count, &edge, context, emit)
+        } else if self.moss_knight().is_some() {
+            moss_knight::advance(self, spec, count, &edge, context, emit)
         } else if let Some(mut guard) = self.husk_guard() {
             self.advance_husk_guard(&mut guard, spec, room, count, &edge, context, emit)
         } else {
@@ -3183,6 +3262,11 @@ impl Actor {
     ) {
         fly.animation_tick = fly.animation_tick.saturating_add(1);
         let senses = self.vengefly_senses(context, count, edge);
+        if core::mem::take(&mut fly.alert) {
+            // `Start Alert`: a summoned fly startles at once rather than idling where it appears.
+            let actions = fly.controller.took_damage(senses);
+            fly.apply(actions);
+        }
         let actions = fly.controller.tick(senses);
         // `chaser`'s Startle plays one of three clips; its AudioSource loops `buzzer_fly` (volume 0.8) from the start.
         {
@@ -5936,9 +6020,11 @@ impl EnemyWorld {
                     }
                 }
             }
-            if hit_terrain || hit_hero {
-                if shot.kind == ShotKind::Barrel {
-                    unsafe { HK_FK_BARRELS_BROKEN = HK_FK_BARRELS_BROKEN.saturating_add(1) }
+            if hit_terrain || (hit_hero && shot.kind != ShotKind::GrassBall) {
+                if matches!(shot.kind, ShotKind::Barrel | ShotKind::GrassBall) {
+                    if shot.kind == ShotKind::Barrel {
+                        unsafe { HK_FK_BARRELS_BROKEN = HK_FK_BARRELS_BROKEN.saturating_add(1) }
+                    }
                     *slot = None;
                     continue;
                 }
@@ -5990,6 +6076,14 @@ impl EnemyWorld {
             else {
                 continue;
             };
+            actor.located = crate::disc::Located::NONE;
+            // A Vengefly King summon: one fly, released alert where its spawner's tween ends.
+            if let Runtime::Vengefly(fly) = &mut actor.runtime {
+                (actor.x, actor.y) = (at[0], at[1]);
+                fly.parked = false;
+                fly.descend = hk_sim::vengefly_king::DESCEND_TICKS as u8;
+                return;
+            }
             let Some(ActorController::GruzzerReserve { origin }) =
                 self.placed_spec[slot].map(|s| s.controller)
             else {
@@ -5997,7 +6091,6 @@ impl EnemyWorld {
             };
             actor.x = at[0] + (actor.x - origin[0]);
             actor.y = at[1] + (actor.y - origin[1]);
-            actor.located = crate::disc::Located::NONE;
             if let Runtime::Gruzzer(fly) = &mut actor.runtime {
                 fly.parked = false;
             }
@@ -6079,8 +6172,9 @@ impl EnemyWorld {
             }
             let mut row = [ACT_NONE, 0];
             let mut ranged = [0; 2];
+            // A parked reserve (Gruz Mother's flies, the Vengefly King's summons) waits off the map, out of play.
             let live = entry.as_ref().filter(|a| {
-                a.scene == scene && !a.health.dead && !matches!(a.runtime, Runtime::Static { .. })
+                a.scene == scene && !a.health.dead && !matches!(a.runtime, Runtime::Static { .. }) && !a.parked_reserve()
             });
             if let Some(a) = live {
                 row = [a.x, a.y];
@@ -6185,6 +6279,8 @@ impl EnemyWorld {
                 Runtime::FsmActor(_) => 20,
                 Runtime::MossCharger(_) => 21,
                 Runtime::FatFly(_) => 22,
+                Runtime::MossKnight(_) => 23,
+                Runtime::VengeflyKing(_) => 24,
             };
             let flags =
                 a.grounded as u32 | (a.health.dead as u32) << 1 | ((a.health.flash > 0) as u32) << 2;
@@ -6282,6 +6378,8 @@ impl EnemyWorld {
                 || seated
                     .gruz()
                     .is_some_and(|g| g.controller.phase() == hk_sim::gruz_mother::Phase::Gone)
+                || seated.moss_knight().is_some_and(|k| k.gone())
+                || seated.vengefly_king().is_some_and(|k| k.gone())
             {
                 seated.health.dead = true;
                 seated.geo_paid = true;
@@ -6642,7 +6740,13 @@ impl EnemyWorld {
             {
                 if let Some(slot) = fires.iter_mut().find(|f| f.is_none()) {
                     let origin = [event.position[0] + offset[0], event.position[1] + offset[1]];
-                    let kind = if goop { ShotKind::Goop } else { ShotKind::Spit };
+                    let kind = if goop {
+                        ShotKind::Goop
+                    } else if impact_clip == moss_knight::BALL_SHOT {
+                        ShotKind::GrassBall
+                    } else {
+                        ShotKind::Spit
+                    };
                     *slot = Some((event.scene, origin, velocity, kind, shot_clip, impact_clip));
                 }
             } else if let RunnerEventKind::Summon {
@@ -6729,6 +6833,15 @@ impl EnemyWorld {
             // A reserve fly waiting under the room is `Fly Spawn`'s, which the
             // source parks off the map: no senses, no body, no draw.
             if actor.parked_reserve() {
+                // A Vengefly King summon on its spawner's way in: the tween, then the fly, alert.
+                if let Runtime::Vengefly(fly) = &mut actor.runtime {
+                    if fly.descend != 0 {
+                        let (y, done) = summon_descend(fly.descend);
+                        actor.y += y;
+                        fly.descend -= 1;
+                        fly.alert = done;
+                    }
+                }
                 continue;
             }
             // `Destroy`'s `DestroySelf` removed the source object, so a bird
@@ -6816,7 +6929,10 @@ impl EnemyWorld {
             {
                 continue; // no attack/recoil sensing against an unavailable terrain owner
             }
-            let bounds = actor.bounds(spec);
+            let bounds = match actor.moss_knight() {
+                Some(knight) => moss_knight::hurt_box(actor, knight, spec),
+                None => actor.bounds(spec),
+            };
             // Gruz Mother answers the nail through its own box and phases, and
             // hurts from `Hero Damager` rather than its body.
             if let Some(mut boss) = actor.gruz() {
@@ -6873,6 +6989,10 @@ impl EnemyWorld {
                     }
                 }
                 actor.seat_gruz(boss);
+                continue;
+            }
+            // A dormant Moss Knight's collider is off: the nail meets only its Wake Box.
+            if actor.moss_knight().is_some() && moss_knight::strike_asleep(actor, attacks, player.x) {
                 continue;
             }
             // The Mawlek answers through one HealthManager reached by two boxes,
@@ -7104,6 +7224,8 @@ impl EnemyWorld {
                                 // `park_baby` so the kill is counted first.
                                 Runtime::HatcherBaby(_) => {}
                                 Runtime::ZombieShield(z) => z.controller.die(),
+                                Runtime::MossKnight(k) => k.controller.die(),
+                                Runtime::VengeflyKing(_) => {}
                                 Runtime::HuskGuard(g) => {
                                     g.controller.die();
                                     g.run_loop = false;
@@ -7125,6 +7247,9 @@ impl EnemyWorld {
                                 | Runtime::FalseKnight(_)
                                 | Runtime::Mawlek(_)
                                 | Runtime::GruzMother(_) => {}
+                            }
+                            if actor.vengefly_king().is_some() {
+                                vengefly_king::died(actor);
                             }
                             state.enemy_death_particles(
                                 region,
@@ -7164,6 +7289,10 @@ impl EnemyWorld {
                         // while already recoiling; accepted damage still reacts.
                         let begin_recoil = actor.runner().is_none() || actor.recoil_left == 0;
                         if !actor.health.dead {
+                            // `Hanging` waits for TAKE DAMAGE alone.
+                            if actor.vengefly_king().is_some() {
+                                vengefly_king::took_damage(actor);
+                            }
                             // `Fatty Fly Attack`'s global TAKE DAMAGE: the wind-up, from anywhere.
                             if let (Runtime::FatFly(f), true) =
                                 (&mut actor.runtime, crate::modules::require(crate::modules::FAT_FLY))
@@ -7305,14 +7434,22 @@ impl EnemyWorld {
                                 m.animation_tick = 0;
                             }
                         }
+                        // The Moss Knight's HealthManager leaves preventInvincibleEffect off while
+                        // awake (its `Sleep` alone sets it), so its blocks spawn `Block Hit` too.
+                        let at = [actor.x, actor.y];
+                        if let Runtime::MossKnight(knight) = &mut actor.runtime {
+                            knight.controller.blocked_hit();
+                            crate::scene_sfx::nail_reject(at);
+                        }
                         if let Runtime::ZombieShield(shield) = &mut actor.runtime {
                             let actions = shield.controller.blocked_hit();
                             if !actions.is_empty() {
                                 shield.animation_tick = 0;
                             }
                             // Its HealthManager leaves preventInvincibleEffect off, so `Invincible`
-                            // spawns `Block Hit` and its `sword_hit_reject`. (The Acid Flyer's, the
-                            // Moss Knight's and the bosses' set it: their blocks are silent.)
+                            // spawns `Block Hit` and its `sword_hit_reject`. (The Acid Flyer's and the
+                            // bosses' set it: their blocks are silent. The Moss Knight's is set only
+                            // while it sleeps.)
                             crate::scene_sfx::nail_reject([actor.x, actor.y]);
                         }
                         // `Invincible` sets evasionByHitRemaining 0.15 s.
@@ -7356,6 +7493,10 @@ impl EnemyWorld {
                         swipe_tick = u32::from(elapsed) + 1;
                     }
                 }
+            }
+            // The Moss Knight's `Slash Hitbox` / `Slash2 Hitbox` (DamageHero 1) while switched on.
+            if actor.moss_knight().is_some_and(|k| moss_knight::slash_hits(actor, k, body)) {
+                damage = 1;
             }
             // The Shaker's gas hurts through its hit box's polygon (DamageHero 1).
             if actor.gas_touch(body) {
@@ -7509,6 +7650,7 @@ impl EnemyWorld {
     /// Create the immutable visible working set before preparing the GPU cache.
     pub fn prepare_draws(&self, region: &Region, room: &Room, camera: (i32, i32)) -> Draws {
         let mut draws = Draws {
+            shade: 128,
             entries: [None; MAX_DRAWS],
             len: 0,
             keys: 0,
@@ -7535,9 +7677,20 @@ impl EnemyWorld {
                 draw_gruz(&mut draws, room, actor, &boss, camera);
                 continue;
             }
-            if actor.parked_reserve() {
+            if let (Some(knight), false) = (actor.moss_knight(), actor.health.dead) {
+                moss_knight::draw(&mut draws, room, actor, knight, spec, camera);
                 continue;
             }
+            if let Some(king) = actor.vengefly_king() {
+                vengefly_king::draw(&mut draws, room, actor, king, spec, camera);
+                continue;
+            }
+            // A summon's spawner draws as it descends, its colour from black (`shade`); a parked reserve does not.
+            draws.shade = match actor.runtime {
+                Runtime::Vengefly(f) if f.descend != 0 => summon_shade(f.descend),
+                _ if actor.parked_reserve() => continue,
+                _ => 128,
+            };
             let (clip_id, animation_tick, position, facing) = if actor.fsm_ready() {
                 // A killed object plays its death clip out and is gone; the art faces left (-1 native), turned below.
                 let Some((clip, tick)) = actor.fsm_draw(spec) else { continue };
@@ -7841,6 +7994,12 @@ impl EnemyWorld {
             .flatten()
             .filter(|s| s.scene as usize == region.scene)
         {
+            if shot.kind == ShotKind::GrassBall {
+                if crate::modules::require(crate::modules::MOSS_WALKER) {
+                    moss_knight::draw_ball(&mut draws, room, shot.shot_clip, (shot.x, shot.y), camera);
+                }
+                continue;
+            }
             if shot.kind == ShotKind::Mawlek {
                 let clip = if shot.impact {
                     shot.impact_clip
@@ -8357,6 +8516,23 @@ struct Draw {
     /// A bank part (`texture` is its animation-cache key, at or above `actor_bank::KEY_BASE`): its palette's CLUT word and size.
     clut: u16,
     size: (u8, u8),
+    /// The modulation of its texels, 128 as authored (a summon's spawner fades in from 0).
+    shade: u8,
+}
+/// One tick of a `Buzzer Summon`'s tween with `left` ticks to go: the y step of MoveBy (0, -8) over 1 s,
+/// easeOutSine, and whether it is the last.
+fn summon_descend(left: u8) -> (i32, bool) {
+    use hk_sim::vengefly_king::{DESCEND, DESCEND_TICKS};
+    let n = DESCEND_TICKS as i32;
+    // sin(t / n * 90 degrees) times the drop, by the debris rotation table (Q16 degrees).
+    let at = |t: i32| crate::world::debris::rotate([DESCEND, 0], t * 90 * ONE / n)[1];
+    let t = n - left as i32;
+    (at(t) - at(t + 1), left == 1)
+}
+/// The spawner's colour, a linear lerp from black to white over its second.
+fn summon_shade(left: u8) -> u8 {
+    let n = hk_sim::vengefly_king::DESCEND_TICKS as u32;
+    (128 * (n - left as u32) / n) as u8
 }
 /// Whether `texture` is an actor bank part's key rather than a texture id of the room.
 #[inline(always)]
@@ -8368,6 +8544,8 @@ pub struct Draws {
     len: usize,
     /// Of `len`, the draws that stream through an animation slot.
     keys: usize,
+    /// The shade the next pushes take.
+    shade: u8,
 }
 impl Draws {
     #[inline(never)]
@@ -8389,6 +8567,7 @@ impl Draws {
             flash,
             clut,
             size,
+            shade: self.shade,
         });
         self.len += 1;
         if new_key {
@@ -8412,10 +8591,11 @@ impl Draws {
     pub fn draw(&self) -> u32 {
         for entry in self.entries.iter().flatten() {
             if is_part(entry.texture) {
-                crate::actor_bank::draw_piece(entry.texture, entry.clut, entry.size.0, entry.size.1, entry.verts, entry.flash);
+                crate::actor_bank::draw_piece(entry.texture, entry.clut, entry.size.0, entry.size.1, entry.verts, entry.flash, entry.shade);
                 continue;
             }
-            crate::render::texture(entry.texture as usize, entry.verts, (128, 128, 128));
+            let shade = entry.shade;
+            crate::render::texture(entry.texture as usize, entry.verts, (shade, shade, shade));
             if entry.flash != 0 {
                 crate::render::texture_flash(
                     entry.texture as usize,
@@ -8433,7 +8613,7 @@ mod shared_frame_tests {
     use super::*;
     #[test]
     fn shared_frames_draw_every_actor_without_spending_duplicate_cache_slots() {
-        let mut draws = Draws { entries: [None; MAX_DRAWS], len: 0, keys: 0 };
+        let mut draws = Draws { entries: [None; MAX_DRAWS], len: 0, keys: 0, shade: 128 };
         for i in 0..28 {
             let texture = (i % 5) as u16;
             assert!(draws.can_push(texture));
@@ -8447,7 +8627,7 @@ mod shared_frame_tests {
     }
     #[test]
     fn true_unique_cache_overflow_is_refused_but_shared_frames_remain_drawable() {
-        let mut draws = Draws { entries: [None; MAX_DRAWS], len: 0, keys: 0 };
+        let mut draws = Draws { entries: [None; MAX_DRAWS], len: 0, keys: 0, shade: 128 };
         for texture in 0..MAX_VISIBLE {
             assert!(draws.can_push(texture as u16));
             draws.push(texture as u16, [(0, 0); 4], 0);
@@ -8458,7 +8638,7 @@ mod shared_frame_tests {
 
     #[test]
     fn arena_peak_and_every_projectile_remain_visible_with_shared_textures() {
-        let mut draws = Draws { entries: [None; MAX_DRAWS], len: 0, keys: 0 };
+        let mut draws = Draws { entries: [None; MAX_DRAWS], len: 0, keys: 0, shade: 128 };
         for i in 0..28 {
             let texture = (i % 11) as u16;
             assert!(draws.can_push(texture));

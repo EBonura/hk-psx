@@ -45,6 +45,9 @@ pub enum ActorController {
         startle_clip: u16,
         chase_clip: u16,
         turn_fly_clip: u16,
+        /// One of the Vengefly King's summons (Fungus1_20_v02): seated parked below the room, no
+        /// tick, draw or hit, until a `Buzzer Summon` releases it alert (game/src/enemies/vengefly_king.rs).
+        reserve: bool,
     },
     /// Gravity-free bouncing Fly driven by `crate::gruzzer::Gruzzer`; the
     /// single Fly clip is both `walk_clip` and `turn_clip`.
@@ -102,6 +105,20 @@ pub enum ActorController {
         clips: [u16; crate::moss_charger::Clip::COUNT],
         range: [i32; 4],
     },
+    /// Moss Knight, driven by `crate::moss_knight::MossKnight`. Its art is a boss bank
+    /// (data/moss_knight_art.rs) in its scene: `walk_clip` holds a stand-in and `turn_clip`
+    /// the bank's anchor clip. `flags`: bit 0 `Dormant`, bit 1 a `Wake Range` child, bit 2
+    /// Fungus1_32 C's trigger `Wake Box`, bit 3 a Wake Box that starts the battle, bits 4-5
+    /// the arena role (0 plain, 1 Fungus1_21's ambush owner, 2 Fungus1_32's B, 3 its C).
+    /// `alert` is `Alert Range New` facing left, which differs per placement.
+    MossKnight {
+        flags: u8,
+        alert: [i32; 4],
+    },
+    /// The Vengefly King (`Giant Buzzer`), driven by `crate::vengefly_king::VengeflyKing`. Its art and its
+    /// scene geometry (`Buzzer Range`, the markers) are a boss bank in its one scene
+    /// (data/vengefly_king_art.rs); `turn_clip` holds the bank's anchor clip.
+    VengeflyKing,
     /// Rolling Baldur driven by `crate::baldur::Baldur`; `walk_clip` is Idle.
     Baldur {
         start_clip: u16,

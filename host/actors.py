@@ -333,7 +333,7 @@ def _colliders(sc, gid, records):
     return result
 
 
-def actor_sources(sc, bounds=None):
+def actor_sources(sc, bounds=None, summons=True):
     result = []
     source = sc.source
     for sid, (typ, tree) in sc.objects.items():
@@ -423,6 +423,17 @@ def actor_sources(sc, bounds=None):
                 actor['limitations'] = list(control['limitations'])
             except (ValueError, KeyError, StopIteration) as error:
                 actor['movement_error'] = str(error)
+        # The Vengefly King (`Giant Buzzer`, the Zote rescue) refuses in `walker_control`; its name is the
+        # gate and host/vengefly_king.py pins its three FSMs.
+        if not actor['movement_supported'] and sc.gos[gid]['m_Name'] == 'Giant Buzzer':
+            from vengefly_king import recognize as recognize_vengefly_king
+            try:
+                control = recognize_vengefly_king(sc, actor)
+                actor['movement_control'] = control
+                actor['movement_supported'] = True
+                actor['limitations'] = list(control['limitations'])
+            except (ValueError, KeyError, StopIteration) as error:
+                actor['movement_error'] = str(error)
         # The Fat Fly (Obble) carries two FSMs its FSMActivator switches on; the name and that
         # component are the gate (host/fat_fly.py).
         if not actor['movement_supported'] and sc.gos[gid]['m_Name'].startswith('Fat Fly') \
@@ -430,6 +441,19 @@ def actor_sources(sc, bounds=None):
             from fat_fly import recognize as recognize_fat_fly
             try:
                 control = recognize_fat_fly(sc, actor)
+                actor['movement_control'] = control
+                actor['movement_supported'] = True
+                actor['limitations'] = list(control['limitations'])
+            except (ValueError, KeyError, StopIteration) as error:
+                actor['movement_error'] = str(error)
+        # The Moss Knight refuses in `walker_control` (no Crawler FSM, no Zombie Swipe); the name,
+        # its Walker and its NonBouncer are the gate (host/moss_knight.py).
+        if not actor['movement_supported'] and sc.gos[gid]['m_Name'].startswith('Moss Knight') \
+                and any(kind == 'NonBouncer' for _, kind, _ in records) \
+                and any(kind == 'Walker' for _, kind, _ in records):
+            from moss_knight import recognize as recognize_moss_knight
+            try:
+                control = recognize_moss_knight(sc, actor)
                 actor['movement_control'] = control
                 actor['movement_supported'] = True
                 actor['limitations'] = list(control['limitations'])
@@ -655,6 +679,11 @@ def actor_sources(sc, bounds=None):
                 f'{actor["movement_control"]["kind"]} merged in from an additive scene; only a'
                 ' controller that opts in is admitted from one')
         result.append(actor)
+    # The Vengefly King's summons are twenty of the scene's Buzzers, parked with it (host/vengefly_king.py).
+    kings = [a for a in result if a['movement_supported'] and a['movement_control']['kind'] == 'VengeflyKing']
+    if kings and summons:
+        from vengefly_king import reserves
+        result.extend(reserves(sc, kings[0], actor_sources(sc, summons=False)))
     # Only supported actors enter the guest pool; unsupported ones stay records.
     if sum(1 for actor in result if actor['movement_supported']) > 32:
         raise ValueError('actor region exceeds bounded 32-slot guest pool')
@@ -788,6 +817,10 @@ def generated_actor_records(region):
         box = colliders[0]['bounds']
         bounds = [round((box[0] - x) * 65536), round((box[1] - y) * 65536),
                   round((box[2] - x) * 65536), round((box[3] - y) * 65536)]
+        # tk2d rewrites the Moss Knight's box from the frame showing; the recognizer names the walk
+        # frame's, which is the physics body (host/moss_knight.py).
+        if 'body_bounds_q16' in control:
+            bounds = list(control['body_bounds_q16'])
         if control['kind'] == 'ZombieSwipeWalker':
             runner_clips = ('idle_clip', 'anticipate_clip', 'lunge_clip', 'cooldown_clip')
             if any(key not in actor for key in runner_clips):
@@ -828,7 +861,8 @@ def generated_actor_records(region):
             vengefly_clips = ('startle_clip', 'chase_clip', 'turn_fly_clip')
             if any(key not in actor for key in vengefly_clips) or not actor.get('corpse'):
                 raise ValueError(f'Vengefly is missing cooked clips or corpse: {actor["source"]}')
-            controller = 'hk_sim::ActorController::Vengefly {' + ','.join(f'{key}:{actor[key]}' for key in vengefly_clips) + '}'
+            controller = 'hk_sim::ActorController::Vengefly {' + ','.join(f'{key}:{actor[key]}' for key in vengefly_clips) \
+                + f',reserve:{str(bool(actor.get("reserve"))).lower()}' + '}'
             # The controller owns velocity; the walker fields are unused.
             speed, turn_ticks, turn_cooldown_ticks = 0, 0, 0
             initial_direction, random_start_direction = -1, False
@@ -913,6 +947,21 @@ def generated_actor_records(region):
             speed, turn_ticks, turn_cooldown_ticks = 0, 0, 0
             # Scale +1 faces right, the art's authored side.
             initial_direction, random_start_direction = 1, False
+        elif control['kind'] == 'MossKnight':
+            # The bank draws him (host/moss_knight.py): `walk_clip` is the stand-in, `turn_clip`
+            # the bank's anchor. The controller owns every velocity and the facing.
+            if not actor.get('corpse'):
+                raise ValueError(f'Moss Knight is missing its corpse: {actor["source"]}')
+            alert = '[' + ','.join(map(str, control['alert_q16'])) + ']'
+            controller = 'hk_sim::ActorController::MossKnight {' + f'flags:{control["flags"]},alert:{alert}' + '}'
+            speed, turn_ticks, turn_cooldown_ticks = 0, 0, 0
+            initial_direction, random_start_direction = control['initial_direction'], False
+        elif control['kind'] == 'VengeflyKing':
+            # The bank draws it (host/vengefly_king.py): `turn_clip` is the bank's anchor. The controller
+            # owns every velocity and the facing; it has no corpse of the generic kind.
+            controller = 'hk_sim::ActorController::VengeflyKing'
+            speed, turn_ticks, turn_cooldown_ticks = 0, 0, 0
+            initial_direction, random_start_direction = control['initial_direction'], False
         elif control['kind'] == 'GruzMother':
             # The fight's numbers are shared/hk-sim/src/gruz_mother.rs, asserted
             # by host/false_knight_art.py's Gruz Mother bank; the polygon and

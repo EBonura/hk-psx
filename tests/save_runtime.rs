@@ -873,7 +873,8 @@ fn card_records(image: &[u8]) -> Vec<(String, Vec<u8>)> {
 
 /// What the merge changes in the committed fixtures, and nothing else: the two
 /// copies of fungus1-31-bench.mcd, the only fixtures written after the script
-/// bank named these fields. (Title indices: 0 Crossroads, areaID 2; 2
+/// bank named these fields, and the two Moss Knight cards and the Vengefly King's card seeded from it
+/// (moss-arena-32.mcd, moss-gate-21.mcd, vk-rescue.mcd), which carry the same records. (Title indices: 0 Crossroads, areaID 2; 2
 /// Greenpath, areaID 3.)
 const MERGE_CHANGES: &[&str] = &[
     "fungus1-31-bench.mcd BASLUS-00000HKPSX01: HK_WORLD_PLAYER bit 22 0 -> 1 (the script's openedMapperShop)",
@@ -882,6 +883,24 @@ const MERGE_CHANGES: &[&str] = &[
     "fungus1-31-bench.mcd BASLUS-00000HKPSX00: HK_WORLD_PLAYER bit 22 0 -> 1 (the script's openedMapperShop)",
     "fungus1-31-bench.mcd BASLUS-00000HKPSX00: currentArea -1 -> 2 (title card area 0)",
     "fungus1-31-bench.mcd BASLUS-00000HKPSX00: port.areaTitle 1 -> retired",
+    "moss-arena-32.mcd BASLUS-00000HKPSX01: HK_WORLD_PLAYER bit 22 0 -> 1 (the script's openedMapperShop)",
+    "moss-arena-32.mcd BASLUS-00000HKPSX01: currentArea -1 -> 3 (title card area 2)",
+    "moss-arena-32.mcd BASLUS-00000HKPSX01: port.areaTitle 3 -> retired",
+    "moss-arena-32.mcd BASLUS-00000HKPSX00: HK_WORLD_PLAYER bit 22 0 -> 1 (the script's openedMapperShop)",
+    "moss-arena-32.mcd BASLUS-00000HKPSX00: currentArea -1 -> 2 (title card area 0)",
+    "moss-arena-32.mcd BASLUS-00000HKPSX00: port.areaTitle 1 -> retired",
+    "moss-gate-21.mcd BASLUS-00000HKPSX01: HK_WORLD_PLAYER bit 22 0 -> 1 (the script's openedMapperShop)",
+    "moss-gate-21.mcd BASLUS-00000HKPSX01: currentArea -1 -> 3 (title card area 2)",
+    "moss-gate-21.mcd BASLUS-00000HKPSX01: port.areaTitle 3 -> retired",
+    "moss-gate-21.mcd BASLUS-00000HKPSX00: HK_WORLD_PLAYER bit 22 0 -> 1 (the script's openedMapperShop)",
+    "moss-gate-21.mcd BASLUS-00000HKPSX00: currentArea -1 -> 2 (title card area 0)",
+    "moss-gate-21.mcd BASLUS-00000HKPSX00: port.areaTitle 1 -> retired",
+    "vk-rescue.mcd BASLUS-00000HKPSX01: HK_WORLD_PLAYER bit 22 0 -> 1 (the script's openedMapperShop)",
+    "vk-rescue.mcd BASLUS-00000HKPSX01: currentArea -1 -> 3 (title card area 2)",
+    "vk-rescue.mcd BASLUS-00000HKPSX01: port.areaTitle 3 -> retired",
+    "vk-rescue.mcd BASLUS-00000HKPSX00: HK_WORLD_PLAYER bit 22 0 -> 1 (the script's openedMapperShop)",
+    "vk-rescue.mcd BASLUS-00000HKPSX00: currentArea -1 -> 2 (title card area 0)",
+    "vk-rescue.mcd BASLUS-00000HKPSX00: port.areaTitle 1 -> retired",
 ];
 
 #[test]

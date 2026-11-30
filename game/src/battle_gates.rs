@@ -118,7 +118,7 @@ pub fn tick() {
         let gate = bits.trailing_zeros() as usize;
         bits &= bits - 1;
         if unsafe {
-            POSE[gate] == CLIP_CLOSE_1 && CLOCK.wrapping_sub(POSE_START[gate]) == CLOSE_1_TICKS
+            POSE[gate] == CLIP_CLOSE_1 && CLOCK.wrapping_sub(POSE_START[gate]) == close_1_ticks(gate)
         } {
             crate::camera::request(crate::camera::Shake::Kill);
         }
@@ -127,32 +127,39 @@ pub fn tick() {
 /// Gates whose pose changed since load and might still be in `Close 1`, so
 /// `tick` costs one test outside the five arena rooms.
 static mut POSE_MASK: u32 = 0;
-/// `BG Close 1`'s length in ticks: its frames at its own rate.
-const CLOSE_1_TICKS: u32 = {
-    let fps = CLIP_FPS[CLIP_CLOSE_1 as usize] as u32;
+/// A gate's clip family: 0 the `Battle Gate`'s `BG` clips, 1 the `Battle Gate Bone`'s.
+fn family(gate: usize) -> usize {
+    (BONE >> gate & 1) as usize
+}
+/// `BG Close 1`'s (or `Bone Gate Close`'s) length in ticks: its frames at its own rate.
+fn close_1_ticks(gate: usize) -> u32 {
+    let f = family(gate);
+    let fps = CLIP_FPS[f][CLIP_CLOSE_1 as usize] as u32;
     if fps == 0 {
         0
     } else {
-        (CLIP_FRAMES[CLIP_CLOSE_1 as usize].len() as u32 * 60).div_ceil(fps)
+        (CLIP_FRAMES[f][CLIP_CLOSE_1 as usize].len() as u32 * 60).div_ceil(fps)
     }
-};
+}
 /// The clip a gate shows and how many ticks it has been playing. `Close 1`
 /// hands over to `Close 2` when its clip finishes (`Tk2dPlayAnimationWithEvents`
 /// sends FINISHED on the clip's last frame), which is the one transition the
 /// FSM takes on its own; every other clip holds its last frame.
 pub fn pose(gate: usize) -> (u8, u32) {
     let (clip, age) = unsafe { (POSE[gate], CLOCK.wrapping_sub(POSE_START[gate])) };
-    if clip == CLIP_CLOSE_1 && age >= CLOSE_1_TICKS {
-        return (CLIP_CLOSE_2, age - CLOSE_1_TICKS);
+    let close_1 = close_1_ticks(gate);
+    if clip == CLIP_CLOSE_1 && age >= close_1 {
+        return (CLIP_CLOSE_2, age - close_1);
     }
     (clip, age)
 }
 /// The gate sprite (an index into `SPRITE_RECT`) a clip shows at an age. Ages
 /// past a few minutes only ever read a held last frame, so they are clamped
 /// before the multiply rather than widened to 64 bits.
-pub fn clip_frame(clip: u8, age: u32) -> usize {
-    let frames = CLIP_FRAMES[clip as usize];
-    let index = (age.min(1 << 16) * CLIP_FPS[clip as usize] as u32 / 60) as usize;
+pub fn clip_frame(gate: usize, clip: u8, age: u32) -> usize {
+    let f = family(gate);
+    let frames = CLIP_FRAMES[f][clip as usize];
+    let index = (age.min(1 << 16) * CLIP_FPS[f][clip as usize] as u32 / 60) as usize;
     frames[index.min(frames.len() - 1)] as usize
 }
 /// The sprite one gate shows right now, and its slam effect's while `Close 2`
@@ -161,14 +168,15 @@ pub fn clip_frame(clip: u8, age: u32) -> usize {
 #[inline(never)]
 pub fn sprites(gate: usize) -> (usize, Option<usize>) {
     let (clip, age) = pose(gate);
+    let f = family(gate);
     let effect = if clip == CLIP_CLOSE_2 {
-        let frames = CLIP_FRAMES[CLIP_EFFECT as usize];
-        let index = (age.min(1 << 16) * CLIP_FPS[CLIP_EFFECT as usize] as u32 / 60) as usize;
+        let frames = CLIP_FRAMES[f][CLIP_EFFECT as usize];
+        let index = (age.min(1 << 16) * CLIP_FPS[f][CLIP_EFFECT as usize] as u32 / 60) as usize;
         frames.get(index).map(|&f| f as usize)
     } else {
         None
     };
-    (clip_frame(clip, age), effect)
+    (clip_frame(gate, clip, age), effect)
 }
 /// The gates of one scene, for drawing.
 pub fn scene_gates(scene: usize) -> u32 {

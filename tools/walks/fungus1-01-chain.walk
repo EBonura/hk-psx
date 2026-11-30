@@ -182,6 +182,13 @@ hold left for 12
 wait 6
 wait until HK_WALK_READY == 1 timeout 300
 end
+# The Shaker walks to its patrol's west end (x 52, just past the planned floor's 52.29) as often as it stands at its post, and there the fight below
+# leaves it alone as off the floor while the two leaps west land beside it and run up into it (walk-new-game-to-hornet, 11-28: two masks lost here,
+# then the run died with one mask in Fungus1_06). So it is fought out first on this floor, out to its west end.
+loop f01-shaker until expr !any(i in 0..33: let ax = i32($row), ay = i32($row + 4) in $live && ax != 2147483647 && ax >= 3276800 && ax <= 3997696 && ay >= 917504 && ay <= 1114112) || u32(HK_DEATHS) > 0 max 80 timeout 6000
+fight 1 52.00 60.70
+wait 2
+end
 fight 4 52.29 60.70
 snipe
 guard 2
