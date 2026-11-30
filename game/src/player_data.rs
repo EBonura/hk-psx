@@ -139,8 +139,13 @@ pub const OPENED_TOWN: Field = 111;
 pub const STATIONS_OPENED: Field = 112;
 pub const STAG_POSITION: Field = 113;
 pub const MET_STAG: Field = 114;
+/// `shadeMP` and `shadeFireballLevel`: what Hero Death Anim's `Check MP` and `Set Shade` record at a death
+/// and the Shade's `Init` reads (shade.rs). `shadeQuakeLevel` and `shadeScreamLevel` are not kept: no
+/// first-part run owns Desolate Dive or Howling Wraiths.
+pub const SHADE_MP: Field = 115;
+pub const SHADE_FIREBALL_LEVEL: Field = 116;
 
-pub const COUNT: usize = 115;
+pub const COUNT: usize = 117;
 pub const NAMES: [&str; COUNT] = [
     "falseKnightDefeated",
     "falseKnightFirstPlop",
@@ -257,6 +262,8 @@ pub const NAMES: [&str; COUNT] = [
     "stationsOpened",
     "stagPosition",
     "metStag",
+    "shadeMP",
+    "shadeFireballLevel",
 ];
 /// A new game's value. Matches what the owners start on: `shop::State::new`'s
 /// five masks and `charms::State::new`'s three notches (checked where both are
@@ -549,6 +556,7 @@ const _: () = {
     assert!(same(NAMES[OPENED_TOWN_BUILDING], "openedTownBuilding") && same(NAMES[OPENED_TOWN], "openedTown"));
     assert!(same(NAMES[STATIONS_OPENED], "stationsOpened") && same(NAMES[STAG_POSITION], "stagPosition"));
     assert!(same(NAMES[MET_STAG], "metStag"));
+    assert!(same(NAMES[SHADE_MP], "shadeMP") && same(NAMES[SHADE_FIREBALL_LEVEL], "shadeFireballLevel"));
 };
 #[cfg(not(test))]
 const _: () = {

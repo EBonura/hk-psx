@@ -23,8 +23,8 @@ It spawns when the Knight enters the scene that recorded it. Idle until the
 hero is inside its 7.27-unit alert circle with a clear line of sight, then
 Startle and Fly: ChaseObject accelerates 0.2 per fixed step per axis and
 ChaseObjectV2 adds 0.16 along the direction, both clamped to 4 units/s. After
-1 to 2 s it takes the attack chain, which at this port's spell levels falls
-straight through to Position: DistanceFly holds 3 units out while always
+1 to 2 s it takes the attack chain (see "The Shade's spells"), which without a
+cast falls straight through to Position: DistanceFly holds 3 units out while always
 levelling with the hero's y (`targetsHeight`), and a hero within 5 units and
 0.2 of the Shade's own height triggers Slash Antic, a half-second wind-up,
 then an 8 units/s lunge whose damage box is live for the Slash state alone.
@@ -44,6 +44,53 @@ the PARRIED it is sent, as Shade Control has no transition for it.
 While a Shade is owed, `StartSoulLimiter` caps the vessel at 66 rather than
 99, and the HUD bar with it.
 
+## The Shade's spells
+
+Hero Death Anim's `Set Shade` copies the Knight's `fireballLevel` into
+`shadeFireballLevel`, and `Check MP` sets `shadeMP` from `MPReserveMax` (0, 33,
+66, 99 or 132 SOUL of reserve vessels give 1 to 5 casts); the port writes both
+into PlayerData (ids 115 and 116) at the death, and the Shade's `Init` reads
+them when it spawns (`Spells`). `shadeQuakeLevel` and `shadeScreamLevel` are
+not kept: no first-part run owns Desolate Dive or Howling Wraiths, and
+`host/shade.py` fails the cook if `Quake?`, `Scream?`, `Will Quake` or `Will
+Scream` stops being gated on its level above 0. A first-part Shade therefore
+has Vengeful Spirit or nothing, and one cast (two with a fused vessel).
+
+Fly's ATTACK and Position's END run `Quake?` and `Scream?` (both fall
+through), then Attack Choice: FIREBALL at .2 against SLASH at .8. Sp Check sends
+a FIREBALL back to the roll without Fireball Level 1 or a cast left, so then
+only SLASH comes of it (and the port draws no roll: a Shade without a cast
+draws exactly what it drew before). With both, Fireball Pos spends one of `SP`
+and holds 12 units out, level with the Knight (DistanceFly 12, speed 4,
+acceleration .2), until he is within 1 of that distance and level or 3 s pass.
+Cast Antic slows both speeds to .8 a fixed step for .5 s; Cast Charge stops it,
+and Left 2 or Right 2 set `X Speed` to 10 away from the side it faces and
+make a Shade Cast Ring at it (scale 2). After Charge Wait's .25 s, Shoot R or
+Shoot L makes the Shadow Ball at the Shade, flying 20 units a second toward the
+side it faces, and Cast sets the Shade's speed to `X Speed` (the recoil),
+shakes the camera (`AverageShake`) and plays Cast; Decel slows it by .9 a
+fixed step until the clip ends (40 ticks), and Cooldown does the same for .25 s
+before Fly. The ball is a gravity-free trigger: no terrain stops it. Its
+`Shadow ball` FSM waits 1 s, then Fade plays Fireball End (it multiplies a copy
+of the speed and never sets it back, so the ball keeps flying) and destroys it;
+its `damages_hero` hurts 1 throughout. It is an object of its own, so it flies
+on when the Shade dies or retreats.
+
+Drawn: Cast Antic, Cast Charge and Cast, the Cast Ring (at the sprite's unit
+density, its quad at the ring's 2x scale) and the ball's Fireball (looping from
+frame 1, tk2d LoopSection) and Fireball End. Every effect frame wider or taller
+than an animation slot is cut into slot-sized pieces at the cook. All of it is
+in `art_shade` (30,386 bytes before, 50,092 now; a third palette row). Not
+presented: the Charge Particles, the Shade Particles rate changes, Cast Antic's
+ObjectJitter, `Black Wave Default R` (a WaveEffectControl sprite), the ball's
+particles and light, and the `hollow_shade_fireball` sound (no Shade audio is
+presented). `HK_SHADE_BALLS` counts the balls cast and `HK_SHADE_BALL_HITS` the
+ticks one overlapped the Knight.
+
+The Shade's clips now follow their tk2d wrap modes: `TurnToFly` (LoopSection
+from frame 4) loops its flying frames after a turn where the port used to hold
+its last frame, and Cast Charge ping-pongs.
+
 ## Presentation
 
 The Shade can appear in any scene, so its art is in no room atlas. Frames sit
@@ -53,10 +100,8 @@ the free rows above the dialogue palette. Not presented: every particle
 system, the death orbs and Soul Orb HUD event, all Shade audio, the light
 effect, the parry's FreezeMoment(3), NailParryRecover and Nail Clash Effect, and the map compass,
 journal and story records. The Slash polygon becomes its axis-aligned bounds
-and the retreat iTween path a straight line. The Fireball, Quake,
-Scream, Friendly, Lake and Jar branches are unreachable at this port's levels;
-`host/shade.py` fails the build if any of them stops being gated on a zero
-level.
+and the retreat iTween path a straight line. The Quake, Scream, Friendly, Lake
+and Jar branches are not implemented (the first part reaches none of them).
 
 ## When the card is written
 

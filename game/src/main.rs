@@ -1438,7 +1438,15 @@ fn main() {
             game.scene_ticks = 0;
             scene_ticks_scene = r.scene;
         }
-        game.shade.enter_scene(r.scene);
+        // The Shade's `Init` reads its casts and Fireball Level from PlayerData.
+        game.shade.enter_scene(r.scene, {
+            let pd = player_data::store();
+            let byte = |f| pd.get(f).clamp(0, 255) as u8;
+            hk_sim::shade::Spells {
+                fireball: byte(player_data::SHADE_FIREBALL_LEVEL),
+                mp: byte(player_data::SHADE_MP),
+            }
+        });
         game.props.enter_scene(r.scene, |local| {
             persist::get(persist::Kind::Grub, r.scene, local).is_some()
         });
