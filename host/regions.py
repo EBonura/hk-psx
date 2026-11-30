@@ -492,7 +492,10 @@ def loaded_repo_modules():
         if not name or not name.endswith('.py'):continue
         path=Path(name).resolve()
         if not path.is_relative_to(ROOT):continue
-        rel=str(path.relative_to(ROOT));found[rel]=_module_sha(rel)
+        rel=str(path.relative_to(ROOT))
+        # The cooker code lives in host/ and tools/; the venv (also under the root) is the lock's.
+        if rel.split('/')[0] not in ('host','tools'):continue
+        found[rel]=_module_sha(rel)
     return found
 
 
