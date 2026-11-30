@@ -1,0 +1,26 @@
+name walk-shade-spell
+title Dirtmouth: a Shade recorded with Vengeful Spirit and one cast (shadeFireballLevel 1, shadeMP 1) casts one Shadow Ball, then dies to the nail and returns its Geo
+max_ticks 9000
+sync poll
+# A seeded card (tools/seed_card.py hks6 from town-shade.mcd with shadeMP=1, shadeFireballLevel=1, fireballLevel=1):
+# the record town-shade boots from (a Shade six units from the bench, 99 Geo), with the two PlayerData fields Hero
+# Death Anim writes at a death. It proves the Shade's cast, not the death that records it.
+card town-shade-spell.mcd
+include title-continue.walk
+check start HK_DEATHS == 0 ; HK_SHADE_PRESENT == 1 ; HK_SHADE_BALLS == 0
+press cross                                    # off the bench
+wait 60
+# Attack Choice rolls FIREBALL at .2 each time the chain runs (every Fly and every Position timeout), so stand in the
+# open and let it come; Fireball Pos then backs off to 12 units, casts, and the ball crosses the street at 20 u/s.
+wait until expr u32(HK_SHADE_BALLS) >= 1 || u32(HK_DEATHS) != 0 timeout 5000
+check cast HK_SHADE_BALLS == 1 ; HK_DEATHS == 0
+wait 90                                        # the ball's flight and fade (70 ticks)
+check one HK_SHADE_BALLS == 1                  # shadeMP 1: one cast
+# Kill it: two nail hits (10 HP, nailDamage 5).
+loop fight until expr u32(HK_SHADE_KILLS) >= 1 || u32(HK_DEATHS) != 0 max 60 timeout 3000
+hold left until expr i32(HK_PLAYER_X) <= i32(HK_SHADE_X) + 65536 || u32(HK_SHADE_PRESENT) == 0 timeout 120
+hold right until expr i32(HK_PLAYER_X) >= i32(HK_SHADE_X) - 65536 || u32(HK_SHADE_PRESENT) == 0 timeout 120
+strike
+wait 6
+end
+check killed HK_SHADE_KILLS == 1 ; HK_SHADE_PRESENT == 0 ; HK_SHADE_BALLS == 1 ; HK_DEATHS == 0

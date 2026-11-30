@@ -1325,6 +1325,19 @@ pub fn simulate(
         // its own, so the Shade reaches it at the next bench the player
         // chooses to save at.
         let params = game.settings.cheats.params();
+        // `Set Shade` copies `fireballLevel` and `Check MP` sets `shadeMP` to one cast plus
+        // one per 33 SOUL of `MPReserveMax` (0 to 132; any other value leaves it as it was).
+        {
+            let pd = crate::player_data::store();
+            let reserve = i32::from(crate::shop::soul_reserve());
+            if reserve % 33 == 0 && (0..=132).contains(&reserve) {
+                pd.set(crate::player_data::SHADE_MP, 1 + reserve / 33);
+            }
+            pd.set(
+                crate::player_data::SHADE_FIREBALL_LEVEL,
+                i32::from(persist::level(persist::FIREBALL_LEVEL)),
+            );
+        }
         game.shade.record_death(
             r.scene,
             [game.player.x, game.player.y],
@@ -2286,7 +2299,7 @@ pub fn simulate(
                 idle && !game.nail.active && game.focus.animation().is_none(),
             );
         }
-        if game.shade.present_here() {
+        if game.shade.active_here() {
             let hero_body = [
                 game.player.x - PARAMS.half_width,
                 game.player.y + PARAMS.bottom,
@@ -2303,18 +2316,14 @@ pub fn simulate(
             if strike_shade(&mut game.shade, &attacks) {
                 audio::enemy_hit();
             }
-            let shade_position = game
-                .shade
-                .position()
-                .unwrap_or([game.player.x, game.player.y]);
             let shade_events = game.shade.tick(
                 [game.player.x, game.player.y],
                 hero_body,
                 room.counts[5],
                 game.state.edge_reader(r, room),
             );
-            if shade_events.touched {
-                let direction = if game.player.x < shade_position[0] {
+            if let Some(from) = shade_events.touched {
+                let direction = if game.player.x < from {
                     -1
                 } else {
                     1

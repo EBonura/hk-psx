@@ -122,8 +122,13 @@ pub const MAP_SCENE_WORDS: usize = 3;
 /// (her `Pin Update` and `Marker Update`), then each pin's and marker's own bool, from `HAS_PIN`.
 pub const HAS_PIN: Field = 89;
 pub const HAS_MARKER: Field = 90;
+/// `shadeMP` and `shadeFireballLevel`: what Hero Death Anim's `Check MP` and `Set Shade` record at a death
+/// and the Shade's `Init` reads (shade.rs). `shadeQuakeLevel` and `shadeScreamLevel` are not kept: no
+/// first-part run owns Desolate Dive or Howling Wraiths.
+pub const SHADE_MP: Field = 100;
+pub const SHADE_FIREBALL_LEVEL: Field = 101;
 
-pub const COUNT: usize = 100;
+pub const COUNT: usize = 102;
 pub const NAMES: [&str; COUNT] = [
     "falseKnightDefeated",
     "falseKnightFirstPlop",
@@ -225,6 +230,8 @@ pub const NAMES: [&str; COUNT] = [
     "hasMarker_b",
     "hasMarker_y",
     "hasMarker_w",
+    "shadeMP",
+    "shadeFireballLevel",
 ];
 /// A new game's value. Matches what the owners start on: `shop::State::new`'s
 /// five masks and `charms::State::new`'s three notches (checked where both are
@@ -507,6 +514,7 @@ const _: () = {
     assert!(same(NAMES[PORT_SCENES_MAPPED], "port.scenesMapped_0to31"));
     assert!(PORT_SCENES_VISITED + MAP_SCENE_WORDS == PORT_SCENES_MAPPED);
     assert!(same(NAMES[HAS_PIN], "hasPin") && same(NAMES[HAS_MARKER], "hasMarker"));
+    assert!(same(NAMES[SHADE_MP], "shadeMP") && same(NAMES[SHADE_FIREBALL_LEVEL], "shadeFireballLevel"));
 };
 #[cfg(not(test))]
 const _: () = {

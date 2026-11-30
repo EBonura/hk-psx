@@ -4,8 +4,10 @@
 //! are not in any room's atlas: they live in linked RAM and reach VRAM through
 //! the shared 64x64 animation slots under keys above `SCENE_TEXTURE_CAPACITY`.
 //! Only its CLUTs are resident. Behaviour is hk_sim::shade; see docs/SHADE.md.
+//! The Shadow Ball and the Shade Cast Ring it makes when it casts are drawn
+//! from the same pack, each frame cut into slot-sized pieces (`EFFECT_PIECES`).
 use psx_fx::NrLcg;
-use hk_sim::shade::{Action, Clip as Pose, Phase, Senses, Shade};
+use hk_sim::shade::{Action, Clip as Pose, Phase, Senses, Shade, ShadowBall, Spells};
 use psx_math::Wide;
 use hk_sim::{Params, Player, ONE};
 
@@ -15,6 +17,24 @@ pub struct Clip {
     pub count: usize,
     pub fps: u32,
     pub wrap: u8,
+}
+impl Clip {
+    /// The frame `age` ticks in, by the clip's tk2d wrap mode: Loop (0), LoopSection (1, from
+    /// `loop_start`, tk2d's `loopStart`), PingPong (3), and Once or Single (held on the last frame).
+    fn frame(self, loop_start: u8, age: u32) -> usize {
+        let loop_start = usize::from(loop_start);
+        let n = hk_sim::fixed::mul_div_floor(age, self.fps, 60) as usize;
+        match self.wrap {
+            0 => n % self.count,
+            1 if n >= self.count => loop_start + (n - loop_start) % (self.count - loop_start),
+            3 if self.count > 1 => {
+                let period = 2 * self.count - 2;
+                let k = n % period;
+                if k < self.count { k } else { period - k }
+            }
+            _ => n.min(self.count - 1),
+        }
+    }
 }
 #[derive(Clone, Copy)]
 pub struct Frame {
@@ -48,6 +68,11 @@ pub static mut HK_SHADE_GEO_POOL: u32 = 0;
 pub static mut HK_SHADE_HP: u32 = 0;
 #[no_mangle]
 pub static mut HK_SHADE_KILLS: u32 = 0;
+/// Shadow Balls the Shade has cast (Shoot R / Shoot L), and the ticks one overlapped the Knight.
+#[no_mangle]
+pub static mut HK_SHADE_BALLS: u32 = 0;
+#[no_mangle]
+pub static mut HK_SHADE_BALL_HITS: u32 = 0;
 #[no_mangle]
 pub static mut HK_SHADE_X: i32 = 0;
 #[no_mangle]
@@ -74,16 +99,28 @@ struct Live {
     /// `nail_clash_tink` answered this Slash already (one trigger entry a swing).
     parried: bool,
 }
+/// A Shade Cast Ring where Left 2 or Right 2 made it, facing as the Shade did.
+#[derive(Clone, Copy)]
+struct Ring {
+    position: [i32; 2],
+    facing: i32,
+    age: u16,
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Events {
-    /// Contact or Slash overlap with the hero body this tick.
-    pub touched: bool,
+    /// The x of whatever touched the hero body this tick (the Shade's body or
+    /// Slash, or the Shadow Ball): DamageHero's direction source.
+    pub touched: Option<i32>,
     /// The Shade died: this much Geo returns to the wallet.
     pub returned_geo: u32,
 }
 pub struct World {
     record: Record,
     live: Option<Live>,
+    /// The Shadow Ball and the Cast Ring are objects of their own: they outlive
+    /// the cast, and the ball the Shade's death.
+    ball: Option<ShadowBall>,
+    ring: Option<Ring>,
     seed: u32,
 }
 const HIT_COOLDOWN: u16 = 12;
@@ -114,6 +151,8 @@ impl World {
                 geo_pool: 0,
             },
             live: None,
+            ball: None,
+            ring: None,
             seed: 0x5ade,
         }
     }
@@ -164,12 +203,15 @@ impl World {
         self.live = None;
         self.publish();
     }
-    /// SceneManager::Start instantiates the Shade when the scene matches.
-    pub fn enter_scene(&mut self, scene: usize) {
+    /// SceneManager::Start instantiates the Shade when the scene matches; its
+    /// `Init` reads `spells` from PlayerData (`shadeFireballLevel`, `shadeMP`).
+    pub fn enter_scene(&mut self, scene: usize, spells: Spells) {
+        self.ball = None;
+        self.ring = None;
         self.live = if self.record.present && self.record.scene as usize == scene && !waits_for_hornet(scene) {
             self.seed = NrLcg::step(self.seed);
             Some(Live {
-                control: Shade::new(self.record.position, self.seed),
+                control: Shade::new(self.record.position, self.seed, spells),
                 position: self.record.position,
                 hp: self.record.hp,
                 clip: CLIP_IDLE,
@@ -186,6 +228,10 @@ impl World {
     pub fn present_here(&self) -> bool {
         self.live.is_some()
     }
+    /// The Shade, or a Shadow Ball or Cast Ring it made, is in this scene: `tick` has work.
+    pub fn active_here(&self) -> bool {
+        self.live.is_some() || self.ball.is_some() || self.ring.is_some()
+    }
     pub fn position(&self) -> Option<[i32; 2]> {
         self.live.as_ref().map(|l| l.position)
     }
@@ -196,6 +242,9 @@ impl World {
             position[0] + BODY_BOUNDS[2],
             position[1] + BODY_BOUNDS[3],
         ]
+    }
+    fn overlap(a: [i32; 4], b: [i32; 4]) -> bool {
+        a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
     }
     /// The Slash child's box, mirrored with the facing.
     fn slash_box(position: [i32; 2], facing: i32) -> [i32; 4] {
@@ -233,9 +282,28 @@ impl World {
         edge: impl Fn(usize) -> [i32; 4],
     ) -> Events {
         let mut events = Events::default();
+        if let Some(ring) = self.ring.as_mut() {
+            ring.age += 1;
+            if ring.age >= hk_sim::shade::RING_TICKS {
+                self.ring = None;
+            }
+        }
+        if let Some(ball) = self.ball.as_mut() {
+            if !ball.tick() {
+                self.ball = None;
+            } else if Self::overlap(ball.bounds(BALL_BOUNDS), hero_body) {
+                // `damages_hero` on the ball: DamageHero takes its side from the ball.
+                events.touched = Some(ball.position()[0]);
+                unsafe {
+                    HK_SHADE_BALL_HITS = HK_SHADE_BALL_HITS.saturating_add(1);
+                }
+            }
+        }
         let Some(live) = self.live.as_mut() else {
             return events;
         };
+        // DamageHero's direction is taken from where the Shade stood before it moved.
+        let before = live.position[0];
         live.age = live.age.saturating_add(1);
         let dx = live.position[0].clamp(hero_body[0], hero_body[2]) - live.position[0];
         let dy = live.position[1].clamp(hero_body[1], hero_body[3]) - live.position[1];
@@ -256,6 +324,20 @@ impl World {
                 Action::Facing(facing) => live.facing = facing,
                 Action::MoveTo(position) => live.position = position,
                 Action::SlashOn => live.parried = false,
+                Action::Ring => {
+                    self.ring = Some(Ring {
+                        position: live.position,
+                        facing: live.facing,
+                        age: 0,
+                    })
+                }
+                Action::Shoot(facing) => {
+                    self.ball = Some(ShadowBall::new(live.position, facing));
+                    unsafe {
+                        HK_SHADE_BALLS = HK_SHADE_BALLS.saturating_add(1);
+                    }
+                }
+                Action::Shake => shake(),
                 Action::Velocity(_) | Action::SlashOff => {}
             }
         }
@@ -283,10 +365,9 @@ impl World {
             } else {
                 Self::body(live.position)
             };
-            events.touched = box_[0] <= hero_body[2]
-                && box_[2] >= hero_body[0]
-                && box_[1] <= hero_body[3]
-                && box_[3] >= hero_body[1];
+            if Self::overlap(box_, hero_body) {
+                events.touched = Some(before);
+            }
         }
         if live.control.phase() == Phase::Gone {
             events.returned_geo = self.record.geo_pool;
@@ -347,28 +428,47 @@ impl World {
     fn frame_index(&self) -> Option<usize> {
         let live = self.live.as_ref()?;
         let clip = SHADE_CLIPS[live.clip];
-        let frame = hk_sim::fixed::mul_div_floor(u32::from(live.age), u32::from(clip.fps), 60) as usize;
-        Some(
-            clip.start
-                + if clip.wrap == 0 {
-                    frame % clip.count
+        Some(clip.start + clip.frame(SHADE_LOOP_STARTS[live.clip], live.age))
+    }
+    /// The effects drawn this tick: each one's first piece in SHADE_FRAMES, how many,
+    /// where it is and its x scale's sign (the art is authored at scale +1).
+    fn effects(&self) -> [Option<((u16, u8), [i32; 2], i32)>; 2] {
+        let piece = |clip: usize, age: u32| {
+            let c = EFFECT_CLIPS[clip];
+            EFFECT_PIECES[c.start + c.frame(EFFECT_LOOP_STARTS[clip], age)]
+        };
+        [
+            self.ring.map(|r| (piece(EFFECT_CAST_RING, u32::from(r.age)), r.position, r.facing)),
+            self.ball.map(|b| {
+                let p = if b.fading() {
+                    piece(EFFECT_FIREBALL_END, u32::from(b.age - hk_sim::shade::BALL_TICKS))
                 } else {
-                    frame.min(clip.count - 1)
-                },
-        )
+                    piece(EFFECT_FIREBALL, u32::from(b.age))
+                };
+                (p, b.position(), b.facing)
+            }),
+        ]
     }
     /// Append this frame's animation key, as the actors do.
     pub fn append_needed(&self, needed: &mut [u16], len: &mut usize) {
         // Not in the pool (a read failed or is still due): nothing to upload.
         // Asked only when a Shade is live, so a miss counts as late art
         // (modules::HK_MODULE_ART_LATE) and a frame without one does not.
-        if let Some(index) = self.frame_index() {
-            if data().is_none() {
-                return;
-            }
+        if data().is_none() {
+            return;
+        }
+        let mut push = |index: usize| {
             assert!(*len < needed.len(), "animation working set exceeded");
             needed[*len] = KEY_BASE + index as u16;
             *len += 1;
+        };
+        if let Some(index) = self.frame_index() {
+            push(index);
+        }
+        for ((first, count), _, _) in self.effects().into_iter().flatten() {
+            for k in 0..count {
+                push(first as usize + k as usize);
+            }
         }
     }
 }
@@ -385,8 +485,18 @@ fn pose_clip(pose: Pose) -> usize {
         Pose::RetreatEnd => CLIP_RETREAT_END,
         Pose::DeathStart => CLIP_DEATH_START,
         Pose::Death => CLIP_DEATH,
+        Pose::CastAntic => CLIP_CAST_ANTIC,
+        Pose::CastCharge => CLIP_CAST_CHARGE,
+        Pose::Cast => CLIP_CAST,
     }
 }
+/// Cast's `AverageShake`.
+#[cfg(not(test))]
+fn shake() {
+    crate::camera::request(crate::camera::Shake::Average);
+}
+#[cfg(test)]
+fn shake() {}
 /// Texels for one Shade frame, for the animation cache's upload closure.
 pub fn texels(index: usize) -> Option<(&'static [u8], u16, u16)> {
     let frame = SHADE_FRAMES.get(index)?;
@@ -466,21 +576,37 @@ mod presentation {
     impl World {
         #[inline(never)]
         pub fn draw(&self, camera: (i32, i32)) -> u32 {
-            let (Some(index), Some(live)) = (self.frame_index(), self.live.as_ref()) else {
-                return 0;
-            };
             if data().is_none() {
                 return 0;
             }
-            let frame = SHADE_FRAMES[index];
+            let mut drawn = 0;
+            if let (Some(index), Some(live)) = (self.frame_index(), self.live.as_ref()) {
+                // The Shade's art faces left and its facing -1 is left: it mirrors for facing +1.
+                if quad(index, live.position, -live.facing, camera) {
+                    drawn += 1;
+                    unsafe {
+                        HK_SHADE_DRAWN = HK_SHADE_DRAWN.saturating_add(1);
+                    }
+                }
+            }
+            // The ring and the ball are authored at x scale +1 and take their own sign.
+            for ((first, count), at, sign) in self.effects().into_iter().flatten() {
+                for k in 0..count {
+                    drawn += u32::from(quad(first as usize + k as usize, at, sign, camera));
+                }
+            }
+            drawn
+        }
+    }
+    /// One cooked frame at `at`, its x scaled by `sign` (1 or -1).
+    fn quad(index: usize, at: [i32; 2], sign: i32, camera: (i32, i32)) -> bool {
+        let frame = SHADE_FRAMES[index];
             let (u, v) = crate::render::animation_uv(KEY_BASE + index as u16);
             let b = frame.bounds;
             let world = [[b[0], b[3]], [b[2], b[3]], [b[0], b[1]], [b[2], b[1]]];
             let vertices = world.map(|[x, y]| {
-                // Every sprite here mirrors for facing +1 (position - x * facing): the art faces
-                // left, and the Shade's facing -1 is left, like its slash box above.
-                let x = live.position[0] - x * live.facing;
-                let y = live.position[1] + y;
+                let x = at[0] + x * sign;
+                let y = at[1] + y;
                 (
                     160 + hk_sim::fixed::project(x, camera.0, crate::KNIGHT_SCALE as i32, 28),
                     120 - hk_sim::fixed::project(y, camera.1, crate::KNIGHT_SCALE as i32, 28),
@@ -491,7 +617,7 @@ mod presentation {
                 || vertices.iter().all(|p| p.1 < 0)
                 || vertices.iter().all(|p| p.1 >= 240)
             {
-                return 0;
+                return false;
             }
             let right = (u16::from(u) + frame.width - 1) as u8;
             let bottom = (u16::from(v) + frame.height - 1) as u8;
@@ -503,11 +629,7 @@ mod presentation {
                 TextureMaterial::blended(clut, tpage, (128, 128, 128), BlendMode::Average),
             );
             crate::render::resident_quad(&template, vertices.map(|(x, y)| (x as i16, y as i16)));
-            unsafe {
-                HK_SHADE_DRAWN = HK_SHADE_DRAWN.saturating_add(1);
-            }
-            1
-        }
+            true
     }
 }
 #[cfg(not(test))]
@@ -537,9 +659,9 @@ mod tests {
     fn the_shade_only_spawns_in_the_scene_that_recorded_it() {
         let mut w = World::new();
         w.record_death(3, [ONE, 2 * ONE], 10, 41);
-        w.enter_scene(4);
+        w.enter_scene(4, Spells::default());
         assert!(!w.present_here());
-        w.enter_scene(3);
+        w.enter_scene(3, Spells::default());
         assert!(w.present_here());
     }
     #[test]
@@ -557,7 +679,7 @@ mod tests {
     fn the_nail_parries_the_live_slash_once_a_slash() {
         let mut w = World::new();
         w.record_death(3, [0, 0], 10, 0);
-        w.enter_scene(3);
+        w.enter_scene(3, Spells::default());
         // The hero two units to the left and level: Fly, Position, Slash Antic, Slash.
         let hero = [-2 * ONE, 0];
         let body = [hero[0] - ONE / 4, hero[1] - ONE / 2, hero[0] + ONE / 4, hero[1] + ONE / 2];
@@ -580,5 +702,60 @@ mod tests {
         }
         assert!(slashing > 1, "the Slash lasts several ticks");
         assert_eq!(parries, 1, "one parry a Slash");
+    }
+    #[test]
+    fn a_shade_with_vengeful_spirit_shoots_a_ball_that_hurts_from_its_side_and_outlives_it() {
+        let mut w = World::new();
+        w.record_death(3, [0, 0], 10, 0);
+        w.enter_scene(3, Spells { fireball: 1, mp: 1 });
+        let mut cast = false;
+        for tick in 0..30_000 {
+            // The hero six units to the right of the spawn until the Shade is startled (the
+            // alert circle is 7.27), then ten: Fireball Pos backs off toward twelve.
+            let hero = [if tick < 60 { 6 } else { 10 } * ONE, 0];
+            let body = [hero[0] - ONE / 4, hero[1] - ONE / 2, hero[0] + ONE / 4, hero[1] + ONE / 2];
+            w.tick(hero, body, 0, |_| [0; 4]);
+            if w.ball.is_some() {
+                cast = true;
+                break;
+            }
+        }
+        assert!(cast, "a Shade with a cast and Vengeful Spirit casts");
+        // Shot toward the side the Shade faces, which is the hero's (FaceObject every frame).
+        let ball = w.ball.unwrap();
+        let shade_x = w.live.as_ref().unwrap().position[0];
+        assert_eq!(ball.facing, if 10 * ONE > shade_x { 1 } else { -1 });
+        // The ball is the Shade's own object: the Shade's death does not take it.
+        w.live = None;
+        let at = ball.position();
+        let near = at[0] + 3 * ONE * ball.facing;
+        let body = [near - ONE / 4, at[1] - ONE / 2, near + ONE / 4, at[1] + ONE / 2];
+        let mut from = None;
+        for _ in 0..30 {
+            if let Some(x) = w.tick([near, at[1]], body, 0, |_| [0; 4]).touched {
+                from = Some(x);
+                break;
+            }
+        }
+        let from = from.expect("the Shadow Ball reaches the hero");
+        assert_eq!((near - from).signum(), ball.facing, "it hurts from the side it came from");
+        assert!(w.active_here() && !w.present_here());
+        let mut needed = [0u16; 24];
+        let mut len = 0;
+        w.append_needed(&mut needed, &mut len);
+        assert!(len >= 1, "the ball's pieces are asked for");
+    }
+    #[test]
+    fn every_effect_frame_is_cut_into_slot_sized_pieces() {
+        for clip in EFFECT_CLIPS {
+            for n in 0..clip.count {
+                let (first, count) = EFFECT_PIECES[clip.start + n];
+                assert!(count >= 1);
+                for k in 0..count {
+                    let frame = SHADE_FRAMES[first as usize + k as usize];
+                    assert!(frame.width <= 64 && frame.height <= 64);
+                }
+            }
+        }
     }
 }
