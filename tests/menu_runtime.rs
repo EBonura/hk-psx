@@ -27,7 +27,9 @@ pub fn upload_bytes(rect:VramRect,data:&[u8]){assert_eq!(rect.w as usize*rect.h 
 pub fn draw_sprite_material(x:i16,y:i16,w:u16,h:u16,_:(u8,u8),_:material::TextureMaterial){assert!(x>=0&&y>=0&&x as u16+w<=320&&y as u16+h<=240);TRACE.with(|t|t.borrow_mut().sprites+=1);}
 pub fn draw_quad_textured_material(_:[(i16,i16);4],_:[(u8,u8);4],_:material::TextureMaterial){TRACE.with(|t|t.borrow_mut().quads+=1);}
 pub fn draw_rect_flat(x:i16,y:i16,w:u16,h:u16,_:u8,_:u8,_:u8){assert!(x>=0&&y>=0&&x as u16+w<=320&&y as u16+h<=240);}
-pub mod button{pub const START:u16=1<<3;pub const CROSS:u16=1<<14;}
+pub mod button{pub const START:u16=1<<3;pub const CROSS:u16=1<<14;pub const L2:u16=1<<8;pub const R2:u16=1<<9;pub const L1:u16=1<<10;pub const R1:u16=1<<11;}
+// The disc's pause rows (game/src/pause.rs): a shipping disc, whose title never arms the test discs' skip-drop.
+mod pause{pub fn reset_row()->bool{false}}
 pub struct Buttons(u16);impl Buttons{pub fn bits(&self)->u16{self.0}pub fn is_held(&self,b:u16)->bool{self.0&b!=0}}
 pub struct Pad{pub buttons:Buttons}
 pub fn poll_port1()->Pad{TRACE.with(|t|{let mut t=t.borrow_mut();t.polls+=1;Pad{buttons:Buttons(t.samples.pop_front().expect("menu polled past bounded test input"))}})}

@@ -58,13 +58,13 @@ static mut EXTRA: &[u8] = &[];
 const LOGO_X: [u16; 2] = [640, 704];
 /// The logo's vertical centre.
 const LOGO_Y: i16 = 97;
-/// Test discs only (`route-input`): held together while the save slot is chosen, the four shoulder
-/// buttons start a new game on the ledge instead of with the drop from the top gate (main.rs). The
-/// recorded routes (tools/tapes) press them so they begin where they were recorded. A shipping build
-/// never sets the flag; it reads it all the same, so that `main`'s code is the same in both builds and the
-/// hot-text layout binds to both (docs/HOT-TEXT.md). An exported symbol, so that the compiler cannot fold a
-/// flag nothing in the shipping build writes into a constant.
-#[cfg(feature = "route-input")]
+/// Test discs only (the ones whose pause menu has Reset session, pause.rs `reset_row`): held together
+/// while the save slot is chosen, the four shoulder buttons start a new game on the ledge instead of with
+/// the drop from the top gate (main.rs). The recorded routes (tools/tapes) press them so they begin where
+/// they were recorded. A shipping build never sets the flag; it reads it all the same, so that `main`'s
+/// code is the same in both builds and the hot-text layout binds to both (docs/HOT-TEXT.md). An exported
+/// symbol, so that the compiler cannot fold a flag nothing in the shipping build writes into a constant.
+/// Which disc it is is data too (`HK_PAUSE_ROWS`), so the title's code is also the same in both.
 const SKIP_DROP: u16 = button::L1 | button::R1 | button::L2 | button::R2;
 #[no_mangle]
 static mut HK_SKIP_DROP_HELD: bool = false;
@@ -682,8 +682,7 @@ pub fn run(
             let old = menu.settings;
             let (page, row) = (menu.page, menu.selected);
             start = menu.step(bits);
-            #[cfg(feature = "route-input")]
-            if start {
+            if start && crate::pause::reset_row() {
                 unsafe { HK_SKIP_DROP_HELD = bits & SKIP_DROP == SKIP_DROP };
             }
             // MenuAudioController: startGame when a save is chosen, submit or
