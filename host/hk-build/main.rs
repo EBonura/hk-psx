@@ -989,6 +989,67 @@ fn restamp_assets(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The directory host/quantize.py keeps its memo in: HK_QUANTIZE_MEMO, else .hkpsx/quantize-memo.
+fn quantize_memo_dir(root: &Path) -> PathBuf {
+    match std::env::var_os("HK_QUANTIZE_MEMO") {
+        Some(dir) if !dir.is_empty() && dir != "off" => PathBuf::from(dir),
+        _ => root.join(".hkpsx/quantize-memo"),
+    }
+}
+
+/// `quantize-memo report`: entries and bytes. `quantize-memo prune --keep-gb N [--apply]`: delete
+/// the least recently used entries (a hit touches its entry) until at most N GB remain; without
+/// `--apply` it only says what it would delete. Every entry is regenerable: a deleted one is
+/// quantized again on its next use.
+fn quantize_memo_command(root: &Path, args: &[String]) -> Result<()> {
+    let dir = quantize_memo_dir(root);
+    let mut entries: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
+    if dir.is_dir() {
+        let mut files = Vec::new();
+        collect_files(&dir, &mut files)?;
+        for path in files {
+            let meta = std::fs::metadata(&path)?;
+            entries.push((meta.modified()?, meta.len(), path));
+        }
+    }
+    let total: u64 = entries.iter().map(|e| e.1).sum();
+    println!("quantize memo {}: {} entries, {:.2} GB", dir.display(), entries.len(), total as f64 / 1e9);
+    match args.first().map(String::as_str) {
+        None | Some("report") => Ok(()),
+        Some("prune") => {
+            let keep_gb: f64 = args
+                .iter()
+                .position(|a| a == "--keep-gb")
+                .and_then(|i| args.get(i + 1))
+                .and_then(|v| v.parse().ok())
+                .ok_or("prune needs --keep-gb N")?;
+            let apply = args.iter().any(|a| a == "--apply");
+            entries.sort();
+            let keep = (keep_gb * 1e9) as u64;
+            let (mut left, mut removed, mut freed) = (total, 0usize, 0u64);
+            for (_, size, path) in &entries {
+                if left <= keep {
+                    break;
+                }
+                if apply {
+                    std::fs::remove_file(path)?;
+                }
+                left -= size;
+                removed += 1;
+                freed += size;
+            }
+            println!(
+                "{} {removed} entries ({:.2} GB), {:.2} GB left",
+                if apply { "removed" } else { "would remove (add --apply)" },
+                freed as f64 / 1e9,
+                left as f64 / 1e9
+            );
+            Ok(())
+        }
+        Some(other) => Err(format!("unknown quantize-memo command {other}").into()),
+    }
+}
+
 /// Whether a build carries the opening movies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum IntroPlan {
@@ -2630,6 +2691,7 @@ fn usage() -> ! {
          disc --intro  the same disc with the opening movies (the shipping disc has them already; a\n          \
          disc built with guest features, the replay gates' route-input one, or --no-intro, has not)\n\
          store status|key|restore [--force]|publish [--label L]|dedupe|gc [--keep N] [--apply]|verify|phys DIR...  the shared cook store\n          \
+         quantize-memo report|prune --keep-gb N [--apply]  host/quantize.py's memo (HK_QUANTIZE_MEMO, else .hkpsx/quantize-memo)\n          \
          (HK_COOK_STORE=DIR; docs/COOK-STORE.md): restore exits 3 when it holds no snapshot for this checkout\n\
          scene-specs cut the ActorSpec statics out of data/regions.rs and pack them (data/scene-specs, data/scene_specs.rs,\n          data/regions_guest.rs; a build does this itself, after the asset stage)\n         intro-cook  encode the install's Prologue and Intro clips into .hkpsx/intro (host/hk-intro-cook; --recook\n          cooks again) and compile the player into data/intro.exe\n\
          walk-compile  compile every walk script into tests/<name>.toml (git-ignored), the gate journey for the disc in --library\n          (its link map as <library>/game.map), for psoxide-test to play"
@@ -2848,6 +2910,14 @@ fn main() {
                 std::process::exit(1);
             }
         }
+    }
+    if action == "quantize-memo" {
+        let rest: Vec<String> = args.collect();
+        if let Err(error) = quantize_memo_command(&root(), &rest) {
+            eprintln!("error: {error}");
+            std::process::exit(1);
+        }
+        return;
     }
     if action == "region-cache-check" || action == "region-cache-record" {
         let region = args.next().unwrap_or_else(|| usage());
