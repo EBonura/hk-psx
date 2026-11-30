@@ -1477,7 +1477,7 @@ fn main() {
                         && target.is_some_and(|id| cache.is_ready(id) && vram.ready(id))
                         && world::contains(r.collision_bounds, game.player.x, game.player.y);
                     // The development reset: only a test disc's Cheats page has its row (pause.rs
-                    // `reset_row`), but both builds link it, so they run the same code.
+                    // `reset_row`). Both builds link it, as a code module read when it is confirmed.
                     let reset = game.pause_menu.reset_requested;
                     if target.is_some() && !ready_crossing && !reset {
                         boundary_ticks = boundary_ticks.saturating_add(1);
@@ -1497,7 +1497,8 @@ fn main() {
                     emit::stage_begin(stage::UPDATE);
                     if reset {
                         game.pause_menu.reset_requested = false;
-                        frame::debug_reset(&mut game, &mut target);
+                        sim_clock = frame::reset_session(&mut game, &mut target, sim_clock);
+                        hk_clock.realign(sim_clock.wrapping_add(1));
                     } else if !game.paused && !ui_consumed && !game.vitals.tick() {
                         frame::simulate(
                             &mut game,

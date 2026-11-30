@@ -4717,6 +4717,8 @@ fn land_pool() {
         cd_stream::Status::Idle | cd_stream::Status::Busy => {}
     }
 }
+// One copy: the drive's pump and a read wanted now (`pool_read_begin`) both start pool reads.
+#[inline(never)]
 fn start_pool(code: bool) -> bool {
     let Some((destination, sectors, chunk)) = crate::modules::pool_want(code) else {
         return false;
@@ -4879,9 +4881,9 @@ fn start_music(destination: *mut u32, sectors: usize, lba: u32) {
 }
 /// Before every room read: let a refill in flight land, then make one the
 /// music FIFO cannot wait for.
-/// Start a pool read wanted now (a gate's own art, `sectors` long) as soon
-/// as the drive is free; `pool_wait` lands it.
-pub fn pool_read_begin(sectors: usize) {
+/// Start the pool read wanted now (a gate's own art, or a code module read on demand, `sectors`
+/// long, of `kind`) as soon as the drive is free; `pool_wait` lands it.
+pub fn pool_read_begin(sectors: usize, kind: crate::modules::Kind) {
     crate::gate_probe::set(crate::gate_probe::DRIVE);
     while matches!(cd_stream::status(), cd_stream::Status::Busy) {
         crate::input::checkpoint();
@@ -4896,7 +4898,7 @@ pub fn pool_read_begin(sectors: usize) {
     }
     crate::gate_probe::set(crate::gate_probe::CD);
     crate::gate_probe::read_started();
-    start_pool(false);
+    start_pool(kind == crate::modules::Kind::Code);
 }
 /// The longest gate read that stops a music top-up in flight (`cut_music`).
 const CUT_MUSIC_MAX: usize = 64;

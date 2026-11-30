@@ -214,6 +214,11 @@ if HORNET:
     # than the room's pool.
     MODULES['hornet_art'] = ('*7enemies6hornet4draw*', '*9boss_bank*', '*7enemies6hornet10convo_tick*', '*7enemies6hornet13convo_prepare*', '*7enemies6hornet12HORNET_CONVO*', '*7enemies6hornet11HORNET_ITEM*',
                            '*7enemies6hornet15HORNET_ART_*', '*7enemies6hornet16HORNET_ART_*')
+# The development reset (game/src/frame.rs `debug_reset`): only a test disc's Cheats page has its row (game/src/pause.rs
+# `reset_row`), but both builds link it, so the shipping build and its route-input twin run the same code. Read from the disc
+# when the row is confirmed (ON_DEMAND), run once, then evicted: no room carries it, and it costs no resident bytes. It also
+# holds the one reset only it calls (game/src/persist.rs `reset`).
+MODULES['dev_reset'] = ('*6hk_psx5frame11debug_reset*', '*6hk_psx7persist5reset*')
 # Room logic modules by the room that runs them: (data file, constant) holding
 # the room's scene id, or a list of them for a module more than one room runs.
 ROOM_MODULES = {'shop': [('shop.rs', 'SHOP_SCENE'), ('sly.rs', 'SLY_SCENE')], 'shaman': ('shaman.rs', 'SHAMAN_SCENE'),
@@ -258,6 +263,10 @@ OPTIONAL = ('art_fx', 'art_fx_spell', 'art_spell')
 # which is half of her room's pool, is dead weight from the moment the Cloak is picked up, so the optional packs are asked for
 # against the room less these (the third row of `HK_FX_FIT`) and the pool takes the Knight's ability art in her place.
 RETIRE_AFTER_BOSS = ('hornet',) if HORNET else ()
+# Code modules read on demand (game/src/modules.rs `install_on_demand`), each in a chunk of its own after the carried data
+# packages, in the disc's last group: no room carries one and the pool-fit guarantee leaves them out (they take the place of
+# whatever is not the current room's code). The guest finds the chunk through MODULE_CHUNK, like the title's.
+ON_DEMAND = tuple(m for m in ('dev_reset',) if m not in ALWAYS_RESIDENT)
 # Code modules the boot reads and installs itself, each in a chunk of its own at the head of the disc's
 # boot group (just before the title art, so the read costs no seek): not carried by any room.
 BOOT_MODULES = tuple(m for m in ('title',) if m not in ALWAYS_RESIDENT)
@@ -479,12 +488,14 @@ def package_chunks(table):
     """The rooms' package chunks in id order: every code chunk (heading its
     room's group), then every art chunk (ending it, after the scene data, so
     it never displaces data; read into the pool on its own, never by a gate),
-    then the boot's own code (BOOT_MODULES), then the carried data packages.
+    then the boot's own code (BOOT_MODULES), then the carried data packages,
+    then the code read on demand (ON_DEMAND), filed with the carried packages
+    as 'data' chunks (the disc's last group; the pool fetch reads either).
     Each is (kind, manifest scene, sorted module ids)."""
     code = [('code', s, [k for k in m if k < len(MODULES)]) for s, m in sorted(table.items())]
     art = [('art', s, [k for k in m if k >= len(MODULES)]) for s, m in sorted(table.items())]
     boot = [('boot', None, [all_names().index(n)]) for n in BOOT_MODULES]
-    carried = [('data', None, [all_names().index(n)]) for n in CARRIED]
+    carried = [('data', None, [all_names().index(n)]) for n in (*CARRIED, *ON_DEMAND)]
     return [c for c in code if c[2]] + [c for c in art if c[2]] + boot + carried
 
 

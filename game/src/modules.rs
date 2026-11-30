@@ -368,7 +368,48 @@ pub fn install_boot(m: usize, chunk: &[u8]) -> bool {
         }
     }
 }
-/// Free boot module `m`'s pool bytes and point its import sites back at the trap.
+/// Install code module `m` from its own chunk on the disc (host/code_modules.py `ON_DEMAND`, the development reset) now,
+/// while a load bracket holds the drive: whatever pool fetch or background install is in flight is dropped, and the pool
+/// keeps only the current room's code, so the room's art and carried packages may go (the pool fetch reads them again
+/// after, `pool_service`). Nothing is pinned; `evict_boot` frees it. True when the module is resident.
+#[inline(never)]
+#[cfg_attr(target_arch = "mips", optimize(size))]
+pub fn install_on_demand(m: usize) -> bool {
+    if loaded(m) {
+        return true;
+    }
+    let Some(c) = boot_chunk(m) else { return false };
+    crate::disc::pool_cancel();
+    if pf().state != Pf::Idle {
+        pf_idle();
+    }
+    abort_background();
+    let bytes = reserve_bytes(c);
+    let keep = scene_modules(unsafe { CURRENT }).and(CODE_MASK);
+    let Some(at) = allocate_in(bytes, keep, true) else {
+        return false;
+    };
+    unsafe {
+        RESERVE = (at, bytes);
+        PF = PoolFetch {
+            state: Pf::Want,
+            kind: Kind::Code,
+            scene: CURRENT,
+            chunk: c,
+            job: None,
+        };
+    }
+    crate::disc::pool_read_begin(bytes as usize / 2048, Kind::Code);
+    // Landed or dropped once the drive is done: the fetch checks and installs it, a slice at a time
+    // with the pad polled between, as a gate does (`pool_gate`).
+    crate::disc::pool_wait();
+    while pf().state != Pf::Idle {
+        crate::input::checkpoint();
+        pool_service(POOL_WORDS * 4);
+    }
+    is_resident(m)
+}
+/// Free boot or on-demand module `m`'s pool bytes and point its import sites back at the trap.
 #[inline(never)]
 pub fn evict_boot(m: usize) {
     if is_resident(m) {
@@ -1146,8 +1187,9 @@ fn install_missing(want: Mods, words: &[u32]) -> bool {
 // the pool, checked, then installed where it landed: no arena slack used,
 // nothing copied unless an image would cross a `lui` window.
 
+/// What a pool fetch brings: a code chunk (installed and bound) or an art chunk (data).
 #[derive(Clone, Copy, PartialEq)]
-enum Kind {
+pub enum Kind {
     Code,
     Art,
 }
@@ -1553,7 +1595,7 @@ pub fn art_begin(scene: usize) -> bool {
     if pf().state != Pf::Want {
         return false;
     }
-    crate::disc::pool_read_begin(unsafe { RESERVE.1 } as usize / 2048);
+    crate::disc::pool_read_begin(unsafe { RESERVE.1 } as usize / 2048, Kind::Art);
     true
 }
 /// The end of an admission: the room's art, if any is not resident yet,

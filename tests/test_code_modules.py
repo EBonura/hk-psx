@@ -170,9 +170,22 @@ class ResidentMaskTest(unittest.TestCase):
             cm.CARRIED.clear()
             cm.CARRIED.update(saved)
 
+    def test_code_read_on_demand_has_a_chunk_of_its_own_after_the_carried_packages(self):
+        names = cm.all_names()
+        chunks = cm.package_chunks({0: [0, names.index('art_grub')]})
+        data = [c for c in chunks if c[0] == 'data']
+        self.assertEqual([names[c[2][0]] for c in data], [*cm.CARRIED, *cm.ON_DEMAND])
+        self.assertEqual(chunks[-len(cm.ON_DEMAND):], data[-len(cm.ON_DEMAND):])
+        for name in cm.ON_DEMAND:
+            self.assertLess(names.index(name), len(cm.MODULES))
+            self.assertNotIn(name, cm.CARRIED)
+            self.assertNotIn(name, cm.OPTIONAL)
+            self.assertFalse(any(names.index(name) in c[2] for c in chunks if c[0] == 'code'))
+
     def test_fsm3_masks_and_the_code_mask_fit_one_word(self):
         names = cm.all_names()
         for label in {*cm.FSM3_TREE.values(), cm.FSM3_SCRIPTS}:
             for m in cm.fsm3_modules(label):
                 self.assertLess(names.index(m), 32)
-        self.assertLess(len(cm.MODULES), 32)
+        # Code ids 0 to 31 fill the first word (`ALWAYS` is a u32): 32 code modules is the most it holds.
+        self.assertLessEqual(len(cm.MODULES), 32)

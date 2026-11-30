@@ -987,8 +987,31 @@ pub fn menu_reads_pad(game: &Game) -> bool {
         || game.save_ui.modal()
 }
 
-/// The Cheats page's Reset session row (it was SELECT): the development reset, back to
-/// the new-game spawn with every counter the route tables read cleared.
+/// The Cheats page's Reset session row, confirmed: the development reset, read from the disc as a
+/// code module (host/code_modules.py `dev_reset`), run, and evicted. Only a test disc has the row
+/// (pause.rs `reset_row`). The read is bracketed like a scene load, so the polls it holds up are
+/// dropped and not missed. Returns the simulation clock to resume from, the Knight's edge
+/// detectors seeded from the buttons held at its end.
+#[inline(never)]
+pub fn reset_session(game: &mut Game, target: &mut Option<usize>, sim_clock: u32) -> u32 {
+    input::begin_scene_load(sim_clock);
+    disc::begin_load();
+    if pause::reset_row() && modules::install_on_demand(modules::DEV_RESET) {
+        debug_reset(game, target);
+        modules::evict_boot(modules::DEV_RESET);
+    }
+    disc::end_load();
+    let now = input::end_scene_load();
+    input::seed_latency();
+    let held = ButtonState::from_bits(input::held_buttons());
+    game.player.was_jump = held.is_held(button::CROSS);
+    game.start_held = held.is_held(button::START);
+    game.inventory_held = held.is_held(input::bind::INVENTORY);
+    now
+}
+
+/// The development reset (`reset_session`): back to the new-game spawn with every counter the
+/// route tables read cleared. A code module: never call it but through `reset_session`.
 #[inline(never)]
 #[cfg_attr(not(test), optimize(size))]
 pub fn debug_reset(game: &mut Game, target: &mut Option<usize>) {

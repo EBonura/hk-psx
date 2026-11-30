@@ -335,6 +335,11 @@
     "hk_psx::shop::presentation::prepare"
   ],
   [
+    "hk_psx::frame::reset_session",
+    "dev_reset",
+    "hk_psx::frame::debug_reset"
+  ],
+  [
     "hk_psx::frame::simulate",
     "baldur",
     "hk_sim::baldur::Baldur::tick"
