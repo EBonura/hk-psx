@@ -1,0 +1,19 @@
+[package]
+name = "hk-inventory"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "Whole-game inventory of the original Hollow Knight data (scenes, gates, placements, FSMs, references, flags) and its coverage join against the port"
+
+[dependencies]
+hk-unity = { path = "../hk-unity" }
+rayon = "1"
+sha2 = "0.10"
+serde_json = "1"
+
+# Its own workspace: an inventory run needs only hk-unity, not the hydrated SDK that
+# the host workspace (hk-build) requires.
+[workspace]
+
+[profile.release]
+codegen-units = 4
