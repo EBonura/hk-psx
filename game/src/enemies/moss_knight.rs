@@ -14,7 +14,7 @@
 //! Everything here is the `moss_walker` room module's (host/code_modules.py): the resident side
 //! only asks whether the module is in, then calls these.
 use super::{
-    edges_near, offscreen, project_box_at_depth, segment_hits_terrain, Actor, ActorSpec, Draws,
+    draw_bank_parts, edges_near, segment_hits_terrain, Actor, ActorSpec, Draws,
     RunnerContext, RunnerEvent, RunnerEventKind, Runtime,
 };
 use hk_format::Room;
@@ -331,32 +331,12 @@ pub(super) fn draw(draws: &mut Draws, room: &Room, actor: &Actor, k: &Knight, sp
     let at = (actor.x, actor.y);
     let flash = actor.health.flash;
     if let Some(sprite) = b.frame(k.controller.clip() as usize, k.controller.clip_tick()) {
-        parts(draws, room, &b, sprite, at, facing, camera, flash);
+        draw_bank_parts(draws, room, &b, sprite, at, facing, camera, flash);
     }
     if let Some((effect, tick)) = k.controller.effect() {
         if let Some(sprite) = b.frame(effect.bank_clip(), tick) {
-            parts(draws, room, &b, sprite, at, facing, camera, 0);
+            draw_bank_parts(draws, room, &b, sprite, at, facing, camera, 0);
         }
-    }
-}
-/// Every part of one bank sprite that is on screen and fits the draw budget.
-fn parts(
-    draws: &mut Draws,
-    room: &Room,
-    bank: &crate::boss_art::Bank,
-    sprite: usize,
-    at: (i32, i32),
-    facing: i32,
-    camera: (i32, i32),
-    flash: u8,
-) {
-    for i in 0..bank.parts(sprite) {
-        let (texture, b) = bank.part(room, sprite, i);
-        let verts = project_box_at_depth(b, at, facing, camera, 0);
-        if offscreen(&verts) || !draws.can_push(texture) {
-            continue;
-        }
-        draws.push(texture, verts, flash);
     }
 }
 /// One `Grass Ball` in flight (it spins; the sprite is round, so it is drawn upright).
@@ -364,6 +344,6 @@ fn parts(
 pub(super) fn draw_ball(draws: &mut Draws, room: &Room, spec_anchor: u16, at: (i32, i32), camera: (i32, i32)) {
     let b = bank_at(spec_anchor);
     if let Some(sprite) = b.frame(BALL_CLIP, 0) {
-        parts(draws, room, &b, sprite, at, -1, camera, 0);
+        draw_bank_parts(draws, room, &b, sprite, at, -1, camera, 0);
     }
 }
