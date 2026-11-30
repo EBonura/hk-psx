@@ -83,6 +83,8 @@ host/hk-build/region_cache.rs
 # Imported by shade.py (region cook): the charm table and the Geo payout it reads.
 host/charms.py
 host/geo.py
+# Imported by shade.py's cook for the Shadow Ball's art (coverage_texels on the body's palette).
+host/ability_art.py
 # --- postpass only ---
 # Below this line: code the cook run depends on but a single region's cooked
 # bytes do not, so the build hashes it and a region's reuse key does not.
