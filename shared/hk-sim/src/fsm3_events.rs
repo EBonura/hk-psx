@@ -12,6 +12,16 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         let ev = c.event(3);
         c.send(ev, NONE8, ticks);
         r_stateless(c.flags)
+    } else if op == events::GET_COMPONENT {
+        // GetComponent [gameObject, storeComponent]: the component of the object variable's type. The tier's objects are the
+        // actor's own components, which the cook checked are there (the family's required components), so the variable takes a
+        // handle that is not null; another object has none of them.
+        let b = c.skip();
+        let found = c.target() == hk_format::fsm3::ENT_SELF;
+        if found {
+            c.set(b, 1);
+        }
+        r_stateless(c.flags)
     } else if op == events::TRIGGER2D_EVENT {
         // Trigger2dEvent [triggerType, gameObject, collideTag, sendEvent, store]: the hero entering (0),
         // inside (1) or leaving (2) the owner's trigger volume, as the actor says this tick. It stays active.

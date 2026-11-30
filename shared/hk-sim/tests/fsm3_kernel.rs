@@ -22,6 +22,8 @@ struct Fsm {
     bits: u16,
     scratch: u8,
     pool: Vec<i32>,
+    /// Array lists: a count word, then the elements (an ARRAY operand's payload is the word index of the count).
+    arrays: Vec<u16>,
     start: u8,
 }
 fn op(tag: u16, payload: u16) -> u16 {
@@ -93,6 +95,9 @@ fn assemble(fsms: &[Fsm], events: usize, queue: u8) -> Vec<u8> {
             b.extend([*e, *t]);
         }
         let arrays_at = b.len();
+        for w in &fsm.arrays {
+            put(&mut b, *w);
+        }
         while b.len() % 4 != 0 {
             b.push(0);
         }
@@ -115,13 +120,14 @@ fn assemble(fsms: &[Fsm], events: usize, queue: u8) -> Vec<u8> {
             rec[12 + 2 * k..14 + 2 * k].copy_from_slice(&(*v as u16).to_le_bytes());
         }
         rec[24..26].copy_from_slice(&(fsm.pool.len() as u16).to_le_bytes());
+        rec[28..30].copy_from_slice(&(fsm.arrays.len() as u16).to_le_bytes());
     }
     let len = b.len() as u32;
     b[12..16].copy_from_slice(&len.to_le_bytes());
     b
 }
 fn fsm(states: Vec<State>) -> Fsm {
-    Fsm { states, globals: vec![], cells: 1, bits: 2, scratch: 0, pool: vec![], start: 0 }
+    Fsm { states, globals: vec![], cells: 1, bits: 2, scratch: 0, pool: vec![], arrays: vec![], start: 0 }
 }
 
 struct Run {
@@ -277,4 +283,159 @@ fn a_wait_counts_ticks_and_raises_its_event() {
         assert_eq!(run.tree().state(0) == 1, tick >= 30, "tick {tick}");
     }
     let _ = NONE8;
+}
+
+// ---- the light tier's handlers for the Walker family (shared/hk-sim walker.rs, walker_fsm.rs), each against the original's
+// C# as read from Assembly-CSharp.dll's IL ----
+
+fn act(family: u8, op: u8, flags: u8, operands: Vec<u16>) -> Action {
+    Action { family, op, flags, operands }
+}
+fn cell(i: u16) -> u16 {
+    op(f3::T_CELL, i)
+}
+fn bit(i: u16) -> u16 {
+    op(f3::T_BIT, i)
+}
+
+#[test]
+fn bool_flip_inverts_and_finishes() {
+    // BoolFlip.OnEnter: boolVariable = !boolVariable; Finish(). Two states flipping the same bit, FINISHED between them.
+    let flip = || act(1, ops::math::BOOL_FLIP, 0, vec![bit(0)]);
+    let f = fsm(vec![state(&[(FINISHED, 1)], vec![flip()]), state(&[], vec![flip()])]);
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1, "BoolFlip finished, so FINISHED fired");
+    assert!(!run.tree().bit_value(0, 0), "flipped twice: false again");
+}
+
+#[test]
+fn float_multiply_scales_the_variable() {
+    // FloatMultiply: floatVariable *= multiplyBy (Zombie Swipe's Face Left: Lunge Speed Adjust * -1).
+    let mut f = fsm(vec![state(
+        &[],
+        vec![
+            act(1, ops::math::SET_FLOAT_VALUE, 0, vec![cell(0), op(T_CONST, 0)]),
+            act(1, ops::math::FLOAT_MULTIPLY, 0, vec![cell(0), lit(-1)]),
+        ],
+    )]);
+    f.pool = vec![6 * 65536 + 32768];
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 0), -(6 * 65536 + 32768));
+}
+
+#[test]
+fn get_component_then_get_can_see_hero_reads_the_detector() {
+    // GetComponent (owner) stores the LineOfSightDetector into an object variable; GetCanSeeHero reads it every frame,
+    // false while the object is null.
+    let f = fsm(vec![
+        state(&[(FINISHED, 1)], vec![act(2, ops::events::GET_COMPONENT, f3::F_OWNER, vec![cell(0)])]),
+        state(&[], vec![act(5, ops::ai::GET_CAN_SEE_HERO, F_UPDATE, vec![cell(0), bit(0)])]),
+    ]);
+    let mut run = Run::new(&[f], 1, 0);
+    run.env.can_see_hero = true;
+    run.tree().step(PH_UPDATE);
+    assert_ne!(run.tree().cell(0, 0), 0, "the component was found");
+    assert!(run.tree().bit_value(0, 0));
+    run.env.can_see_hero = false;
+    run.tree().step(PH_UPDATE);
+    assert!(!run.tree().bit_value(0, 0), "every frame");
+    // Without the GetComponent the variable stays null and the answer is false whatever the detector says.
+    let g = fsm(vec![state(&[], vec![act(5, ops::ai::GET_CAN_SEE_HERO, F_UPDATE, vec![cell(0), bit(0)])])]);
+    let mut run = Run::new(&[g], 1, 0);
+    run.env.can_see_hero = true;
+    run.tree().step(PH_UPDATE);
+    assert!(!run.tree().bit_value(0, 0));
+}
+
+#[test]
+fn set_scale_flip_scale_and_get_position_act_on_the_actor() {
+    // SetScale (owner) [vector None, x 1, y None, z None]; FlipScale (owner) [flipH true, flipV false]; GetPosition (owner)
+    // [vector None, x cell0, y cell1, z None, space world].
+    let f = Fsm {
+        cells: 2,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(4, ops::transform::SET_SCALE, f3::F_OWNER, vec![none(), lit(1), none(), none()]),
+                act(4, ops::transform::FLIP_SCALE, f3::F_OWNER, vec![lit(1), lit(0)]),
+                act(4, ops::transform::GET_POSITION, f3::F_OWNER, vec![none(), cell(0), cell(1), none(), lit(0)]),
+            ],
+        )])
+    };
+    let mut run = Run::new(&[f], 1, 0);
+    run.env.scale_x = 3 * 65536;
+    run.env.pos = [12 * 65536, -5 * 65536, 0];
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.env.scale_x, -65536, "set to 1, then flipped");
+    assert_eq!((run.tree().cell(0, 0), run.tree().cell(0, 1)), (12 * 65536, -5 * 65536));
+}
+
+#[test]
+fn send_random_event_raises_a_weighted_event_at_once() {
+    // SendRandomEvent [events [E1, E2], weights [0, 1], delay 0]: the only weighted event is raised at once (Fsm.Event),
+    // and the action finishes.
+    let mut f = fsm(vec![
+        state(&[(1, 1), (2, 2)], vec![act(0, ops::flow::SEND_RANDOM_EVENT, 0, vec![op(f3::T_ARRAY, 0), op(f3::T_ARRAY, 3), lit(0)])]),
+        state(&[], vec![]),
+        state(&[], vec![]),
+    ]);
+    f.arrays = vec![2, ev(1), ev(2), 2, lit(0), lit(1)];
+    let mut run = Run::new(&[f], 3, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 2);
+}
+
+#[test]
+fn audio_play_random_picks_by_weight_and_draws_its_pitch() {
+    // AudioPlayRandom [gameObject, audioClips [a, b], weights [0, 1], pitchMin 1, pitchMax 1]: clip 1 at pitch 1.
+    let mut f = fsm(vec![state(
+        &[],
+        vec![act(
+            9,
+            ops::audio::AUDIO_PLAY_RANDOM,
+            0,
+            vec![none(), op(f3::T_ARRAY, 0), op(f3::T_ARRAY, 3), lit(1), lit(1)],
+        )],
+    )]);
+    f.arrays = vec![2, lit(5), lit(6), 2, lit(0), lit(1)];
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    assert_ne!(run.env.sound & hk_sim::fsm3::SOUND_RANDOM, 0);
+    assert_eq!((run.env.sound_pick, run.env.pitch), (1, 65536));
+}
+
+#[test]
+fn walker_actions_drive_the_actors_walker() {
+    use hk_sim::walker::{self, Walker, WalkerParams};
+    // S0: StopWalker; S1: SetWalkerFacing [walkRight true, randomStartDir false]; S2: StartWalker [walkRight None].
+    let f = fsm(vec![
+        state(&[(FINISHED, 1)], vec![act(5, ops::ai::STOP_WALKER, f3::F_OWNER, vec![])]),
+        state(&[(FINISHED, 2)], vec![act(5, ops::ai::SET_WALKER_FACING, f3::F_OWNER, vec![lit(1), lit(0)])]),
+        state(&[], vec![act(5, ops::ai::START_WALKER, f3::F_OWNER, vec![none()])]),
+    ]);
+    let params = WalkerParams {
+        walk_speed: [-65536, 65536],
+        pause_time: [60 * 65536; 2],
+        pause_wait: [60 * 65536; 2],
+        turn_pause: 60 * 65536,
+        wait_hero_x: 0,
+        right_scale: -65536,
+        turn_after_idle_percentage: 0,
+        flags: walker::PAUSES,
+        clip_ticks: [0xffff; 3],
+    };
+    let mut w = Walker::new(params, 1);
+    let mut run = Run::new(&[f], 1, 0);
+    run.env.walker_senses = walker::WS_CAMERA_NEAR | walker::WS_FLOOR_LEFT | walker::WS_FLOOR_RIGHT;
+    w.start(&mut run.env);
+    assert_eq!((w.state(), w.facing()), (walker::WALKING, -1));
+    run.env.walker = &mut w;
+    run.tree().step(PH_UPDATE);
+    run.env.walker = core::ptr::null_mut();
+    // Stopped (Controlled), faced right, then StartMoving walked right at once and the turn cooldown is clear.
+    assert_eq!((w.state(), w.facing()), (walker::WALKING, 1));
+    assert_eq!(run.env.vel[0], 65536);
+    assert!(w.turn_cooldown() < 0);
 }

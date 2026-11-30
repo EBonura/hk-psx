@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "note": "Walker families on the HKFSM03 kernel (shared/hk-sim walker.rs, walker_fsm.rs; host/hk-fsm cook3.rs cook_walker_families). Each row runs its placements' original FSM with the shared Walker instead of the hand-written controller when `interpreter` is true, in a dev build (feature dev-ram-8m) only; the lead switches a row over once its walk matches the controller's.",
+  "families": [
+    {
+      "name": "zombie_swipe",
+      "kind": "ZombieSwipeWalker",
+      "attack": "Swipe",
+      "fsm": "Zombie Swipe",
+      "clips": {
+        "idle": "Idle",
+        "anticipate": "Attack Anticipate",
+        "lunge": "Attack Lunge",
+        "cooldown": "Attack Cooldown"
+      },
+      "interpreter": false
+    }
+  ]
+}

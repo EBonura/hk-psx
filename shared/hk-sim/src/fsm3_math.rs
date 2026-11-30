@@ -15,6 +15,15 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         c.set(0, v);
     } else if op == math::RANDOM_FLOAT {
         random_float(c);
+    } else if op == math::BOOL_FLIP {
+        // BoolFlip [boolVariable]: it always finishes on entry (the action has no everyFrame).
+        let v = c.bit(0);
+        c.set_bit(0, !v);
+        return crate::fsm3::R_FIN;
+    } else if op == math::FLOAT_MULTIPLY {
+        // FloatMultiply [floatVariable, multiplyBy]
+        let v = mul_shr_i32(c.fixed(0), c.fixed(1), 16);
+        c.set(0, v);
     } else if op == math::FLOAT_CLAMP {
         // FloatClamp [variable, min, max]
         let (lo, hi) = (c.fixed(1), c.fixed(2));

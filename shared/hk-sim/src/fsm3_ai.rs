@@ -3,7 +3,7 @@ use crate::fsm3::{
     r_event, r_stateless, Ctx, PH_COLLISION_ENTER, PH_COLLISION_STAY, PH_ENTER, PH_FIXED, PH_UPDATE, R_CONT,
 };
 use crate::{WalkState, ONE};
-use hk_format::fsm3::{ops::ai, ENT_SELF, NONE8};
+use hk_format::fsm3::{ops::ai, ENT_SELF, F_OWNER, NONE8};
 use psx_math::int32::{mul_div_i32, mul_shr_i32};
 
 #[inline(never)]
@@ -34,6 +34,20 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         let v = c.env().in_alert_range;
         c.set_bit(1, v);
         r_stateless(c.flags)
+    } else if op == ai::GET_CAN_SEE_HERO {
+        // GetCanSeeHero [lineOfSightDetector, storeResult]: the detector's answer, false when the object is null (a variable
+        // GetComponent never filled, or None).
+        let (tag, _) = hk_format::fsm3::split(c.word(0));
+        let set = match tag {
+            hk_format::fsm3::T_CELL => c.int(0) != 0,
+            hk_format::fsm3::T_NONE => false,
+            _ => true,
+        };
+        let v = set && c.env().can_see_hero;
+        c.set_bit(1, v);
+        r_stateless(c.flags)
+    } else if op == ai::START_WALKER || op == ai::STOP_WALKER || op == ai::SET_WALKER_FACING {
+        walker_action(c, op)
     } else if op == ai::FIND_ALERT_RANGE {
         // FindAlertRange [store, childName]: the radius of the actor's alert circle.
         let r = c.env().alert_range;
@@ -42,6 +56,48 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     } else {
         R_CONT
     }
+}
+
+/// The WalkerAction family on the owner's Walker (walker.rs), as `WalkerAction.OnEnter`/`OnUpdate` apply them:
+/// StartWalker [walkRight], StopWalker [], SetWalkerFacing [walkRight, randomStartDir]. Their FsmOwnerDefault is the base
+/// class's field, so it comes last; when it names another object (no Walker on this tier) nothing happens. Finished
+/// unless it runs every frame.
+#[inline(never)]
+fn walker_action(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
+    let own = if op == ai::START_WALKER {
+        1
+    } else if op == ai::STOP_WALKER {
+        0
+    } else {
+        2
+    };
+    let on_self = c.flags & F_OWNER != 0 || c.obj(own) == ENT_SELF;
+    let walker = c.env().walker;
+    if !on_self || walker.is_null() {
+        return r_stateless(c.flags);
+    }
+    let (none, right, random) = (c.is_none(0), c.bit(0), op == ai::SET_WALKER_FACING && c.bit(1));
+    let facing: i8 = if right { 1 } else { -1 };
+    // SAFETY: the adapter points `env.walker` at its own Walker for the length of the step; `Env` does not hold it otherwise.
+    let w = unsafe { &mut *walker };
+    let env = c.env();
+    if op == ai::START_WALKER {
+        // `walkRight` None: StartMoving; else Go that way. Then ClearTurnCooldown.
+        if none {
+            w.start_moving(env);
+        } else {
+            w.go(env, facing);
+        }
+        w.clear_turn_cooldown();
+    } else if op == ai::STOP_WALKER {
+        w.stop(env, crate::walker::CONTROLLED);
+    } else if random {
+        let f = w.random_facing();
+        w.change_facing(f);
+    } else if !none {
+        w.change_facing(facing);
+    }
+    r_stateless(c.flags)
 }
 
 /// WalkLeftRight of the owner [walkSpeed, spriteFacesLeft, groundLayer, turnDelay, walkAnim, turnAnim,

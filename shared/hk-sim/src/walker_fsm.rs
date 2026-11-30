@@ -1,0 +1,381 @@
+//! The Zombie Swipe family (Zombie Runner, Barger, Hornhead: host/walker_families.json) on the HKFSM03 kernel: each
+//! placement's original `Zombie Swipe` tree with the shared Walker (walker.rs), as an alternative to the hand-written
+//! controller (runner.rs) that a dev build selects by the cooked switch `INTERPRETER`.
+//!
+//! The caller is the Runner's: it owns the body, the terrain queries, health, recoil and the corpse, and it reads the
+//! same `runner::Actions` back (clip plays, velocity writes, the walk loop's play and stop, the chase sound, the charge
+//! dust). What it gives more is the Walker's two Sweep probes for the facing it does not have (`Probes`): an action can
+//! turn the Walker between the queries and its next check.
+//!
+//! Order within a tick, as the controller's: the Walker's `Update`, then the tree's (`Start` first on the first tick). A
+//! clip finishes when the caller says so (`Senses::completed` names the clip last played), which is what the Walker's
+//! turn and the tree's `Tk2dWatchAnimationEvents` wait for. `TURN LEFT` / `TURN RIGHT` (the Walker's own event to its
+//! GameObject) is handed to the tree after its pass when the tree has the event; the Zombie Swipe tree has neither.
+//!
+//! Not presented yet: the chase sound's own pitch and clip pick (the caller draws them, as for the controller).
+use crate::fsm3::{
+    Block, Env, Tree, DIRTY_VEL_X, DIRTY_VEL_Y, FX_PARTICLES_PLAY, FX_PARTICLES_STOP, PH_UPDATE, SOUND_LOOP,
+    SOUND_LOOP_ON, SOUND_RANDOM,
+};
+use crate::runner::{Action, Actions, Animation, Clip, Senses};
+use crate::walker::{
+    Walker, WalkerParams, CLIP_IDLE, CLIP_TURN, CLIP_WALK, WS_CAMERA_NEAR, WS_FLOOR_LEFT, WS_FLOOR_RIGHT,
+    WS_WALL_LEFT, WS_WALL_RIGHT,
+};
+use hk_format::fsm3::Bank;
+include!("../../../data/zombie_swipe_fsm3.rs");
+
+/// The Walker's Sweep probes for each facing, left then right.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Probes {
+    pub wall: [bool; 2],
+    pub floor_ahead: [bool; 2],
+}
+
+fn bank(graph: u8) -> Bank<'static> {
+    let (_, _, start, len) = GRAPHS[graph as usize];
+    // SAFETY: the cooker parses every bank it emits and the module transport verifies its hash.
+    unsafe { Bank::from_verified(&BANK[start as usize..start as usize + len as usize]) }
+}
+
+/// The Walker of a Zombie Swipe placement from the controller's parameters (`runner::Params`, cooked by host/runner.py): its
+/// speeds and the two wait ranges (as the controller rounds them to ticks); every other field is the one host/runner.py
+/// requires of each placement (rightScale -1, turnPause 1 s, turnAfterIdlePercentage 0, pauses on, no wait for the hero's x,
+/// no ambush, turns and holes not ignored, the detector, the alert range and the audio source set). `start_inactive`: the
+/// one Walker the cook pins as startInactive (Crossroads Temple).
+pub fn runner_walker(p: &crate::runner::Params, start_inactive: bool) -> WalkerParams {
+    use crate::walker::{HAS_ALERT_RANGE, HAS_AUDIO, HAS_LINE_OF_SIGHT, PAUSES, START_INACTIVE};
+    let one = crate::ONE;
+    let [wh, wl] = p.walking_wait;
+    let [ph, pl] = p.paused_wait;
+    WalkerParams {
+        walk_speed: [-p.walk_speed, p.walk_speed],
+        pause_time: [i32::from(pl) * one, i32::from(ph) * one],
+        pause_wait: [i32::from(wl) * one, i32::from(wh) * one],
+        turn_pause: 60 * one,
+        wait_hero_x: 0,
+        right_scale: -one,
+        turn_after_idle_percentage: 0,
+        flags: PAUSES | HAS_LINE_OF_SIGHT | HAS_ALERT_RANGE | HAS_AUDIO | if start_inactive { START_INACTIVE } else { 0 },
+        // Clip completion is the caller's (`Senses::completed`), so every clip reads as playing until it says otherwise.
+        clip_ticks: [0xffff; 3],
+    }
+}
+
+/// One placement's tree and Walker.
+#[derive(Clone, Copy)]
+pub struct WalkerFsm {
+    mem: [u32; RUNTIME_BYTES.div_ceil(4)],
+    walker: Walker,
+    /// The transform's x scale (Q16.16): the facing is its sign times `rightScale`'s.
+    scale_x: i32,
+    animation: Option<Animation>,
+    serial: u32,
+    graph: u8,
+    started: bool,
+    dead: bool,
+}
+
+/// What a pass does to the tree.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Run {
+    Tick,
+    Event(u8),
+}
+
+impl WalkerFsm {
+    /// The placement's own tree (`scene`, `source`: the placement's cooked identity), facing `facing` as authored.
+    #[inline(never)]
+    pub fn new(scene: usize, source: u32, params: WalkerParams, facing: i8, seed: u32) -> Option<Self> {
+        let graph = GRAPHS.iter().position(|(s, id, _, _)| *s as usize == scene && *id == source)? as u8;
+        let mut me = Self {
+            mem: [0; RUNTIME_BYTES.div_ceil(4)],
+            walker: Walker::new(params, seed ^ 0x5741_4c4b),
+            scale_x: facing as i32 * params.right_scale,
+            animation: None,
+            serial: 0,
+            graph,
+            started: false,
+            dead: false,
+        };
+        let mut env = Env::new();
+        // SAFETY: `mem` is the bank's runtime size, 4-aligned.
+        unsafe { Tree::init(bank(graph), me.mem.as_mut_ptr().cast(), &mut env, seed) };
+        Some(me)
+    }
+
+    /// +1 right, -1 left: the transform's scale against `rightScale`, which is how the sprite is drawn. Inlined: resident
+    /// callers read it without entering the module.
+    #[inline(always)]
+    pub fn facing(&self) -> i32 {
+        if (self.scale_x > 0) == (self.walker.params.right_scale > 0) {
+            1
+        } else {
+            -1
+        }
+    }
+    #[inline(always)]
+    pub fn animation(&self) -> Option<Animation> {
+        self.animation
+    }
+    #[inline(always)]
+    pub fn walker(&self) -> &Walker {
+        &self.walker
+    }
+    /// The state the tree is in.
+    pub fn state(&mut self) -> u8 {
+        // SAFETY: laid out for this bank by `new`.
+        unsafe { Block::new(bank(self.graph), self.mem.as_mut_ptr().cast()) }.state(0)
+    }
+
+    /// One 60 Hz tick: the Walker's Update, then the tree's.
+    #[inline(never)]
+    pub fn step(&mut self, senses: Senses, probes: Probes) -> Actions {
+        self.run(senses, probes, Run::Tick)
+    }
+    /// HealthManager's TOOK DAMAGE for an accepted hit that did not kill.
+    #[inline(never)]
+    pub fn took_damage(&mut self, senses: Senses, probes: Probes) -> Actions {
+        self.run(senses, probes, Run::Event(EV_TOOK_DAMAGE))
+    }
+    /// Recoil's global RECOIL HORIZONTAL, after TOOK DAMAGE.
+    #[inline(never)]
+    pub fn horizontal_recoil(&mut self, senses: Senses, probes: Probes) -> Actions {
+        self.run(senses, probes, Run::Event(EV_RECOIL_HORIZONTAL))
+    }
+    /// The object is destroyed: the tree and the Walker stop for good.
+    #[inline(never)]
+    pub fn die(&mut self) {
+        self.dead = true;
+        // SAFETY: as in `state`.
+        unsafe { Block::new(bank(self.graph), self.mem.as_mut_ptr().cast()) }.kill(0);
+    }
+
+    #[inline(never)]
+    fn run(&mut self, senses: Senses, probes: Probes, what: Run) -> Actions {
+        if self.dead {
+            return Actions::new();
+        }
+        let mut env = Env::new();
+        env.pos = [senses.actor_x, 0, 0];
+        env.hero = [senses.hero_x, 0, 0];
+        env.can_see_hero = senses.can_see_hero;
+        env.in_alert_range = senses.in_alert_range;
+        env.scale_x = self.scale_x;
+        env.anim_left = if self.animation.is_some() && senses.completed == self.animation { 0 } else { 0xffff };
+        let bit = |on: bool, b: u8| if on { b } else { 0 };
+        env.walker_senses = bit(probes.wall[0], WS_WALL_LEFT)
+            | bit(probes.wall[1], WS_WALL_RIGHT)
+            | bit(probes.floor_ahead[0], WS_FLOOR_LEFT)
+            | bit(probes.floor_ahead[1], WS_FLOOR_RIGHT)
+            | bit(senses.camera_in_start_range, WS_CAMERA_NEAR);
+        env.walker = &mut self.walker;
+        if what == Run::Tick {
+            if !self.started {
+                self.started = true;
+                self.walker.start(&mut env);
+            }
+            self.walker.update(&mut env);
+        }
+        {
+            // SAFETY: laid out for this bank by `new`.
+            let mut tree = unsafe { Tree::attach(bank(self.graph), self.mem.as_mut_ptr().cast(), &mut env) };
+            match what {
+                Run::Tick => tree.step(PH_UPDATE),
+                Run::Event(e) => tree.event(0, e),
+            }
+            // SAFETY: `env.walker` is this Walker; nothing else holds it during the call.
+            let turn = unsafe { (*tree.env.walker).take_turn_event() };
+            let ev = match turn {
+                1 => EV_TURN_RIGHT,
+                -1 => EV_TURN_LEFT,
+                _ => 0xff,
+            };
+            if ev != 0xff {
+                tree.event(0, ev);
+            }
+        }
+        env.walker = core::ptr::null_mut();
+        self.harvest(&env)
+    }
+
+    fn clip_of(id: u32) -> Option<Clip> {
+        match id {
+            CLIP_IDLE | STR_IDLE => Some(Clip::Idle),
+            CLIP_WALK => Some(Clip::Walk),
+            CLIP_TURN => Some(Clip::Turn),
+            STR_ANTICIPATE => Some(Clip::Anticipate),
+            STR_LUNGE => Some(Clip::Lunge),
+            STR_COOLDOWN => Some(Clip::Cooldown),
+            _ => None,
+        }
+    }
+
+    /// What the Walker and the tree did, as the controller's commands.
+    fn harvest(&mut self, env: &Env) -> Actions {
+        let mut out = Actions::new();
+        for &(id, _) in &env.plays[..env.play_count as usize] {
+            if let Some(clip) = Self::clip_of(id) {
+                self.serial = self.serial.wrapping_add(1);
+                let token = Animation { clip, serial: self.serial };
+                self.animation = Some(token);
+                out.push(Action::Play(token));
+            }
+        }
+        if env.dirty & (DIRTY_VEL_X | DIRTY_VEL_Y) != 0 {
+            out.push(Action::Velocity {
+                x: (env.dirty & DIRTY_VEL_X != 0).then_some(env.vel[0]),
+                y: (env.dirty & DIRTY_VEL_Y != 0).then_some(env.vel[1]),
+            });
+        }
+        if env.sound & SOUND_LOOP != 0 {
+            out.push(if env.sound & SOUND_LOOP_ON != 0 { Action::AudioPlay } else { Action::AudioStop });
+        }
+        if env.sound & SOUND_RANDOM != 0 {
+            out.push(Action::ChaseSound);
+        }
+        if env.fx & FX_PARTICLES_PLAY != 0 {
+            out.push(Action::DustStart);
+        }
+        if env.fx & FX_PARTICLES_STOP != 0 {
+            out.push(Action::DustStop);
+        }
+        self.scale_x = env.scale_x;
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runner::{Params, Runner, Swipe};
+    use crate::walker::{TURNING, WALKING};
+    use crate::ONE;
+
+    fn tree() -> WalkerFsm {
+        let (scene, id, _, _) = GRAPHS[0];
+        WalkerFsm::new(scene as usize, id, runner_walker(&Params::RUNNER, false), -1, 1).expect("graph")
+    }
+    const OPEN: Probes = Probes { wall: [false; 2], floor_ahead: [true; 2] };
+    fn near() -> Senses {
+        Senses { camera_in_start_range: true, ..Senses::default() }
+    }
+    fn plays(a: &Actions) -> impl Iterator<Item = Clip> + '_ {
+        a.iter().filter_map(|x| if let Action::Play(t) = x { Some(t.clip) } else { None })
+    }
+
+    #[test]
+    fn the_first_tick_walks_off_the_way_it_faces_as_the_controller_does() {
+        let mut t = tree();
+        let a = t.step(near(), OPEN);
+        let mut r = Runner::new();
+        let b = r.step(near(), |_, [_, lo]| lo);
+        assert!(plays(&a).eq(plays(&b)));
+        assert_eq!(t.walker().state(), WALKING);
+        assert_eq!(t.facing(), -1);
+        assert!(a.iter().any(|x| x == Action::Velocity { x: Some(-(ONE + ONE / 2)), y: None }));
+        assert!(a.iter().any(|x| x == Action::AudioPlay));
+    }
+
+    #[test]
+    fn a_seen_hero_in_range_starts_the_swipe_facing_the_hero() {
+        let mut t = tree();
+        t.step(near(), OPEN);
+        let seen = Senses { hero_x: 3 * ONE, actor_x: 0, can_see_hero: true, in_alert_range: true, ..near() };
+        let a = t.step(seen, OPEN);
+        // Walker first: the hero behind it turns the Walker; the tree then stops it (Left or Right?), faces right (Face
+        // Right: scale -1, SetWalkerFacing right), and plays Anticipate with a chase sound and x, y zeroed.
+        assert_eq!(plays(&a).last(), Some(Clip::Anticipate));
+        assert!(a.iter().any(|x| x == Action::ChaseSound));
+        assert!(a.iter().any(|x| x == Action::Velocity { x: Some(0), y: Some(0) }));
+        assert_eq!(t.facing(), 1);
+        assert_eq!(t.walker().facing(), 1);
+        // The controller reaches the same clip and facing on the same tick.
+        let mut r = Runner::new();
+        r.step(near(), |_, [_, lo]| lo);
+        let b = r.step(seen, |_, [_, lo]| lo);
+        assert_eq!(plays(&b).last(), Some(Clip::Anticipate));
+        assert_eq!(r.facing(), 1);
+        assert_eq!(r.swipe(), Swipe::Anticipate);
+    }
+
+    #[test]
+    fn the_swipe_runs_lunge_cooldown_idle_and_restarts_the_walker() {
+        let mut t = tree();
+        t.step(near(), OPEN);
+        let seen = Senses { hero_x: -3 * ONE, actor_x: 0, can_see_hero: true, in_alert_range: true, ..near() };
+        t.step(seen, OPEN);
+        assert_eq!(t.facing(), -1);
+        // Anticipate done: Lunge at Lunge Speed, left (Face Left negates it).
+        let done = |t: &WalkerFsm| Senses { completed: t.animation(), ..near() };
+        let a = t.step(done(&t), OPEN);
+        assert_eq!(plays(&a).last(), Some(Clip::Lunge));
+        assert!(a.iter().any(|x| x == Action::DustStart));
+        assert!(a.iter().any(|x| x == Action::Velocity { x: Some(-6 * ONE), y: None }));
+        // Lunge keeps its speed every frame until the clip ends.
+        let a = t.step(near(), OPEN);
+        assert!(a.iter().any(|x| x == Action::Velocity { x: Some(-6 * ONE), y: None }));
+        let a = t.step(done(&t), OPEN);
+        assert_eq!(plays(&a).last(), Some(Clip::Cooldown));
+        assert!(a.iter().any(|x| x == Action::DustStop));
+        let a = t.step(done(&t), OPEN);
+        assert_eq!(plays(&a).last(), Some(Clip::Idle));
+        // Idle Time 0.25 s: 15 ticks, then Reset's StartWalker walks again (Coward false: straight back to Ready).
+        let mut walked = None;
+        for n in 1..=20 {
+            let a = t.step(near(), OPEN);
+            if plays(&a).any(|c| c == Clip::Walk) {
+                walked = Some(n);
+                break;
+            }
+        }
+        assert_eq!(walked, Some(15));
+        assert_eq!(t.walker().state(), WALKING);
+    }
+
+    #[test]
+    fn took_damage_in_ready_attacks_without_sight() {
+        let mut t = tree();
+        t.step(near(), OPEN);
+        let a = t.took_damage(Senses { hero_x: 2 * ONE, ..near() }, OPEN);
+        assert_eq!(plays(&a).last(), Some(Clip::Anticipate));
+        assert_eq!(t.facing(), 1);
+        // A second hit while anticipating changes nothing (Anticipate has no TOOK DAMAGE).
+        let b = t.took_damage(Senses { hero_x: -2 * ONE, ..near() }, OPEN);
+        assert_eq!(plays(&b).count(), 0);
+    }
+
+    #[test]
+    fn horizontal_recoil_resets_to_walking_from_the_swipe() {
+        let mut t = tree();
+        t.step(near(), OPEN);
+        t.took_damage(Senses { hero_x: -2 * ONE, ..near() }, OPEN);
+        let a = t.horizontal_recoil(near(), OPEN);
+        assert_eq!(t.walker().state(), WALKING);
+        assert!(plays(&a).any(|c| c == Clip::Walk));
+        assert!(a.iter().any(|x| x == Action::AudioPlay));
+    }
+
+    #[test]
+    fn a_wall_turns_the_walker_and_the_turn_clip_ends_it() {
+        let mut t = tree();
+        t.step(near(), OPEN);
+        let wall = Probes { wall: [true, false], ..OPEN };
+        let a = t.step(near(), wall);
+        assert_eq!(plays(&a).last(), Some(Clip::Turn));
+        assert_eq!(t.walker().state(), TURNING);
+        let a = t.step(Senses { completed: t.animation(), ..near() }, OPEN);
+        assert_eq!(plays(&a).last(), Some(Clip::Walk));
+        assert_eq!(t.facing(), 1);
+        assert!(a.iter().any(|x| x == Action::Velocity { x: Some(ONE + ONE / 2), y: None }));
+    }
+
+    #[test]
+    fn a_dead_tree_does_nothing() {
+        let mut t = tree();
+        t.step(near(), OPEN);
+        t.die();
+        assert_eq!(t.step(near(), OPEN).iter().count(), 0);
+        assert_eq!(t.took_damage(near(), OPEN).iter().count(), 0);
+    }
+}

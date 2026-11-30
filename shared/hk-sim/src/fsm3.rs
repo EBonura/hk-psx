@@ -160,8 +160,16 @@ pub struct Env {
     pub pitch: i32,
     /// Particle emitters asked for or stopped this step (`FX_*`); the adapter presents what it has.
     pub fx: u8,
-    /// What the actions touched this step: bit 0 the velocity, bit 1 the facing.
+    /// What the actions touched this step: `DIRTY_*` (the velocity, the facing, each velocity axis written, the scale).
     pub dirty: u8,
+    /// The actor's Walker component (walker.rs), null when it has none: StartWalker, StopWalker and SetWalkerFacing act on it.
+    pub walker: *mut crate::walker::Walker,
+    /// What the Walker's own queries found this step (`walker::WS_*`).
+    pub walker_senses: u8,
+    /// The actor's transform x scale (Q16.16): SetScale, FlipScale, GetScale and the Walker read and write it.
+    pub scale_x: i32,
+    /// The clip AudioPlayRandom picked this step (an index into its list).
+    pub sound_pick: u8,
     /// The save record's PlayerData reserve (null when the tree has no business with it) and the writes made.
     pub pd: *mut i32,
     pub pd_writes: u16,
@@ -192,6 +200,15 @@ pub const FX_PARTICLES_PLAY: u8 = 1;
 pub const FX_PARTICLES_STOP: u8 = 2;
 pub const DIRTY_VEL: u8 = 1;
 pub const DIRTY_FACING: u8 = 2;
+/// Which velocity components were written (with `DIRTY_VEL`), and the scale.
+pub const DIRTY_VEL_X: u8 = 4;
+pub const DIRTY_VEL_Y: u8 = 8;
+pub const DIRTY_SCALE: u8 = 16;
+/// The actor's own looping AudioSource was told to play or stop this step (`SOUND_LOOP`); `SOUND_LOOP_ON` says the last
+/// order was play. `SOUND_RANDOM`: AudioPlayRandom played a one-shot (`Env::sound_pick`, at `Env::pitch`).
+pub const SOUND_LOOP: u8 = 4;
+pub const SOUND_LOOP_ON: u8 = 8;
+pub const SOUND_RANDOM: u8 = 16;
 
 impl Env {
     pub const fn new() -> Self {
@@ -221,6 +238,10 @@ impl Env {
             pitch: 0,
             fx: 0,
             dirty: 0,
+            walker: core::ptr::null_mut(),
+            walker_senses: 0,
+            scale_x: crate::ONE,
+            sound_pick: 0,
             pd: core::ptr::null_mut(),
             pd_writes: 0,
             trigger: 0,
@@ -1055,6 +1076,28 @@ impl<'t, 'a> Ctx<'t, 'a> {
             p.write(x);
             x
         }
+    }
+
+    /// `ActionHelpers.GetRandomWeightedIndex` over the array whose first element is at byte `weights`: `Random.Range(0, sum
+    /// of the weights)`, then the first index whose weight the remainder is below (each weight passed is subtracted). None
+    /// when the draw falls through (the original's -1). Shared by SendRandomEvent and AudioPlayRandom, which live in
+    /// different family modules.
+    #[inline(never)]
+    pub fn weighted_index(&mut self, weights: usize, n: usize) -> Option<usize> {
+        let mut total = 0i32;
+        for i in 0..n {
+            total = total.saturating_add(self.value_of(self.array_word(weights, i), true));
+        }
+        let draw = (self.rand() >> 8) as i32;
+        let mut r = psx_math::int32::mul_shr_i32(draw, total, 24);
+        for i in 0..n {
+            let weight = self.value_of(self.array_word(weights, i), true);
+            if r < weight {
+                return Some(i);
+            }
+            r -= weight;
+        }
+        None
     }
 
     /// Queue `event` for delivery: to every FSM of the tree that handles it (`target` = NONE8) or to

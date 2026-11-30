@@ -45,3 +45,26 @@ object rests on; the limitations written into the cook report.
 
 The Shaker's Walker is the Mossman Runner's (speed 2, pauses 1.5 to 2.5 s, walking waits 1.5 to 4 s), so it rides the Runner controller with a third attack, `runner::Attack::Gas` (Fungus Zombie Attack: Ready on sight and alert, Attack Delay 0 to 45 ticks with the Walker still walking, Antic 45 ticks, Attack 48 ticks, CD 30, Idle Pause 30, Reset), recognised in host/runner.py and its Rust twin (pinned FSM fingerprint, clip contract, corpse `Corpse_Mossman_Shaker` as a `CorpseFungusExplode`). Hurt, recoil, death and corpse are the Runner's. The gas hit box is the 7-point polygon of `Gas Hit Box` scaled 0.2 to 1 over 24 ticks (easeOutCirc), DamageHero 1, tested against the Knight's body (`runner::gas_polygon`). The Runner needed no new body hook; the compact-tier body (state block, handlers) is for the boss-tier families.
 Visible gaps: the gas is three ParticleSystems in the original (Gas Antic, Gas Attack, Gas Idle); the port raises the scene's boss emitters (`SHAKER_LOOK`, soft yellow-green puffs every 12 ticks of the attack) as a stand-in, not matched to frames. Not presented: the five Impact Lines flashes, the antic particles, the EnemyKillShake camera shake, the corpse's spore burst and flame, the Shaker's own footsteps and gas sounds (its walk loop is neither Runner bank's, so it walks silently and needs no bank).
+
+## Walker families (2026-11-30): the Zombie Swipe tree with the shared Walker
+
+The original `Walker` MonoBehaviour is ported once, in `shared/hk-sim/src/walker.rs`, from the IL of Assembly-CSharp.dll (`Walker`,
+`Walker/States`, `Walker/StopReasons`, `WalkerAction`, `StartWalker`, `StopWalker`, `SetWalkerFacing`): the wait for the camera,
+the bored stops, the walk, the turn (wall Sweep, the hero seen behind it in the alert range, a hole), `StartMoving`, `Go`, `Stop`,
+`ChangeFacing` and `ClearTurnCooldown`, with its `Random.Range` draws from its own generator. Times are Q16.16 ticks. The light tier's
+StartWalker, StopWalker and SetWalkerFacing handlers (fsm3_ai.rs) act on it through `Env::walker`.
+
+`host/walker_families.json` row `zombie_swipe`: every admitted ZombieSwipeWalker placement whose attack is the swipe (Zombie Runner,
+Barger, Hornhead: 31 placements, three banks that differ only in `Lunge Speed`) has its own `Zombie Swipe` FSM cooked by
+`host/hk-fsm` `cook_walker_families` (in `cook_all`) to `data/zombie_swipe_fsm3.rs`. `shared/hk-sim/src/walker_fsm.rs` runs it with
+the Walker and answers the Runner's caller in the controller's vocabulary (`runner::Actions`), so the two are interchangeable in
+`game/src/enemies.rs`. A dev build (`HK_DEV_RAM=8`) drives the placements with the tree instead of `runner::Runner` when the row's
+`interpreter` is true (the cooked `INTERPRETER`); then the rooms that place a Runner carry the tree's action modules
+(host/code_modules.py `WALKER_TREE`). The walker and the adapter ride the `fsm3_body` module. The controller stays the shipping path
+until the lead switches the row over on a walk that matches it (`walk-zombie-swipe-tree`, `HK_WALKER_TREE_TICKS` counts the ticks
+the tree drove).
+
+Differences from the original that remain: the chase sound's pitch and clip are drawn by the caller, as for the controller (the
+tree's own draw is in `Env::pitch` and `Env::sound_pick`); the Walker's Sweep probes take the body box at the facing they probe
+for; Unity's order between the Walker's and the FSM's Update in a frame is not known (the controller's order is used: Walker
+first); `TURN LEFT` / `TURN RIGHT` would reach the tree after its pass, not during it (the Zombie Swipe tree has neither event).
