@@ -1,5 +1,5 @@
 //! The shops: what is on the shelf, what it costs and what a purchase hands over.
-//! Sly's in Room_shop and Iselda's in Room_mapper run the same code over their
+//! Sly's in Room_shop, Iselda's in Room_mapper and Salubra's in Room_Charm_Shop run the same code over their
 //! own `Counter` row (the trigger, the prompt and the stock lists) and one
 //! table of items.
 //!
@@ -89,6 +89,9 @@ pub struct Counter {
     pub alternate: &'static [u8],
     /// `ShopMenuStock::Start` swaps in the alternate list when either is set.
     pub alternate_when: &'static [Flag],
+    /// The bool without which the `Shop Region` is switched off: Salubra's `Met?` hides hers until
+    /// `metCharmSlug`, and her first conversation opens the shelf itself (`To Shop`, `request_shelf`).
+    pub needs: Option<Flag>,
 }
 /// The `Special Type?` branch of `Confirm Control`, for the six types Sly's
 /// stock uses. The other twelve belong to shops in scenes the port has not
@@ -116,6 +119,8 @@ pub enum Delivery {
     Pin(u8),
     /// Type 17: `Marker Update` sets this field (`hasMarker`).
     Marker(u8),
+    /// Type 8: `Notch` increments `charmSlots` (Salubra's notches), which the charm board keeps.
+    Notch,
 }
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/shop.rs"));
 
@@ -188,6 +193,8 @@ pub struct Delivered {
     pub soul_reserve: u16,
     pub simple_keys: u8,
     pub rancid_eggs: u8,
+    /// A notch was added to the board.
+    pub notch: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Receipt {
@@ -392,6 +399,10 @@ impl State {
                 }
             }
             Delivery::Pin(field) | Delivery::Marker(field) => fields::set(field),
+            Delivery::Notch => {
+                charms.notches = charms.notches.saturating_add(1);
+                delivered.notch = true;
+            }
         }
         Ok(Receipt { paid, delivered })
     }
@@ -548,8 +559,13 @@ pub fn tick(
     if let Some(counter) = here.filter(|_| !screen.open) {
         screen.counter = counter;
     }
+    let active = COUNTERS[screen.counter]
+        .needs
+        .map_or(true, |f| state().bool_set(f, crate::charms::state()));
+    // `DO SHOP OPEN` from the counter's own NPC (Salubra's `To Shop`): only for this scene's counter.
+    screen.request = take_request() && here == Some(screen.counter) && active;
     let event = screen.step(
-        here == Some(screen.counter) && in_region(&COUNTERS[screen.counter], body),
+        active && here == Some(screen.counter) && in_region(&COUNTERS[screen.counter], body),
         eligible,
         bits,
         &mut balance,
@@ -562,6 +578,9 @@ pub fn tick(
     if event.opened {
         crate::scene_sfx::voice(&[crate::scene_sfx::ISELDA_SHOP_OPEN]);
         crate::scene_sfx::voice(&[crate::scene_sfx::ISELDA_SHOP_TALK_02]);
+        // Salubra's `Extra Anim` answers the `Shop Region`'s SHOP START with `Salubra_Shop_Greet`; only
+        // Room_Charm_Shop's bank holds it.
+        crate::scene_sfx::voice(&[crate::scene_sfx::SALUBRA_SHOP_GREET]);
     }
     #[cfg(not(test))]
     if let Some(receipt) = event.bought {
@@ -572,9 +591,24 @@ pub fn tick(
         } else if receipt.delivered.first_map {
             crate::game_map::publish();
         }
+        if receipt.delivered.charm.is_some() || receipt.delivered.notch {
+            crate::charms::publish();
+        }
         crate::persist::publish();
     }
     event.bought.map_or(0, |receipt| u32::from(receipt.paid))
+}
+
+/// `DO SHOP OPEN`: the counter's NPC asks for the shelf as its conversation ends (Salubra's `To Shop`). The next
+/// `tick` in the same scene opens it without an UP, wherever the Knight stands in front of her.
+static mut REQUEST: bool = false;
+pub fn request_shelf() {
+    unsafe {
+        REQUEST = true;
+    }
+}
+fn take_request() -> bool {
+    unsafe { core::mem::replace(&mut *(&raw mut REQUEST), false) }
 }
 
 /// What one tick of the shelf did, in the terms `Shop Region` transitions in.
@@ -614,7 +648,7 @@ pub static mut HK_SHOP_OPEN: u32 = 0;
 /// presses UP.
 #[no_mangle]
 pub static mut HK_SHOP_PROMPT: u32 = 0;
-/// The `COUNTERS` row the shelf or its prompt is for, plus one (1 Sly, 2 Iselda); 0 when neither is up.
+/// The `COUNTERS` row the shelf or its prompt is for, plus one (1 Sly, 2 Iselda, 3 Salubra); 0 when none is up.
 #[no_mangle]
 pub static mut HK_SHOP_COUNTER: u32 = 0;
 /// `Get F Map`'s prompt is over the shelf.
@@ -632,6 +666,11 @@ pub struct Screen {
     pub last: Option<Receipt>,
     /// `In Range`: the hero body is inside the trigger and the prompt is up.
     pub prompt: bool,
+    /// `DO SHOP OPEN` this tick (`tick` sets it from `request_shelf`).
+    pub request: bool,
+    /// Opened by `DO SHOP OPEN` rather than from the trigger: the source's `Re Init` walks the Knight to the
+    /// counter, which the port does not, so this shelf does not close for the Knight standing outside the strip.
+    anchored: bool,
     previous: u16,
     release: bool,
 }
@@ -654,6 +693,8 @@ impl Screen {
             message: None,
             last: None,
             prompt: false,
+            request: false,
+            anchored: false,
             previous: 0,
             release: false,
         }
@@ -666,6 +707,7 @@ impl Screen {
     /// the way `dialogue::cancel` does for a conversation panel.
     fn cancel(&mut self) {
         self.open = false;
+        self.anchored = false;
         self.first_map = false;
         self.prompt = false;
         self.message = None;
@@ -723,8 +765,10 @@ impl Screen {
         let mut event = Event::default();
         if !self.open {
             self.prompt = in_region && eligible && !self.release;
-            // `In Range` listens for UP alone, exactly as npc_control does.
-            if self.prompt && pressed & UP != 0 {
+            // `In Range` listens for UP alone, exactly as npc_control does. `DO SHOP OPEN` needs neither.
+            let requested = core::mem::take(&mut self.request);
+            if requested || (self.prompt && pressed & UP != 0) {
+                self.anchored = requested;
                 self.open = true;
                 self.row = 0;
                 unsafe {
@@ -740,7 +784,7 @@ impl Screen {
         let counter = &COUNTERS[self.counter];
         // `Map Input`: ListenForMenuActions, submit or cancel, then `Prompt Down` and back to the shelf.
         if self.first_map {
-            if !in_region {
+            if !in_region && !self.anchored {
                 self.cancel();
                 event.closed = true;
                 unsafe {
@@ -758,7 +802,7 @@ impl Screen {
         // owns him, so the only way out of it is a death, a hazard respawn or a
         // scene change, and each of those should take the shelf with it the way
         // `dialogue::cancel` takes a conversation.
-        if rows == 0 || !in_region || pressed & BACK != 0 {
+        if rows == 0 || (!in_region && !self.anchored) || pressed & BACK != 0 {
             self.cancel();
             event.closed = true;
             unsafe {

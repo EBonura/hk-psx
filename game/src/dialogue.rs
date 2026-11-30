@@ -257,7 +257,9 @@ pub fn open() -> bool {
     (unsafe { STATE.open() || CONVO.open() })
         || crate::mapper::open()
         || crate::sly::open()
+        || crate::salubra::open()
         || crate::toll::open()
+        || crate::stag::open()
         || crate::game_map::open()
         || crate::shaman::open()
 }
@@ -265,7 +267,9 @@ pub fn consumes_actions() -> bool {
     (unsafe { STATE.consumes_actions() || CONVO.consumes_actions() })
         || crate::mapper::consumes_actions()
         || crate::sly::consumes_actions()
+        || crate::salubra::consumes_actions()
         || crate::toll::consumes_actions()
+        || crate::stag::consumes_actions()
         || crate::game_map::open()
         || crate::shaman::consumes_actions()
 }
@@ -282,7 +286,9 @@ pub fn cancel() {
     }
     crate::mapper::cancel();
     crate::sly::cancel();
+    crate::salubra::cancel();
     crate::toll::cancel();
+    crate::stag::cancel();
     crate::game_map::cancel();
     crate::shaman::cancel();
 }
@@ -298,7 +304,9 @@ pub fn reset() {
     }
     crate::mapper::cancel();
     crate::sly::cancel();
+    crate::salubra::cancel();
     crate::toll::cancel();
+    crate::stag::cancel();
     crate::game_map::cancel();
     publish_cursors();
 }
@@ -330,12 +338,14 @@ pub fn npc_speaking() -> Option<u32> {
     unsafe { CONVO.active.map(|i| NPC_LINES[i].source_id) }
         .or_else(crate::mapper::speaking)
         .or_else(crate::sly::speaking)
+        .or_else(crate::salubra::speaking)
 }
 /// A scene has loaded: the NPCs that read PlayerData once as their scene
 /// loads decide whether they are there (Sly's `Active?`, Cornifer's `Init`).
 pub fn npc_enter_scene(scene: usize) {
     crate::sly::enter_scene(scene);
     crate::mapper::enter_scene(scene);
+    crate::stag::enter_scene(scene);
 }
 /// Whether a cooked NPC of this scene had left when it loaded: neither drawn
 /// nor talked to.
@@ -380,9 +390,27 @@ pub fn npc_tick(
     } else {
         crate::sly::idle(bits);
     }
-    let in_range = in_range.filter(|&s| !crate::mapper::owns(scene, s) && !crate::sly::owns(s));
+    // Salubra's conversation is room logic in the same `shop` module, which her room carries for its counter
+    // (game/src/salubra.rs).
+    if crate::modules::loaded(crate::modules::SHOP) {
+        crate::salubra::tick(
+            scene,
+            body,
+            in_range.is_some_and(crate::salubra::owns),
+            eligible && unsafe { !STATE.open() && CONVO.active.is_none() } && !crate::mapper::open() && !crate::sly::open(),
+            bits,
+        );
+    } else {
+        crate::salubra::idle(bits);
+    }
+    let in_range = in_range
+        .filter(|&s| !crate::mapper::owns(scene, s) && !crate::sly::owns(s) && !crate::salubra::owns(s));
     unsafe {
-        let eligible = eligible && !STATE.open() && !crate::mapper::open() && !crate::sly::open();
+        let eligible = eligible
+            && !STATE.open()
+            && !crate::mapper::open()
+            && !crate::sly::open()
+            && !crate::salubra::open();
         let convo = &mut *(&raw mut CONVO);
         let event = convo.step(
             NPC_LINES,
@@ -715,7 +743,9 @@ pub fn prepare(
             panel(NPC_LINES[id].conversations[CONVO.entry].pages, CONVO.page);
         } else if crate::mapper::prepare(camera, geo) {
         } else if crate::modules::loaded(crate::modules::SHOP) && crate::sly::prepare(camera) {
+        } else if crate::modules::loaded(crate::modules::SHOP) && crate::salubra::prepare(camera) {
         } else if crate::modules::loaded(crate::modules::TOLL) && crate::toll::prepare(camera, geo) {
+        } else if crate::modules::loaded(crate::modules::TOLL) && crate::stag::prepare(camera) {
         } else if crate::modules::loaded(crate::modules::SHAMAN) && crate::shaman::prepare(camera) {
         } else if closing() {
         } else if let Some(id) = STATE.prompt {
@@ -813,7 +843,9 @@ pub(crate) fn panel_up(save_ui: crate::save_ui::Ui) -> bool {
         || unsafe { STATE.active.is_some() || CONVO.active.is_some() }
         || crate::mapper::open()
         || crate::sly::open()
+        || crate::salubra::open()
         || crate::toll::open()
+        || crate::stag::open()
         || crate::shaman::open()
 }
 /// The one text panel, shared by a tablet and an NPC conversation (and, through `panel_box`, by
@@ -1233,7 +1265,9 @@ pub(crate) fn prompt_up() -> bool {
             || CONVO.prompt.is_some()
             || crate::mapper::prompting()
             || crate::sly::prompting()
+            || crate::salubra::prompting()
             || crate::toll::prompting()
+            || crate::stag::prompting()
             || crate::pickups::prompt().is_some()
             || (!PROMPT.1.is_empty()
                 && psx_rt::interrupts::vblank_count().wrapping_sub(PROMPT.3) <= PROMPT_OUT + 2)

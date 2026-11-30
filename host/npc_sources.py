@@ -59,12 +59,19 @@ ADMITTED = {
     # his own conversation (the shop intro, the basement) is not cooked, so he is in SCRIPTED with no module speaking
     # for him and his prompt never comes up.
     ('Room_shop', 'Sly Shop'): ('Idle', 'Idle', 'Idle'),
+    # Salubra behind her counter in Room_Charm_Shop. Her conversation (`Slug Anim` plays `Talk Start` or `Shop
+    # Start`, `Anim End` `Talk End` or `Shop End`) is game/src/salubra.rs, which does not play those clips, so all
+    # three slots hold `Idle`, her default clip; the four others (66 frames) are not cooked.
+    ('Room_Charm_Shop', 'Charm Slug'): ('Idle', 'Idle', 'Idle'),
 }
 # NPCs whose conversation is not a chain npc_dialogue.py can cook. Their art and trigger cook here as usual.
 # Cornifer's ends in a yes/no purchase: host/cornifer.py and game/src/mapper.rs.
 # Sly's rescue is not a chain either: his conversation is one choice on slyRescued that writes the field the
 # Dirtmouth door reads at run time, and he leaves the room once it is set. host/sly.py and game/src/sly.rs.
-SCRIPTED = {('Crossroads_33', 'Cornifer'), ('Fungus1_06', 'Cornifer'), ('Room_ruinhouse', 'Sly Dazed'), ('Room_shop', 'Sly Shop')}
+# Salubra's first conversation ends by opening her shelf (`To Shop`) and her later ones choose on `charmsOwned`, which
+# is not a chain either: host/salubra.py and game/src/salubra.rs.
+SCRIPTED = {('Crossroads_33', 'Cornifer'), ('Fungus1_06', 'Cornifer'), ('Room_ruinhouse', 'Sly Dazed'), ('Room_shop', 'Sly Shop'),
+            ('Room_Charm_Shop', 'Charm Slug')}
 # NPCs that talk to no one: no npc_control, no talk trigger, no prompt. They stand in the view that holds them
 # playing the clips their own FSM chooses, so the binding is those clips in the order the guest's owner names
 # them as slots. The Grubfather (Crossroads_38 `Grub King`, FSM `King Control`): `Cry` by default and in `Alone`,
@@ -72,8 +79,13 @@ SCRIPTED = {('Crossroads_33', 'Cornifer'), ('Fungus1_06', 'Cornifer'), ('Room_ru
 # (`Recover` only watches `Gift` end). host/grubfather.py asserts the FSM still plays exactly these;
 # game/src/grubfather.rs `pose` picks the slot. His `Cry To Idle`, `Idle To Look`, `Gift Recover` and the `Fat`
 # clips are never played by that FSM on a save the port can make.
+# The Stag at each admitted station (FSM `Stag Control`): `Idle`, his default clip, while he stands there
+# (game/src/stag.rs `gone` hides him while he is away or arriving). His `Arrive` clip plays on the `Arrival Anim`
+# child and his talk is the `Travel Range` box, both game/src/stag.rs; neither is this table's.
 DRAWN = {
     ('Crossroads_38', 'Grub King'): ('Cry', 'Idle', 'Beckon', 'Cheer', 'Gift'),
+    ('Crossroads_47', 'Stag'): ('Idle',),
+    ('Fungus1_16_alt', 'Stag'): ('Idle',),
 }
 CONTROL_FSM = 'npc_control'
 CONVO_FSM = 'Conversation Control'

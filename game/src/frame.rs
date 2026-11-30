@@ -292,6 +292,10 @@ pub fn render(
     camera: (i32, i32),
     sim_clock: u32,
 ) -> u32 {
+    // A station's Stag is drawn only while he stands there: the bell can bring him mid-visit, after the region's
+    // NPC was read (game/src/stag.rs).
+    let npc = npc.filter(|n| !crate::stag::gone(r.scene, n.source_id));
+    let other_npc = other_npc.filter(|(n, _)| !crate::stag::gone(r.scene, n.source_id));
     game.state.apply(view);
     apply_reveal_masks(&game.reveals, view);
     geo_render::apply(game.geo, &mut game.state, game.region_id, game.view);
@@ -809,6 +813,13 @@ pub fn interact(
         }
     } else {
         toll::idle(pad.bits());
+    }
+    // The stag stations ride the same module (game/src/stag.rs): the bell, the Stag, his menu.
+    if crate::modules::loaded(crate::modules::TOLL) {
+        let eligible = can_inspect && (crate::stag::open() || !dialogue::open());
+        crate::stag::tick(crate::stag::take_slash(), body, eligible, pad.bits());
+    } else {
+        crate::stag::idle(pad.bits());
     }
     // Sly's `Shop Region`, whose trigger answers UP the way an
     // NPC's does. It takes the same hero body, so the shop and a
@@ -1938,6 +1949,8 @@ pub fn simulate(
             game.player.x + PARAMS.half_width,
             game.player.y + PARAMS.top,
         ];
+        // The stag station's `Bell` answers the nail (game/src/stag.rs, `damages_enemy`).
+        crate::stag::note_slash(attacks.slash().map(|hit| hit.bounds));
         let mut strike = match attacks.slash() {
             Some(hit) => game.state.strike(
                 r,
@@ -2556,6 +2569,27 @@ pub fn simulate(
                 game.safe_facing = facing;
                 game.safe_on_landing = false;
             }
+        }
+        // A stag ride (game/src/stag.rs): `Fade`, then the Knight arrives at the destination's door_stagExit
+        // (`CinematicPlayer.FinishVideo`), through the same exit fade and `take_gate` as any door.
+        if let Some(to) = crate::stag::take_travel() {
+            game.exit = Some(Exit {
+                gate: world::Gate {
+                    scene: r.scene,
+                    target_scene: to.scene,
+                    target_region: to.region,
+                    bounds: [0; 4],
+                    spawn: to.spawn,
+                    entry_word: 0,
+                    side: 0,
+                    delay_ticks: 0,
+                    need: 0,
+                },
+                door_exit: false,
+                age: 0,
+                dir: 0,
+            });
+            audio::stop_footsteps();
         }
         let cooling = game.gate_cooldown != 0;
         if (if door_exit { !cooling } else { !game.door.pending() || game.door.dropping() })

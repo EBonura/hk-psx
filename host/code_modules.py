@@ -146,8 +146,12 @@ MODULES = {
     # text, which is one byte string with its line and page tables so the whole of it travels here): both are Sly's,
     # each room carries the pair, and the resident set has no bit to spare for a module of its own (32). Sly's entry
     # points are guarded by `modules::loaded(SHOP)`.
+    # Salubra's conversation (game/src/salubra.rs, the same shape as Sly's rescue) rides it too: Room_Charm_Shop carries
+    # the module for its counter. Her entry points are guarded by `modules::loaded(SHOP)` the same way.
     'shop': ('*6hk_psx4shop12presentation*', '*6hk_psx3sly4live4tick*', '*6hk_psx3sly4live7prepare*',
-             '*6hk_psx3sly8SLY_TEXT*', '*6hk_psx3sly9SLY_LINES*', '*6hk_psx3sly9SLY_PAGES*'),
+             '*6hk_psx3sly8SLY_TEXT*', '*6hk_psx3sly9SLY_LINES*', '*6hk_psx3sly9SLY_PAGES*',
+             '*6hk_psx7salubra4live4tick*', '*6hk_psx7salubra4live7prepare*', '*6hk_psx7salubra12SALUBRA_TEXT*',
+             '*6hk_psx7salubra13SALUBRA_LINES*', '*6hk_psx7salubra13SALUBRA_PAGES*', '*6hk_psx7salubra5TALKS*'),
     # The Snail Shaman's conversation and Vengeful Spirit's pickup (`live::tick`, `Shaman::step`) and his drawing; `idle`
     # stays resident for the other rooms.
     'shaman': ('*6hk_psx6shaman4live4draw*', '*6hk_psx6shaman4live4tick*', '*6Shaman4step*', '*6hk_psx6shaman4live7prepare*'),
@@ -156,7 +160,10 @@ MODULES = {
     'grubfather': ('*6hk_psx10grubfather4live4tick*', '*6hk_psx10grubfather5coins*', '*6hk_psx10grubfather7REWARDS*'),
     # The Toll Machines' box (game/src/toll.rs): the range test, the Yes/No state and its drawing. Entry points are
     # guarded by `modules::loaded(TOLL)`; the rooms that place a machine carry it (data/toll.rs).
-    'toll': ('*6hk_psx4toll4live4tick*', '*6hk_psx4toll4live7prepare*'),
+    # The stag stations ride it too (game/src/stag.rs: the bell, the Stag, his menu): every station room places a bell
+    # box, which is a toll machine row, so it carries the module. Guarded by `modules::loaded(TOLL)` the same way.
+    'toll': ('*6hk_psx4toll4live4tick*', '*6hk_psx4toll4live7prepare*', '*6hk_psx4stag4live4tick*',
+             '*6hk_psx4stag4live7prepare*'),
     'crawler': _sim('crawler_fsm') + _actor('advance_crawler_fsm'),
     # The shared HKFSM03 runtime's action code (hk_sim::fsm3_*, one source file per PlayMaker action family). The
     # kernel itself is resident: the simulation runs on the 1 KiB scratchpad stack, where the stack guard refuses
