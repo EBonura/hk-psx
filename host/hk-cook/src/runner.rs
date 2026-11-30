@@ -64,6 +64,14 @@ const MOSSMAN_INSTANCES: &[(&str, i64, i64, &str)] = &[
         5445,
         "26d15b8d402f150547ded07e16fe3da377ceef9fd174d826e6d77e0fc0217e24",
     ),
+    // Fungus1_31's Mossman_Runner (mossman_scene TARGETS since b598122a): its Zombie Swipe FSM component
+    // 9264, the same fingerprint as Fungus1_05's, hashed from the install 11-30.
+    (
+        "level158",
+        1844,
+        9264,
+        "6aa21077bc1827ec3455a03d588e1e05e540d697c498be20745ec43148dab97d",
+    ),
 ];
 type Clips = [(&'static str, i64)];
 const LEAP_CLIPS: &Clips = &[
