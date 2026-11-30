@@ -522,7 +522,7 @@ fn cached_gates_match_the_bank_scan() {
         .map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "hkwm")).collect();
     banks.sort();
     let mut state = State::new();
-    let key = |g: world::Gate| (g.target_scene, g.target_region, g.bounds, g.spawn, g.entry_vy, g.side, g.delay_ticks);
+    let key = |g: world::Gate| (g.target_scene, g.target_region, g.bounds, g.spawn, g.entry_vy(), g.side, g.delay_ticks);
     let (mut probes, mut taken) = (0u32, 0u32);
     for path in &banks {
         let bytes: &'static [u8] = Box::leak(std::fs::read(path).unwrap().into_boxed_slice());
