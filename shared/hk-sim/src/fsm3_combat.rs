@@ -1,0 +1,42 @@
+//! HKFSM03 family 12: the actor's HealthManager. The tier keeps no health of its own: an action writes a request
+//! (`Env::health`, `Env::hp`) the actor's adapter applies to its health after the pass.
+use crate::fsm3::{Ctx, HEALTH_DEATH_RESET, HEALTH_DEATH_RESET_ON, HEALTH_HP, HEALTH_IS_DEAD, HEALTH_IS_DEAD_ON, R_CONT, R_FIN};
+use hk_format::fsm3::{ops::combat, ENT_SELF};
+
+#[inline(never)]
+pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
+    // Each writes the HealthManager of its target (the owner, or a named object: on this tier only the actor has one) and
+    // always finishes.
+    if c.target() != ENT_SELF {
+        return if op == combat::SET_HP || op == combat::SET_HEALTH_MANAGER_RESET || op == combat::SET_IS_DEAD {
+            R_FIN
+        } else {
+            R_CONT
+        };
+    }
+    let b = c.skip();
+    if op == combat::SET_HP {
+        // SetHP [target, hp]: `HealthManager.hp`, unless hp is None.
+        if !c.is_none(b) {
+            let hp = c.int(b);
+            let e = c.env();
+            e.hp = hp;
+            e.health |= HEALTH_HP;
+        }
+        R_FIN
+    } else if op == combat::SET_HEALTH_MANAGER_RESET {
+        // SetHealthManagerReset [target, reset]: `HealthManager.deathReset`.
+        let on = c.bit(b);
+        let e = c.env();
+        e.health = (e.health | HEALTH_DEATH_RESET) & !HEALTH_DEATH_RESET_ON | if on { HEALTH_DEATH_RESET_ON } else { 0 };
+        R_FIN
+    } else if op == combat::SET_IS_DEAD {
+        // SetIsDead [target, setValue]: `HealthManager.SetIsDead`, which sets `isDead`.
+        let on = c.bit(b);
+        let e = c.env();
+        e.health = (e.health | HEALTH_IS_DEAD) & !HEALTH_IS_DEAD_ON | if on { HEALTH_IS_DEAD_ON } else { 0 };
+        R_FIN
+    } else {
+        R_CONT
+    }
+}

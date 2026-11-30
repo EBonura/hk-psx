@@ -26,6 +26,21 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         c.set_bit(0, !v);
     } else if op == math::SET_VECTOR2_XY {
         set_vector2_xy(c);
+    } else if op == math::VECTOR3_MULTIPLY {
+        // Vector3Multiply [vector3Variable, multiplyBy]
+        let k = c.fixed(1);
+        for i in 0..3u8 {
+            let v = mul_shr_i32(c.comp(0, i), k, 16);
+            c.set_comp(0, i, v);
+        }
+    } else if op == math::FLOAT_SUBTRACT {
+        // FloatSubtract [floatVariable, subtract, perSecond]: with perSecond, `subtract * Time.deltaTime`.
+        let mut d = c.fixed(1);
+        if c.bit(2) {
+            d = psx_math::int32::mul_div_i32(d, c.env().dt_scaled, 60 << 16);
+        }
+        let v = c.fixed(0) - d;
+        c.set(0, v);
     } else if op == math::FLOAT_MULTIPLY {
         // FloatMultiply [floatVariable, multiplyBy]
         let v = mul_shr_i32(c.fixed(0), c.fixed(1), 16);

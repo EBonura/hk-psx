@@ -224,36 +224,37 @@ struct RunnerRuntime {
     animation_tick: u32,
     /// The placement's original Zombie Swipe tree with the shared Walker (hk_sim::walker_fsm), which drives the actor
     /// instead of `controller` when host/walker_families.json switches the family on (dev builds only), so a walk can
-    /// compare the two.
+    /// compare the two: a handle on `walker_trees`, since the tree is wider than a runtime slot may be.
     #[cfg(feature = "dev-ram-8m")]
-    tree: Option<hk_sim::walker_fsm::WalkerFsm>,
+    tree: Option<walker_trees::Handle>,
 }
 impl RunnerRuntime {
     /// The facing the actor shows: the tree's when it drives, else the controller's.
     fn facing(&self) -> i32 {
         #[cfg(feature = "dev-ram-8m")]
-        if let Some(t) = &self.tree {
-            return t.facing();
+        if let Some(h) = self.tree {
+            return walker_trees::get(h).map_or(-1, |t| t.facing());
         }
         self.controller.facing()
     }
     /// The clip last played, by the tree when it drives, else by the controller.
     fn animation(&self) -> Option<hk_sim::runner::Animation> {
         #[cfg(feature = "dev-ram-8m")]
-        if let Some(t) = &self.tree {
-            return t.animation();
+        if let Some(h) = self.tree {
+            return walker_trees::get(h).and_then(|t| t.animation());
         }
         self.controller.animation()
     }
     /// HealthManager's TOOK DAMAGE for an accepted hit that did not kill.
     fn took_damage(&mut self, hero_x: i32, actor_x: i32) -> hk_sim::runner::Actions {
         #[cfg(feature = "dev-ram-8m")]
-        if let Some(t) = &mut self.tree {
+        if let Some(h) = self.tree {
             let senses = hk_sim::runner::Senses { hero_x, actor_x, ..hk_sim::runner::Senses::default() };
-            return if crate::modules::require_all(crate::modules::FSM3_ZOMBIE_SWIPE3) {
-                t.took_damage(senses, hk_sim::walker_fsm::Probes::default())
-            } else {
-                hk_sim::runner::Actions::default()
+            return match walker_trees::get(h) {
+                Some(t) if crate::modules::require_all(crate::modules::FSM3_ZOMBIE_SWIPE3) => {
+                    t.took_damage(senses, hk_sim::walker_fsm::Probes::default())
+                }
+                _ => hk_sim::runner::Actions::default(),
             };
         }
         self.controller.took_damage(hero_x, actor_x)
@@ -261,8 +262,8 @@ impl RunnerRuntime {
     /// The object is destroyed.
     fn die(&mut self) {
         #[cfg(feature = "dev-ram-8m")]
-        if let Some(t) = &mut self.tree {
-            if crate::modules::require_all(crate::modules::FSM3_ZOMBIE_SWIPE3) {
+        if let Some(h) = self.tree {
+            if let Some(t) = walker_trees::get(h).filter(|_| crate::modules::require_all(crate::modules::FSM3_ZOMBIE_SWIPE3)) {
                 t.die();
             }
         }
@@ -1715,7 +1716,7 @@ fn walker_tree(
     facing: i8,
     start_inactive: bool,
     seed: u32,
-) -> Option<hk_sim::walker_fsm::WalkerFsm> {
+) -> Option<walker_trees::Handle> {
     if !hk_sim::walker_fsm::INTERPRETER
         || params.attack != hk_sim::runner::Attack::Swipe
         || !crate::modules::require_all(crate::modules::FSM3_ZOMBIE_SWIPE3)
@@ -1723,7 +1724,64 @@ fn walker_tree(
         return None;
     }
     let walker = hk_sim::walker_fsm::runner_walker(&params, start_inactive);
-    hk_sim::walker_fsm::WalkerFsm::new(scene, source, walker, facing, seed)
+    hk_sim::walker_fsm::WalkerFsm::new(scene, source, walker, facing, seed).map(walker_trees::put)
+}
+/// The dev build's Walker family trees (hk_sim::walker_fsm::WalkerFsm, about 150 bytes each), outside the actors: a runtime slot
+/// is held to the widest controller's size (the assertion on `Runtime`), so a Runner keeps a handle. One entry per live tree;
+/// a new tree takes a free entry or the one stepped longest ago, and bumps its generation, so an actor whose entry was taken
+/// finds nothing (and its Runner stands still) rather than another actor's tree. The table has room for every actor slot
+/// and half as many again, so a scene's Runners never compete with each other. Dev builds only: retail Runners run their
+/// controller, and a family switched over for good moves its trees to the room's state block like the compact families'.
+#[cfg(feature = "dev-ram-8m")]
+mod walker_trees {
+    use hk_sim::walker_fsm::WalkerFsm;
+    const ENTRIES: usize = hk_sim::MAX_ACTORS + hk_sim::MAX_ACTORS / 2;
+    /// An entry and the generation it had when the tree was put there.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Handle {
+        entry: u8,
+        generation: u16,
+    }
+    struct Entry {
+        generation: u16,
+        /// The step clock when the tree was last reached (0: free).
+        stamp: u32,
+        tree: Option<WalkerFsm>,
+    }
+    static mut TABLE: [Entry; ENTRIES] = [const { Entry { generation: 0, stamp: 0, tree: None } }; ENTRIES];
+    static mut CLOCK: u32 = 0;
+    fn table() -> &'static mut [Entry; ENTRIES] {
+        // SAFETY: the simulation is single-threaded and no reference outlives the call that took it.
+        unsafe { &mut *core::ptr::addr_of_mut!(TABLE) }
+    }
+    fn tick() -> u32 {
+        // SAFETY: as above.
+        unsafe {
+            CLOCK = CLOCK.wrapping_add(1).max(1);
+            CLOCK
+        }
+    }
+    /// Keep `tree` and hand back its handle.
+    pub fn put(tree: WalkerFsm) -> Handle {
+        let now = tick();
+        let t = table();
+        let entry = (0..ENTRIES).min_by_key(|&i| if t[i].tree.is_none() { 0 } else { t[i].stamp }).unwrap_or(0);
+        let e = &mut t[entry];
+        e.generation = e.generation.wrapping_add(1);
+        e.stamp = now;
+        e.tree = Some(tree);
+        Handle { entry: entry as u8, generation: e.generation }
+    }
+    /// The tree behind `h`, if no newer tree has taken its entry.
+    pub fn get(h: Handle) -> Option<&'static mut WalkerFsm> {
+        let now = tick();
+        let e = &mut table()[h.entry as usize];
+        if e.generation != h.generation {
+            return None;
+        }
+        e.stamp = now;
+        e.tree.as_mut()
+    }
 }
 /// One controller runtime per actor; Crawler retains its original graph state.
 #[derive(Clone, Copy)]
@@ -5699,7 +5757,7 @@ impl Actor {
                 return hk_sim::runner::Actions::default();
             }
             let probes = self.walker_probes(spec, count, edge);
-            return runner.tree.as_mut().map(|t| t.horizontal_recoil(senses, probes)).unwrap_or_default();
+            return runner.tree.and_then(walker_trees::get).map(|t| t.horizontal_recoil(senses, probes)).unwrap_or_default();
         }
         runner.controller.horizontal_recoil(senses, |w, e| RunnerRuntime::choose(&mut runner.rng, w, e))
     }
@@ -5722,7 +5780,7 @@ impl Actor {
         unsafe {
             HK_WALKER_TREE_TICKS = HK_WALKER_TREE_TICKS.wrapping_add(1);
         }
-        runner.tree.as_mut().map(|t| t.step(senses, probes)).unwrap_or_default()
+        runner.tree.and_then(walker_trees::get).map(|t| t.step(senses, probes)).unwrap_or_default()
     }
     #[cfg(not(feature = "dev-ram-8m"))]
     fn step_walker_tree(

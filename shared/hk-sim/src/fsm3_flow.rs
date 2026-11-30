@@ -18,6 +18,12 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         r_with(r_stateless(c.flags) & R_FIN != 0, e)
     } else if op == flow::BOOL_ALL_TRUE {
         bool_all_true(c)
+    } else if op == flow::GAME_OBJECT_IS_NULL {
+        // GameObjectIsNull [gameObject, isNull, isNotNull, storeResult]
+        let null = c.obj(0) == NONE8;
+        c.set_bit(3, null);
+        let e = if null { c.event(1) } else { c.event(2) };
+        r_with(r_stateless(c.flags) & R_FIN != 0, e)
     } else if op == flow::SEND_RANDOM_EVENT {
         send_random_event(c)
     } else if op == flow::NEXT_FRAME_EVENT {

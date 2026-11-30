@@ -19,6 +19,7 @@ pub mod false_knight;
 pub mod fsm3;
 pub mod fury;
 pub mod fsm3_ai;
+pub mod fsm3_combat;
 pub mod fsm3_animation;
 pub mod fsm3_audio;
 pub mod fsm3_events;

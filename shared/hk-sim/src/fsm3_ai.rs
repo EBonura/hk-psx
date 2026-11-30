@@ -53,6 +53,12 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         r_stateless(c.flags)
     } else if op == ai::START_WALKER || op == ai::STOP_WALKER || op == ai::SET_WALKER_FACING {
         walker_action(c, op)
+    } else if op == ai::CHECK_ALERT_RANGE_BY_NAME {
+        // CheckAlertRangeByName [storeResult, childName]: AlertRange.Find(owner, childName).IsHeroInRange. The tier keeps one
+        // alert range per actor (the cook's), so the name picks nothing.
+        let v = c.env().in_alert_range;
+        c.set_bit(0, v);
+        r_stateless(c.flags)
     } else if op == ai::FIND_ALERT_RANGE {
         // FindAlertRange [store, childName]: the radius of the actor's alert circle.
         let r = c.env().alert_range;

@@ -542,3 +542,76 @@ fn ray_cast2d_hits_the_terrain_raises_its_event_and_repeats() {
     run.tree().step(PH_UPDATE);
     assert!(run.tree().bit_value(0, 0), "two after: it casts and hits");
 }
+
+// ---- batch 3: emission, null tests, vector scaling, alert ranges, audio clips and the HealthManager writes ----
+
+#[test]
+fn game_object_is_null_and_vector3_multiply() {
+    // GameObjectIsNull [obj0 (unset), isNull E1, isNotNull None, storeResult bit0]; Vector3Multiply [cell0..2, -2].
+    let mut f = Fsm {
+        cells: 3,
+        objs: 1,
+        ..fsm(vec![
+            state(
+                &[(1, 1)],
+                vec![
+                    act(1, ops::math::SET_FLOAT_VALUE, 0, vec![cell(1), lit(3)]),
+                    act(1, ops::math::VECTOR3_MULTIPLY, 0, vec![cell(0), op(T_CONST, 0)]),
+                    act(0, ops::flow::GAME_OBJECT_IS_NULL, 0, vec![op(f3::T_OBJ, 0), ev(1), none(), bit(0)]),
+                ],
+            ),
+            state(&[], vec![]),
+        ])
+    };
+    f.pool = vec![-2 * 65536];
+    let mut run = Run::new(&[f], 2, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1);
+    assert!(run.tree().bit_value(0, 0));
+    assert_eq!(run.tree().cell(0, 1), -6 * 65536);
+}
+
+#[test]
+fn emission_alert_range_by_name_audio_clip_and_health_requests() {
+    let f = fsm(vec![state(
+        &[],
+        vec![
+            act(10, ops::fx::SET_PARTICLE_EMISSION, f3::F_OWNER, vec![lit(0)]),
+            act(5, ops::ai::CHECK_ALERT_RANGE_BY_NAME, 0, vec![bit(0), lit(0)]),
+            act(9, ops::audio::SET_AUDIO_CLIP, f3::F_OWNER, vec![lit(7)]),
+            act(12, ops::combat::SET_HP, f3::F_OWNER, vec![lit(5)]),
+            act(12, ops::combat::SET_HEALTH_MANAGER_RESET, f3::F_OWNER, vec![lit(1)]),
+            act(12, ops::combat::SET_IS_DEAD, f3::F_OWNER, vec![lit(0)]),
+        ],
+    )]);
+    let mut run = Run::new(&[f], 1, 0);
+    run.env.in_alert_range = true;
+    run.tree().step(PH_UPDATE);
+    use hk_sim::fsm3 as k;
+    assert_eq!(run.env.fx & (k::FX_EMISSION_ON | k::FX_EMISSION_OFF), k::FX_EMISSION_OFF);
+    assert!(run.tree().bit_value(0, 0));
+    assert_eq!((run.env.sound & k::SOUND_CLIP, run.env.audio_clip), (k::SOUND_CLIP, 7));
+    assert_eq!(run.env.hp, 5);
+    assert_eq!(
+        run.env.health,
+        k::HEALTH_HP | k::HEALTH_DEATH_RESET | k::HEALTH_DEATH_RESET_ON | k::HEALTH_IS_DEAD
+    );
+}
+
+#[test]
+fn float_subtract_takes_a_step_or_a_rate() {
+    // FloatSubtract [cell0, 2, perSecond false] then [cell1, 60, perSecond true]: one tick is 1/60 s, so 1 per tick.
+    let f = Fsm {
+        cells: 2,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(1, ops::math::FLOAT_SUBTRACT, 0, vec![cell(0), lit(2), lit(0)]),
+                act(1, ops::math::FLOAT_SUBTRACT, 0, vec![cell(1), lit(60), lit(1)]),
+            ],
+        )])
+    };
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!((run.tree().cell(0, 0), run.tree().cell(0, 1)), (-2 * 65536, -65536));
+}

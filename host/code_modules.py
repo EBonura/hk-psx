@@ -176,7 +176,7 @@ MODULES = {
     'fsm3_world': _sim('fsm3_object', 'fsm3_audio', 'fsm3_animation', 'fsm3_fx'),
     # The shared Walker (hk_sim::walker, which the WalkerActions drive) and the Walker families' adapter (walker_fsm.rs, which a
     # dev build's Runner rooms run when host/walker_families.json switches a row on) ride `body` with the senses.
-    'fsm3_body': _sim('fsm3_transform', 'fsm3_ai', 'fsm3_raycast', 'walker', 'walker_fsm'),
+    'fsm3_body': _sim('fsm3_transform', 'fsm3_ai', 'fsm3_raycast', 'fsm3_combat', 'walker', 'walker_fsm'),
     # The title and its front-end pages (game/src/menu.rs): run once at boot, then dead. The boot reads this
     # package right before the title art (BOOT_MODULES), installs it into the pool for the title, and evicts
     # it when the first scene is loading (game/src/title.rs). `skip_drop` and the statics stay resident.
@@ -315,7 +315,7 @@ FSM3_TREE = {'Crawler': 'crawler3', 'Gruzzer': 'gruzzer3', 'GruzMother': 'gruzze
              'Vengefly': 'vengefly3'}
 FSM3_SCRIPTS = 'scripts3'
 FAMILY_MODULE = {0: 'fsm3_logic', 1: 'fsm3_logic', 2: 'fsm3_logic', 3: 'fsm3_logic', 13: 'fsm3_logic',
-                 4: 'fsm3_body', 5: 'fsm3_body', 6: 'fsm3_body', 7: 'fsm3_world', 8: 'fsm3_world', 9: 'fsm3_world', 10: 'fsm3_world'}
+                 4: 'fsm3_body', 5: 'fsm3_body', 6: 'fsm3_body', 12: 'fsm3_body', 7: 'fsm3_world', 8: 'fsm3_world', 9: 'fsm3_world', 10: 'fsm3_world'}
 # The cooked tree of each enemy family (host/enemy_families.json), by family id: data/<name>3_families.txt.
 FAMILY_TREE = {row['id']: row['name'] + '3' for row in enemy_family.MANIFEST}
 # Walker families (host/walker_families.json) whose original FSM a dev build runs instead of the controller (the row's

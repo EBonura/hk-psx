@@ -170,6 +170,11 @@ pub struct Env {
     pub scale_x: i32,
     /// The clip AudioPlayRandom picked this step (an index into its list).
     pub sound_pick: u8,
+    /// Writes to the actor's HealthManager this step (`HEALTH_*`) and the hp SetHP set.
+    pub health: u8,
+    pub hp: i32,
+    /// The clip SetAudioClip put on the actor's AudioSource (a cooked string id), with `SOUND_CLIP`.
+    pub audio_clip: u32,
     /// The room's terrain edges (Q16.16 segments, layer Terrain) that RayCast2d casts against; null with no terrain.
     pub terrain: *const [i32; 4],
     pub terrain_count: u16,
@@ -212,6 +217,18 @@ pub const DIRTY_SCALE: u8 = 16;
 pub const SOUND_LOOP: u8 = 4;
 pub const SOUND_LOOP_ON: u8 = 8;
 pub const SOUND_RANDOM: u8 = 16;
+/// SetAudioClip changed the clip of the actor's AudioSource (`Env::audio_clip`).
+pub const SOUND_CLIP: u8 = 32;
+/// `Env::health`: SetHP wrote `hp`; SetHealthManagerReset wrote `deathReset` (its value in the next bit); SetIsDead wrote
+/// `isDead` (its value in the next bit).
+pub const HEALTH_HP: u8 = 1;
+pub const HEALTH_DEATH_RESET: u8 = 2;
+pub const HEALTH_DEATH_RESET_ON: u8 = 4;
+pub const HEALTH_IS_DEAD: u8 = 8;
+pub const HEALTH_IS_DEAD_ON: u8 = 16;
+/// `Env::fx`: SetParticleEmission turned an emitter's emission on or off.
+pub const FX_EMISSION_ON: u8 = 4;
+pub const FX_EMISSION_OFF: u8 = 8;
 
 impl Env {
     pub const fn new() -> Self {
@@ -245,6 +262,9 @@ impl Env {
             walker_senses: 0,
             scale_x: crate::ONE,
             sound_pick: 0,
+            health: 0,
+            hp: 0,
+            audio_clip: 0,
             terrain: core::ptr::null(),
             terrain_count: 0,
             pd: core::ptr::null_mut(),
@@ -777,7 +797,7 @@ pub fn refuse(_c: &mut Ctx<'_, '_>, _op: u8) -> u16 {
 fn dispatch(c: &mut Ctx<'_, '_>, family: u8, op: u8) -> u16 {
     use crate::{
         fsm3_ai, fsm3_animation, fsm3_audio, fsm3_events, fsm3_flow, fsm3_fx, fsm3_math, fsm3_object,
-        fsm3_playerdata, fsm3_raycast, fsm3_timers, fsm3_transform,
+        fsm3_combat, fsm3_playerdata, fsm3_raycast, fsm3_timers, fsm3_transform,
     };
     // A boss tree runs the boss tier's handlers, which act on its scene objects (fsm3_world.rs).
     #[cfg(feature = "boss")]
@@ -796,6 +816,7 @@ fn dispatch(c: &mut Ctx<'_, '_>, family: u8, op: u8) -> u16 {
         8 => fsm3_object::entry(c, op),
         9 => fsm3_audio::entry(c, op),
         10 => fsm3_fx::entry(c, op),
+        12 => fsm3_combat::entry(c, op),
         13 => fsm3_playerdata::entry(c, op),
         _ => refuse(c, op),
     }

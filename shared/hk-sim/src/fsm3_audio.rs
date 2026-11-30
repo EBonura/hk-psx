@@ -1,5 +1,5 @@
 //! HKFSM03 family 9: audio.
-use crate::fsm3::{r_stateless, Ctx, R_CONT, R_FIN, SOUND_RANDOM, SOUND_SIMPLE, SOUND_STARTLE};
+use crate::fsm3::{r_stateless, Ctx, R_CONT, R_FIN, SOUND_CLIP, SOUND_RANDOM, SOUND_SIMPLE, SOUND_STARTLE};
 use hk_format::fsm3::ops::audio;
 
 #[inline(never)]
@@ -29,6 +29,13 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             e.sound |= SOUND_RANDOM;
             e.sound_pick = i as u8;
         }
+        R_FIN
+    } else if op == audio::SET_AUDIO_CLIP {
+        // SetAudioClip [gameObject, audioClip]: the AudioSource's clip, not played. It always finishes.
+        let clip = c.int(c.skip()) as u32;
+        let e = c.env();
+        e.audio_clip = clip;
+        e.sound |= SOUND_CLIP;
         R_FIN
     } else if op == audio::SET_AUDIO_PITCH {
         // SetAudioPitch [gameObject, pitch]
