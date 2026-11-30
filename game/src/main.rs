@@ -567,6 +567,9 @@ pub static mut HK_SOUL: u32 = 0;
 pub static mut HK_REGION_ID: u32 = 0;
 #[no_mangle]
 pub static mut HK_BREAK_COUNT: u32 = 0;
+/// Breakables a spell broke (Vengeful Spirit's ball, attack type Spell), counted in HK_BREAK_COUNT too.
+#[no_mangle]
+pub static mut HK_SPELL_BREAKS: u32 = 0;
 /// Ordinary breakables broken, each of which asks the camera for the source's
 /// `EnemyKillShake` (`Breakable.Break`). A hidden wall's break is its own.
 #[no_mangle]
@@ -659,11 +662,31 @@ fn hero_attacks(
     }
     attacks
 }
-fn strike_lifeblood(life: &mut lifeblood::World, scene: usize, attacks: &HeroAttacks) -> lifeblood::Strike {
-    match attacks.slash() {
+/// The nail and Vengeful Spirit's ball against the Lifeblood cocoon and its Scuttlers. `HealthCocoon.OnTriggerEnter2D`
+/// opens on the `Nail Attack` and the `Hero Spell` tags alike (a spell spawns its `spellEffects` where the nail spawns
+/// `slashEffects`), and `ScuttlerControl.Hit` takes any `damages_enemy`. The second value is the ball's centre when the
+/// ball, not the nail, opened the cocoon.
+fn strike_lifeblood(
+    life: &mut lifeblood::World,
+    scene: usize,
+    attacks: &HeroAttacks,
+) -> (lifeblood::Strike, Option<[i32; 2]>) {
+    let mut out = match attacks.slash() {
         Some(hit) => lifeblood::strike(life, scene, hit.points()),
         None => lifeblood::Strike::default(),
+    };
+    let mut by_spell = None;
+    if let Some(ball) = attacks.iter().find(|h| h.source == hk_sim::hero_attack::Source::Fireball) {
+        let ball = ball.outlined();
+        let hit = lifeblood::strike(life, scene, ball.points());
+        if hit.opened {
+            out.opened = true;
+            by_spell = Some(ball.centre());
+        }
+        out.hit_bugs += hit.hit_bugs;
+        out.hit_at = hit.hit_at.or(out.hit_at);
     }
+    (out, by_spell)
 }
 fn strike_great_door(door: &mut great_door::World, scene: usize, attacks: &HeroAttacks) -> great_door::Strike {
     match attacks.slash() {
@@ -925,44 +948,66 @@ fn strike_totems(scene: usize, attacks: &HeroAttacks, swing: u32) -> u16 {
         .slash()
         .map_or(0, |hit| soul_totems::strike(scene, hit.points(), swing))
 }
-fn strike_geo(geo: &mut geo::World, scene: usize, attacks: &HeroAttacks) -> geo::Strike {
-    let Some(hit) = attacks.slash() else {
-        return geo::Strike::default();
+/// The nail and Vengeful Spirit's ball against the scene's Geo rocks. `ball_before` is the ball's box a tick ago
+/// (`Cast::ball_bounds_before`).
+fn strike_geo(
+    geo: &mut geo::World,
+    scene: usize,
+    attacks: &HeroAttacks,
+    ball_before: Option<[i32; 4]>,
+) -> geo::Strike {
+    let mut out = match attacks.slash() {
+        Some(hit) => geo.strike(scene, hit.points(), |each| geo_rocks(scene, each)),
+        None => geo::Strike::default(),
     };
-    geo.strike(scene, hit.points(), |each| {
-        // The scene's rocks, read from its admitted bank one at a time.
-        for rock in world::geo_rocks(scene) {
-            let mut points = [[0; 2]; 32];
-            let mut lens = [0u8; 4];
-            let (mut count, mut shapes) = (0, 0);
-            for shape in rock.polygons().flatten().take(4) {
-                let first = count;
-                for point in shape.points().flatten() {
-                    if count < points.len() {
-                        points[count] = point;
-                        count += 1;
-                    }
+    if let Some(ball) = attacks.iter().find(|h| h.source == hk_sim::hero_attack::Source::Fireball) {
+        let ball = ball.outlined();
+        let before = ball_before.map(|b| {
+            let source = hk_sim::hero_attack::Source::Fireball;
+            hk_sim::HeroHit::spell_box(source, b, 0, ball.facing).outlined()
+        });
+        let before = before.as_ref().map(|b| b.points());
+        let hit = geo.strike_ball(scene, ball.points(), before, |each| geo_rocks(scene, each));
+        out.hits += hit.hits;
+        out.depleted += hit.depleted;
+        out.payout += hit.payout;
+        out.at = hit.at.or(out.at);
+    }
+    out
+}
+/// The scene's rocks, read from its admitted bank one at a time.
+fn geo_rocks(scene: usize, each: &mut dyn FnMut(&geo::RockSpec<'_>)) {
+    for rock in world::geo_rocks(scene) {
+        let mut points = [[0; 2]; 32];
+        let mut lens = [0u8; 4];
+        let (mut count, mut shapes) = (0, 0);
+        for shape in rock.polygons().flatten().take(4) {
+            let first = count;
+            for point in shape.points().flatten() {
+                if count < points.len() {
+                    points[count] = point;
+                    count += 1;
                 }
-                lens[shapes] = (count - first) as u8;
-                shapes += 1;
             }
-            let packed = rock.extra(2) as u32;
-            each(&geo::RockSpec {
-                source_id: rock.source_id(),
-                scene: scene as u8,
-                state: rock.state_id() as u8,
-                x: rock.extra(0),
-                y: rock.extra(1),
-                bounds: rock.bounds(),
-                points: &points[..count],
-                lens,
-                hits: packed as u8,
-                per_hit: (packed >> 8) as u8,
-                final_payout: (packed >> 16) as u8,
-                hit_cooldown: u16::from((packed >> 24) as u8),
-            });
+            lens[shapes] = (count - first) as u8;
+            shapes += 1;
         }
-    })
+        let packed = rock.extra(2) as u32;
+        each(&geo::RockSpec {
+            source_id: rock.source_id(),
+            scene: scene as u8,
+            state: rock.state_id() as u8,
+            x: rock.extra(0),
+            y: rock.extra(1),
+            bounds: rock.bounds(),
+            points: &points[..count],
+            lens,
+            hits: packed as u8,
+            per_hit: (packed >> 8) as u8,
+            final_payout: (packed >> 16) as u8,
+            hit_cooldown: u16::from((packed >> 24) as u8),
+        });
+    }
 }
 /// Boundary backpressure is reported separately from visual-frame cadence.
 #[no_mangle]

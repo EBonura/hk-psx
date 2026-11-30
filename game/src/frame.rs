@@ -1885,16 +1885,30 @@ pub fn simulate(
             game.player.y + PARAMS.top,
         ];
         let mut strike = match attacks.slash() {
-            Some(hit) => game.state.strike(r, hit, game.player.x, game.attacks, hero_body, false),
+            Some(hit) => game.state.strike(
+                r,
+                hit,
+                game.player.x,
+                game.attacks,
+                hero_body,
+                hk_sim::hero_attack::AttackType::Nail,
+            ),
             None => world::Strike::default(),
         };
-        // Thorns' strike breaks a Breakable as the nail does (`Breakable.Hit` takes attack type Generic); nothing else the
-        // swing reaches here answers it. An object the swing broke this tick is already broken.
-        if let Some(hit) = attacks.iter().find(|h| h.source == hk_sim::hero_attack::Source::Thorns) {
-            let thorns = game.state.strike(r, hit, game.player.x, game.attacks, hero_body, true);
-            strike.broken += thorns.broken;
-            strike.door_sounds += thorns.door_sounds;
-            strike.last_broken = thorns.last_broken.or(strike.last_broken);
+        // Thorns' strike (attack type Generic) and Vengeful Spirit's ball (Spell) break a Breakable as the nail does
+        // (`Breakable.Hit` takes every type; `BreakablePoleSimple` the `Hero Spell` tag); nothing else the swing reaches
+        // here answers them. An object the swing broke this tick is already broken, and the ball, which flies on through
+        // what it breaks, finds it broken on the next.
+        for hit in attacks.of(hk_sim::hero_attack::Class::Spell) {
+            let Some(attack) = hit.attack_type() else { continue };
+            let other =
+                game.state.strike(r, &hit.outlined(), game.player.x, game.attacks, hero_body, attack);
+            if attack == hk_sim::hero_attack::AttackType::Spell {
+                unsafe { HK_SPELL_BREAKS = HK_SPELL_BREAKS.saturating_add(u32::from(other.broken)) };
+            }
+            strike.broken += other.broken;
+            strike.door_sounds += other.door_sounds;
+            strike.last_broken = other.last_broken.or(strike.last_broken);
         }
         unsafe {
             HK_BREAK_COUNT = HK_BREAK_COUNT.saturating_add(strike.broken as u32);
@@ -1941,7 +1955,8 @@ pub fn simulate(
             }
         }
         raise_fk_dust();
-        let mining = strike_geo(game.geo, r.scene, &attacks);
+        let ball_before = game.cast.ball_bounds_before(hero_params::get(game.settings.cheats).fireball);
+        let mining = strike_geo(game.geo, r.scene, &attacks, ball_before);
         if mining.hits > 0 {
             geo_audio::hit();
         }
@@ -2005,7 +2020,7 @@ pub fn simulate(
         // an arena gate, and none carries a cocoon and the Great Door. It is
         // written anyway because the symptom is a wall that exists for one
         // simulation tick, which is close to undiagnosable from a bug report.
-        let life_strike = strike_lifeblood(game.life, r.scene, &attacks);
+        let (life_strike, spell_opened) = strike_lifeblood(game.life, r.scene, &attacks);
         // A struck Health Scuttler plays `ScuttlerControl.deathSound1` and
         // `deathSound2`. The second is `enemy_damage`, the resident enemy-hit
         // clip; the first is not identified here, so it stays silent. The
@@ -2020,23 +2035,27 @@ pub fn simulate(
         }
         if life_strike.opened {
             audio::cocoon_break();
-            // `HealthCocoon.OnTriggerEnter2D`: the nail's slash and strike at its top, the
-            // `EnemyKillShake`, the cap knocked away from the Knight, and the flung spatters
-            // and globs (the Scuttlers are `lifeblood`'s own).
+            // `HealthCocoon.OnTriggerEnter2D`: the nail's slash and strike at its top (a spell's
+            // `spellEffects` instead, not cooked), the `EnemyKillShake`, the cap knocked away from
+            // what struck it (the Knight's nail or the ball), and the flung spatters and globs (the
+            // Scuttlers are `lifeblood`'s own).
             let at = lifeblood::origin();
-            let top = at[1] + hk_sim::ONE * 4 / 5;
-            let quarter = hk_sim::ONE / 4;
-            game.state.hit_impact(
-                r,
-                game.attacks as usize,
-                [at[0] - quarter, top - quarter, at[0] + quarter, top + quarter],
-                game.player.x,
-            );
+            if spell_opened.is_none() {
+                let top = at[1] + hk_sim::ONE * 4 / 5;
+                let quarter = hk_sim::ONE / 4;
+                game.state.hit_impact(
+                    r,
+                    game.attacks as usize,
+                    [at[0] - quarter, top - quarter, at[0] + quarter, top + quarter],
+                    game.player.x,
+                );
+            }
+            let from_x = spell_opened.map_or(game.player.x, |ball| ball[0]);
             camera::request(camera::Shake::Kill);
             fx::raise(r.scene, fx::COCOON, at);
             fx::raise(
                 r.scene,
-                if at[0] >= game.player.x {
+                if at[0] >= from_x {
                     fx::COCOON_CAP_RIGHT
                 } else {
                     fx::COCOON_CAP_LEFT

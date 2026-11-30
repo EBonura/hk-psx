@@ -2,6 +2,7 @@
 //! the fight, a kill by nail strikes, the corpse that writes `hornet1Defeated` and sends `HORNET LEAVE`.
 #![cfg(feature = "boss")]
 use hk_sim::hornet::fight;
+use hk_sim::hero_attack::AttackType;
 use hk_sim::hornet_fight::{field, Effect, Fight, Input, Phase, Strike};
 use hk_sim::ONE;
 
@@ -28,6 +29,9 @@ impl Run {
         self.tick_with(strike, None);
     }
     fn tick_with(&mut self, strike: Option<Strike<'_>>, thorns: Option<Strike<'_>>) {
+        self.tick_all(strike, thorns, None);
+    }
+    fn tick_all(&mut self, strike: Option<Strike<'_>>, thorns: Option<Strike<'_>>, spell: Option<Strike<'_>>) {
         let h = self.hero;
         let body = [h[0] - ONE / 4, h[1], h[0] + ONE / 4, h[1] + ONE + ONE / 2];
         let input = Input {
@@ -38,6 +42,7 @@ impl Run {
             dt_real: ONE,
             strike,
             thorns,
+            spell,
             conversation_done: std::mem::take(&mut self.convo),
         };
         let mut out = vec![];
@@ -91,7 +96,7 @@ fn killing_hornet_runs_the_corpse_to_the_defeat_and_the_leave() {
     while r.f.phase != Phase::Dying && r.f.phase != Phase::Gone {
         let at = r.f.boss.world.world_of(0).0;
         let poly = [[at[0] - ONE, at[1] - 2 * ONE], [at[0] + ONE, at[1] - 2 * ONE], [at[0] + ONE, at[1] + ONE], [at[0] - ONE, at[1] + ONE]];
-        r.tick(Some(Strike { polygon: &poly, kind: 0, damage: 5, facing: 1 }));
+        r.tick(Some(Strike { polygon: &poly, kind: 0, damage: 5, facing: 1, magnitude: ONE }));
         r.run(19);
         guard += 1;
         assert!(guard < 400, "hp {}", r.f.health.hp);
@@ -130,12 +135,12 @@ fn thorns_hurt_and_kill_her_as_the_nail_does_without_being_the_nail() {
         let poly = [[at[0] - ONE, at[1] - 2 * ONE], [at[0] + ONE, at[1] - 2 * ONE], [at[0] + ONE, at[1] + ONE], [at[0] - ONE, at[1] + ONE]];
         let hp = r.f.health.hp;
         let before = r.effects.len();
-        r.tick_with(None, Some(Strike { polygon: &poly, kind: 0, damage: 3, facing: 0 }));
+        r.tick_with(None, Some(Strike { polygon: &poly, kind: 0, damage: 3, facing: 0, magnitude: 3 * ONE / 2 }));
         assert!(!r.f.reached, "the strike is not the nail's");
         let new = &r.effects[before..];
         assert!(!new.iter().any(|e| matches!(e, Effect::Tink)));
-        assert!(!new.iter().any(|e| matches!(e, Effect::Struck { nail: true, .. })));
-        if new.iter().any(|e| matches!(e, Effect::Struck { nail: false, .. })) {
+        assert!(!new.iter().any(|e| matches!(e, Effect::Struck { attack: AttackType::Nail, .. })));
+        if new.iter().any(|e| matches!(e, Effect::Struck { attack: AttackType::Generic, .. })) {
             assert!(r.f.health.dead || r.f.health.hp == hp - 3, "hp {hp} -> {}", r.f.health.hp);
             landed += 1;
         }
@@ -145,6 +150,52 @@ fn thorns_hurt_and_kill_her_as_the_nail_does_without_being_the_nail() {
     }
     assert!(landed > 1, "{landed}");
     assert!(r.effects.iter().any(|e| matches!(e, Effect::Died)));
+}
+
+/// Vengeful Spirit's ball (attack type Spell) goes through `HealthManager.Hit` as the nail does: it takes her health and kills
+/// her, reported as a spell's (no `SoulGain`), with no Tink and no nail recoil for the Knight, and her recoil is the ball's
+/// direction at its `magnitudeMult`.
+#[test]
+fn vengeful_spirit_hurts_and_kills_her_as_the_nail_does_without_being_the_nail() {
+    let mut r = Run::new();
+    r.hero = [27 * ONE, 27 * ONE + 3000];
+    r.run(900);
+    let mut guard = 0;
+    let mut landed = 0;
+    while r.f.phase != Phase::Dying && r.f.phase != Phase::Gone {
+        let at = r.f.boss.world.world_of(0).0;
+        let ball = [[at[0] - ONE, at[1] - ONE], [at[0] + ONE, at[1] - ONE], [at[0] + ONE, at[1] + ONE], [at[0] - ONE, at[1] + ONE]];
+        let hp = r.f.health.hp;
+        let before = r.effects.len();
+        r.tick_all(None, None, Some(Strike { polygon: &ball, kind: 0, damage: 15, facing: -1, magnitude: 3 * ONE / 2 }));
+        assert!(!r.f.reached, "the ball is not the nail");
+        let new = &r.effects[before..];
+        assert!(!new.iter().any(|e| matches!(e, Effect::Tink)));
+        assert!(!new.iter().any(|e| matches!(e, Effect::Struck { attack: AttackType::Nail | AttackType::Generic, .. })));
+        if new.iter().any(|e| matches!(e, Effect::Struck { attack: AttackType::Spell, .. })) {
+            assert!(r.f.health.dead || r.f.health.hp == hp - 15, "hp {hp} -> {}", r.f.health.hp);
+            landed += 1;
+        }
+        r.run(19);
+        guard += 1;
+        assert!(guard < 400, "hp {}", r.f.health.hp);
+    }
+    assert!(landed > 1, "{landed}");
+    assert!(r.effects.iter().any(|e| matches!(e, Effect::Died)));
+}
+
+/// The ball on the Encounter's `Attack Detect` box (a `Hero Spell` trigger) sends `ATTACKED`: the waiting Hornet skips her
+/// conversation and leaps into the fight. Walking in still talks (the first test).
+#[test]
+fn a_ball_at_the_waiting_hornet_starts_the_fight_without_the_conversation() {
+    let mut r = Run::new();
+    r.run(30);
+    let d = fight::ATTACK_DETECT;
+    let ball = [[d[0], d[1]], [d[0] + ONE, d[1]], [d[0] + ONE, d[1] + ONE], [d[0], d[1] + ONE]];
+    r.tick_all(None, None, Some(Strike { polygon: &ball, kind: 0, damage: 15, facing: 1, magnitude: 3 * ONE / 2 }));
+    r.run(600);
+    assert!(!r.effects.iter().any(|e| matches!(e, Effect::Conversation { .. })), "she talked after the ball");
+    assert!(r.effects.iter().any(|e| matches!(e, Effect::GatesClose)), "the fight never began: {:?}", &r.effects[..r.effects.len().min(12)]);
 }
 
 #[test]
@@ -208,7 +259,7 @@ fn a_fight_can_begin_in_zeroed_memory_and_its_size_is_the_modules_state_block() 
     let f: &mut Fight = unsafe { mem.assume_init_mut() };
     f.begin(5, false, [0; 8]);
     assert_eq!(f.phase, Phase::Asleep);
-    let input = Input { hero: [5 * ONE, 27 * ONE], hero_body: [0; 4], camera: [0; 3], dt_scaled: ONE, dt_real: ONE, strike: None, thorns: None, conversation_done: false };
+    let input = Input { hero: [5 * ONE, 27 * ONE], hero_body: [0; 4], camera: [0; 3], dt_scaled: ONE, dt_real: ONE, strike: None, thorns: None, spell: None, conversation_done: false };
     for _ in 0..120 {
         f.step(&input, 1, &floor, &mut |_| {});
     }

@@ -208,6 +208,22 @@ pub fn source_spell_values(source: &Source) -> Result<Json> {
                 .all(|a| field(a, "sendEvent").is_ok_and(|e| e.str().as_deref() == Some("WALL"))),
         "wall stop",
     )?;
+    // `damages_enemy`: attack type Spell, `direction` 0 (`Cast Left` sets 180), and the `magnitudeMult` that
+    // `Recoil.RecoilByDirection` scales a struck enemy's recoil speed by.
+    let hit_fsm = fsm_on(source, &file, &ball, "damages_enemy")?;
+    let hit = FsmReader::new(&hit_fsm)?;
+    let hit_var = |n: &str| -> Result<Value> {
+        hit.variables
+            .iter()
+            .find(|e| e.0 == n)
+            .map(|e| e.1.clone())
+            .ok_or_else(|| crate::breakables::pystr(n))
+    };
+    assert_that(
+        hit_var("attackType")?.int() == Some(2) && hit_var("direction")?.float() == Some(0.0),
+        "the ball is no longer a rightward spell",
+    )?;
+    let magnitude = hit_var("magnitudeMult")?;
     Ok(jobj(vec![
         (
             "fireball",
@@ -220,6 +236,7 @@ pub fn source_spell_values(source: &Source) -> Result<Json> {
                 ("lifetime", value_json(&lifetime)),
                 ("recycle", value_json(&recycle)),
                 ("damage", value_json(&damage)),
+                ("magnitude", value_json(&magnitude)),
                 ("collider", collider(source, &file, &ball)?),
                 ("gate", js("fireballLevel > 0")),
             ]),
@@ -288,6 +305,7 @@ pub fn generated_spell_params(values: &Json) -> Result<String> {
         ("speed", py_round(jnum(f, "speed")? * 65536.0).to_string()),
         ("life_ticks", ticks(jnum(f, "lifetime")?).to_string()),
         ("damage", damage),
+        ("magnitude", py_round(jnum(f, "magnitude")? * 65536.0).to_string()),
         (
             "bounds",
             format!(

@@ -19,6 +19,7 @@ pub fn take_scripted_terrain_changed() -> bool {
 
 #[path = "particles.rs"]
 pub mod particles;
+use hk_sim::hero_attack::AttackType;
 use hk_sim::{Grass, HeroHit, Params, Player, ONE};
 
 /// Route telemetry: draws the last `State::apply` hid for state another view lists
@@ -1341,11 +1342,14 @@ impl State {
     /// `swing` names the nail swing, which lands once per target, and `body`
     /// is the Knight's box for a floor's `Hero Range`.
     ///
-    /// With `generic` the hit is Thorns of Agony's `Thorn Hit` (attack type Generic, no tag). `Breakable.Hit` breaks on it
-    /// exactly as on the nail, its effects keyed by the direction of the wedge (Hit R/U/L/D) that reaches the object. Every
-    /// other receiver here wants the `Nail Attack` tag or the nail's attack type and ignores it: grass (`GrassCut`,
-    /// `GrassBehaviour`), a vine's `VinePlatformCut`, a switch's `Switch Control` trigger (host/world_links.py cooks only the
-    /// `Nail Attack` variant), a toll, and a secret's `Check If Nail` (0 and 2 only).
+    /// `attack` is the hit's `AttackTypes`. `Breakable.Hit` (and `BreakablePoleSimple`, which takes the `Hero Spell` tag)
+    /// breaks on every type. Generic is Thorns of Agony's `Thorn Hit` (no tag): the nail's branch, its effects keyed by the
+    /// direction of the wedge (Hit R/U/L/D) that reaches the object. Spell is Vengeful Spirit's ball: `spellHitEffectPrefab`
+    /// (`Fireball Hit`, an Animator sprite this port does not cook) in place of the nail's `Slash Impact R` and `Strike Nail
+    /// R`, the rest keyed by the ball's `direction` (0 or 180). Every other receiver here wants the `Nail Attack` tag or the
+    /// nail's attack type and ignores both: grass (`GrassCut`, `GrassBehaviour`), a vine's `VinePlatformCut`, a switch's
+    /// `Switch Control` trigger (host/world_links.py cooks only the `Nail Attack` variant), a toll, and a secret's `Check If
+    /// Nail` (a spell's own answer there is `spell_strike`).
     pub fn strike(
         &mut self,
         region: &Region,
@@ -1353,14 +1357,14 @@ impl State {
         hero_x: i32,
         swing: u32,
         body: [i32; 4],
-        generic: bool,
+        attack: AttackType,
     ) -> Strike {
         let mut result = Strike::default();
         let (polygon, bounds) = (hit.points(), hit.bounds);
         for object in region_breakables(region) {
             let id = object.id();
             let flags = object.object.flags();
-            if generic && flags & (8 | 16 | 32) != 0 {
+            if attack != AttackType::Nail && flags & (8 | 16 | 32) != 0 {
                 continue;
             }
             if flags & 8 != 0 {
@@ -1396,7 +1400,7 @@ impl State {
                     }
                     continue;
                 }
-                let (kind, facing) = if generic {
+                let (kind, facing) = if attack == AttackType::Generic {
                     let (at, ob) = (hit.centre(), object.bounds());
                     match hk_sim::thorns::cardinal(ob[0] / 2 + ob[2] / 2 - at[0], ob[1] / 2 + ob[3] / 2 - at[1]) {
                         0 => (0, 1),
@@ -1419,7 +1423,7 @@ impl State {
                 } else {
                     -1
                 };
-                if region.grass_impact.is_some() {
+                if attack != AttackType::Spell && region.grass_impact.is_some() {
                     let _ = self.impacts.spawn(region.scene, id, ob, bounds, sign);
                 }
                 particles::pool().spawn_break_salted(
@@ -1437,7 +1441,7 @@ impl State {
             }
         }
         for patch in region_grass(region) {
-            if !generic
+            if attack == AttackType::Nail
                 && !self.cut(patch.state)
                 && overlap(bounds, patch.grass.bounds)
                 && hk_sim::polygon_hits_box(polygon, patch.grass.bounds)

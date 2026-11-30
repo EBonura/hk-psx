@@ -10,6 +10,7 @@ use crate::world::{Region, State as World};
 use crate::world::debris::Rotation;
 use hk_format::Room;
 use hk_sim::fsm3_world::{flag, MAX_ENT, NO_CLIP};
+use hk_sim::hero_attack::AttackType;
 use hk_sim::hornet_fight::{self as hf, Effect, Fight, Input, Phase, Strike};
 use hk_sim::Player;
 
@@ -21,6 +22,8 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/hornet_convo.rs"));
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/hornet_sfx.rs"));
 
 const MAGIC: u32 = 0x484f_524e;
+/// `Charm Effects/Thorn Hit/Hit R` (and U, L, D): `damages_enemy` `magnitudeMult` 1.5 (resources.assets, read 11-30).
+const THORN_MAGNITUDE: i32 = 3 * crate::ONE / 2;
 
 /// The room's state block: the fight and what the guest keeps beside it.
 #[repr(C)]
@@ -189,19 +192,30 @@ pub fn tick(
     if s.fight.phase == Phase::Gone {
         return;
     }
-    // She answers the nail and Thorns of Agony's strike (attack type Generic); Vengeful Spirit and the Dream Nail pass through
-    // her.
+    // She answers the nail, Thorns of Agony's strike (attack type Generic) and Vengeful Spirit's ball (Spell), each with its
+    // `damages_enemy` `magnitudeMult`: the slashes' 1, `Thorn Hit`'s 1.5 (hand-read: charms.py cooks no Thorns numbers yet),
+    // the ball's as cooked. The Dream Nail passes through her.
     let strike = attacks.slash().map(|hit| Strike {
         polygon: hit.points(),
         kind: hit.kind as u8,
         damage: hit.damage as i32,
         facing: hit.facing,
+        magnitude: crate::ONE,
     });
     let thorns = attacks.iter().find(|h| h.source == hk_sim::hero_attack::Source::Thorns).map(|hit| Strike {
         polygon: hit.points(),
         kind: 0,
         damage: hit.damage as i32,
         facing: 0,
+        magnitude: THORN_MAGNITUDE,
+    });
+    let ball = attacks.iter().find(|h| h.source == hk_sim::hero_attack::Source::Fireball).map(|hit| hit.outlined());
+    let spell = ball.as_ref().map(|hit| Strike {
+        polygon: hit.points(),
+        kind: 0,
+        damage: hit.damage as i32,
+        facing: hit.facing,
+        magnitude: crate::FIREBALL_PARAMS.magnitude,
     });
     let input = Input {
         hero: [player.x, player.y],
@@ -211,9 +225,10 @@ pub fn tick(
         dt_real: crate::ONE,
         strike,
         thorns,
+        spell,
         conversation_done: core::mem::take(&mut s.done),
     };
-    let (mut hits, mut thorn_hits, mut kills, mut hurt, mut convo) = (0u16, 0u16, 0u16, None, false);
+    let (mut hits, mut thorn_hits, mut nail_hits, mut kills, mut hurt, mut convo) = (0u16, 0u16, 0u16, 0u16, None, false);
     // Which tree a sound comes from: the corpse's from the tick she dies (`Died` comes first, and the corpse's first requests
     // follow it in the same tick).
     let mut tree = u8::from(s.fight.phase == Phase::Dying);
@@ -227,9 +242,13 @@ pub fn tick(
             if field == hf::field::HORNET1_DEFEATED && value != 0 {
                 crate::persist::set_player(crate::persist::HORNET_1_DEFEATED);
             }
-        } else if let Effect::Struck { nail, .. } = e {
+        } else if let Effect::Struck { attack, .. } = e {
             hits += 1;
-            thorn_hits += u16::from(!nail);
+            thorn_hits += u16::from(attack == AttackType::Generic);
+            nail_hits += u16::from(attack == AttackType::Nail);
+            if attack == AttackType::Spell {
+                unsafe { super::HK_HORNET_SPELL_HITS += 1 };
+            }
         } else if let Effect::Tink = e {
             crate::scene_sfx::tink();
         } else if let Effect::Audio { clip, .. } = e {
@@ -294,7 +313,7 @@ pub fn tick(
     events.thorn_hits += thorn_hits;
     events.kills += kills;
     // `SoulGain` is the nail's alone.
-    if hits != thorn_hits {
+    if nail_hits != 0 {
         crate::hero_params::soul_gain(vitals, cheats);
     }
     if s.fight.reached {

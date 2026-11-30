@@ -25,6 +25,8 @@ pub struct FireballParams {
     /// The projectile's own Idle wait before it dissipates on its own.
     pub life_ticks: u16,
     pub damage: u16,
+    /// `damages_enemy` `magnitudeMult` (Q16): `Recoil.RecoilByDirection` scales a struck enemy's recoil speed by it.
+    pub magnitude: i32,
     /// Projectile box relative to its own origin, facing right.
     pub bounds: [i32; 4],
 }
@@ -252,6 +254,17 @@ impl Cast {
             self.ball.y + y1,
         ])
     }
+    /// The projectile's box one tick ago, or none on the tick it was launched (it moves first on every later tick,
+    /// `fly`). A target the ball overlaps now and did not then is one it entered this tick: a `Trigger2dEvent`'s enter,
+    /// which is what a receiver that answers each ball once (a Geo Rock's `TAKE DAMAGE`) needs.
+    pub fn ball_bounds_before(&self, p: FireballParams) -> Option<[i32; 4]> {
+        if self.ball.life >= p.life_ticks {
+            return None;
+        }
+        let [x0, y0, x1, y1] = self.ball_bounds(p)?;
+        let step = self.ball.facing * p.speed / 60;
+        Some([x0 - step, y0, x1 - step, y1])
+    }
     /// Stop the projectile, as a wall or an enemy contact does.
     pub fn extinguish(&mut self) {
         self.ball.alive = false;
@@ -478,6 +491,7 @@ mod tests {
         speed: 40 * ONE,
         life_ticks: 27,
         damage: 15,
+        magnitude: 3 * ONE / 2,
         bounds: [-50538, -70792, 120586, 68444],
     };
     const ANTIC: u16 = 8;
@@ -537,6 +551,27 @@ mod tests {
         c.quick(P, false, &mut soul, &k, false);
         assert!(c.quick(P, true, &mut soul, &k, false));
         assert_eq!(soul, 99 - 2 * P.cost);
+    }
+    #[test]
+    fn the_box_a_tick_ago_is_none_at_launch_and_one_step_back_after() {
+        let (mut c, k) = (Cast::new(), knight());
+        c.has_fireball = true;
+        let mut soul = 99;
+        assert!(c.quick(P, true, &mut soul, &k, false));
+        let mut launched = false;
+        for _ in 0..ANTIC + 2 {
+            let was = c.ball.alive;
+            c.tick(P, ANTIC, CAST, false, &mut soul, &k, false);
+            if c.ball.alive && !was {
+                launched = true;
+                assert_eq!(c.ball_bounds_before(P), None, "a ball enters what it is launched inside");
+            }
+        }
+        assert!(launched);
+        c.tick(P, ANTIC, CAST, false, &mut soul, &k, false);
+        let (now, before) = (c.ball_bounds(P).unwrap(), c.ball_bounds_before(P).unwrap());
+        let step = P.speed / 60;
+        assert_eq!(before, [now[0] - step, now[1], now[2] - step, now[3]]);
     }
     #[test]
     fn quick_cast_obeys_the_same_gates_as_a_tap() {
