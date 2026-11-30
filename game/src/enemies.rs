@@ -2353,7 +2353,7 @@ impl Actor {
                     animation_tick: 0,
                 }),
                 ActorController::HornetEncounter { sighting, .. } => {
-                    Runtime::HornetEncounter(hornet_encounter::Sighted::new(sighting))
+                    Runtime::HornetEncounter(hornet_encounter::Sighted::new(sighting, spec.walk_clip))
                 }
                 ActorController::Static { .. } => Runtime::Static { animation_tick: 0 },
                 // `initial_direction` carries the sign the cooker read off the
@@ -7906,7 +7906,7 @@ impl EnemyWorld {
                     continue;
                 }
                 (
-                    sighted.clip(spec),
+                    sighted.clip,
                     sighted.animation_tick,
                     (actor.x, actor.y),
                     sighted.controller.facing(),

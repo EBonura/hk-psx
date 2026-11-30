@@ -24,19 +24,30 @@ pub static mut HK_HORNET_SIGHT_PHASE: u32 = 0;
 #[no_mangle]
 pub static mut HK_HORNET_GREENPATH: u32 = 0;
 
+/// Everything the resident side reads (spawn, the tick's skip, the draw) is a field or a one-line
+/// accessor, so no resident call reaches into the module: the cooked clip id is resolved here, in
+/// `advance`, and kept.
 #[derive(Clone, Copy)]
 pub(super) struct Sighted {
     pub(super) controller: Encounter,
     pub(super) animation_tick: u32,
+    /// The cooked clip playing (`Sighted::cooked_clip` of the controller's clip).
+    pub(super) clip: u16,
 }
 impl Sighted {
-    pub(super) fn new(sighting: u8) -> Self {
-        let sighting = Sighting::from_u8(sighting).expect("cooked HornetEncounter sighting");
-        Self { controller: Encounter::new(sighting), animation_tick: 0 }
+    /// `playAutomatically`'s `Idle`, which is the spec's `walk_clip`, until `Init` runs.
+    #[inline(always)]
+    pub(super) fn new(sighting: u8, walk_clip: u16) -> Self {
+        let sighting = match sighting {
+            0 => Sighting::Gp1,
+            1 => Sighting::Gp2,
+            _ => Sighting::Gp3,
+        };
+        Self { controller: Encounter::new(sighting), animation_tick: 0, clip: walk_clip }
     }
     /// The cooked clip the controller is playing: slot 0 is `walk_clip`, 1 `turn_clip`, the rest
     /// the controller's array.
-    pub(super) fn clip(&self, spec: &ActorSpec) -> u16 {
+    fn cooked_clip(&self, spec: &ActorSpec) -> u16 {
         let ActorController::HornetEncounter { clips, .. } = spec.controller else {
             panic!("HornetEncounter runtime with other metadata")
         };
@@ -76,7 +87,7 @@ pub(super) fn advance(
     let before = h.controller.phase();
     h.animation_tick = h.animation_tick.saturating_add(1);
     let actions = h.controller.tick(senses);
-    apply(actor, h, actions);
+    apply(actor, h, spec, actions);
     let after = h.controller.phase();
     unsafe {
         if before == Phase::Init {
@@ -118,7 +129,7 @@ pub(super) fn advance(
         actor.vy = body.vy;
         actor.grounded = body.grounded;
         let landed = h.controller.moved([vx, body.vy], body.grounded);
-        apply(actor, h, landed);
+        apply(actor, h, spec, landed);
     } else {
         actor.x += v[0] / 60;
         actor.y += v[1] / 60;
@@ -138,11 +149,14 @@ pub(super) fn advance(
     }
 }
 
-fn apply(actor: &Actor, h: &mut Sighted, actions: hk_sim::hornet_encounter::Actions) {
+fn apply(actor: &Actor, h: &mut Sighted, spec: &ActorSpec, actions: hk_sim::hornet_encounter::Actions) {
     use crate::scene_sfx as sfx;
     for action in actions.iter() {
         match action {
-            Action::Play(_) => h.animation_tick = 0,
+            Action::Play(_) => {
+                h.animation_tick = 0;
+                h.clip = h.cooked_clip(spec);
+            }
             Action::SetCounter(value) => {
                 crate::persist::set_int(crate::player_data::HORNET_GREENPATH, value);
                 unsafe { HK_HORNET_GREENPATH = value as u32 }

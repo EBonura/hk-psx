@@ -265,6 +265,7 @@ pub struct Encounter {
 impl Encounter {
     /// `playAutomatically` shows the library's default clip, `Idle`, until the
     /// FSM's `Init` runs on the first tick.
+    #[inline]
     pub const fn new(sighting: Sighting) -> Self {
         Self {
             sighting,
@@ -275,27 +276,34 @@ impl Encounter {
             velocity: [0; 2],
         }
     }
+    #[inline]
     pub fn sighting(self) -> Sighting {
         self.sighting
     }
+    #[inline]
     pub fn phase(self) -> Phase {
         self.phase
     }
+    #[inline]
     pub fn clip(self) -> Clip {
         self.clip
     }
     /// `localScale.x` sign, which mirrors the trigger boxes and the body box.
+    #[inline]
     pub fn scale(self) -> i32 {
         self.scale as i32
     }
     /// The sprite mirror in the port's draw convention: the art as authored is
     /// -1 (as `crate::pigeon`).
+    #[inline]
     pub fn facing(self) -> i32 {
         -(self.scale as i32)
     }
+    #[inline]
     pub fn velocity(self) -> [i32; 2] {
         self.velocity
     }
+    #[inline]
     pub fn gone(self) -> bool {
         self.phase == Phase::Gone
     }
