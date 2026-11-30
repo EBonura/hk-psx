@@ -34,6 +34,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 mod fx;
+mod scenery;
 
 /// The effects' share of VRAM. The first column stops four rows short of the bottom of
 /// (352,176,32,64): rows 236 to 239 from x 368 are the soft styles' palette copies (the guest's
@@ -1061,6 +1062,7 @@ impl View for PrefabView {
 
 // ---------------------------------------------------------------- emitters
 
+#[derive(Clone)]
 pub(crate) struct Emitter {
     style: Style,
     system: Obj,
@@ -1106,6 +1108,107 @@ pub(crate) fn part_emitter(
     emit: Option<i64>,
     unloop: bool,
     additive_ok: bool,
+) -> Result<Found> {
+    part_emitter_ext(source, view, gid, gravity, played, relaxed, emit, unloop, additive_ok, None)
+}
+
+/// What `scenery_relax` changed in a scene's own system (break_effects/scenery.rs) so that the
+/// guest's shapes and one-column sheets can draw it.
+#[derive(Default)]
+pub(crate) struct Ext {
+    /// A texture-sheet animation: tiles across and down, and the frames kept, in play order
+    /// (Unity numbers them from the top left). The caller restacks them as one column.
+    pub grid: Option<(i64, i64, Vec<i64>)>,
+    /// The frame follows the particle's age (a whole-sheet animation over its life) rather than a
+    /// random pick.
+    pub anim: bool,
+    /// Every approximation taken, for the report.
+    pub notes: Vec<String>,
+}
+
+/// A looping scene system and a sphere or texture-sheet animation in the guest's terms. Only the
+/// scenery cook passes an `Ext`, so no Breakable, secret or set piece changes.
+fn scenery_relax(ps: &mut Value, ext: &mut Ext) -> Result<()> {
+    if truthy(ps, "looping")? {
+        // Raised again by the guest every period (the scenery cook sets it).
+        set(ps, "looping", Value::Int(0));
+        ext.notes.push("looping system raised every period".into());
+    }
+    if truthy(ps, "prewarm")? {
+        ext.notes.push("prewarm not modelled: the system fills from empty".into());
+    }
+    let shape_type = i(get(ps, "ShapeModule")?, "type")?;
+    if matches!(shape_type, 0 | 1 | 2 | 3) && truthy(get(ps, "ShapeModule")?, "enabled")? {
+        // A ball (or its shell, or half of it) seen from the camera: a full circle in the screen
+        // plane, speeds kept, the depth component dropped.
+        let shape = get_mut(ps, "ShapeModule")?;
+        set(shape, "type", Value::Int(10));
+        let arc = get_mut(shape, "arc")?;
+        set(arc, "value", Value::F64(360.0));
+        set(arc, "mode", Value::Int(0));
+        ext.notes.push(format!("shape {shape_type} (sphere family) taken as a circle in the screen plane"));
+    }
+    let uv = get(ps, "UVModule")?;
+    if truthy(uv, "enabled")? && i(uv, "animationType")? == 0 {
+        let (tx, ty) = (i(uv, "tilesX")?, i(uv, "tilesY")?);
+        let n = tx * ty;
+        if n < 1 || n > 64 {
+            return err("particle texture sheet size");
+        }
+        let fot = get(uv, "frameOverTime")?;
+        let mode = i(fot, "minMaxState")?;
+        let scalar = f(fot, "scalar")?;
+        if f(get(uv, "startFrame")?, "scalar")? != 0.0 || f(uv, "cycles")? != 1.0 {
+            return err("particle texture sheet start frame or cycles");
+        }
+        let frames: Vec<i64> = match mode {
+            // A curve over the life: the frames in turn when it is the identity ramp.
+            1 => {
+                let c = get(fot, "maxCurve")?;
+                for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                    if (curve_value(c, t)? * scalar - t).abs() > 0.02 {
+                        return err("particle texture sheet curve is not a ramp over the life");
+                    }
+                }
+                ext.anim = true;
+                // The guest's sheets hold at most MAX_SHEET_ROWS cells: every other frame past that.
+                let step = if n > MAX_SHEET_ROWS { (n + MAX_SHEET_ROWS - 1) / MAX_SHEET_ROWS } else { 1 };
+                if step > 1 {
+                    ext.notes.push(format!("{n}-frame sheet animation kept every {step}th frame"));
+                }
+                (0..n).step_by(step as usize).collect()
+            }
+            // One frame, or a random one between two.
+            0 => vec![((scalar * n as f64).floor() as i64).clamp(0, n - 1)],
+            3 => {
+                let lo = ((f(fot, "minScalar")? * n as f64).floor() as i64).clamp(0, n - 1);
+                let hi = ((scalar * n as f64).ceil() as i64 - 1).clamp(lo, n - 1);
+                (lo..=hi).take(MAX_SHEET_ROWS as usize).collect()
+            }
+            _ => return err("particle texture sheet frame mode"),
+        };
+        let uv = get_mut(ps, "UVModule")?;
+        set(uv, "tilesX", Value::Int(1));
+        set(uv, "tilesY", Value::Int(frames.len() as i64));
+        set(uv, "animationType", Value::Int(1));
+        set(uv, "rowMode", Value::Int(1));
+        ext.grid = Some((tx, ty, frames));
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn part_emitter_ext(
+    source: &Source,
+    view: &dyn View,
+    gid: i64,
+    gravity: f64,
+    played: bool,
+    relaxed: bool,
+    emit: Option<i64>,
+    unloop: bool,
+    additive_ok: bool,
+    mut ext: Option<&mut Ext>,
 ) -> Result<Found> {
     let mut cs: Vec<(String, Obj, Value)> = Vec::new();
     for r in view.component_refs(gid)? {
@@ -1166,13 +1269,16 @@ pub(crate) fn part_emitter(
         // An FSM-driven loop (rate set while a state runs) cooked as its repeating burst.
         set(&mut ps, "looping", Value::Int(0));
     }
+    if let Some(x) = ext.as_deref_mut() {
+        scenery_relax(&mut ps, x)?;
+    }
     if relaxed {
         (ps, matrix) = secret_relax(&ps, &matrix, emit)?;
     }
     let scale = particle_scale(&ps, &matrix)?;
     let mut st = style(&ps, gravity, scale, played, relaxed)?;
     st.texture = sid.clone();
-    st.additive = i64::from(additive);
+    st.additive = i64::from(additive) | if ext.as_deref().is_some_and(|x| x.anim) { 4 } else { 0 };
     for color in st.colors.iter_mut() {
         for (c, v) in color.iter_mut().enumerate() {
             *v = py_round(*v as f64 * tint[c]);
@@ -2174,6 +2280,15 @@ fn collect(source: &Source, metadata: &J) -> Result<Collected> {
         .map(|s| s.0)
         .collect();
     fx::collect_hard_land_rocks(source, gravity, &rock_scenes, HERO_HARD_LAND_OWNER, &mut c)?;
+    // Each scene's own death puff, grass leaves and looping scenery (break_effects/scenery.rs):
+    // optional, after everything above in the art budget's priority.
+    let files: Vec<(i64, String)> = metadata["scenes"]
+        .as_array()
+        .ok_or("no scenes")?
+        .iter()
+        .filter_map(|d| Some((d["scene_id"].as_i64()?, jstr(d, "file"))))
+        .collect();
+    scenery::collect(source, &files, gravity, &mut c)?;
     if c.styles.len() > 253 {
         return err("particle style IDs");
     }
@@ -3017,11 +3132,15 @@ fn scene_art(
             with.push(n);
             with.sort();
             match build(&with, bank)? {
-                Ok(art) => {
-                    result = art;
-                    kept = with;
-                    None
-                }
+                Ok(art) => match over_capacity(&art) {
+                    // An optional style that would overfill a guest table goes, as one without art room does.
+                    Some(over) => Some(format!("particle {over} budget: style {n} dropped from scene {scene}")),
+                    None => {
+                        result = art;
+                        kept = with;
+                        None
+                    }
+                },
                 Err(error) => Some(format!(
                     "particle art VRAM budget: style {n} dropped from scene {scene} ({error})"
                 )),
@@ -3038,6 +3157,23 @@ fn scene_art(
         }
     }
     Ok(result)
+}
+
+/// The guest table (`FX_LIMITS`) a scene's art would overfill, if any.
+fn over_capacity(art: &SceneArt) -> Option<&'static str> {
+    let (cells, uploads) = art.bank.as_ref().map_or((0, 0), |b| (b.art.len(), b.uploads.len()));
+    let frames: usize = art
+        .styles
+        .iter()
+        .map(|st| {
+            art.bank
+                .as_ref()
+                .and_then(|b| b.frames.iter().find(|f| f.0 == st.texture))
+                .map_or(0, |f| f.1.len())
+        })
+        .sum();
+    let counts = [art.styles.len(), art.emitters.len(), cells, uploads, frames];
+    FX_LIMITS.iter().zip(counts).find(|((_, limit), n)| n > limit).map(|((name, _), _)| *name)
 }
 
 // ---------------------------------------------------------------- output

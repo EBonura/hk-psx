@@ -1205,6 +1205,8 @@ impl State {
     #[inline(never)]
     pub fn tick_debris(&mut self, region: &Region, room: &Room) {
         particles::pool().tick(region.scene, region.particle_bank);
+        #[cfg(not(test))]
+        particles::pool().raise_ambient(region.scene);
         particles::pool().defer_break_tick();
         self.refresh_edges(region, room);
         let count = room.counts[5];
@@ -1311,6 +1313,14 @@ impl State {
     pub fn enemy_death_particles(&mut self, region: &Region, source: u32, position: [i32; 3]) {
         if let Some(bank) = region.particle_bank {
             particles::pool().spawn_death(region.scene, source, position, bank);
+        } else {
+            // Every other scene's `deathPuffMedPrefab`, cooked at the Crawler's -0.2 below its anchor
+            // (host/hk-cook break_effects/scenery.rs); a scene without room for it raises nothing.
+            particles::pool().spawn_break_salted(
+                region.scene,
+                particles::DEATH_PUFF_OWNER,
+                [position[0], position[1]],
+            );
         }
     }
     #[cfg_attr(not(test), optimize(size))]
@@ -1477,6 +1487,14 @@ impl State {
                     {
                         particles::pool().spawn_grass(region.scene, emitter, bank);
                     }
+                } else {
+                    // The scene's own grass leaves (`GrassCut.particles`, break_effects/scenery.rs), cooked
+                    // from its first tuft and raised at the tuft cut.
+                    particles::pool().spawn_break_salted(
+                        region.scene,
+                        particles::GRASS_OWNER,
+                        result.grass_cut_at,
+                    );
                 }
                 if region.grass_impact.is_some() {
                     let sign = if Wide::of(patch.grass.bounds[0])

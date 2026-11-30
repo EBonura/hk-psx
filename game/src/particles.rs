@@ -16,6 +16,14 @@ mod perspective;
 pub const CAPACITY: usize = 224;
 /// The break-effect owner of `Dust Hit Med` raised at a nail hit (host/hk-cook break_effects/fx.rs).
 pub const HIT_DUST_OWNER: usize = 0xD001;
+/// A scene's own enemy death puff and grass leaves where it has no grass/death bank (game/src/fx.rs).
+pub const DEATH_PUFF_OWNER: usize = 0xD060;
+pub const GRASS_OWNER: usize = 0xD061;
+/// Owners `AMBIENT_OWNER | n` are a scene's looping scenery systems (`Pool::raise_ambient`).
+pub const AMBIENT_OWNER: u16 = 0xE000;
+/// How far (Q16 world, x and y) from the camera a looping system is still raised: the 320x240 view's half
+/// extent at the Knight's depth plus a margin for particles that drift in from just off screen.
+const AMBIENT_REACH: [i32; 2] = [16 * ONE, 12 * ONE];
 #[derive(Clone, Copy, Debug)]
 pub struct Sample {
     pub size: i32,
@@ -240,6 +248,29 @@ impl Pool {
             edge,
             steps,
         );
+    }
+    /// The scene's looping scenery systems (owners `AMBIENT_OWNER | n`, host/hk-cook
+    /// break_effects/scenery.rs): each emitter is raised every `angle_offset` ticks (its period, with
+    /// its count thinned to the scene's share of the pool at cook time) while its origin is within
+    /// `AMBIENT_REACH` of the camera. One call per simulation tick.
+    #[cfg(not(test))]
+    #[inline(never)]
+    pub fn raise_ambient(&mut self, scene: usize) {
+        // The simulation's own tick count (main.rs), so a period does not drift with dropped frames.
+        let (tick, cx, cy) =
+            unsafe { (crate::HK_SIM_TICKS, crate::camera::HK_CAMERA_X, crate::camera::HK_CAMERA_Y) };
+        let emitters = break_effects::scene_emitters(scene);
+        for e in emitters.iter().filter(|e| e.owner & 0xF000 == AMBIENT_OWNER) {
+            let period = e.angle_offset as u32;
+            if period == 0
+                || tick.wrapping_add(u32::from(e.owner)) % period != 0
+                || (e.origin[0] - cx).abs() > AMBIENT_REACH[0]
+                || (e.origin[1] - cy).abs() > AMBIENT_REACH[1]
+            {
+                continue;
+            }
+            self.spawn_break_salted(scene, usize::from(e.owner), [0, 0]);
+        }
     }
     pub fn spawn_grass(&mut self, scene: usize, emitter: EmitterSpec, bank: Bank) {
         self.spawn(scene, 0, emitter, bank);
