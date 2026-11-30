@@ -1486,6 +1486,8 @@ fn generate_decor(root: &Path, report: &J) -> Result<String> {
 }
 
 struct Drip {
+    /// The drip's GameObject (`levelN:gid`), for `.hkpsx/drips.json`.
+    source: String,
     position: [f64; 3],
     drip: Value,
     bottom: f64,
@@ -1530,6 +1532,7 @@ fn drip_sources(sc: &Scene) -> Result<Vec<Drip>> {
         }
         let (off, size) = (get(bx, "m_Offset")?, get(bx, "m_Size")?);
         out.push(Drip {
+            source: sc.sid(gid),
             position: sc.point(gid, 0.0, 0.0, 0.0).map_err(|e| e.to_string())?,
             drip: w.clone(),
             bottom: f64_of(off, "y")? - f64_of(size, "y")? / 2.0,
@@ -1681,6 +1684,8 @@ fn generate_drips(root: &Path, report: &J, source: &Source, gravity: f64) -> Res
     }
     scenes.sort_by_key(|n| table[n].1);
     let mut rows: Vec<(i64, i64, i64, i64, i64)> = Vec::new();
+    // Which source objects the table holds, so a coverage reader can name them (the table has no ids).
+    let mut sources: Vec<Json> = Vec::new();
     let mut params: Vec<[u64; 4]> = Vec::new();
     for name in &scenes {
         let (file, id) = &table[name];
@@ -1718,6 +1723,7 @@ fn generate_drips(root: &Path, report: &J, source: &Source, gravity: f64) -> Res
                 return err(format!("{name} water drip is outside the i16 table range"));
             }
             rows.push((*id, px, py, fall, py_round(d.x_scale * 4096.0)));
+            sources.push(Json::List(vec![Json::Str(name.clone()), Json::Str(d.source.clone())]));
         }
     }
     if params.len() != 1 {
@@ -1797,6 +1803,12 @@ fn generate_drips(root: &Path, report: &J, source: &Source, gravity: f64) -> Res
     ];
     std::fs::write(root.join("data/drips.rs"), lines.join("\n") + "\n")
         .map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(root.join(".hkpsx")).map_err(|e| e.to_string())?;
+    std::fs::write(
+        root.join(".hkpsx/drips.json"),
+        dumps(&Json::Obj(vec![("drips".into(), Json::List(sources))])),
+    )
+    .map_err(|e| e.to_string())?;
     Ok(format!(
         "{{'drips': {}, 'views': {}, 'no_ground': {}}}",
         rows.len(),
