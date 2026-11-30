@@ -758,9 +758,8 @@ def postpack_npc_bank(report, source, scenes):
     An NPC stands in one view of one scene, so its clips ride in that view's
     bank rather than in the scene-wide actor bank every view of the scene
     carries. This runs after postpack_actor_bank and re-reads the same immutable
-    base, so a view holding both would lose the actor bank; neither Town nor
-    Crossroads_45 has a supported actor, and a view that needs both is refused
-    rather than composed untested.
+    base, so a view that holds both is built on the actor-bank pack instead
+    (its NPC clips follow the actor clips).
     """
     from npc_sources import npc_sources, append_npc_art
     from texture_dedup import deduplicate_room
@@ -774,14 +773,15 @@ def postpack_npc_bank(report, source, scenes):
         # main.rs reads one record per view. No admitted NPC shares a view with
         # another today, so the second slot is unwritten rather than untested.
         if len(npcs)>1:raise ValueError(f'view {row["chunk_id"]} holds {len(npcs)} cooked NPCs')
-        if any(actor['movement_supported'] for actor in row['actors']):
-            raise ValueError(f'view {row["chunk_id"]} would need both an NPC and an actor bank')
+        # A view that also carries the scene's actor bank (Cornifer in Fungus1_06) gets its NPC art appended to the pack
+        # postpack_actor_bank already wrote, after the actor clips, so no actor clip index moves.
+        composed=any(actor['movement_supported'] for actor in row['actors'])
         for npc in npcs:npc['scene_id']=row['scene_id']
         atlas=Atlas();frames=[];clips=[]
         append_npc_art(source,sc,npcs,atlas,frames,clips)
         atlas.pack()
         if atlas.pages:raise ValueError('NPC bank unexpectedly requires resident pages')
-        base=ROOT/'data/regions'/f'region-{row["chunk_id"]:03}'/'room.hk'
+        base=ROOT/row['path'] if composed else ROOT/'data/regions'/f'region-{row["chunk_id"]:03}'/'room.hk'
         raw=base.read_bytes()
         # Appended straight after the view's own clips: nothing else shares this
         # index space, so no padding is needed and no existing clip index moves.

@@ -80,6 +80,9 @@ host/requirements.lock
 # The Rust interrupted-cook receipt verifier controls whether base packs are reused.
 host/hk-build/region_cache.rs
 
+# Imported by shade.py (region cook): the charm table and the Geo payout it reads.
+host/charms.py
+host/geo.py
 # --- postpass only ---
 # Below this line: code the cook run depends on but a single region's cooked
 # bytes do not, so the build hashes it and a region's reuse key does not.
@@ -137,3 +140,9 @@ host/hk-cook/src/actor_bank.rs
 # bound's grid count is unchanged by the on-screen bound), the per-view total
 # the cook checks as it goes, and the budget table generate() writes.
 host/scenery_geometry.py
+# Postpass imports of npcs.py and game_map.py (shop tables, Cornifer, read points, IL reader): missing entirely before,
+# so a change to them hit the whole-cook cache and never ran.
+host/shops.py
+host/cornifer.py
+host/read_points.py
+host/inspect_il.py
