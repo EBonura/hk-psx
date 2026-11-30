@@ -176,10 +176,31 @@ fn read_json(path: &Path) -> Result<Value> {
     Ok(serde_json::from_slice(&std::fs::read(path)?)?)
 }
 
+/// When this driver started: every step line carries its offset from here, so a build log reads
+/// as a per-stage time table (`[t+  123.4s] + step` and `[t+  456.7s]   step: 333.3s`).
+static BUILD_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// Seconds since the driver started, for the step lines.
+fn build_clock() -> f64 {
+    BUILD_START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+}
+
+/// Print the line that ends a timed step: its offset and how long it took.
+fn step_done(name: &str, start: std::time::Instant) {
+    println!("[t+{:7.1}s]   {name}: {:.1}s", build_clock(), start.elapsed().as_secs_f64());
+}
+
+/// Print a phase boundary (`== phase ==`) with its offset, for the per-stage table.
+fn phase(name: &str) {
+    println!("[t+{:7.1}s] == {name} ==", build_clock());
+}
+
 fn run(program: impl AsRef<Path>, args: &[&str], cwd: &Path) -> Result<()> {
     let program = program.as_ref();
-    println!("+ {} {}", program.display(), args.join(" "));
+    println!("[t+{:7.1}s] + {} {}", build_clock(), program.display(), args.join(" "));
+    let start = std::time::Instant::now();
     let status = Command::new(program).args(args).current_dir(cwd).status()?;
+    step_done(&step_name(program, args), start);
     if !status.success() {
         return Err(format!("{} failed with {status}", program.display()).into());
     }
@@ -209,6 +230,15 @@ fn build_hk_cook(root: &Path) -> Result<()> {
     )
 }
 
+/// A short name for a step line: the program's file name and its first argument that is not a flag.
+fn step_name(program: &Path, args: &[&str]) -> String {
+    let base = program.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    match args.iter().find(|a| !a.starts_with('-')) {
+        Some(first) => format!("{base} {}", first.rsplit('/').next().unwrap_or(first)),
+        None => base,
+    }
+}
+
 fn venv_python(root: &Path) -> PathBuf {
     root.join(".venv/bin/python")
 }
@@ -228,11 +258,13 @@ fn run_python(root: &Path, args: &[&str]) -> Result<()> {
     use std::os::unix::process::ExitStatusExt;
     let program = venv_python(root);
     for attempt in 1..=3 {
-        println!("+ {} {}", program.display(), args.join(" "));
+        println!("[t+{:7.1}s] + {} {}", build_clock(), program.display(), args.join(" "));
+        let start = std::time::Instant::now();
         let status = Command::new(&program)
             .args(args)
             .current_dir(root)
             .status()?;
+        step_done(&step_name(&program, args), start);
         if status.success() {
             return Ok(());
         }
@@ -992,7 +1024,7 @@ fn package_disc(root: &Path, work: &Path, library: &Path, intro: Option<&disc::I
 
 /// Run one of the cookers already ported to Rust (host/hk-cook), in-process.
 fn rust_step(root: &Path, tool: &str) -> Result<()> {
-    println!("+ hk-cook {tool}");
+    println!("[t+{:7.1}s] + hk-cook {tool}", build_clock());
     let start = std::time::Instant::now();
     match tool {
         "actor-persistence" => hk_cook::actor_persistence::main(root, None)?,
@@ -1017,7 +1049,7 @@ fn rust_step(root: &Path, tool: &str) -> Result<()> {
         "scene-certificates" => hk_cook::scene_certificates::main(root, &[])?,
         other => return Err(format!("no Rust cooker named {other}").into()),
     }
-    println!("  hk-cook {tool}: {:.1?}", start.elapsed());
+    step_done(&format!("hk-cook {tool}"), start);
     Ok(())
 }
 
@@ -1048,9 +1080,13 @@ fn prepare_cook(root: &Path, options: &Options) -> Result<()> {
     std::env::set_var("HK_SDK_SOURCE", sdk_source(root, options));
     // Hornet's boss trees come first: the cook below appends her sprite clips to Fungus1_04's banks and reads which clips
     // each of her objects plays from the manifests this writes (data/hornet3_art.json).
+    phase("hornet boss trees");
     hk_fsm_cook::cook3::cook_hornet3(root).map_err(|e| e.to_string())?;
+    phase("cook store restore");
     cook_store_restore(root);
+    phase("region cook");
     cook_cached(root, options.recook)?;
+    phase("region cook done");
     Ok(())
 }
 
@@ -1084,8 +1120,11 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     // The title styles' backgrounds and logos, which the title art cooked next is made from.
     rust_step(root, "title-style")?;
     menu_cached(root, options.recook)?;
+    phase("asset stage");
     let asset_hit = assets_cached(root, options.recook)?;
+    phase("cook store publish");
     cook_store_publish(root, asset_hit);
+    phase("FSM banks, boot art, module tables, scene specs");
     // Every HKFSM03 bank the guest links: the enemies' original graphs and the scene scripts.
     hk_fsm_cook::cook3::cook_all(root).map_err(|e| e.to_string())?;
     // The boot art chunk and its offsets (data/boot_art.rs) are generated data
@@ -1149,6 +1188,7 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     // assets_cached has run the prepass or proven its outputs current either
     // way, so the guest build never repeats it (it ran pack_scenes a second
     // time on every build that recooked assets).
+    phase("guest build and disc");
     let mut guest_args = telemetry.to_vec();
     guest_args.push("--no-prepass");
     if pgo {
@@ -1162,6 +1202,7 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
         // Its own report file: docs/BUDGET.md pins the ordinary build's figures.
         report_args.push("--pgo");
     }
+    phase("build report");
     python_step(root, "host/build_report.py", &report_args)?;
     // The doc pins the shipping build. A disc built with guest features (the route-input test
     // disc, card-diag) has other figures and must not rewrite it.
@@ -2627,6 +2668,7 @@ fn store_command(root: &Path, args: &[String]) -> Result<i32> {
 }
 
 fn main() {
+    build_clock();
     let mut args = std::env::args().skip(1);
     let action = args.next().unwrap_or_else(|| "build".into());
     if action == "card-check" {
