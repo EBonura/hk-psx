@@ -765,10 +765,14 @@ def prime_typetrees():
     """Record every MonoBehaviour type tree once, in a process of its own, so no cook worker
     starts the native generator (host/source.py, Generator.prime). A crash here is retried;
     if it keeps crashing the cook goes on and workers ask for what they need as before."""
-    for attempt in range(3):
+    import time
+    for attempt in range(8):
         result=subprocess.run([sys.executable,str(Path(__file__).resolve()),'--prime-typetrees'],cwd=ROOT)
         if result.returncode==0:return
-        print(f'Type tree priming failed with status {result.returncode} (attempt {attempt+1} of 3)',flush=True)
+        # 11-30 m2: three crashes in a row at the start of a cook under load; a start takes a second.
+        print(f'Type tree priming failed with status {result.returncode} (attempt {attempt+1} of 8)',flush=True)
+        time.sleep(1+attempt)
+    print('Type tree priming gave up: workers will start the native generator for missing types',flush=True)
 
 
 def write_report(path, report):

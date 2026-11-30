@@ -85,6 +85,9 @@ class Generator(TypeTreeGenerator):
         return self.digest
     def start(self):
         if not self.native:
+            # The NativeAOT GC otherwise sizes itself from the whole machine; a bounded heap is a
+            # smaller start (crash suspect under memory pressure, unproven). The node lists need far less.
+            os.environ.setdefault('DOTNET_GCHeapHardLimit','0x40000000')
             super().__init__(self.unity_version)
             for path in self.dlls:self.load_dll(path.read_bytes())
             self.native=True
@@ -111,6 +114,17 @@ class Generator(TypeTreeGenerator):
         at once, which is when it crashes. Returns (types recorded now, types already known)."""
         self.key()
         if self.recorded.get('|primed'):return 0,len(self.recorded)
+        # A primed set for these assemblies may already sit in the cook memo (shared by lanes).
+        from quantize import memo_root
+        root=memo_root();shared=root/'typetree'/f'{self.digest}.json' if root is not None else None
+        if shared is not None and shared.is_file():
+            try:rows=json.loads(shared.read_text())
+            except ValueError:rows={}
+            if rows.get('|primed'):
+                known=len(self.recorded)
+                fresh={k:v for k,v in rows.items() if k not in self.recorded}
+                self.recorded.update(fresh);self.fresh.update(fresh);self.save()
+                return len(fresh),known
         self.start()
         known=len(self.recorded)
         for module,fullname in super().get_monobehaviour_definitions():
@@ -121,6 +135,10 @@ class Generator(TypeTreeGenerator):
             except AssertionError:continue  # the cook would fail on it the same way; leave it to ask
             self.recorded[name]=rows;self.fresh[name]=rows
         self.fresh['|primed']=True;self.recorded['|primed']=True;self.save()
+        if shared is not None:
+            shared.parent.mkdir(parents=True,exist_ok=True)
+            temp=shared.with_name(f'{shared.name}.{os.getpid()}.tmp')
+            temp.write_text(json.dumps(self.recorded,sort_keys=True));temp.replace(shared)
         return len(self.recorded)-known-1,known
     def save(self):
         """Merge what this process learnt into the file; atomic, and safe beside other workers."""
