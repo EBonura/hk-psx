@@ -204,6 +204,18 @@ pub enum ActorController {
     Pigeon {
         clips: [u16; crate::pigeon::Clip::COUNT],
     },
+    /// One of Hornet's three Greenpath sightings, driven by
+    /// `crate::hornet_encounter::Encounter`. No HealthManager and no
+    /// DamageHero: nothing hits her and she hurts nothing, so the runtime gives
+    /// her no nail, spell or contact pass. `sighting` is
+    /// `hornet_encounter::Sighting` as a byte; `walk_clip` and `turn_clip` are
+    /// the first two of its `clips()` and the rest ride here in that order
+    /// (unused slots repeat `walk_clip`). Her trigger boxes are per-sighting
+    /// constants in `crate::hornet_encounter`, proven by the recognizer.
+    HornetEncounter {
+        sighting: u8,
+        clips: [u16; crate::hornet_encounter::EXTRA_CLIPS],
+    },
     /// An enemy family on the compact actor tier (host/enemy_families.json, `crate::fsm_actor`): its original
     /// PlayMaker trees on the HKFSM03 kernel, with no body of its own. `family` is the manifest id, `clips` its bound
     /// clips in manifest order, and `trigger` the box (in the actor's own frame, turned by the placement's rotation)

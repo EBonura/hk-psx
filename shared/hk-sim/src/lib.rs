@@ -37,6 +37,7 @@ pub mod gruz_mother;
 pub mod gruzzer;
 pub mod hard_landing;
 pub mod hatcher;
+pub mod hornet_encounter;
 pub mod waves;
 pub mod wire;
 #[cfg(feature = "boss")]
