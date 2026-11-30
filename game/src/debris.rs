@@ -79,6 +79,8 @@ pub struct Spec {
     pub finishing: bool,
     pub tint: bool,
     pub angle_offset: i16,
+    /// A BreakablePoleSimple's top (fragment flag 512): launched by the pole's rule, not Breakable.Break's.
+    pub pole: bool,
 }
 impl Spec {
     pub fn polygon(&self) -> &[[i32; 2]] {
@@ -97,6 +99,11 @@ impl Spec {
     }
     /// The source's constant fling angle offset, mirrored by the nail's side.
     pub const ANGLE_OFFSET: i16 = -60;
+    /// BreakablePoleSimple's top: `speed` 20 at `Random.Range(angleMin 40, angleMax 60)` degrees, its x
+    /// mirrored by the hit's sign, and no angle offset (every live pole of the admitted scenes, checked
+    /// by host/breakables.py pole_sources).
+    pub const POLE_SPEED: i32 = 20;
+    pub const POLE_ANGLES: (i32, i32) = (40, 60);
 }
 /// The piece a KIND_FRAGMENT object of the scene bank describes, `index` being that
 /// object's index in the bank's first region. None for anything else or a malformed polygon.
@@ -135,6 +142,7 @@ pub fn decode(object: &Object<'_>, index: u16) -> Option<Spec> {
         finishing: flags & 128 != 0,
         tint: flags & 256 != 0,
         angle_offset: Spec::ANGLE_OFFSET,
+        pole: flags & 512 != 0,
     })
 }
 /// What drawing a piece needs of its spec: the polygon, which the solver reads, is not among it.
@@ -204,15 +212,23 @@ pub fn launch_range(kind: u8, facing: i32) -> (i32, i32, i32) {
 impl Body {
     pub fn launch(spec: Spec, kind: u8, facing: i32) -> Self {
         let mut seed = spec.source ^ ((kind as u32) << 24) ^ (facing as u32);
-        let (lo, hi, multiplier) = launch_range(kind, facing);
-        let angle = (lo + (random(&mut seed) % ((hi - lo) as u32 + 1)) as i32) * ONE;
-        let speed = (10 * ONE + (random(&mut seed) % (7 * ONE + 1) as u32) as i32) * multiplier / 2;
-        // Source SpinSelf.Start integer angle; activation/angleOffset ordering is
-        // not observed in original runtime. Choose Start then Break offset.
-        let offset = if kind >= 2 {
-            0
+        let (angle, speed, offset) = if spec.pole {
+            // (cos a * sign, sin a) is the angle 180 - a when the sign is -1.
+            let (lo, hi) = Spec::POLE_ANGLES;
+            let a = lo + (random(&mut seed) % ((hi - lo) as u32 + 1)) as i32;
+            ((if facing < 0 { 180 - a } else { a }) * ONE, Spec::POLE_SPEED * ONE, 0)
         } else {
-            spec.angle_offset as i32 * facing
+            let (lo, hi, multiplier) = launch_range(kind, facing);
+            let angle = (lo + (random(&mut seed) % ((hi - lo) as u32 + 1)) as i32) * ONE;
+            let speed = (10 * ONE + (random(&mut seed) % (7 * ONE + 1) as u32) as i32) * multiplier / 2;
+            // Source SpinSelf.Start integer angle; activation/angleOffset ordering is
+            // not observed in original runtime. Choose Start then Break offset.
+            let offset = if kind >= 2 {
+                0
+            } else {
+                spec.angle_offset as i32 * facing
+            };
+            (angle, speed, offset)
         };
         let random_turn = (random(&mut seed) % 360) as i32;
         // SpinSelf and SimpleRock overwrite the pose in their Start; the others keep the
@@ -958,6 +974,7 @@ mod tests {
             finishing: false,
             tint: false,
             angle_offset: Spec::ANGLE_OFFSET,
+            pole: false,
         }
         .with_polygon(&[[0, 0], [ONE, 0], [0, ONE]]);
         let mut body = Body::launch(spec, 0, 1);

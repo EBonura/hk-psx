@@ -726,6 +726,37 @@ def fragment_geometry(components,matrix,local_z):
         'inv_inertia':round(65536/inertia),'start_pose':round((local_z%360)*64)%POSE_STEPS}
 
 
+# BreakablePoleSimple's top (host/breakables.py pole_sources): BreakablePoleTopLand, Rigidbody2D, SpinSelf and an
+# ObjectBounce on the top, its sprite on its one child at the identity. Measured on all 93 live poles of the admitted
+# scenes: mass 1, gravity 1, bounce 0.5, SpinSelf -7.5, one box collider. The guest launches it with the pole's own
+# rule (debris.rs `Spec::pole`): speed 20 at 40..60 degrees, mirrored for a hit from the right; no angle offset.
+POLE_TOP_BODIES=((0,1.0,0.05,1.0,0),)
+def pole_top_components(scene,gid):
+    """The pole top's components for `fragment_geometry`, its child's SpriteRenderer folded in."""
+    from breakables import RIGID_BOUNCE_FACTORS,_close
+    components={typ:(i,d)for i,typ,d in _components(scene,gid)}
+    for need in ('Rigidbody2D','SpinSelf','ObjectBounce','BreakablePoleTopLand'):
+        if need not in components:raise ValueError(f'pole top without {need}')
+    if 'SpriteRenderer' in components:raise ValueError('pole top with its own sprite')
+    body=components['Rigidbody2D'][1]
+    fields=(body['m_BodyType'],body['m_Mass'],round(body['m_AngularDamping'],4),round(body['m_GravityScale'],4),body['m_Constraints'])
+    if body['m_UseAutoMass'] or body['m_LinearDamping'] or not any(all(_close(a,b)for a,b in zip(fields,v))for v in POLE_TOP_BODIES):
+        raise ValueError(f'unmeasured pole top body {fields}')
+    if not any(_close(components['ObjectBounce'][1]['bounceFactor'],v)for v in RIGID_BOUNCE_FACTORS):
+        raise ValueError('unmeasured pole top bounce')
+    tid=scene.go_transform[gid]
+    children=[t for t in scene.transforms.values() if t['m_Father']['m_PathID']==tid]
+    if len(children)!=1:raise ValueError('pole top needs one child')
+    child=children[0]
+    if child['m_LocalPosition']!={'x':0.,'y':0.,'z':0.} or child['m_LocalScale']!={'x':1.,'y':1.,'z':1.} \
+            or abs(child['m_LocalRotation']['z'])>1e-6:
+        raise ValueError('pole top sprite is not at the identity')
+    renderers=[(i,d)for i,typ,d in _components(scene,child['m_GameObject']['m_PathID'])if typ=='SpriteRenderer']
+    if len(renderers)!=1 or not renderers[0][1]['m_Enabled']:raise ValueError('pole top child needs one sprite')
+    components['SpriteRenderer']=renderers[0]
+    return components
+
+
 def fragment_records(source,scene,atlas,frames,refusals=None,bounds=None):
     """Every rigid Breakable fragment of the owners in `bounds` (a region's interaction bounds; the whole scene when None).
 
@@ -746,8 +777,10 @@ def fragment_records(source,scene,atlas,frames,refusals=None,bounds=None):
         for part in owner['debris']:
             gid=int(part['game_object'].split(':')[-1]);components={typ:(i,d)for i,typ,d in _components(scene,gid)}
             try:
-                if rigid_fragment(scene,gid) is None:continue
-                if owner['fling_speed']!=FLING_SPEED or round(owner['angle_offset'])!=FLING_ANGLE_OFFSET:
+                if part.get('pole'):
+                    components=pole_top_components(scene,gid)
+                elif rigid_fragment(scene,gid) is None:continue
+                elif owner['fling_speed']!=FLING_SPEED or round(owner['angle_offset'])!=FLING_ANGLE_OFFSET:
                     raise ValueError(f"unmeasured fling {owner['fling_speed']} at {owner['angle_offset']}")
                 rid,renderer=components['SpriteRenderer'];obj=source.ref(scene.file,renderer['m_Sprite']);sid=source.sid(obj)
                 transform=scene.transforms[scene.go_transform[gid]];q=transform['m_LocalRotation']
@@ -766,7 +799,7 @@ def fragment_records(source,scene,atlas,frames,refusals=None,bounds=None):
                 frames.append({'texture':tex,'box':box,'sprite':sid,'event':{'source':'Breakable debris/SpinSelf'}})
             selected.append({'source':f'{file}:{rid}','game_object':part['game_object'],'sprite':sid,'door_source':owner['source'],
                 'door_state':owner['state_index'],'frame':textures[key],'origin':[round(v*65536)for v in part['position'][:2]],
-                **geometry,'angle_offset':round(owner['angle_offset']),
+                **geometry,'angle_offset':round(owner['angle_offset']),'pole':bool(part.get('pole')),
                 'z':part['position'][2],'order':renderer['m_SortingOrder'],'layer':renderer['m_SortingLayer'],
                 'limitations':['Uniform-polygon inertia and 50Hz approximation are not verified Unity native physics',
                     'Source ObjectBounce cache/threshold/reflection and sleep are implemented; contact manifold/inertia/friction remain fixed-point native-physics approximations',

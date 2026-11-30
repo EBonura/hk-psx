@@ -1577,6 +1577,101 @@ def breakable_sources(sc, bounds=None, errors=None, contract=True):
             if errors is None:
                 raise
             errors.append({'id': f'{file}:{index}', 'type': 'Breakable', 'error': str(error)})
+    result.extend(pole_sources(sc, len(all_ids), bounds, errors))
+    return result
+
+
+# BreakablePoleSimple (Assembly-CSharp IL, read 11-30): the thin Crossroads poles. Not a Breakable,
+# but the same shape of answer, so it rides the Breakable path as a record with `pole` set:
+#   Start: |z - 0.004| > 1 disables the AudioSource, the Collider2D and the behaviour (inert).
+#   OnTriggerEnter2D, once (`activated`): tag `Nail Attack` with the damages_enemy `direction` in
+#     [0, 45) (x sign 1) or [135, 225) (x sign -1), or tag `Hero Spell` (x sign 1); any other
+#     direction, Thorns' untagged hit and everything else do nothing. Then GetComponent<SpriteRenderer>
+#     .enabled = false, `bottom` SetActive(true), `top` SetActive(true) with linearVelocity
+#     speed * (cos a * sign, sin a), a = Random.Range(angleMin, angleMax); `slashEffectPrefab`
+#     (Slash Impact R) at the pole, x scale = sign; its AudioSource Play (no clip on any pole here).
+#     The collider stays on; nothing is saved, so the pole stands again when the scene reloads.
+# The top (BreakablePoleTopLand, Rigidbody2D, SpinSelf, ObjectBounce, box collider, sprite on a child)
+# flies as a rigid debris piece; see effects.pole_fragment.
+POLE_COMPONENT = 'BreakablePoleSimple'
+POLE_SPEED = 20.0
+POLE_ANGLES = (40.0, 60.0)
+POLE_INERT_Z = (0.004, 1.0)
+
+
+def pole_sources(sc, first_state, bounds=None, errors=None):
+    """Every live BreakablePoleSimple as a Breakable-shaped record with `pole` set.
+
+    State indices follow the scene's Breakables (`first_state` of them), in source id order over
+    every pole the scene authors, so a pole's index does not move when another is refused or inert.
+    They must stay below the hidden walls' and cracked floors' indices, which count down from the top.
+    """
+    file = Path(sc.file.name).name
+    pole_ids = sorted(i for i, (typ, _) in sc.objects.items() if typ == POLE_COMPONENT)
+    if not pole_ids:
+        return []
+    last = first_state + len(pole_ids) - 1
+    from secret_breaks import secret_states
+    secrets = secret_states(sc).values()
+    if last >= MAX_SCENE_BREAKABLES or (secrets and last >= min(secrets)):
+        raise ValueError(f'pole states {first_state}..{last} reach past the scene state budget or its secrets')
+    result = []
+    for ordinal, index in enumerate(pole_ids):
+        try:
+            tree = sc.objects[index][1]
+            gid = _local_id(tree['m_GameObject'])
+            if not tree['m_Enabled'] or not sc.active(gid):
+                continue
+            position = sc.point(gid)
+            if abs(position[2] - POLE_INERT_Z[0]) > POLE_INERT_Z[1]:
+                continue
+            if tree['speed'] != POLE_SPEED or (tree['angleMin'], tree['angleMax']) != POLE_ANGLES:
+                raise ValueError(f"unmeasured pole launch {tree['speed']} at {tree['angleMin']}..{tree['angleMax']}")
+            components = list(_components(sc, gid))
+            colliders = [(i, t, c) for i, t, c in components if t.endswith('Collider2D')]
+            renderers = [(i, c) for i, t, c in components if t == 'SpriteRenderer']
+            if len(colliders) != 1 or not colliders[0][2]['m_Enabled'] or not colliders[0][2]['m_IsTrigger']:
+                raise ValueError('pole needs one enabled trigger collider')
+            if len(renderers) != 1 or not renderers[0][1]['m_Enabled']:
+                raise ValueError('pole needs one enabled SpriteRenderer')
+            body_id, collider_type, body = colliders[0]
+            hit_polygons = collider_polygons(sc, gid, collider_type, body)
+            points = [p for poly in hit_polygons for p in poly]
+            box = [min(p[0] for p in points), min(p[1] for p in points),
+                   max(p[0] for p in points), max(p[1] for p in points)]
+            if bounds and (box[2] < bounds[0] or box[0] > bounds[2] or box[3] < bounds[1] or box[1] > bounds[3]):
+                continue
+            top, bottom = tree['top']['m_PathID'], tree['bottom']['m_PathID']
+            if not top or not bottom:
+                raise ValueError('pole without a top or a bottom')
+            on = sorted(i for part in _descendants(sc, _local_id(tree['bottom']))
+                        for i, t, c in _components(sc, part) if t == 'SpriteRenderer' and c['m_Enabled'])
+            if not on:
+                raise ValueError('pole bottom has no sprite')
+            off = [renderers[0][0]]
+            top_gid = _local_id(tree['top'])
+            debris = [{'game_object': f'{file}:{top_gid}', 'name': sc.gos[top_gid]['m_Name'],
+                       'position': sc.point(top_gid), 'pole': True,
+                       'components': [{'source': f'{file}:{i}', 'type': t} for i, t, _ in _components(sc, top_gid)]}]
+            result.append({'source': f'{file}:{index}', 'game_object': f'{file}:{gid}', 'gid': gid,
+                'name': sc.gos[gid]['m_Name'], 'state_index': first_state + ordinal,
+                'scene_state_count': first_state + len(pole_ids), 'pole': True,
+                'position': position, 'hit_points': 1, 'box': box, 'hit_polygons': hit_polygons,
+                'body_collider': f'{file}:{body_id}', 'body_is_trigger': True,
+                'off_renderer_ids': off, 'on_renderer_ids': on, 'disabled_collider_ids': [],
+                'off_renderer_sources': [f'{file}:{i}' for i in off],
+                'on_renderer_sources': [f'{file}:{i}' for i in on],
+                'disabled_collider_sources': [], 'persistence': [], 'audio': {'options': []},
+                'mask_fades': [], 'event_errors': [], 'debris': debris,
+                'fling_speed': [POLE_SPEED, POLE_SPEED], 'angle_offset': 0,
+                'destruction': {'authored': [OUTPUT_VISUAL, OUTPUT_FRAGMENTS], 'missing': [], 'refused_outputs': []},
+                'limitations': ['BreakablePoleTopLand (the top freezing where it lands on its head, with its two effects) '
+                                'and the top\'s ObjectBounce clips are not presented',
+                                'Slash Impact R is the port\'s shared nail impact, not one spawned per pole']})
+        except Exception as error:
+            if errors is None:
+                raise
+            errors.append({'id': f'{file}:{index}', 'type': POLE_COMPONENT, 'error': str(error)})
     return result
 
 

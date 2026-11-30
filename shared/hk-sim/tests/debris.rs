@@ -39,6 +39,7 @@ const SPEC: Spec = Spec {
     finishing: false,
     tint: false,
     angle_offset: -60,
+    pole: false,
 }
 .with_polygon(POLYGON);
 /// The pieces `specs` numbers `id` and puts four to an owner, as the old fixtures did.
@@ -503,4 +504,22 @@ fn the_bank_decodes_into_the_spec_the_cooker_meant() {
     assert_eq!(rock.polygon(), &[[-32768, -65536], [32768, -65536], [32768, 65536], [-32768, 65536]]);
     // Anything that is not a piece is not decoded.
     assert!(debris::decode(&region.object(2).unwrap(), 2).is_none());
+}
+
+#[test]
+fn a_pole_top_flies_at_twenty_between_forty_and_sixty_degrees_mirrored_by_the_hit() {
+    // BreakablePoleSimple.OnTriggerEnter2D: speed * (cos a * sign, sin a), a in [angleMin, angleMax],
+    // no angle offset; the kind of swing does not enter.
+    let pole = Spec { pole: true, ..SPEC };
+    for source in 0..64u32 {
+        for (kind, facing) in [(0u8, 1), (1, -1), (0, -1)] {
+            let body = Body::launch(Spec { source, ..pole }, kind, facing);
+            let [vx, vy] = body.velocity.map(|v| v as f64 / ONE as f64);
+            let speed = vx.hypot(vy);
+            let degrees = vy.atan2(vx * f64::from(facing)).to_degrees();
+            assert!((speed - 20.0).abs() < 0.01, "speed {speed}");
+            assert!((39.9..=60.1).contains(&degrees), "angle {degrees} for facing {facing}");
+            assert_eq!(vx > 0.0, facing > 0);
+        }
+    }
 }

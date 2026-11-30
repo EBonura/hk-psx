@@ -28,6 +28,8 @@ use hk_sim::{Grass, HeroHit, Params, Player, ONE};
 pub static mut HK_REMOTE_ART_HIDDEN: u32 = 0;
 pub const BREAKABLES_PER_SCENE: usize = 128;
 pub const GRASS_PER_SCENE: usize = 1024;
+/// A breakable's BreakablePoleSimple bit (tools/world_metadata.py POLE_FLAG), the top bit of its fade.
+pub const POLE_FLAG: u16 = 1 << 15;
 use hk_format::world_meta::{
     self as meta, KIND_ACTOR, KIND_BENCH, KIND_BREAKABLE, KIND_CAMERA_LOCK, KIND_GATE,
     KIND_FRAGMENT, KIND_FRAGMENT_FRAMES, KIND_GEO_ART, KIND_GEO_ENEMY, KIND_GEO_ROCK, KIND_GEO_VIEW, KIND_GRASS, KIND_MASK_FADE, KIND_NPC,
@@ -116,7 +118,7 @@ impl<'a> Breakable<'a> {
         self.object.flags() & 4 != 0
     }
     pub fn fade_ticks(&self) -> u16 {
-        self.object.flags() >> 6
+        (self.object.flags() & !POLE_FLAG) >> 6
     }
     pub fn off(&self) -> meta::Indices<'a> {
         self.object.indices(0)
@@ -851,6 +853,8 @@ const _: () = assert!(
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Strike {
     pub broken: u16,
+    /// How many of `broken` are BreakablePoleSimple poles, which send the camera no shake.
+    pub poles: u16,
     pub door_sounds: u16,
     /// The scene-qualified state id of the last ordinary Breakable this swing broke.
     pub last_broken: Option<usize>,
@@ -1363,7 +1367,15 @@ impl State {
         let (polygon, bounds) = (hit.points(), hit.bounds);
         for object in region_breakables(region) {
             let id = object.id();
-            let flags = object.object.flags();
+            let raw = object.object.flags();
+            // A BreakablePoleSimple (host/breakables.py pole_sources): `OnTriggerEnter2D` answers the `Nail
+            // Attack` tag at a damages_enemy `direction` in [0, 45) or [135, 225) (the side slashes, kinds 0
+            // and 1) and the `Hero Spell` tag; Thorns' strike carries neither. Its bit is the fade's top one.
+            let pole = raw & POLE_FLAG != 0;
+            let flags = raw & !POLE_FLAG;
+            if pole && (attack == AttackType::Generic || (attack == AttackType::Nail && hit.kind >= 2)) {
+                continue;
+            }
             if attack != AttackType::Nail && flags & (8 | 16 | 32) != 0 {
                 continue;
             }
@@ -1408,6 +1420,9 @@ impl State {
                         2 => (0, -1),
                         _ => (3, hit.facing),
                     }
+                } else if pole && attack == AttackType::Spell {
+                    // A spell sends the top to the right whichever way the ball flies (the x sign stays 1).
+                    (hit.kind, 1)
                 } else {
                     (hit.kind, hit.facing)
                 };
@@ -1426,11 +1441,15 @@ impl State {
                 if attack != AttackType::Spell && region.grass_impact.is_some() {
                     let _ = self.impacts.spawn(region.scene, id, ob, bounds, sign);
                 }
-                particles::pool().spawn_break_salted(
-                    region.scene,
-                    particles::HIT_DUST_OWNER,
-                    [mid(0, 2), mid(1, 3)],
-                );
+                // `Breakable.Hit`'s Dust Hit Med and `Break`'s EnemyKillShake are not the pole's.
+                if !pole {
+                    particles::pool().spawn_break_salted(
+                        region.scene,
+                        particles::HIT_DUST_OWNER,
+                        [mid(0, 2), mid(1, 3)],
+                    );
+                }
+                result.poles += u16::from(pole);
                 if debris_here() {
                     self.debris
                         .spawn(region.scene, owner_fragments(id), kind as u8, facing);

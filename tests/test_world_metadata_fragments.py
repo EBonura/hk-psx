@@ -100,6 +100,32 @@ class FragmentBankTests(unittest.TestCase):
         self.assertEqual(GOLDEN.read_bytes(), sample_bank())
 
 
+class PoleTests(unittest.TestCase):
+    """A BreakablePoleSimple rides the Breakable path (host/breakables.py pole_sources)."""
+
+    def pole_bank(self, fade=0):
+        record = {'source': 'level9:900', 'state_index': 12, 'scene_state_count': 20, 'pole': True,
+                  'hit_polygons': [[[1.0, 1.0], [1.2, 1.0], [1.2, 3.0], [1.0, 3.0]]], 'box': [1.0, 1.0, 1.2, 3.0],
+                  'off_draws': [], 'on_draws': [], 'edge_indices': [], 'audio': {'options': []}, 'persistence': [],
+                  'mask_fades': [{'ticks_60hz': fade, 'target_alpha': 0, 'ease': 'linear', 'renderers': [],
+                                  'draw_indices': []}] if fade else []}
+        row = region(1, [piece(901, 12, 3, pole=True)])
+        row['breakables'] = [record]
+        return wm.encode_scene(SCENE, [row])[0]
+
+    def test_the_pole_and_its_top_carry_their_bits(self):
+        found = objects(self.pole_bank())
+        top = next(o for o in found if o[2] == wm.KINDS['fragment'])
+        pole = next(o for o in found if o[2] == wm.KINDS['breakable'])
+        self.assertEqual(top[3] & wm.FRAGMENT_POLE_FLAG, wm.FRAGMENT_POLE_FLAG)
+        self.assertEqual(pole[3], wm.POLE_FLAG, 'not persistent, no fade, no sound: the pole bit alone')
+
+    def test_a_fade_the_pole_bit_would_cut_is_refused(self):
+        self.pole_bank(fade=wm.MAX_BREAKABLE_FADE_TICKS)
+        with self.assertRaises(ValueError):
+            self.pole_bank(fade=wm.MAX_BREAKABLE_FADE_TICKS + 1)
+
+
 if __name__ == '__main__':
     if sys.argv[1:] == ['--regenerate']:
         GOLDEN.write_bytes(sample_bank())

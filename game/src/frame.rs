@@ -1998,6 +1998,7 @@ pub fn simulate(
                 unsafe { HK_SPELL_BREAKS = HK_SPELL_BREAKS.saturating_add(u32::from(other.broken)) };
             }
             strike.broken += other.broken;
+            strike.poles += other.poles;
             strike.door_sounds += other.door_sounds;
             strike.last_broken = other.last_broken.or(strike.last_broken);
         }
@@ -2007,7 +2008,8 @@ pub fn simulate(
         // `Breakable.Break` ends by sending `EnemyKillShake` to the camera on
         // every break, a hidden wall's own `AverageShake` (secret_feedback, which
         // outranks it) included.
-        let ordinary_breaks = strike.broken - u16::from(strike.secret.is_some_and(|e| e.broke));
+        let ordinary_breaks =
+            strike.broken - strike.poles - u16::from(strike.secret.is_some_and(|e| e.broke));
         if ordinary_breaks > 0 {
             camera::request(camera::Shake::Kill);
             unsafe {

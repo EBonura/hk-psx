@@ -28,6 +28,12 @@ GRASS_PER_SCENE = 1024
 MAX_FADE_TICKS = 1023  # ten flag bits
 LEVER_FLAG = 16  # a switch breakable (host/world_links.py)
 TOLL_FLAG = 32  # a Toll Machine's bit: a lever the nail leaves alone (game/src/toll.rs sets it)
+# A BreakablePoleSimple (host/breakables.py pole_sources): side slashes and spells break it, nothing else.
+# It takes the top bit of an ordinary breakable's fade, which then holds nine bits.
+POLE_FLAG = 1 << 15
+MAX_BREAKABLE_FADE_TICKS = 511
+# A pole's top among the rigid debris pieces: the guest launches it by the pole's rule (game/src/debris.rs).
+FRAGMENT_POLE_FLAG = 512
 MAX_Q16 = 512 * 65536
 KINDS = {"breakable": 1, "grass": 2, "hazard": 3, "checkpoint": 4, "actor": 5, "mask_fade": 6, "remote_mask": 7, "reveal_bindings": 8, "region_statics": 9, "pogo": 10, "camera_lock": 11, "bench": 12, "shroom": 13, "npc": 14, "gate": 15, "geo_enemy": 16, "reveal_mask": 17, "secret": 18, "remote_art": 19, "fragment": 20, "fragment_frames": 21, "geo_rock": 22, "geo_art": 23, "geo_view": 24}
 MAX_REVEAL_CONTROLLERS = 16
@@ -156,7 +162,8 @@ def encode_scene(scene, rows):
         points.extend((int(x), int(y)) for x, y in polygon)
         polygons.append((first, len(polygon)))
         flags = ((spin & 0x3F) | (64 if piece["random_start"] else 0)
-                 | (128 if piece["finishing"] else 0) | (256 if piece["tint"] else 0))
+                 | (128 if piece["finishing"] else 0) | (256 if piece["tint"] else 0)
+                 | (FRAGMENT_POLE_FLAG if piece.get("pole") else 0))
         objects.append((source_id(piece["source"]), owner | (pose << 8), KINDS["fragment"], flags,
                         slots, len(polygons) - 1, 1, words))
 
@@ -224,12 +231,14 @@ def encode_scene(scene, rows):
                 raise ValueError("Breakable polygon count exceeds 1..8 bound")
             fades = [(fade_record(fade, "mask fade"), fade.get("draw_indices", [])) for fade in record.get("mask_fades", [])]
             fade_ticks = max([ticks for ticks, _ in fades], default=0)
+            if fade_ticks > MAX_BREAKABLE_FADE_TICKS:
+                raise ValueError("breakable fade over nine bits: the top bit is the pole's")
             # Play the resident source sample only when the authored table points
             # to that clip. Several poles use the same clip as the tutorial doors.
             options = record.get("audio", {}).get("options", [])
             door_sound = len(options) == 1 and options[0]["name"] == "breakable_wall_hit_1"
             flags = ((1 if persistent_object(record) else 0) | (2 if record.get("semi_persistent") else 0)
-                     | (4 if door_sound else 0) | (fade_ticks << 6))
+                     | (4 if door_sound else 0) | (fade_ticks << 6) | (POLE_FLAG if record.get("pole") else 0))
             add_object("breakable", record, scene["scene_id"] * BREAKABLES_PER_SCENE + state, flags,
                        record["box"], "hit_polygons",
                        (index_list(record.get("off_draws", []), draw_count, "breakable off draw"),

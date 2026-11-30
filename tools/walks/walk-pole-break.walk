@@ -1,0 +1,24 @@
+name walk-pole-break
+title BreakablePoleSimple: down Dirtmouth's well onto Crossroads_01's floor; an up slash leaves `Breakable Pole 3` standing, a side slash breaks it (top flung, stump left, no camera shake)
+max_ticks 9000
+sync poll
+# Crossroads_01's floor poles (level37, read 11-30): `Breakable Pole 3` at x 43.04 (hit box x 42.82 to 43.21, y 9.80
+# to 12.16), `Breakable Pole 1` at x 41.01. BreakablePoleSimple.OnTriggerEnter2D (Assembly-CSharp IL) answers only a
+# `Nail Attack` whose damages_enemy direction is in [0, 45) or [135, 225) and a `Hero Spell`: the up slash does nothing,
+# the side slash hides the pole, shows `Breakable Pole Base` and flings `Breakable Pole Top` at speed 20, 40 to 60
+# degrees (to the left here). It sends no EnemyKillShake, so HK_BREAK_SHAKES stays 0 while HK_BREAK_COUNT counts it.
+# The landing is x 52.5 (walk-well-safe).
+card town-continue.mcd
+include title-continue.walk
+hold right until HK_SCENE_GATE_LOADS ge 1 timeout 1500        # along the street and down the well
+wait until HK_GAME_MODE == 1 timeout 1800
+wait until HK_WALK_READY == 1 timeout 600
+check landed HK_BREAK_COUNT == 0 ; HK_BREAK_SHAKES == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+walk 44.3 tol 0.2                                             # just right of Breakable Pole 3, on the floor
+press left for 2 rest 10                                      # face it
+press up+square for 3 rest 40                                # an up slash: the pole does not answer it
+check up-slash-refused HK_BREAK_COUNT == 0 ; HK_DEBRIS_ACTIVE == 0
+press square for 3 rest 40                                    # the side slash
+check pole-broken HK_BREAK_COUNT == 1 ; HK_BREAK_SHAKES == 0 ; HK_DEBRIS_ACTIVE ge 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+wait 120                                                      # the top lands and rests; still point for the frame
+check top-down HK_DEBRIS_ACTIVE ge 1 ; HK_DEBRIS_BOUNCES ge 1
