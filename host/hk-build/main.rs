@@ -522,6 +522,7 @@ fn cook_cached(root: &Path, force: bool) -> Result<()> {
         };
         if prov["source"].as_str() == source.to_str()
             && old["code"] == code
+            && imported_modules_unchanged(root, &old["imported"])
             && old["source_manifest_sha256"].as_str() == Some(&source_manifest_sha256)
             && inputs_unchanged(&source, &prov)
             && stale.as_ref().is_some_and(Vec::is_empty)
@@ -539,7 +540,14 @@ fn cook_cached(root: &Path, force: bool) -> Result<()> {
     // host/npc_dialogue.py, run by regions.py, reads data/font-metrics.json, which only the
     // dialogue-art cooker writes. It cooks from the source alone, so it can run first.
     rust_step(root, "dialogue-art")?;
+    // regions.py merges what each of its processes imported into this file: start it empty so
+    // it holds this cook's set and nothing an earlier cook imported.
+    match std::fs::remove_file(root.join(IMPORTED_MODULES)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
     python_step(root, "host/regions.py", region_cook_args(&provenance))?;
+    phase("region scene cookers (mossman, shaman runner, hornet)");
     hk_cook::mossman_scene::cook(root)?;
     hk_cook::shaman_runner_scene::cook(root)?;
     // Hornet's sprite clips join Fungus1_04's banks once the scene is admitted (host/hk-cook hornet_scene.rs).
@@ -552,13 +560,32 @@ fn cook_cached(root: &Path, force: bool) -> Result<()> {
     // cook left it: keep that copy and record it instead of the live file.
     std::fs::copy(root.join("data/regions.json"), root.join(REGIONS_BASE))?;
     let outputs = region_outputs(root)?;
+    let imported = read_json(&root.join(IMPORTED_MODULES))?;
     std::fs::write(
         &cache,
-        serde_json::to_string_pretty(
-            &serde_json::json!({"code": code, "source_manifest_sha256": source_manifest_sha256, "outputs": outputs}),
-        )?,
+        serde_json::to_string_pretty(&serde_json::json!({"code": code, "imported": imported,
+            "source_manifest_sha256": source_manifest_sha256, "outputs": outputs}))?,
     )?;
     Ok(())
+}
+
+/// Every repository Python module the region cook imported, with its sha256, written by
+/// host/regions.py (`record_imported_modules`). host/cook_inputs.txt is kept by hand and missed
+/// modules the cook imports (a new recognizer, a new draw helper), so a change to one of those
+/// reused a stale cook; the recorded set closes that.
+const IMPORTED_MODULES: &str = ".hkpsx/region-imported-modules.json";
+
+/// True when `recorded` is a table of module paths to sha256 and every file still has that hash.
+/// A cache written before modules were recorded has none, and is a miss.
+fn imported_modules_unchanged(root: &Path, recorded: &Value) -> bool {
+    let Some(table) = recorded.as_object() else {
+        return false;
+    };
+    !table.is_empty()
+        && table.iter().all(|(path, hash)| {
+            hash.as_str()
+                .is_some_and(|hash| sha256_file(&root.join(path)).ok().as_deref() == Some(hash))
+        })
 }
 
 /// A fresh worktree can precook in parallel once the build driver has hashed

@@ -461,6 +461,62 @@ def inputs_digest(shas, names):
     return digest.hexdigest()
 
 
+_MODULE_SHAS={}
+
+
+def _module_sha(rel):
+    if rel not in _MODULE_SHAS:
+        path=ROOT/rel
+        if path.is_file():
+            with path.open('rb') as stream:_MODULE_SHAS[rel]=hashlib.file_digest(stream,'sha256').hexdigest()
+        else:_MODULE_SHAS[rel]=None
+    return _MODULE_SHAS[rel]
+
+
+def postpass_only_inputs():
+    """The files host/cook_inputs.txt lists below its divider: deliberately not a region's input."""
+    lines=(ROOT/'host/cook_inputs.txt').read_text().splitlines()
+    at=[l.strip() for l in lines].index('# --- postpass only ---')
+    return {l.strip() for l in lines[at+1:] if l.strip() and not l.strip().startswith('#')}
+
+
+def loaded_repo_modules():
+    """Every Python module of this checkout this process has imported, with its sha256.
+
+    host/cook_inputs.txt is a hand-kept list, and a module imported by the cook but missing
+    from it (a new enemy recognizer, a new draw helper) changed cooked bytes while every
+    reuse key said nothing had. What the process actually imported is the complete set."""
+    found={}
+    for module in list(sys.modules.values()):
+        name=getattr(module,'__file__',None)
+        if not name or not name.endswith('.py'):continue
+        path=Path(name).resolve()
+        if not path.is_relative_to(ROOT):continue
+        rel=str(path.relative_to(ROOT));found[rel]=_module_sha(rel)
+    return found
+
+
+def region_code_modules():
+    """The imported modules a region's reuse depends on: all of them except the files the
+    list names as postpass-only (their changes never reach a region's bytes by design)."""
+    skip=postpass_only_inputs()
+    return {rel:sha for rel,sha in sorted(loaded_repo_modules().items()) if rel not in skip}
+
+
+def record_imported_modules():
+    """Merge the modules this process imported into .hkpsx/region-imported-modules.json, which the
+    build driver's whole-cook cache verifies (host/hk-build main.rs, cook_cached)."""
+    import fcntl
+    path=ROOT/'.hkpsx/region-imported-modules.json'
+    with open(str(path)+'.lock','w') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        try:data=json.loads(path.read_text())
+        except (OSError,ValueError):data={}
+        data.update(loaded_repo_modules())
+        temp=path.with_suffix(f'.{os.getpid()}.tmp')
+        temp.write_text(json.dumps(data,sort_keys=True,indent=1));temp.replace(path)
+
+
 def cook_cache_key(region, fingerprints):
     """Reuse identity for one cooked region; None disables reuse.
 
@@ -483,7 +539,17 @@ def cook_cache_key(region, fingerprints):
 
 
 def cached_cook(destination, key):
-    """Return the earlier cook report when its key and cooked files are intact."""
+    """Return the earlier cook report when its key, the modules its cook imported and its
+    cooked files are intact."""
+    cooked=_cached_cook(destination,key)
+    if cooked is None:return None
+    modules=cooked.get('_code_modules')
+    # A receipt from before module recording proves nothing about unlisted modules: recook.
+    if not isinstance(modules,dict) or any(_module_sha(rel)!=sha for rel,sha in modules.items()):return None
+    return {k:v for k,v in cooked.items() if k!='_code_modules'}
+
+
+def _cached_cook(destination, key):
     if key is not None and key.get('interim'):
         result=subprocess.run([os.environ['HK_REGION_CACHE_HELPER'],'region-cache-check',destination.name],
                               input=json.dumps({'key':key}),text=True,capture_output=True,check=True)
@@ -499,11 +565,12 @@ def cached_cook(destination, key):
     if not fresh or not room.is_file() or not (destination/'scene.json').is_file() or not (destination/'unsupported.json').is_file():return None
     with room.open('rb') as stream:
         if hashlib.file_digest(stream,'sha256').hexdigest()!=old['cooked'].get('pack_sha256'):return None
-    if names is None:record_cook(destination,key,old['cooked'])
+    if names is None:return None  # written before module recording
     return old['cooked']
 
 
 def record_cook(destination, key, cooked):
+    cooked=dict(cooked,_code_modules=region_code_modules())
     if key.get('interim'):
         subprocess.run([os.environ['HK_REGION_CACHE_HELPER'],'region-cache-record',destination.name],
                        input=json.dumps({'key':key,'cooked':cooked}),text=True,check=True)
@@ -534,68 +601,112 @@ def check_packet_budget(chunk_id,region,destination,cooked):
                       [g['draws']for g in cooked.get('decor',[])])
 
 
-def precook_scene(scene_id,out):
-    """Worker: cook every cache miss of one scene; the parent then finds them cached."""
+def precook_scene(scene_id,out,first=None,last=None):
+    """Worker: cook every cache miss of one scene (or of its regions numbered first..last);
+    the parent then finds them cached."""
     source=Source();fingerprints=cook_fingerprints(source);pixels={};geometry={};sc=None
-    for index,region in enumerate(fixed_regions()):
-        if region['scene_id']!=scene_id:continue
-        chunk_id=index+1;destination=out/f'region-{chunk_id:03}'
-        key=cook_cache_key(region,fingerprints)
-        if cached_cook(destination,key) is not None:continue
-        if sc is None:sc=Scene(source,region['scene_file'])
-        print(f'REGION {chunk_id}: {region["scene_name"]} {region["activation_bounds"]} (worker)',flush=True)
-        cooked=cook_region(source,sc,region,chunk_id,destination,key,pixels,geometry)
-        check_packet_budget(chunk_id,region,destination,cooked)
+    try:
+        for index,region in enumerate(fixed_regions()):
+            if region['scene_id']!=scene_id:continue
+            chunk_id=index+1;destination=out/f'region-{chunk_id:03}'
+            if first is not None and not first<=chunk_id<=last:continue
+            key=cook_cache_key(region,fingerprints)
+            if cached_cook(destination,key) is not None:continue
+            if sc is None:sc=Scene(source,region['scene_file'])
+            print(f'REGION {chunk_id}: {region["scene_name"]} {region["activation_bounds"]} (worker)',flush=True)
+            cooked=cook_region(source,sc,region,chunk_id,destination,key,pixels,geometry)
+            check_packet_budget(chunk_id,region,destination,cooked)
+    finally:
+        record_imported_modules()
+
+
+def cook_jobs():
+    """Precook worker processes: HK_COOK_JOBS when set, else all but two cores, at most 8 (each
+    worker holds about 0.8 GB). Not CARGO_BUILD_JOBS: that caps compiler jobs, and capping the
+    cook by it left 11 of 14 cores idle for an hour."""
+    value=os.environ.get('HK_COOK_JOBS')
+    if value:return max(1,int(value))
+    return max(1,min((os.cpu_count() or 4)-2,8))
+
+
+def precook_items(misses,workers):
+    """Split the cache misses into worker items (scene, first chunk, last chunk), largest first.
+
+    Region 1 is an item of its own and runs before the rest (it writes the shared knight and
+    gameplay files). A scene with more misses than a fair share is split into runs of
+    consecutive chunks so one large scene no longer holds the whole cook on a single core:
+    each item loads its scene once, and a region's cook does not depend on which other regions
+    of its scene the same process cooked (the shared pixel and geometry memos are pure)."""
+    total=sum(len(v) for v in misses.values())
+    share=max(6,-(-total//(workers*3)))
+    items=[]
+    for scene,chunks in misses.items():
+        chunks=sorted(chunks)
+        if 1 in chunks:
+            items.append((scene,1,1));chunks=[c for c in chunks if c!=1]
+        for at in range(0,len(chunks),share):
+            run=chunks[at:at+share];items.append((scene,run[0],run[-1]))
+    first=[item for item in items if item[1]==1]
+    rest=sorted((item for item in items if item[1]!=1),key=lambda item:-sum(1 for c in misses[item[0]] if item[1]<=c<=item[2]))
+    return first,rest
 
 
 def precook_parallel(pending,fingerprints,out):
-    """Cook cache misses with one worker process per scene, most regions first.
+    """Cook cache misses in worker processes, region 1 first, then the rest largest first.
 
-    Each worker loads its own source and scene once; the cook of a region is a
-    pure function of its spec, the source and the cooker code, so the parent
-    loop that follows reuses every worker result through the per-region cache.
+    The cook of a region is a pure function of its spec, the source and the cooker code, so
+    the parent loop that follows reuses every worker result through the per-region cache.
     """
-    import subprocess,os
+    import time
     misses={}
     for index,region in enumerate(pending):
         destination=out/f'region-{index+1:03}'
         if cached_cook(destination,cook_cache_key(region,fingerprints)) is None:
-            misses[region['scene_id']]=misses.get(region['scene_id'],0)+1
+            misses.setdefault(region['scene_id'],[]).append(index+1)
     if not misses:return
-    # Region 1 writes the shared knight/gameplay files: cook its scene first
-    # so the other workers never race it, then the rest in parallel.
-    order=sorted(misses,key=lambda scene:(-(scene==pending[0]['scene_id']),-misses[scene]))
-    workers=max(1,min(len(order),(os.cpu_count() or 4)-2,8,
-                      int(os.environ.get('CARGO_BUILD_JOBS','8'))))
-    print(f'Precooking {sum(misses.values())} regions across {len(order)} scenes with {workers} workers',flush=True)
+    workers=cook_jobs()
+    first,queue=precook_items(misses,workers)
+    print(f'Precooking {sum(len(v) for v in misses.values())} regions across {len(misses)} scenes '
+          f'as {len(first)+len(queue)} items with {workers} workers',flush=True)
+    started=time.monotonic()
     logs=ROOT/'.hkpsx'/'precook-logs';logs.mkdir(parents=True,exist_ok=True)
-    def spawn(scene):
-        handle=(logs/f'scene-{scene}.log').open('w')
-        proc=subprocess.Popen([sys.executable,str(Path(__file__).resolve()),'--precook',str(scene)],cwd=ROOT,stdout=handle,stderr=subprocess.STDOUT)
-        proc.log_path=logs/f'scene-{scene}.log';proc.log_handle=handle;return proc
+    def spawn(item):
+        scene,lo,hi=item
+        handle=(logs/f'scene-{scene}-{lo}.log').open('w')
+        proc=subprocess.Popen([sys.executable,str(Path(__file__).resolve()),'--precook',str(scene),'--chunks',f'{lo}:{hi}'],
+                              cwd=ROOT,stdout=handle,stderr=subprocess.STDOUT)
+        proc.log_path=logs/f'scene-{scene}-{lo}.log';proc.log_handle=handle;proc.item=item;return proc
     def finish(proc):
         proc.log_handle.close();return proc.log_path.read_text()
-    first=order[0];running={}
-    if first==pending[0]['scene_id']:
-        proc=spawn(first);proc.wait();log=finish(proc)
-        if proc.returncode:raise ValueError(f'Precook of scene {first} failed with status {proc.returncode}:\n{log[-4000:]}')
-        order=order[1:]
-    queue=list(order);attempts={}
-    while queue or running:
-        while queue and len(running)<workers:
-            scene=queue.pop(0);running[scene]=spawn(scene);attempts[scene]=attempts.get(scene,0)+1
-        for scene,proc in list(running.items()):
-            if proc.poll() is not None:
-                log=finish(proc);del running[scene]
-                if proc.returncode<0 and attempts[scene]<3:
-                    # A worker killed by a signal under parallel load (observed
-                    # SIGSEGV at startup) is retried; finished regions are cached.
-                    print(f'Precook worker for scene {scene} died with signal {-proc.returncode}; retrying',flush=True)
-                    queue.append(scene);continue
+    def drain(queue,limit):
+        running=[];attempts={}
+        while queue or running:
+            while queue and len(running)<limit:
+                item=queue.pop(0);running.append(spawn(item));attempts[item]=attempts.get(item,0)+1
+            for proc in list(running):
+                if proc.poll() is None:continue
+                log=finish(proc);running.remove(proc)
+                if proc.returncode<0 and attempts[proc.item]<3:
+                    # A worker killed by a signal is retried; finished regions are cached.
+                    print(f'Precook worker for scene {proc.item[0]} chunks {proc.item[1]}-{proc.item[2]} died with signal {-proc.returncode}; retrying',flush=True)
+                    queue.insert(0,proc.item);continue
                 if proc.returncode:
-                    for other in running.values():other.kill()
-                    raise ValueError(f'Precook of scene {scene} failed with status {proc.returncode}:\n{log[-4000:]}')
-        import time;time.sleep(0.2)
+                    for other in running:other.kill()
+                    raise ValueError(f'Precook of scene {proc.item[0]} failed with status {proc.returncode}:\n{log[-4000:]}')
+            time.sleep(0.2)
+    drain(first,1)
+    drain(queue,workers)
+    print(f'Precook finished in {time.monotonic()-started:.1f}s',flush=True)
+
+
+def prime_typetrees():
+    """Record every MonoBehaviour type tree once, in a process of its own, so no cook worker
+    starts the native generator (host/source.py, Generator.prime). A crash here is retried;
+    if it keeps crashing the cook goes on and workers ask for what they need as before."""
+    for attempt in range(3):
+        result=subprocess.run([sys.executable,str(Path(__file__).resolve()),'--prime-typetrees'],cwd=ROOT)
+        if result.returncode==0:return
+        print(f'Type tree priming failed with status {result.returncode} (attempt {attempt+1} of 3)',flush=True)
 
 
 def write_report(path, report):
@@ -965,10 +1076,23 @@ def refresh_actors():
     print('Actor clips and provenance refreshed',flush=True)
 
 
+_LAP=[None]
+
+
+def lap(name):
+    """Print how long the step since the last lap took (the build log's stage table)."""
+    import time
+    now=time.monotonic()
+    if _LAP[0] is not None:print(f'  regions {name}: {now-_LAP[0]:.1f}s',flush=True)
+    _LAP[0]=now
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--limit',type=int,help='Diagnostic: stop after this many cooked regions')
     parser.add_argument('--precook',type=int,metavar='SCENE_ID',help='Worker: cook this scene\'s cache misses into data/regions and exit')
+    parser.add_argument('--chunks',metavar='FIRST:LAST',help='With --precook: only the regions numbered FIRST..LAST')
+    parser.add_argument('--prime-typetrees',action='store_true',help='Record every MonoBehaviour type tree of the selected source and exit')
     parser.add_argument('--serial',action='store_true',help='Cook cache misses in this process instead of one worker per scene')
     parser.add_argument('--refresh-actors',action='store_true',help='Re-cook only actor regions after controller extraction changes')
     parser.add_argument('--append-actor-bank',action='store_true',help='Rebuild the scene-wide actor bank from immutable base packs')
@@ -985,12 +1109,17 @@ def main():
     if args.refresh_actors:
         refresh_actors();return
     out=ROOT/'data/regions';out.mkdir(parents=True,exist_ok=True)
+    if args.prime_typetrees:
+        print('Type trees: %d recorded, %d already known' % Source().generator.prime(),flush=True);return
     if args.precook is not None:
-        precook_scene(args.precook,out);return
+        first,last=map(int,args.chunks.split(':')) if args.chunks else (None,None)
+        precook_scene(args.precook,out,first,last);return
     source=Source();scenes={};pixels={};geometry={}
     fingerprints=cook_fingerprints(source)
     pending=fixed_regions();regions=[]
-    if not args.serial:precook_parallel(pending,fingerprints,out)
+    lap('start')
+    prime_typetrees();lap('type tree priming')
+    if not args.serial:precook_parallel(pending,fingerprints,out);lap('precook')
     report={'format':'HKREGIONS01','complete':False,'initial_chunk_id':1,'scenes':[],
             'regions':regions,'quality':{'scenery_max_axis':SCENERY_MAX_AXIS,'static_page_budget':STATIC_PAGE_BUDGET,'texture_budget':TEXTURE_BUDGET,'room_byte_budget':ROOM_BYTE_BUDGET,'layout':'fixed106','animation_sampling':'unchanged'},'limitations':[
                 'Tutorial and Town regions cover supported scenery and collision across their development envelopes; Town NPCs, shops, benches and progression scripts remain unsupported',
@@ -1044,25 +1173,27 @@ def main():
         region['neighbour_chunks']=[other['chunk_id'] for other in regions
             if other['chunk_id']!=region['chunk_id'] and other['scene_id']==region['scene_id']
             and intersects([x0-.01,y0-.01,x1+.01,y1+.01],other['activation_bounds'])]
-    postpack_actor_bank(report,source,scenes)
-    postpack_npc_bank(report,source,scenes)
+    lap('region loop (reuse of every precooked region)')
+    postpack_actor_bank(report,source,scenes);lap('postpack_actor_bank')
+    postpack_npc_bank(report,source,scenes);lap('postpack_npc_bank')
     postpack_checkpoints(report,source,scenes);postpack_pogo(report,source,scenes);postpack_camera_locks(report,source,scenes)
     postpack_links(report,source,scenes)
     postpack_masks(report)
-    postpack_reveal_masks(report,source,scenes)
+    postpack_reveal_masks(report,source,scenes);lap('checkpoints, pogo, camera, links, masks')
     if report['complete']:
         from similarity_dedup import postpack_similarity
-        postpack_similarity(report)
+        postpack_similarity(report);lap('postpack_similarity')
         # Draw order is stable; recheck authored bindings against final atlases.
         postpack_masks(report)
         postpack_reveal_masks(report,source,scenes)
         from world import generate
-        generate(report)
+        generate(report);lap('masks again, world.generate')
     for row in report['regions']:
         if row_over_budget(row):
             raise ValueError('final region exceeds scenery/RAM admission budget')
     write_provenance(report,source)
-    write_report(ROOT/'data/regions.json',report)
+    write_report(ROOT/'data/regions.json',report);lap('provenance and report')
+    record_imported_modules()
     print(f'Cooked {len(regions)} regions ({report.get("total_pack_bytes",0)} bytes), complete={report["complete"]}',flush=True)
 
 
