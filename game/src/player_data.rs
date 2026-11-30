@@ -88,8 +88,16 @@ pub const SLY_RESCUED: Field = 74;
 /// `zoteRescuedBuzzer`: set when the Vengefly King dies with Zote down (Fungus1_20_v02's
 /// `Zote Buzzer Control` `Save`); its `Encounter Control` destroys the King on a later load.
 pub const ZOTE_RESCUED_BUZZER: Field = 75;
+/// Elderbug's news, each said once (Town `Elderbug` `Conversation Control`, states `Sly Rescued`
+/// and `Map Shop Opened`): written by his cooked choice rows (host/npc_dialogue.py), which name
+/// them, so nothing else here refers to them.
+pub const ELDERBUG_SPEECH_SLY: Field = 76;
+pub const ELDERBUG_SPEECH_MAP_SHOP: Field = 77;
+/// `minerEarly`: Myla's lines once the Knight has a spell (Crossroads_45 `Miner` `Conversation
+/// Control`, `Early Choice`), counted up by her cooked choice rows.
+pub const MINER_EARLY: Field = 78;
 
-pub const COUNT: usize = 76;
+pub const COUNT: usize = 79;
 pub const NAMES: [&str; COUNT] = [
     "falseKnightDefeated",
     "falseKnightFirstPlop",
@@ -167,6 +175,9 @@ pub const NAMES: [&str; COUNT] = [
     "ore",
     "slyRescued",
     "zoteRescuedBuzzer",
+    "elderbugSpeechSly",
+    "elderbugSpeechMapShop",
+    "minerEarly",
 ];
 /// A new game's value. Matches what the owners start on: `shop::State::new`'s
 /// five masks and `charms::State::new`'s three notches (checked where both are
@@ -437,6 +448,9 @@ const _: () = {
     assert!(same(NAMES[TRINKET_1 + 2], "trinket3") && same(NAMES[ORE], "ore"));
     assert!(same(NAMES[SLY_RESCUED], "slyRescued"));
     assert!(same(NAMES[ZOTE_RESCUED_BUZZER], "zoteRescuedBuzzer"));
+    assert!(same(NAMES[ELDERBUG_SPEECH_SLY], "elderbugSpeechSly"));
+    assert!(same(NAMES[ELDERBUG_SPEECH_MAP_SHOP], "elderbugSpeechMapShop"));
+    assert!(same(NAMES[MINER_EARLY], "minerEarly"));
 };
 #[cfg(not(test))]
 const _: () = {

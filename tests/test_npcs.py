@@ -218,3 +218,51 @@ class CookedPageTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def choice(convo, defaults, chain_flags, runtime):
+    return npcs.choice_rows(None, scene(convo), 7, chain_flags, runtime, defaults)
+
+
+# Elderbug's `Convo Choice` shape on top of the chain: news that needs a field the
+# port keeps and is said once, then History, then the generic line.
+NEWS = fsm(
+    state('Idle', [('CONVO START', 'Convo Choice')]),
+    state('Convo Choice', [('MEET', 'Intro'), ('NEWS', 'News'), ('HIST', 'History'),
+                           ('FINISHED', 'Generic')],
+          tests('metFixture', is_false='MEET'), tests('newsFixture', is_true='NEWS'),
+          tests('historyFixture', is_false='HIST'), tests('cityFixture', is_true='NEWS')),
+    state('Intro', [('FINISHED', 'Idle')], speaks('INTRO'), writes('metFixture')),
+    state('News', [('FINISHED', 'Idle')], speaks('NEWS'), writes('newsFixture', False)),
+    state('History', [('FINISHED', 'Idle')], speaks('HISTORY'), writes('historyFixture')),
+    state('Generic', [('FINISHED', 'Idle')], speaks('GENERIC')))
+NEWS_DEFAULTS = {'metFixture': False, 'historyFixture': False, 'newsFixture': False,
+                 'cityFixture': False}
+
+
+class ChoiceRowTests(unittest.TestCase):
+    FLAGS = {'metFixture': 1, 'historyFixture': 2}
+
+    def rows(self, runtime):
+        return [(r['tests'], [e['key'] for e in r['entries']], r['effects'])
+                for r in choice(NEWS, NEWS_DEFAULTS, self.FLAGS, runtime)]
+
+    def test_rows_come_in_priority_order_with_only_their_own_tests(self):
+        rows = self.rows({'newsFixture': ('field', 'newsFixture')})
+        self.assertEqual(rows, [
+            ([[(('cursor', 1), True)], [(('field', 'newsFixture'), True)]], ['NEWS'],
+             [('field', 'newsFixture', 0)]),
+            ([[(('cursor', 1), True)], [(('cursor', 2), True)]], ['GENERIC'], []),
+            ([[(('cursor', 1), True)]], ['HISTORY'], [('cursor', 2)]),
+            ([], ['INTRO'], [('cursor', 1)]),
+        ])
+
+    def test_a_field_the_port_never_writes_keeps_its_new_save_answer(self):
+        # cityFixture is not the port's: its NEWS branch is dead, as on a fresh save forever.
+        rows = self.rows({})
+        self.assertEqual([keys for _t, keys, _e in rows], [['GENERIC'], ['HISTORY'], ['INTRO']])
+
+    def test_a_reachable_write_the_port_cannot_make_is_refused(self):
+        with self.assertRaisesRegex(LookupError, 'does not keep'):
+            choice(NEWS, NEWS_DEFAULTS, {'metFixture': 1},
+                   {'newsFixture': ('field', 'newsFixture')})

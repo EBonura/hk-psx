@@ -1,0 +1,21 @@
+name walk-elderbug-dash
+title Elderbug after the Mothwing Cloak: the meeting, History 1, then the Fungal Wastes hint (hasDash, not hasWalljump) over the Greenpath one
+max_ticks 12000
+sync poll
+# `Hint Choice` tests in order Resting Grounds, Ancient Basin, Mines, City, Fungus (hasDash and not hasWalljump), Greenpath
+# (hasSpell and not hasDash): with the cloak, the Fungus line. HK_NPC_CONVERSATION 8 is ELDERBUG_HINT_FUNGAL_WASTES
+# (.hkpsx/npc-lines.json `choice`). A seeded card (tools/seed_card.py hks6 from town-shop.mcd plus hasDash=1, fireballLevel=1).
+card town-elderbug-dash.mcd
+include title-continue.walk
+check start HK_REGION_ID == 100 ; HK_NPC_MET == 0 ; HK_DEATHS == 0
+include talk-elderbug.walk
+include talk-elderbug.walk
+check history-heard HK_NPC_SOURCE == 0 ; HK_MET_ELDERBUG == 1
+walk 127.0
+wait 10
+press up rest 20
+check fungus-hint HK_NPC_SOURCE == 1001 ; HK_NPC_CONVERSATION == 8
+loop pages until HK_NPC_SOURCE == 0 max 12 timeout 900
+press cross rest 30
+end
+check done HK_DEATHS == 0 ; HK_CHEATS == 0

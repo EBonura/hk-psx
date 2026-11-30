@@ -86,6 +86,16 @@ def area_list():
     """`{area event: (areaID, subArea)}` from AreaTitleController's constructor: each area of its list is
     `ldstr NAME`, `ldc.i4 areaID`, `ldc.i4 subArea`, `ldstr visitedBool`, then `newobj`. `areaID` is what
     `Finish` compares PlayerData `currentArea` with."""
+    return {event: (area_id, sub) for event, (area_id, sub, _visited) in _areas().items()}
+
+
+def visited_bools():
+    """`{visitedBool: area event}` from the same list: the PlayerData bool each area's title marks seen."""
+    return {visited: event for event, (_id, _sub, visited) in _areas().items()}
+
+
+def _areas():
+    """`{area event: (areaID, subArea, visitedBool)}`, as `area_list` reads them."""
     import re
     import language
     from inspect_il import inspect
@@ -105,8 +115,8 @@ def area_list():
         if rows[i][0] == 'ldstr' and rows[i + 3][0] == 'ldstr':
             area_id, sub = value(rows[i + 1]), value(rows[i + 2])
             if area_id is not None and sub in (0, 1):
-                flags[rows[i][1].strip("'")] = (area_id, bool(sub))
-    if flags.get('KINGSPASS', (0, None))[1] is not True or flags.get('CROSSROADS') != (2, False):
+                flags[rows[i][1].strip("'")] = (area_id, bool(sub), rows[i + 3][1].strip("'"))
+    if flags.get('KINGSPASS', (0, None))[1] is not True or flags.get('CROSSROADS', ())[:2] != (2, False):
         raise ValueError(f'AreaTitleController area list not understood: {flags}')
     return flags
 
