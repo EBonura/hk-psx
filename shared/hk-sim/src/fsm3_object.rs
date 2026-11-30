@@ -8,6 +8,10 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         // GetOwner [store]: the actor itself.
         c.set_obj(0, ENT_SELF);
         r_stateless(c.flags)
+    } else if op == object::GET_HERO {
+        // GetHero [storeResult]: HeroController.instance's GameObject. It always finishes.
+        c.set_obj(0, hk_format::fsm3::ENT_HERO);
+        crate::fsm3::R_FIN
     } else if op == object::FIND_GAME_OBJECT {
         // FindGameObject [objectName, withTag, store]: the cook admits only the camera query.
         c.set_obj(2, ENT_CAMERA);

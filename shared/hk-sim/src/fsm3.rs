@@ -160,8 +160,24 @@ pub struct Env {
     pub pitch: i32,
     /// Particle emitters asked for or stopped this step (`FX_*`); the adapter presents what it has.
     pub fx: u8,
-    /// What the actions touched this step: bit 0 the velocity, bit 1 the facing.
+    /// What the actions touched this step: `DIRTY_*` (the velocity, the facing, each velocity axis written, the scale).
     pub dirty: u8,
+    /// The actor's Walker component (walker.rs), null when it has none: StartWalker, StopWalker and SetWalkerFacing act on it.
+    pub walker: *mut crate::walker::Walker,
+    /// What the Walker's own queries found this step (`walker::WS_*`).
+    pub walker_senses: u8,
+    /// The actor's transform x scale (Q16.16): SetScale, FlipScale, GetScale and the Walker read and write it.
+    pub scale_x: i32,
+    /// The clip AudioPlayRandom picked this step (an index into its list).
+    pub sound_pick: u8,
+    /// Writes to the actor's HealthManager this step (`HEALTH_*`) and the hp SetHP set.
+    pub health: u8,
+    pub hp: i32,
+    /// The clip SetAudioClip put on the actor's AudioSource (a cooked string id), with `SOUND_CLIP`.
+    pub audio_clip: u32,
+    /// The room's terrain edges (Q16.16 segments, layer Terrain) that RayCast2d casts against; null with no terrain.
+    pub terrain: *const [i32; 4],
+    pub terrain_count: u16,
     /// The save record's PlayerData reserve (null when the tree has no business with it) and the writes made.
     pub pd: *mut i32,
     pub pd_writes: u16,
@@ -192,6 +208,27 @@ pub const FX_PARTICLES_PLAY: u8 = 1;
 pub const FX_PARTICLES_STOP: u8 = 2;
 pub const DIRTY_VEL: u8 = 1;
 pub const DIRTY_FACING: u8 = 2;
+/// Which velocity components were written (with `DIRTY_VEL`), and the scale.
+pub const DIRTY_VEL_X: u8 = 4;
+pub const DIRTY_VEL_Y: u8 = 8;
+pub const DIRTY_SCALE: u8 = 16;
+/// The actor's own looping AudioSource was told to play or stop this step (`SOUND_LOOP`); `SOUND_LOOP_ON` says the last
+/// order was play. `SOUND_RANDOM`: AudioPlayRandom played a one-shot (`Env::sound_pick`, at `Env::pitch`).
+pub const SOUND_LOOP: u8 = 4;
+pub const SOUND_LOOP_ON: u8 = 8;
+pub const SOUND_RANDOM: u8 = 16;
+/// SetAudioClip changed the clip of the actor's AudioSource (`Env::audio_clip`).
+pub const SOUND_CLIP: u8 = 32;
+/// `Env::health`: SetHP wrote `hp`; SetHealthManagerReset wrote `deathReset` (its value in the next bit); SetIsDead wrote
+/// `isDead` (its value in the next bit).
+pub const HEALTH_HP: u8 = 1;
+pub const HEALTH_DEATH_RESET: u8 = 2;
+pub const HEALTH_DEATH_RESET_ON: u8 = 4;
+pub const HEALTH_IS_DEAD: u8 = 8;
+pub const HEALTH_IS_DEAD_ON: u8 = 16;
+/// `Env::fx`: SetParticleEmission turned an emitter's emission on or off.
+pub const FX_EMISSION_ON: u8 = 4;
+pub const FX_EMISSION_OFF: u8 = 8;
 
 impl Env {
     pub const fn new() -> Self {
@@ -221,6 +258,15 @@ impl Env {
             pitch: 0,
             fx: 0,
             dirty: 0,
+            walker: core::ptr::null_mut(),
+            walker_senses: 0,
+            scale_x: crate::ONE,
+            sound_pick: 0,
+            health: 0,
+            hp: 0,
+            audio_clip: 0,
+            terrain: core::ptr::null(),
+            terrain_count: 0,
             pd: core::ptr::null_mut(),
             pd_writes: 0,
             trigger: 0,
@@ -750,8 +796,8 @@ pub fn refuse(_c: &mut Ctx<'_, '_>, _op: u8) -> u16 {
 #[inline(never)]
 fn dispatch(c: &mut Ctx<'_, '_>, family: u8, op: u8) -> u16 {
     use crate::{
-        fsm3_ai, fsm3_animation, fsm3_audio, fsm3_events, fsm3_flow, fsm3_math, fsm3_object, fsm3_playerdata,
-        fsm3_fx, fsm3_timers, fsm3_transform,
+        fsm3_ai, fsm3_animation, fsm3_audio, fsm3_events, fsm3_flow, fsm3_fx, fsm3_math, fsm3_object,
+        fsm3_combat, fsm3_playerdata, fsm3_raycast, fsm3_timers, fsm3_transform,
     };
     // A boss tree runs the boss tier's handlers, which act on its scene objects (fsm3_world.rs).
     #[cfg(feature = "boss")]
@@ -765,10 +811,12 @@ fn dispatch(c: &mut Ctx<'_, '_>, family: u8, op: u8) -> u16 {
         3 => fsm3_timers::entry(c, op),
         4 => fsm3_transform::entry(c, op),
         5 => fsm3_ai::entry(c, op),
+        6 => fsm3_raycast::entry(c, op),
         7 => fsm3_animation::entry(c, op),
         8 => fsm3_object::entry(c, op),
         9 => fsm3_audio::entry(c, op),
         10 => fsm3_fx::entry(c, op),
+        12 => fsm3_combat::entry(c, op),
         13 => fsm3_playerdata::entry(c, op),
         _ => refuse(c, op),
     }
@@ -1055,6 +1103,28 @@ impl<'t, 'a> Ctx<'t, 'a> {
             p.write(x);
             x
         }
+    }
+
+    /// `ActionHelpers.GetRandomWeightedIndex` over the array whose first element is at byte `weights`: `Random.Range(0, sum
+    /// of the weights)`, then the first index whose weight the remainder is below (each weight passed is subtracted). None
+    /// when the draw falls through (the original's -1). Shared by SendRandomEvent and AudioPlayRandom, which live in
+    /// different family modules.
+    #[inline(never)]
+    pub fn weighted_index(&mut self, weights: usize, n: usize) -> Option<usize> {
+        let mut total = 0i32;
+        for i in 0..n {
+            total = total.saturating_add(self.value_of(self.array_word(weights, i), true));
+        }
+        let draw = (self.rand() >> 8) as i32;
+        let mut r = psx_math::int32::mul_shr_i32(draw, total, 24);
+        for i in 0..n {
+            let weight = self.value_of(self.array_word(weights, i), true);
+            if r < weight {
+                return Some(i);
+            }
+            r -= weight;
+        }
+        None
     }
 
     /// Queue `event` for delivery: to every FSM of the tree that handles it (`target` = NONE8) or to

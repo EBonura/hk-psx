@@ -17,8 +17,26 @@ use std::fmt::Write;
 pub const TREES: [(&str, &str); 4] =
     [("Crossroads_05", "Crawler"), ("Crossroads_04", "Fly"), ("Fungus1_20_v02", "Buzzer"), ("Fungus1_04_boss", "Hornet Boss 1")];
 /// Single FSMs measured on their own (`file:path id`): Hornet's encounter and the corpse prefab it leaves, and the
-/// Plant Trap's control FSM (the enemy-family pipeline's first tree; it measures StopParticleEmitter).
-pub const EXTRA: [&str; 3] = ["level133:239", "sharedassets105.assets:62", "level150:10095"];
+/// Plant Trap's control FSM (the enemy-family pipeline's first tree; it measures StopParticleEmitter), a Crossroads Zombie
+/// Runner's Zombie Swipe (the Walker family's tree, host/walker_families.json: BoolFlip, GetCanSeeHero, GetComponent and the
+/// three WalkerActions) and the line-of-sight child FSM `hero_detect_lineofsight` on Crossroads_01's Bursting Zombie (GetHero,
+/// SetVector2XY, DistanceBetweenPoints2D, BoolFlipEveryFrame, RayCast2d), then one tree each for SetParticleEmission (level1:9851),
+/// GameObjectIsNull (level50:4324), Vector3Multiply (level138:7463), CheckAlertRangeByName and SetAudioClip (level37:4755), SetHP
+/// (level48:255), SetHealthManagerReset and SetIsDead (level57:4346). Everything after the Plant Trap was set into ops.rs by hand on
+/// 11-30 from `fsm3-dump DATA - Sids ...`, as the census cache this tool reads is no longer on disk.
+pub const EXTRA: [&str; 11] = [
+    "level133:239",
+    "sharedassets105.assets:62",
+    "level150:10095",
+    "level37:4837",
+    "level37:4648",
+    "level1:9851",
+    "level50:4324",
+    "level138:7463",
+    "level37:4755",
+    "level48:255",
+    "level57:4346",
+];
 /// The scene scripts HKSCR01 carried (.hkpsx/script-bank.json), now cooked as HKFSM03.
 pub const SCRIPTS: [&str; 11] = [
     "level6:709", "level7:94", "level7:189", "level37:425", "level39:630", "level42:234", "level56:393", "level65:710", "level81:1205",

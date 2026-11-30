@@ -1,5 +1,5 @@
 //! HKFSM03 family 9: audio.
-use crate::fsm3::{r_stateless, Ctx, R_CONT, SOUND_SIMPLE, SOUND_STARTLE};
+use crate::fsm3::{r_stateless, Ctx, R_CONT, R_FIN, SOUND_CLIP, SOUND_RANDOM, SOUND_SIMPLE, SOUND_STARTLE};
 use hk_format::fsm3::ops::audio;
 
 #[inline(never)]
@@ -12,6 +12,31 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         // AudioPlaySimple [gameObject, volume, oneShotClip]: a one-shot on the actor's own source.
         c.env().sound |= SOUND_SIMPLE;
         r_stateless(c.flags)
+    } else if op == audio::AUDIO_PLAY_RANDOM {
+        // AudioPlayRandom [gameObject, audioClips[], weights[], pitchMin, pitchMax]: a weighted clip as a one-shot at a pitch
+        // drawn in the range, which it sets on the source. It always finishes.
+        let (n, clips) = c.array(1);
+        let (_, weights) = c.array(2);
+        if n == 0 {
+            return R_FIN;
+        }
+        if let Some(i) = c.weighted_index(weights, n) {
+            let _ = clips;
+            let (lo, hi) = (c.fixed(3), c.fixed(4));
+            let pitch = lo + psx_math::int32::mul_shr_i32((c.rand() >> 8) as i32, hi - lo, 24);
+            let e = c.env();
+            e.pitch = pitch;
+            e.sound |= SOUND_RANDOM;
+            e.sound_pick = i as u8;
+        }
+        R_FIN
+    } else if op == audio::SET_AUDIO_CLIP {
+        // SetAudioClip [gameObject, audioClip]: the AudioSource's clip, not played. It always finishes.
+        let clip = c.int(c.skip()) as u32;
+        let e = c.env();
+        e.audio_clip = clip;
+        e.sound |= SOUND_CLIP;
+        R_FIN
     } else if op == audio::SET_AUDIO_PITCH {
         // SetAudioPitch [gameObject, pitch]
         let pitch = c.fixed(c.skip());

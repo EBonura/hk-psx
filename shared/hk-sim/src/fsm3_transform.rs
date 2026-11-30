@@ -29,9 +29,11 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             e.dirty |= crate::fsm3::DIRTY_VEL;
             if !nx {
                 e.vel[0] = x;
+                e.dirty |= crate::fsm3::DIRTY_VEL_X;
             }
             if !ny {
                 e.vel[1] = y;
+                e.dirty |= crate::fsm3::DIRTY_VEL_Y;
             }
         }
         r_stateless(c.flags)
@@ -44,6 +46,42 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         }
         if !c.is_none(b + 2) {
             c.set(b + 2, v[1]);
+        }
+        r_stateless(c.flags)
+    } else if op == transform::GET_POSITION {
+        // GetPosition [gameObject, vector, x, y, z, space]: every object this tier knows is a root, so local is world.
+        let b = c.skip();
+        let t = c.target();
+        let p = c.env().position_of(t);
+        for k in 0..3u8 {
+            c.set_comp(b, k, p[k as usize]);
+            c.set(b + 1 + k, p[k as usize]);
+        }
+        r_stateless(c.flags)
+    } else if op == transform::SET_SCALE {
+        // SetScale [gameObject, vector, x, y, z]: the vector (or the current scale), then each component that is set. The
+        // tier keeps the x scale of the actor (the facing); y and z are not drawn.
+        let b = c.skip();
+        if c.target() == ENT_SELF {
+            let mut x = c.env().scale_x;
+            if !c.is_none(b) {
+                x = c.comp(b, 0);
+            }
+            if !c.is_none(b + 1) {
+                x = c.fixed(b + 1);
+            }
+            let e = c.env();
+            e.scale_x = x;
+            e.dirty |= crate::fsm3::DIRTY_SCALE;
+        }
+        r_stateless(c.flags)
+    } else if op == transform::FLIP_SCALE {
+        // FlipScale [gameObject, flipHorizontally, flipVertically]
+        let b = c.skip();
+        if c.target() == ENT_SELF && c.bit(b) {
+            let e = c.env();
+            e.scale_x = -e.scale_x;
+            e.dirty |= crate::fsm3::DIRTY_SCALE;
         }
         r_stateless(c.flags)
     } else if op == transform::SET_ROTATION {

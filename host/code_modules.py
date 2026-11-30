@@ -174,7 +174,9 @@ MODULES = {
     # `body` is movement and the senses.
     'fsm3_logic': _sim('fsm3_flow', 'fsm3_math', 'fsm3_events', 'fsm3_timers', 'fsm3_playerdata'),
     'fsm3_world': _sim('fsm3_object', 'fsm3_audio', 'fsm3_animation', 'fsm3_fx'),
-    'fsm3_body': _sim('fsm3_transform', 'fsm3_ai'),
+    # The shared Walker (hk_sim::walker, which the WalkerActions drive) and the Walker families' adapter (walker_fsm.rs, which a
+    # dev build's Runner rooms run when host/walker_families.json switches a row on) ride `body` with the senses.
+    'fsm3_body': _sim('fsm3_transform', 'fsm3_ai', 'fsm3_raycast', 'fsm3_combat', 'walker', 'walker_fsm'),
     # The title and its front-end pages (game/src/menu.rs): run once at boot, then dead. The boot reads this
     # package right before the title art (BOOT_MODULES), installs it into the pool for the title, and evicts
     # it when the first scene is loading (game/src/title.rs). `skip_drop` and the statics stay resident.
@@ -261,7 +263,9 @@ ALWAYS_RESIDENT = {m for m in os.environ.get('HK_RESIDENT_MODULES', '').split(',
 # Compact actor art banks (host/actor_banks.json, game/src/actor_bank.rs): the head of a scene's bank is a package of its
 # own, carried by that scene, so a scene that opts in adds one data module and one that does not changes nothing here.
 import actor_bank
+import dev_ram
 import enemy_family
+import json
 # `art_fsm_state` is the room's state block for family actors (zeroed bytes, `FSM_STATE_BYTES` of data/regions.rs): each placement's
 # tree memory sits at the offset the cook gave it, and only the rooms that place a family actor carry it.
 DATA_MODULES = ('art_grub', 'art_stalactite', 'art_goam') + (('art_hornet',) if HORNET else ()) + ('art_fsm_state',) + tuple(actor_bank.packages())
@@ -311,9 +315,15 @@ FSM3_TREE = {'Crawler': 'crawler3', 'Gruzzer': 'gruzzer3', 'GruzMother': 'gruzze
              'Vengefly': 'vengefly3'}
 FSM3_SCRIPTS = 'scripts3'
 FAMILY_MODULE = {0: 'fsm3_logic', 1: 'fsm3_logic', 2: 'fsm3_logic', 3: 'fsm3_logic', 13: 'fsm3_logic',
-                 4: 'fsm3_body', 5: 'fsm3_body', 7: 'fsm3_world', 8: 'fsm3_world', 9: 'fsm3_world', 10: 'fsm3_world'}
+                 4: 'fsm3_body', 5: 'fsm3_body', 6: 'fsm3_body', 12: 'fsm3_body', 7: 'fsm3_world', 8: 'fsm3_world', 9: 'fsm3_world', 10: 'fsm3_world'}
 # The cooked tree of each enemy family (host/enemy_families.json), by family id: data/<name>3_families.txt.
 FAMILY_TREE = {row['id']: row['name'] + '3' for row in enemy_family.MANIFEST}
+# Walker families (host/walker_families.json) whose original FSM a dev build runs instead of the controller (the row's
+# `interpreter` switch, shared/hk-sim walker_fsm.rs): controller kind -> the cooked tree, whose action modules the kind's
+# rooms then carry. A retail build never runs them, so it carries nothing for them.
+WALKER_FAMILIES = json.loads((Path(__file__).resolve().parent / 'walker_families.json').read_text())['families']
+WALKER_TREE = {'Runner': row['name'] + '3' for row in WALKER_FAMILIES
+               if row['interpreter'] and row['kind'] == 'ZombieSwipeWalker'} if dev_ram.ON else {}
 # Resident functions allowed to hold import sites (mangled fragments): the
 # per-actor dispatch in enemies.rs, and the Elder Baldur's Rollers
 # (blocker_roller.rs, inlined into frame::simulate), which exist only while a
@@ -407,6 +417,8 @@ def scene_modules(regions_rs, debris=()):
         for family in set(re.findall(r'ActorController::FsmActor\s*\{\s*family:(\d+)', body)):
             mods |= fsm3_modules(FAMILY_TREE[int(family)])
             mods.add('art_fsm_state')
+        for k in kinds & WALKER_TREE.keys():
+            mods |= fsm3_modules(WALKER_TREE[k])
         for k in kinds & KIND_MODULE.keys():
             need = KIND_MODULE[k]
             mods |= {need} if isinstance(need, str) else set(need)
@@ -598,7 +610,7 @@ def manifest_rust(packed, regions_rs, props_rs=None):
     lines += [f'pub const {name.upper()}:usize={k};' for k, name in enumerate(all_names())]
     # The family modules each HKFSM03 tree needs, as module bitmasks: an actor runs only when all are resident.
     lines += [f'pub const FSM3_{label.upper()}:psx_math::Mask64={_mask(fsm3_modules(label))};'
-              for label in (*sorted(set(FSM3_TREE.values())), FSM3_SCRIPTS)]
+              for label in (*sorted(set(FSM3_TREE.values())), FSM3_SCRIPTS, *(row['name'] + '3' for row in WALKER_FAMILIES))]
     # The action modules each enemy family's bank needs, by family id (hk_sim::ActorController::FsmActor `family`).
     lines += [f'pub const FSM_FAMILY_TREES:[psx_math::Mask64;{len(FAMILY_TREE)}]=['
               + ','.join(_mask(fsm3_modules(FAMILY_TREE[i])) for i in sorted(FAMILY_TREE)) + '];']

@@ -37,6 +37,8 @@ const ACTIVE: &[&str] = &[
     "iTweenMoveTo", "iTweenMoveBy", "iTweenScaleTo", "iTweenScaleBy", "iTweenRotateTo", "iTweenRotateBy", "EaseFloat", "EaseColor",
     "SpawnObjectFromGlobalPoolOverTime", "SpawnObjectFromGlobalPoolOverTimeV2", "FlingObjectsFromGlobalPoolTime", "FadeAudio",
     "WaitForHeroInPosition", "AnimatorPlayStateWait", "Trigger2dEvent",
+    // OnUpdate counts `repeatInterval` frames down and casts again; it finishes on entry only when the interval is 0.
+    "RayCast2d",
 ];
 
 /// Action types that write a string variable: a tree holding one cannot treat its string variables as constants.
@@ -60,6 +62,8 @@ const SCRATCH: &[(&str, u8, bool)] = &[
     ("WaitRandom", 4, false),
     ("RandomWait", 4, false),
     ("FaceDirection", 1, true),
+    // RayCast2d's `repeat` countdown (DoRaycast resets it, so a visit starts it over).
+    ("RayCast2d", 2, false),
     ("IdleBuzz", 16, true),
     // iTween: the elapsed ticks, the total and the start x, y (boss trees).
     ("iTweenMoveTo", 24, false),
@@ -663,21 +667,32 @@ impl<'a> Enc<'a> {
                 };
                 one(self.scalar(Class::Bool, uv, &name, v)?)
             }
-            28 | 37 | 35 => {
+            28 | 37 | 35 | 25 => {
+                // 25: an FsmColor (r, g, b, a), as four Q16.16 components.
                 let (class, n) = match p.kind {
                     28 => (Class::Vec3, 3),
                     37 => (Class::Vec2, 2),
+                    25 => (Class::Color, 4),
                     _ => (Class::Quat, 4),
                 };
                 let (uv, name, vals): (bool, String, Vec<f64>) = if p.size == 0 {
                     let key = match p.kind {
                         28 => "fsmVector3Params",
                         37 => "fsmVector2Params",
+                        25 => "fsmColorParams",
                         _ => "fsmQuaternionParams",
                     };
                     let it = ad.item(key, p.pos)?;
                     let v = it.get("value");
-                    let ks: &[&str] = if n == 3 { &["x", "y", "z"] } else if n == 2 { &["x", "y"] } else { &["x", "y", "z", "w"] };
+                    let ks: &[&str] = if p.kind == 25 {
+                        &["r", "g", "b", "a"]
+                    } else if n == 3 {
+                        &["x", "y", "z"]
+                    } else if n == 2 {
+                        &["x", "y"]
+                    } else {
+                        &["x", "y", "z", "w"]
+                    };
                     (it.get("useVariable").is_some_and(Value::truthy), it.get("name").and_then(Value::str).unwrap_or_default(), ks.iter().map(|k| num(v.and_then(|v| v.get(k)))).collect())
                 } else {
                     let r = ad.raw(p)?;

@@ -1,0 +1,21 @@
+name walk-zombie-swipe-tree
+title the Crossroads_01 Zombie Runners on their original Zombie Swipe tree with the shared Walker (dev build, host/walker_families.json zombie_swipe switched on): they patrol, turn, swipe and die to the nail, closed loop, no cheat
+max_ticks 12000
+sync poll
+# Needs a dev build (HK_DEV_RAM=8) with the zombie_swipe row's "interpreter" set true; on any other build the Runners run
+# their hand-written controller and the tree-ticks check refuses the walk. Compare it with the same walk on the controller
+# (switch off: the tree-ticks check is the only one that changes).
+# Down Dirtmouth's well into Crossroads_01 (walk-well-safe's opening), left along the floor toward the lower Runner
+# (level37 5196 at x 42.6), then nail rounds until one Runner is dead.
+card town-continue.mcd
+include title-continue.walk
+hold right until HK_SCENE_GATE_LOADS ge 1 timeout 1500        # along the street and down the well
+wait until HK_GAME_MODE == 1 timeout 1800
+wait until HK_WALK_READY == 1 timeout 600
+check landed HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ENEMY_KILLS == 0
+walk 46                                                       # left along the floor, toward the lower Runner
+loop runner-round until HK_ENEMY_KILLS ge 1 max 8 timeout 6000
+  fight 3
+end
+wait 60
+check runner-dead HK_ENEMY_KILLS ge 1 ; HK_ENEMY_HITS ge 2 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_WALKER_TREE_TICKS ge 60

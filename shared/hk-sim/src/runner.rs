@@ -276,14 +276,20 @@ pub struct Actions {
     commands: [Option<Action>; 16],
     len: u8,
 }
+impl Default for Actions {
+    /// No command.
+    fn default() -> Self {
+        Self::new()
+    }
+}
 impl Actions {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             commands: [None; 16],
             len: 0,
         }
     }
-    fn push(&mut self, action: Action) {
+    pub(crate) fn push(&mut self, action: Action) {
         self.commands[self.len as usize] = Some(action);
         self.len += 1;
     }

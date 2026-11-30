@@ -19,13 +19,13 @@ fn main() -> Result<()> {
         return Err("usage: fsm3-dump DATA CACHE [LABEL]".into());
     }
     let source = Source::new(&a[1])?;
-    let roots = load_roots(&source, std::path::Path::new(&a[2]), 4)?;
     let mut names: HashMap<(u8, u8), &str> = HashMap::new();
     for t in hk_fsm_cook::families::all_types() {
         names.insert(op_of(t).ok_or("op")?, t);
     }
     if a.get(3).is_some_and(|l| l == "Sids") {
-        // fsm3-dump DATA CACHE Sids FILE:PATH_ID...: single FSMs, with the parameter names of their action types.
+        // fsm3-dump DATA CACHE Sids FILE:PATH_ID...: single FSMs, with the parameter names of their action types. The cache
+        // is not read (any path will do).
         let mut ctx = TreeCtx::new();
         let mut stats = Stats::default();
         for sid in &a[4..] {
@@ -84,6 +84,7 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
+    let roots = load_roots(&source, std::path::Path::new(&a[2]), 4)?;
     for (label, scene, name) in TREES {
         if a.get(3).is_some_and(|l| l != label) {
             continue;

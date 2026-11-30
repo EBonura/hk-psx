@@ -1,6 +1,6 @@
 //! HKFSM03 family 10: particles and effects. The tier keeps no emitter objects: the action raises a request the
 //! actor's adapter presents (or, until it has the art, does not).
-use crate::fsm3::{r_stateless, Ctx, FX_PARTICLES_PLAY, FX_PARTICLES_STOP, R_CONT};
+use crate::fsm3::{r_stateless, Ctx, FX_EMISSION_OFF, FX_EMISSION_ON, FX_PARTICLES_PLAY, FX_PARTICLES_STOP, R_CONT};
 use hk_format::fsm3::ops::fx;
 
 #[inline(never)]
@@ -9,6 +9,11 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         // PlayParticleEmitter [gameObject, emit]
         c.env().fx |= FX_PARTICLES_PLAY;
         r_stateless(c.flags)
+    } else if op == fx::SET_PARTICLE_EMISSION {
+        // SetParticleEmission [gameObject, emission]: the emitter's enableEmission. It always finishes.
+        let on = c.bit(c.skip());
+        c.env().fx |= if on { FX_EMISSION_ON } else { FX_EMISSION_OFF };
+        crate::fsm3::R_FIN
     } else if op == fx::STOP_PARTICLE_EMITTER {
         // StopParticleEmitter [gameObject]
         c.env().fx |= FX_PARTICLES_STOP;

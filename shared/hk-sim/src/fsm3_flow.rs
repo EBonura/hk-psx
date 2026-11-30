@@ -18,6 +18,14 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         r_with(r_stateless(c.flags) & R_FIN != 0, e)
     } else if op == flow::BOOL_ALL_TRUE {
         bool_all_true(c)
+    } else if op == flow::GAME_OBJECT_IS_NULL {
+        // GameObjectIsNull [gameObject, isNull, isNotNull, storeResult]
+        let null = c.obj(0) == NONE8;
+        c.set_bit(3, null);
+        let e = if null { c.event(1) } else { c.event(2) };
+        r_with(r_stateless(c.flags) & R_FIN != 0, e)
+    } else if op == flow::SEND_RANDOM_EVENT {
+        send_random_event(c)
     } else if op == flow::NEXT_FRAME_EVENT {
         // NextFrameEvent [event]: finishes on its first update, not on enter, raising the event then.
         if c.phase == PH_UPDATE {
@@ -104,4 +112,28 @@ fn bool_all_true(c: &mut Ctx<'_, '_>) -> u16 {
     };
     let _ = r_event;
     r_with(r_stateless(c.flags) & R_FIN != 0, e)
+}
+
+/// SendRandomEvent [events[], weights[], delay]: one weighted event, raised at once under a millisecond of delay (the
+/// original's `Fsm.Event`), else queued for that long. An empty list or a draw that falls through finishes with no event.
+#[inline(never)]
+fn send_random_event(c: &mut Ctx<'_, '_>) -> u16 {
+    let (n, events) = c.array(0);
+    let (_, weights) = c.array(1);
+    if n == 0 {
+        return R_FIN;
+    }
+    let Some(i) = c.weighted_index(weights, n) else { return R_FIN };
+    let ev = c.event_of(c.array_word(events, i));
+    let delay = c.fixed(2);
+    // 0.001 s is 65.5 in Q16.16.
+    if delay < 66 {
+        r_with(true, ev)
+    } else {
+        // The original finishes when the delayed event has gone out; the light queue does not report that, so it
+        // finishes now (as the boss tier does).
+        let f = c.f;
+        c.send(ev, f, ((delay * 60 + 32768) >> 16) as u16);
+        R_FIN
+    }
 }
