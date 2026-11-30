@@ -48,10 +48,27 @@ pub enum Phase {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Panel {
-    /// `Meeting`: this page of STAG_MEET.
+    /// `Meeting`: this page of STAG_MEET, which goes on to the menu.
     Meet(u8),
     /// `Open map`: the menu, the cursor on this listed row.
     Menu(u8),
+    /// His own `Conversation Control` (`Listen`): this line, this page.
+    Line(Line, u8),
+}
+/// What `Listen` says: `Meet` (unmet), the station's line once per visit, then `Exhausted`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Line {
+    Meet,
+    Location,
+    End,
+}
+/// Which prompt is up.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Prompt {
+    /// `Travel Range`: `Listen` until he is met (`Met Before?`), then `Travel`.
+    Travel,
+    /// His `npc_control`: `Listen`.
+    Listen,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -62,7 +79,10 @@ pub struct Event {
     pub called: bool,
     /// The Stag finished arriving.
     pub arrived: bool,
+    /// A panel came up: the menu or `Meeting` (`Open map`, `Meeting`), or a `Listen` line.
     pub opened: bool,
+    /// The `Listen` line that came up, if that is what opened.
+    pub line: Option<Line>,
     /// `Fade`: ride to this `STATIONS` index.
     pub travel: Option<u8>,
 }
@@ -72,7 +92,9 @@ pub struct Stag {
     here: Option<u8>,
     pub phase: Phase,
     pub panel: Option<Panel>,
-    pub prompt: bool,
+    pub prompt: Option<Prompt>,
+    /// `Location Convo`, an FSM variable: the station's line has been said this visit.
+    location_said: bool,
     previous: u16,
     release: bool,
 }
@@ -94,13 +116,22 @@ pub fn listed(fields: &impl Fields) -> impl Iterator<Item = u8> + '_ {
 
 impl Stag {
     pub const fn new() -> Self {
-        Self { here: None, phase: Phase::Shut, panel: None, prompt: false, previous: 0, release: false }
+        Self {
+            here: None,
+            phase: Phase::Shut,
+            panel: None,
+            prompt: None,
+            location_said: false,
+            previous: 0,
+            release: false,
+        }
     }
     /// `Stag Control`'s `Init` as the scene loads: `Check if Station Opened`, `Check Position`.
     pub fn enter_scene(&mut self, scene: usize, fields: &impl Fields) {
         self.here = station_of(scene);
         self.panel = None;
-        self.prompt = false;
+        self.prompt = None;
+        self.location_said = false;
         self.phase = match self.here.map(|i| &STATIONS[i as usize]) {
             None => Phase::Shut,
             Some(s) if !fields.flag(s.opened) => Phase::Shut,
@@ -125,7 +156,7 @@ impl Stag {
     }
     pub fn cancel(&mut self) {
         self.panel = None;
-        self.prompt = false;
+        self.prompt = None;
         self.release = self.previous & ACTIONS != 0;
     }
     /// The bell box was paid this tick (`Yes`): the station is open, and its bell can ring.
@@ -171,20 +202,55 @@ impl Stag {
             event.arrived = self.phase == Phase::Present;
         }
         let Some(panel) = self.panel else {
-            self.prompt = eligible && !self.release && self.present() && overlaps(body, s.travel);
-            if self.prompt && pressed & UP != 0 {
-                self.prompt = false;
+            let ready = eligible && !self.release && self.present();
+            self.prompt = if ready && overlaps(body, s.travel) {
+                Some(Prompt::Travel)
+            } else if ready && overlaps(body, s.listen) {
+                Some(Prompt::Listen)
+            } else {
+                None
+            };
+            if self.prompt.is_some() && pressed & UP != 0 {
                 event.opened = true;
-                self.panel = Some(if fields.met_stag() {
-                    Panel::Menu(0)
-                } else {
-                    fields.set_met_stag();
-                    Panel::Meet(0)
+                self.panel = Some(match self.prompt {
+                    Some(Prompt::Travel) if fields.met_stag() => Panel::Menu(0),
+                    Some(Prompt::Travel) => {
+                        fields.set_met_stag();
+                        Panel::Meet(0)
+                    }
+                    // `Remember Convo`: MEET while unmet; `Convo Choice`: the station's line, then `Exhausted`.
+                    _ => {
+                        let line = if !fields.met_stag() {
+                            fields.set_met_stag();
+                            Line::Meet
+                        } else if !self.location_said {
+                            self.location_said = true;
+                            Line::Location
+                        } else {
+                            Line::End
+                        };
+                        event.line = Some(line);
+                        Panel::Line(line, 0)
+                    }
                 });
+                self.prompt = None;
             }
             return event;
         };
         match panel {
+            Panel::Line(line, page) => {
+                let pages = match line {
+                    Line::Meet => MEET,
+                    Line::Location => s.location,
+                    Line::End => END_SPEAK,
+                };
+                if pressed & CIRCLE != 0 || (pressed & CROSS != 0 && page as usize + 1 >= pages.len()) {
+                    // `Talk End Anim`, `Box Down`: back to him, no menu.
+                    self.cancel();
+                } else if pressed & CROSS != 0 {
+                    self.panel = Some(Panel::Line(line, page + 1));
+                }
+            }
             Panel::Meet(page) => {
                 if pressed & CIRCLE != 0 {
                     self.cancel();
@@ -257,7 +323,8 @@ mod live {
     pub static mut HK_STAG_RIDES: u32 = 0;
     #[no_mangle]
     pub static mut HK_STAG_PHASE: u32 = 0;
-    /// The panel: 0 none, 1 STAG_MEET, 2 the menu.
+    /// The panel: 0 none, 1 STAG_MEET on the way to the menu, 2 the menu; `Listen`'s 3 Meet, 4 the station's
+    /// line, 5 Exhausted.
     #[no_mangle]
     pub static mut HK_STAG_PANEL: u32 = 0;
     fn station() -> &'static mut Stag {
@@ -271,7 +338,7 @@ mod live {
         station().open()
     }
     pub fn prompting() -> bool {
-        station().prompt
+        station().prompt.is_some()
     }
     pub fn consumes_actions() -> bool {
         station().consumes_actions()
@@ -322,6 +389,9 @@ mod live {
                 None => 0,
                 Some(Panel::Meet(_)) => 1,
                 Some(Panel::Menu(_)) => 2,
+                Some(Panel::Line(Line::Meet, _)) => 3,
+                Some(Panel::Line(Line::Location, _)) => 4,
+                Some(Panel::Line(Line::End, _)) => 5,
             };
         }
     }
@@ -346,8 +416,12 @@ mod live {
         }
         if event.opened {
             crate::audio::ui_confirm();
-            // `Meeting` and `Open map` each play one of his five.
-            voice(&[STAG_01, STAG_02, STAG_03, STAG_04, STAG_05]);
+            // `Meeting`, `Open map`, `Meet` and `Convo Choice` each play one of his five; `Exhausted` plays `Stag_01`.
+            if event.line == Some(Line::End) {
+                voice(&[STAG_01]);
+            } else {
+                voice(&[STAG_01, STAG_02, STAG_03, STAG_04, STAG_05]);
+            }
         }
         if event.travel.is_some() {
             crate::persist::publish();
@@ -365,6 +439,16 @@ mod live {
                 panel_lines(MEET[page as usize], true);
                 true
             }
+            Some(Panel::Line(line, page)) => {
+                let here = &STATIONS[s.here.unwrap_or(0) as usize];
+                let pages = match line {
+                    Line::Meet => MEET,
+                    Line::Location => here.location,
+                    Line::End => END_SPEAK,
+                };
+                panel_lines(pages[page as usize], page as usize + 1 < pages.len());
+                true
+            }
             Some(Panel::Menu(cursor)) => {
                 let rows = listed(&Store).count() as i16;
                 let y = panel_box(rows + 2);
@@ -379,16 +463,20 @@ mod live {
                 }
                 true
             }
-            None if s.prompt => {
-                let here = s.here.map(|i| &STATIONS[i as usize]);
-                // `Met Before?` relabels the prompt `Listen` until he is met; then `Travel`.
-                let label = if Store.met_stag() { "Travel" } else { "Listen" };
-                if let Some(here) = here {
-                    panel_prompt(camera, here.marker, label);
+            None => {
+                let (Some(prompt), Some(here)) = (s.prompt, s.here.map(|i| &STATIONS[i as usize])) else {
+                    return false;
+                };
+                match prompt {
+                    // `Met Before?` relabels the Travel Range's prompt `Listen` until he is met; then `Travel`.
+                    Prompt::Travel => {
+                        let label = if Store.met_stag() { "Travel" } else { "Listen" };
+                        panel_prompt(camera, here.marker, label);
+                    }
+                    Prompt::Listen => panel_prompt(camera, here.listen_marker, "Listen"),
                 }
                 true
             }
-            None => false,
         }
     }
 }
@@ -473,6 +561,29 @@ mod tests {
             assert_eq!(e.travel, None, "Current Location Check cancels");
             assert!(!st.open());
         }
+    }
+    #[test]
+    fn listen_meets_then_says_the_station_line_once_then_exhausted() {
+        let s = &STATIONS[0];
+        let mut pd = fresh();
+        pd.flags[s.opened] = true;
+        pd.position = s.position;
+        let mut st = Stag::new();
+        st.enter_scene(s.scene, &pd);
+        let mut lines = Vec::new();
+        for _ in 0..3 {
+            let e = press(&mut st, &mut pd, None, s.listen, UP);
+            lines.push(e.line.expect("Listen opens a line"));
+            while st.open() {
+                press(&mut st, &mut pd, None, s.listen, CROSS);
+            }
+            assert!(st.panel.is_none(), "Listen never opens the menu");
+        }
+        assert_eq!(lines, [Line::Meet, Line::Location, Line::End]);
+        assert!(pd.met);
+        // A new visit says the station's line again.
+        st.enter_scene(s.scene, &pd);
+        assert_eq!(press(&mut st, &mut pd, None, s.listen, UP).line, Some(Line::Location));
     }
     #[test]
     fn a_ride_sets_stag_position_to_the_destination() {

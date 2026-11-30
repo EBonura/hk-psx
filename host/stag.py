@@ -18,6 +18,11 @@ A station is three objects of one scene, read here and asserted against the inst
   set `stagPosition` and load Cinematic_Stag_travel, whose `CinematicPlayer.FinishVideo` (videoType 1, read from
   Assembly-CSharp IL) calls `ChangeToScene(nextScene, "door_stagExit", 0)`: the Knight arrives at the
   destination's door_stagExit.
+* The Stag's own `npc_control` (prompt `Listen`, his body's trigger) starts his `Conversation Control`: `Remember
+  Convo` meets him (`Meet`, STAG_MEET, metStag) if he is unmet; the Remember and Hope lines need more than two
+  stations opened or the Stag Nest's egg, beyond the first part; then `Convo Choice` says the line of the station
+  he is at (an IntSwitch on `stagPosition`, which sets the FSM's `Location Convo`) once per visit, and
+  STAG_END_SPEAK (`Exhausted`) after it.
 * The menu (`UI List Stag` in resources.assets) hides each row until its field is set (host/shops.py
   `stag_menu_gates`); Dirtmouth has no gate. Row labels are the menu prefab's StagMenu sheet keys.
 
@@ -28,7 +33,8 @@ Only destinations whose scene is admitted and whose gate field the port keeps be
 import hashlib, json
 from source import Source, ROOT, dump
 from scene import Scene
-from shops import Catalog, _reader, _word, resources, stag_menu_gates
+from shops import Catalog, _reader, _word, _int_switch, resources, stag_menu_gates
+from npcs import _lines
 from npc_dialogue import font_advances, _pages, MAX_PAGES, MAX_PAGE_GLYPHS, FOOTER, _quote
 from world import entry_ground_y, locate_region
 import language
@@ -114,6 +120,7 @@ def station(source, catalog, prices, scene_name):
         raise ValueError(f'{scene_name} Bell no longer rings the Stag')
     travel = _child(sc, stag, 'Travel Range')
     marker = sc.point(_child(sc, stag, 'Prompt Marker Trv'))
+    listen = sc.point(_child(sc, stag, 'Prompt Marker'))
     box_marker = sc.point(_child(sc, bell_box, 'Prompt Marker'))
     return {
         'scene_name': scene_name, 'file': catalog.files[scene_name], 'stag': stag,
@@ -122,8 +129,26 @@ def station(source, catalog, prices, scene_name):
         'box': _trigger(sc, bell_box), 'box_marker': [box_marker[0], box_marker[1]],
         'bell': _trigger(sc, bell), 'travel_range': _trigger(sc, travel),
         'marker': [marker[0], marker[1]], 'arrive_ticks': arrive_ticks,
+        'listen_box': _trigger(sc, stag), 'listen_marker': [listen[0], listen[1]],
+        'location_key': location_key(catalog, sc, stag, position),
         'mirrored': sc.world(sc.go_transform[stag])[0][0] < 0,
     }
+
+
+def location_key(catalog, sc, stag, position):
+    """The line `Convo Choice` says at this station: its IntSwitch on `stagPosition`, the state, its key."""
+    states, _, _, actions, transition = _reader(catalog.fsm(sc, stag, 'Conversation Control'))
+    reads = actions('Convo Choice', 'GetPlayerDataInt')
+    if len(reads) != 1 or _word(reads[0]['intName']) != 'stagPosition':
+        raise ValueError('the Stag\'s Convo Choice no longer reads stagPosition')
+    switch = dict(_int_switch(actions('Convo Choice', 'IntSwitch')[0]))
+    state = transition('Convo Choice', switch[position])
+    lines = [e for e in _lines(states[state], {}) if e['action'] == 'CallMethodProper']
+    if len(lines) != 1 or lines[0]['sheet'] != 'Stag':
+        raise ValueError(f'the Stag\'s {state} speaks {lines}')
+    if not any(_word(a['boolVariable']) == '$Location Convo' for a in actions(state, 'SetBoolValue')):
+        raise ValueError(f'the Stag\'s {state} no longer marks the location line said')
+    return lines[0]['key']
 
 
 def station_scenes(catalog):
@@ -230,14 +255,26 @@ def cook(regions=None):
                           'gate': gate})
     if not menu_rows:
         raise ValueError('no stag menu row is reachable')
-    meet = language.sheet(source, 'Stag')[MEET_KEY]
+    stag_sheet = language.sheet(source, 'Stag')
     advances = font_advances(source)
-    pages = _pages(meet, advances)
-    if not 1 <= len(pages) <= MAX_PAGES:
-        raise ValueError(f'{MEET_KEY} needs {len(pages)} pages')
-    for page in pages:
-        if sum(len(line.replace(' ', '')) for line in page) + len(FOOTER) > MAX_PAGE_GLYPHS:
-            raise ValueError(f'{MEET_KEY} exceeds the panel glyph budget')
+
+    def pages_of(key):
+        pages = _pages(stag_sheet[key], advances)
+        if not 1 <= len(pages) <= MAX_PAGES:
+            raise ValueError(f'{key} needs {len(pages)} pages')
+        for page in pages:
+            if sum(len(line.replace(' ', '')) for line in page) + len(FOOTER) > MAX_PAGE_GLYPHS:
+                raise ValueError(f'{key} exceeds the panel glyph budget')
+        return '&[' + ','.join('&[' + ','.join(_quote(l) for l in p) + ']' for p in pages) + ']'
+    pages = pages_of(MEET_KEY)
+    # `Exhausted`: what he says once this visit's location line is said.
+    control = catalog.fsm(catalog.scene('Crossroads_47'), catalog.object(catalog.scene('Crossroads_47'), 'Stag'),
+                          'Conversation Control')
+    end = [e for e in _lines({s['name']: s for s in control['states']}['Exhausted'], {})
+           if e['action'] == 'CallMethodProper']
+    if len(end) != 1:
+        raise ValueError('the Stag\'s Exhausted changed')
+    end_key = end[0]['key']
     box = lambda b: '[' + ','.join(str(q16(v)) for v in b) + ']'
     out = ['// Generated by host/stag.py from the local Windows source; no retail payload is embedded.',
            'pub struct Station {',
@@ -258,6 +295,11 @@ def cook(regions=None):
            '    pub region: usize,',
            '    /// STAG BELL RUNG to `Activate 2`: `Arrive Pause`, the `Arrive` clip, `Activate`\'s wait.',
            '    pub arrive_ticks: u16,',
+           '    /// His own `npc_control` box (`Listen`) and its `Prompt Marker`.',
+           '    pub listen: [i32; 4],',
+           '    pub listen_marker: [i32; 2],',
+           '    /// `Convo Choice`\'s line for this station, a page each.',
+           '    pub location: &\'static [&\'static [&\'static str]],',
            '}',
            'pub struct Row {',
            '    pub label: &\'static str,',
@@ -269,10 +311,12 @@ def cook(regions=None):
            'pub static STATIONS: &[Station] = &[']
     for s in stations:
         out.append('    Station { scene: %d, position: %d, opened: %d, bell: %s, travel: %s, marker: [%d, %d], '
-                   'source: %d, spawn: [%d, %d], region: %d, arrive_ticks: %d },' % (
+                   'source: %d, spawn: [%d, %d], region: %d, arrive_ticks: %d, listen: %s, listen_marker: [%d, %d], '
+                   'location: %s },' % (
                        s['scene_id'], s['position'], fields[s['opened']], box(s['bell']), box(s['travel_range']),
                        q16(s['marker'][0]), q16(s['marker'][1]), s['source_id'], q16(s['spawn'][0]),
-                       q16(s['spawn'][1]), s['region'], s['arrive_ticks']))
+                       q16(s['spawn'][1]), s['region'], s['arrive_ticks'], box(s['listen_box']),
+                       q16(s['listen_marker'][0]), q16(s['listen_marker'][1]), pages_of(s['location_key'])))
     out.append('];')
     out.append('/// The stag menu, in `Check Result`\'s order.')
     out.append('pub static MENU: &[Row] = &[')
@@ -281,17 +325,18 @@ def cook(regions=None):
         out.append(f'    Row {{ label: {_quote(r["label"])}, station: {r["station"]}, listed_when: {listed} }},')
     out.append('];')
     out.append(f'pub static TITLE: &str = {_quote(words["STATIONS"])};')
-    out.append('/// STAG_MEET, the `Meeting` conversation, one panel page each.')
-    out.append('pub static MEET: &[&[&str]] = &[' + ','.join('&[' + ','.join(_quote(l) for l in p) + ']'
-                                                         for p in pages) + '];')
+    out.append('/// STAG_MEET, the `Meeting` conversation (and `Conversation Control`\'s `Meet`), one panel page each.')
+    out.append('pub static MEET: &[&[&str]] = ' + pages + ';')
+    out.append(f'/// {end_key}, `Exhausted`.')
+    out.append('pub static END_SPEAK: &[&[&str]] = ' + pages_of(end_key) + ';')
     OUTPUT.write_text('\n'.join(out) + '\n')
     dump(REPORT, {'format': 'HKSTAG01', 'stations': stations, 'menu': menu_rows, 'left_out': left_out,
                   'sha256': hashlib.sha256(OUTPUT.read_bytes()).hexdigest(),
                   'limitations': ['The bell box\'s Box_disappear, the grate and Bell_stand_appear clips are not played',
                                   'The Stag\'s Arrive clip and Arrival Dust are not drawn: he appears when it ends',
                                   'Cinematic_Stag_travel is a fade, not the cinematic',
-                                  'The Stag\'s own npc_control conversation (Conversation Control: STAG_<station>, '
-                                  'the Remember and Hope lines) is not cooked; Meeting and the menu are',
+                                  'Of his own conversation only Meet, the station line and Exhausted are cooked: '
+                                  'Remember, Hope, Tiso, Tram and Flower need what the first part cannot reach',
                                   'Dirtmouth (Room_Town_Stag_Station) is not admitted: its lift, Gate Switch, '
                                   'Station Door and mirrored Stag are not built']})
     print(f'Stag: {len(stations)} stations, {len(menu_rows)} menu rows, {len(left_out)} left out', flush=True)
