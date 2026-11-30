@@ -6,7 +6,11 @@ check bench-loaded HK_SAVE_LOADED == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HE
 include fungus1-31b-chain.walk
 include fungus1-32-chain.walk
 include fungus1-20v02-chain.walk
+probe gate-20v02-21-baseline HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_MAP_RELOADS HK_BANK_AHEAD_USED HK_BANK_GATE_READS HK_SPLIT_GATES HK_PREFETCH_HIT_SECTORS HK_SPILL_RESTORED
 include fungus1-21-chain.walk
+# Load time of the gate into Hornet's arena (ADVERSARIAL-PASS2 row 16): HK_SPLIT_GATES +1 (two windows); HK_SPILL_RESTORED +1 when
+# the first window's remainder was spilled into Fungus1_21's spare VRAM pages ahead of the gate.
+probe gate-21-04 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_MAP_RELOADS HK_BANK_AHEAD_USED HK_BANK_GATE_READS HK_SPLIT_GATES HK_PREFETCH_HIT_SECTORS HK_SPILL_RESTORED
 wait until HK_WALK_READY == 1 timeout 300
 heal                                                                 # masks topped up as far as SOUL pays before her arena (no foe near this gate)
 include fungus1-04.walk

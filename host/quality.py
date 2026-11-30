@@ -325,6 +325,16 @@ SCENE_TABLE = (
     # data/regions). Her shop is host/shops.py's `mapper_shop`, her conversation the NPC chain.
     {'scene_id': 67, 'scene_name': 'Room_mapper', 'file': 'level12',
      'runtime_bounds': [-1, -5, 36, 26], 'camera_global_bounds': [0, 0, 35, 25]},
+    # The two Greenpath rooms the first part still lacked (11-30). Envelopes and cameras are tools/cook_scene_pack.py's
+    # `envelope` for each scene. Fungus1_03 joins Fungus1_05 (its top1 / our bot1), Fungus1_17 (left1 / our right1) and
+    # Fungus1_31 (right1 / our left1), all admitted, so all three of its gates resolve both ways. Fungus1_11 joins
+    # Fungus1_19 (bot1 / our top1); its other four exits name Fungus1_29, Fungus1_34, Fungus1_37 and Fungus3_01, none
+    # admitted, so they drop as `target scene not admitted`. The CLUT refusal recorded above for Fungus1_03 was measured
+    # when an actor bank added 115 slots to every view; the per-view figures are in MEASURED_VIEW_LAYOUTS' note below.
+    {'scene_id': 68, 'scene_name': 'Fungus1_03', 'file': 'level131',
+     'runtime_bounds': [-2, -6, 82, 36], 'camera_global_bounds': [0, 0, 80, 35]},
+    {'scene_id': 69, 'scene_name': 'Fungus1_11', 'file': 'level140',
+     'runtime_bounds': [-2, -6, 57, 74], 'camera_global_bounds': [0, 0, 55, 69]},
 )
 SCENE_COUNT = len(SCENE_TABLE)
 SCENE_FILES = tuple(scene['file'] for scene in SCENE_TABLE)
@@ -526,6 +536,15 @@ MEASURED_VIEW_LAYOUTS = {
                    (11, 74, 23, 82), (11, 82, 23, 90), (23, 74, 38, 90), (-1, 90, 11, 106), (11, 90, 23, 98),
                    (11, 98, 23, 106), (23, 90, 38, 106), (-1, 106, 11, 122), (11, 106, 23, 114),
                    (11, 114, 23, 122), (23, 106, 38, 122), (-1, 122, 23, 138), (23, 122, 38, 138)),
+    # Measured 11-30 by tools/cook_scene_pack.py's view cook (the pack stage needs a whole cook's data/regions and was
+    # not run): the 24x16 grid's [22, 10, 46, 26] is over the draw-packet reservation and halves into the two 12-wide
+    # boxes below. 13 views; worst view 10 of 19 pages, 190 of 416 CLUT slots, 200 texture records, 75,952 room bytes
+    # past its pages. Fungus1_11 keeps the plain grid: 15 views, worst 11 pages, 188 CLUT slots, 195 records, 75,380
+    # room bytes. No actor bank is configured for either (host/actor_banks.json), so the 115-slot bank that once kept
+    # Fungus1_03 out is not appended.
+    'Fungus1_03': ((-2, -6, 22, 10), (22, -6, 46, 10), (46, -6, 70, 10), (70, -6, 82, 10),
+                   (-2, 10, 22, 26), (22, 10, 34, 26), (34, 10, 46, 26), (46, 10, 70, 26), (70, 10, 82, 26),
+                   (-2, 26, 22, 36), (22, 26, 46, 36), (46, 26, 70, 36), (70, 26, 82, 36)),
 }
 # Scenes after the two hand-tuned ones use the grid over their catalog envelope.
 GRID_SCENE_LAYOUTS = {scene['scene_id']: MEASURED_VIEW_LAYOUTS.get(scene['scene_name'])

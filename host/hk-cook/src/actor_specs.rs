@@ -430,7 +430,12 @@ pub(crate) fn generated_actor_records_with_bounds(
                 speed = 0.0;
                 turn_ticks = 0;
                 turn_cooldown_ticks = 0;
-                initial_direction = -1;
+                // A Vengefly mirrored in x faces right (host/vengefly.py); the others face left.
+                initial_direction = if kind == "Vengefly" {
+                    cj(control, "initial_direction").map_or(Ok(-1), |_| int(control, "initial_direction"))?
+                } else {
+                    -1
+                };
                 random_start_direction = false;
                 if kind == "Aspid" {
                     start_alert = cj(control, "start_alert").is_some_and(truthy);
@@ -646,6 +651,8 @@ pub(crate) fn generated_actor_records_with_bounds(
                 turn_cooldown_ticks = 0;
                 initial_direction = int(control, "initial_direction")?;
                 random_start_direction = false;
+                // The generic range `FSM` rides the start-alert word (host/actors.py).
+                start_alert = cj(control, "near_gone").is_some_and(truthy);
             }
             "EggSac" => {
                 if actor.clip("idle_clip").is_none() || !actor.has_corpse() {

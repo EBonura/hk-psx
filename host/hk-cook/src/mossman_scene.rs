@@ -15,11 +15,14 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const TARGETS: [(&str, u64, &[i64]); 4] = [
+// Fungus1_31's `Mossman_Runner` (level158 GameObject 1844, at x 21.0 y 128.6 below its top gate) carries the same
+// `Zombie Swipe` fingerprint as Fungus1_05's (7353668a..., read 11-30), so it joins the same bank.
+const TARGETS: [(&str, u64, &[i64]); 5] = [
     ("level128", 46, &[736]),
     ("level134", 49, &[110]),
     ("level135", 50, &[808]),
     ("level136", 51, &[510, 1082]),
+    ("level158", 63, &[1844]),
 ];
 fn word(raw: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(raw[at..at + 4].try_into().unwrap())

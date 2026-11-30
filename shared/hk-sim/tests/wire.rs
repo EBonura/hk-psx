@@ -95,7 +95,7 @@ fn controllers() -> Vec<C> {
         C::AcidFlyer { amount: -5, speed: 6, lead: [7, -8], shell: [9, 10, 11, -12] },
         C::Mosquito { clips: [1, 2, 3, 4], tile: [-1, -2, -3, -4] },
         C::MossWalker { clips: [4, 3, 2, 1] },
-        C::MossCharger { clips: [7, 6, 5, 4, 3, 2, 1], range: [-9, -8, 9, 8] },
+        C::MossCharger { clips: [7, 6, 5, 4, 3, 2, 1], range: [-9, -8, 9, 8], scale_y: 61630 },
         C::MossKnight { flags: 0b10_0011, alert: [-1138596, -162567, 1138596, 10158] },
         C::FatFly { attack_clip: 11, shot_clip: 12, impact_clip: 13 },
         C::Baldur { start_clip: 1, roll_clip: 2, stop_clip: 3 },

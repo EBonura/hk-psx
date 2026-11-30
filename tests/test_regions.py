@@ -121,7 +121,7 @@ class RegionTests(unittest.TestCase):
         """
         from quality import MEASURED_VIEW_LAYOUTS,grid_layout
         regions=fixed_regions()
-        self.assertEqual(set(MEASURED_VIEW_LAYOUTS),{'Fungus1_02','Fungus1_19','Fungus1_22','Fungus1_21','Fungus1_04','Fungus1_31'})
+        self.assertEqual(set(MEASURED_VIEW_LAYOUTS),{'Fungus1_02','Fungus1_19','Fungus1_22','Fungus1_21','Fungus1_04','Fungus1_31','Fungus1_03'})
         for name,boxes in MEASURED_VIEW_LAYOUTS.items():
             scene=next(s for s in SCENES if s['scene_name']==name)
             laid=[r['activation_bounds'] for r in regions if r['scene_name']==name]

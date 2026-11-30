@@ -1,0 +1,20 @@
+name walk-fungus1-03-right
+title Fungus1_03's right1 both ways: from Fungus1_17 (f03-from-17.mcd) left into Fungus1_03 and straight back out into Fungus1_17
+max_ticks 30000
+sync poll
+# Seeded records (tools/seed_card.py --from-card fungus1-31-entry.mcd, no cheat, Vengeful Spirit owned, 60 Geo):
+#   f03-from-17.mcd  --scene 57 --region 908  --x 2.0  --y 8.400625   --facing -1  (Fungus1_17, on the floor by its left1)
+# Arrival points are world.py's gate rule over the source (FindGroundPointY under the destination gate): Fungus1_03 right1
+# lands at (79.5, 17.40), Fungus1_03 left1 at (0.5, 29.40), Fungus1_17 left1 at (0.5, 8.40), Fungus1_31 right1 at (35.5, 115.40).
+# Scene ids: Fungus1_17 57, Fungus1_31 63, Fungus1_03 68 (HK_AMBIENCE_SCENE is the scene the mixer entered).
+card f03-from-17.mcd
+include title-continue.walk
+check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_AMBIENCE_SCENE == 57
+hold left until HK_AMBIENCE_SCENE == 68 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check in-03-from-17 x between 78 80 ; y between 17.2 17.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+probe gate-17-03 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+hold right until HK_AMBIENCE_SCENE == 57 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check back-in-17 x between 0 2 ; y between 8.2 8.6 ; HK_DEATHS == 0
+probe gate-03-17 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS

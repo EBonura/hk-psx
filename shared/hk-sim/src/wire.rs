@@ -359,10 +359,11 @@ fn encode_controller(c: &ActorController, w: &mut Writer) {
             w.u8(flags);
             w.i32s(&alert);
         }
-        C::MossCharger { clips, range } => {
+        C::MossCharger { clips, range, scale_y } => {
             w.u8(22);
             w.u16s(&clips);
             w.i32s(&range);
+            w.i32(scale_y);
         }
         C::FalseKnight {
             jump_antic_clip,
@@ -409,7 +410,7 @@ const SHAPES: [&[u8]; 27] = [
     &[1, 2, 2, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4],
     &[2],
     &[2, 2, 2, 2, 4, 4, 4, 4, 2, 4],
-    &[2, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4],
+    &[2, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4, 4],
     &[2, 2, 2],
     &[1, 4, 4, 4, 4],
     &[],
@@ -476,7 +477,7 @@ fn decode_controller(r: &mut Reader) -> Option<ActorController> {
         18 => C::Pigeon { clips: clips(&a, 0) },
         19 => C::FsmActor { family: a[0] as u8, clips: clips(&a, 1), trigger: coords(&a, 9) },
         20 => C::Static { idle_clip: a[0] as u16 },
-        22 => C::MossCharger { clips: clips(&a, 0), range: coords(&a, 7) },
+        22 => C::MossCharger { clips: clips(&a, 0), range: coords(&a, 7), scale_y: a[11] },
         24 => C::MossKnight { flags: a[0] as u8, alert: coords(&a, 1) },
         25 => C::VengeflyKing,
         26 => C::HornetEncounter { sighting: a[0] as u8, clips: clips(&a, 1) },

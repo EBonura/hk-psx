@@ -25,12 +25,17 @@ proves it, exactly as `blocker.py` proves its three boxes. That keeps
 `ActorController` inside the widest variant already linked and `ActorSpec` at
 152, which every enemy type in the world pays.
 
-Run over all sixty-two Greenpath placements this admits fifty. The twelve it
-refuses are Fungus1_26's seven and five of Fungus1_01b's eighteen, and they
-share one reason: a second, generic `FSM` beside the `Pigeon` one that destroys
-the object once the hero is within its own authored distance. That is a second
-behaviour with a per-placement number in it, so it is left refused by name
-rather than admitted and quietly not run.
+Five of Fungus1_01b's eighteen carry a second, generic `FSM` beside the
+`Pigeon` one (read 11-30, level129 `Pigeon` to `Pigeon (4)`): `Pause`
+(NextFrameEvent), then `Check`: GetDistance from the owner to the global `Hero`
+(everyFrame) and one FloatCompare against `Distance` 10 (not everyFrame), whose
+equal or less-than sends DESTROY to `Destroy` (DestroySelf). So one frame after
+the scene starts the bird is gone if the Knight is within 10 units, and is a
+plain Pigeon otherwise. That is admitted: the FSM is pinned by
+`RANGE_FSM_SHA256` with its target checked, its 10 is `pigeon::NEAR_GONE` in
+the guest, and the placement says it carries one on the start-alert flag (the
+Moss Walker's `Roams` rides the same word). Fungus1_26's seven were the other
+refusals by this reason; that scene is not admitted and they are unchecked.
 """
 import hashlib
 import math
@@ -49,6 +54,11 @@ FSM_NAME = 'Pigeon'
 # enum (a `Space`, a `ForceMode2D`) hashes the same. Where that matters below it
 # is argued rather than hashed; see `_flight`.
 FSM_SHA256 = 'e55f8f77ea3171e357ce1170c79029898cff3afb25f6ee3b373e4a13a5c6b095'
+# The generic `FSM` five Fungus1_01b Pigeons carry (`Pause`, `Check`, `Destroy`,
+# `Distance` 10). `fsm_fingerprint` leaves out GetDistance's target, so `_near_gone`
+# checks that it reads the global `Hero` itself.
+RANGE_FSM_SHA256 = 'd1d9c992fdfdaa6a1819899a0f5f424cefe2ded9750e537746e2f7fb3b71e3f5'
+NEAR_GONE_DISTANCE = 10.
 HERO_RANGE_SHA256 = '1049dc3ecf7356b8320a5b3ef07d476ffb84f0ce1ba9ebd00906b586d60f7ebb'
 ENEMY_RANGE_SHA256 = '31f41df6835d30fde2436c6e601e9800205bb58c995162a619f62b26ee03f21b'
 WAKER_SHA256 = 'e8e8ffc84583e9c97ffe988a9eb606531456935602c500d9af0fb81d1730684e'
@@ -116,16 +126,34 @@ def _assemblies(source):
             raise ValueError('Pigeon actions require a fresh source audit: ' + name)
 
 
+def _near_gone(component):
+    """Prove the generic `FSM` (see the module docstring) and return its distance."""
+    fsm = component['fsm']
+    if not component['m_Enabled'] or fsm_fingerprint(fsm) != RANGE_FSM_SHA256:
+        raise ValueError('unverified Pigeon range FSM variant')
+    check = next(st for st in fsm['states'] if st['name'] == 'Check')['actionData']
+    targets = check['fsmGameObjectParams']
+    if check['actionNames'][0].rsplit('.', 1)[-1] != 'GetDistance' or len(targets) != 1 \
+            or not targets[0]['useVariable'] or targets[0]['name'] != 'Hero':
+        raise ValueError('Pigeon range FSM measures to something other than the hero')
+    distance = {v['name']: v['value'] for v in fsm['variables']['floatVariables']}['Distance']
+    if not _near(distance, NEAR_GONE_DISTANCE):
+        raise ValueError('unsupported Pigeon range FSM distance')
+    return distance
+
+
 def _fsm(records):
-    """The one FSM on the object, which has to be the audited `Pigeon`."""
+    """The audited `Pigeon` FSM, and whether the object also carries the generic
+    range `FSM` that destroys it with the hero near at the start."""
     matches = [data for _, typ, data in records if typ == 'PlayMakerFSM']
-    if len(matches) != 1 or matches[0]['fsm']['name'] != FSM_NAME:
-        present = ', '.join(sorted(d['fsm']['name'] for _, t, d in records if t == 'PlayMakerFSM'))
-        raise ValueError('unsupported Pigeon FSM set: ' + (present or 'none'))
-    component = matches[0]
+    names = sorted(d['fsm']['name'] for d in matches)
+    if names not in ([FSM_NAME], ['FSM', FSM_NAME]):
+        raise ValueError('unsupported Pigeon FSM set: ' + (', '.join(names) or 'none'))
+    near_gone = any(_near_gone(d) for d in matches if d['fsm']['name'] == 'FSM')
+    component = next(d for d in matches if d['fsm']['name'] == FSM_NAME)
     if not component['m_Enabled'] or fsm_fingerprint(component['fsm']) != FSM_SHA256:
         raise ValueError('unverified Pigeon FSM variant')
-    return component['fsm']
+    return component['fsm'], near_gone
 
 
 def _children(sc, gid):
@@ -332,8 +360,8 @@ def recognize(sc, actor):
     # twelve of the sixty-two placements hang a second, generic `FSM` off the
     # object that destroys it once the hero is within its own authored
     # distance, and naming that is more use than reporting a component count.
-    fsm = _fsm(records)
-    if sorted(kind for _, kind, _ in records) != COMPONENTS:
+    fsm, near_gone = _fsm(records)
+    if sorted(kind for _, kind, _ in records) != sorted(COMPONENTS + ['PlayMakerFSM'] * near_gone):
         raise ValueError('unsupported Pigeon component set')
     if sc.gos[gid]['m_Layer'] != LAYER:
         raise ValueError(f'Pigeon outside the Interactive Object layer: layer {sc.gos[gid]["m_Layer"]}')
@@ -396,6 +424,7 @@ def recognize(sc, actor):
         # mirror on a coin and `Right`/`Left` overwrite it with the flight
         # direction. This is the authored pose, which the guest writes as -1.
         'initial_direction': 1 if matrix[0][0] < 0 else -1,
+        'near_gone': near_gone,
         'art_bindings': dict({'walk': 'Idle 01', 'turn': 'Fly'},
                              **{slot: SLOT_CLIPS[slot] for slot in CLIP_SLOTS}),
         'limitations': [

@@ -199,10 +199,16 @@ pub struct MossCharger {
     bodied: bool,
     shielded: bool,
     shown: bool,
+    /// The sprite's `_scale.y` (Q16), which `tk2dBaseSprite.UpdateCollider` applies to the frame's box.
+    scale_y: i32,
 }
 impl MossCharger {
     /// `reach` is half the `Attack Range` box's world width less 2 (`X Min`/`X Max`).
     pub fn new(start: [i32; 2], reach: i32, seed: u32) -> Self {
+        Self::scaled(start, reach, seed, crate::ONE)
+    }
+    /// A placement whose sprite stands at `_scale.y` `scale_y` (Q16): its frame boxes scale with it.
+    pub fn scaled(start: [i32; 2], reach: i32, seed: u32, scale_y: i32) -> Self {
         Self {
             phase: Phase::Hidden,
             timer: 0,
@@ -221,6 +227,7 @@ impl MossCharger {
             bodied: false,
             shielded: true,
             shown: false,
+            scale_y,
         }
     }
     pub fn phase(&self) -> Phase {
@@ -300,7 +307,12 @@ impl MossCharger {
         self.shown = self.showing();
         match self.frame_box() {
             Some(b) => {
-                self.hurt = b;
+                self.hurt = if self.scale_y == crate::ONE {
+                    b
+                } else {
+                    let y = |v: i32| psx_math::Wide::mul(v, self.scale_y).shr_i32(16);
+                    [b[0], y(b[1]), b[2], y(b[3])]
+                };
                 self.bodied = true;
             }
             None => self.bodied = false,
@@ -773,5 +785,16 @@ mod tests {
             c.tick(CLEAR);
         }
         assert!(seen >= 30, "the last Disappear frames carry no box: {seen}");
+    }
+    #[test]
+    fn a_sprite_scaled_in_y_scales_its_frame_boxes_in_y_alone() {
+        // Fungus1_21's `level149:1665` stands at `_scale.y` 0.9404 (61630 in Q16).
+        let mut c = MossCharger::scaled(START, REACH, 6, 61630);
+        c.tick(near(START[0]));
+        run_until(&mut c, Phase::Appear, near(START[0]), 200);
+        let b = c.collider().unwrap();
+        let y = |v: i32| psx_math::Wide::mul(v, 61630).shr_i32(16);
+        let want = if c.dir() > 0 { BIG } else { [-BIG[2], BIG[1], -BIG[0], BIG[3]] };
+        assert_eq!(b, [want[0], y(want[1]), want[2], y(want[3])]);
     }
 }

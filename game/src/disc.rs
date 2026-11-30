@@ -1283,7 +1283,7 @@ impl Cache {
             let e = self.entry(SCENE_COUNT + clip)?;
             crate::ambience::set_clip_lba(clip, WORLD_PACK_DEFAULT_LBA + e.sector_offset);
         }
-        for (slot, bank) in [(0, 2), (1, MOSSMAN_BANK)] {
+        for (slot, bank) in [(0, 2), (1, MOSSMAN_BANK), (2, MAP_BANK)] {
             let e = self.entry(audio_bank_index(bank))?;
             unsafe {
                 BANK_LBA[slot] = WORLD_PACK_DEFAULT_LBA + e.sector_offset;
@@ -1864,7 +1864,7 @@ impl Cache {
         lba.checked_add(entry.sector_count).ok_or(LoadError::HeaderInvalid)?;
         // Read ahead with the prefetch: validate and upload it from RAM.
         let b = prefetch_state().bank;
-        if b.ok && b.scene == scene && b.sectors == size.div_ceil(SECTOR_BYTES) {
+        if b.ok && !b.map && b.scene == scene && b.sectors == size.div_ceil(SECTOR_BYTES) {
             prefetch_state().bank.ok = false;
             let bytes = unsafe {
                 core::slice::from_raw_parts((&raw const BUFFERS.words).cast::<u8>().add(b.at), size)
@@ -2132,8 +2132,32 @@ impl Cache {
         if scene_pages(scene) < hk_cache::residency::STATIC_PAGES - 1 {
             crate::game_map::restore_second();
         }
-        if crate::game_map::ready() || scene_pages(scene) >= hk_cache::residency::STATIC_PAGES {
+        if !map_needed(scene) {
             return Ok(());
+        }
+        // Read ahead below the prefix (`bank_needed`): checked against the manifest's FNV and uploaded
+        // from RAM. Taken at the gate's start, beside the runner bank, before anything stages over it.
+        let b = prefetch_state().bank;
+        let (size, checksum) = AUDIO_BANKS[MAP_BANK];
+        prefetch_state().bank.map = false;
+        if b.ok && b.map && b.scene == scene && b.sectors == size.div_ceil(SECTOR_BYTES) {
+            prefetch_state().bank.ok = false;
+            let bytes = unsafe {
+                core::slice::from_raw_parts((&raw const BUFFERS.words).cast::<u8>().add(b.at), size)
+            };
+            let mut hash = psx_pack::Fnv32::new();
+            for block in bytes.chunks(1024) {
+                checkpoint();
+                hash.update_bulk(block);
+            }
+            if hash.finish() == checksum {
+                crate::game_map::upload(bytes);
+                unsafe {
+                    HK_BANK_AHEAD_USED += 1;
+                    HK_MAP_RELOADS = HK_MAP_RELOADS.saturating_add(1);
+                }
+                return Ok(());
+            }
         }
         prefetch_guard(crate::game_map::BANK_BYTES.div_ceil(SECTOR_BYTES) * SECTOR_BYTES);
         let blob = self.audio_bank(MAP_BANK)?;
@@ -2674,6 +2698,12 @@ impl Cache {
         crate::modules::gate_begin(wanted);
         crate::gate_probe::set(crate::gate_probe::HASH_RAW);
         self.prepare_runner_audio(wanted)?;
+        // A map bank read ahead goes up now, before the gate stages anything over it; otherwise this
+        // leaves it to the read below (the same call after the ambience).
+        let ahead = prefetch_state().bank;
+        if self.loaded_scenes == 0 && ahead.ok && ahead.map && ahead.scene == wanted {
+            self.prepare_map(wanted)?;
+        }
         crate::gate_probe::set(crate::gate_probe::VALIDATE);
         unsafe {
             GATE_VERIFIED = psx_math::Mask64::EMPTY;
@@ -3047,9 +3077,11 @@ impl Cache {
         if s.scene == scene && s.first == skip {
             return if s.ready { Some(s.want) } else { None };
         }
+        // A roomy arena spills too when the group stages in two windows and the first outgrows the slack
+        // (Fungus1_21 into Hornet's Fungus1_04: what the slack cannot hold was read in the black).
         if !SPILL_ON
             || s.failed == scene
-            || slack > SPILL_SLACK_MAX
+            || (slack > SPILL_SLACK_MAX && self.tail_fits(scene))
             || total < skip + slack + 4
         {
             return Some(0);
@@ -3526,6 +3558,8 @@ struct Bank {
     want: Option<(*mut u32, usize, u32)>,
     /// Manifest scene it was staged for (EMPTY: none), arena offset, byte length, landed whole.
     scene: usize,
+    /// The bank held: the quick map's (`MAP_BANK`) rather than a runner audio family's.
+    map: bool,
     at: usize,
     sectors: usize,
     ok: bool,
@@ -3537,6 +3571,7 @@ struct Bank {
 const NO_BANK: Bank = Bank {
     want: None,
     scene: EMPTY,
+    map: false,
     at: 0,
     sectors: 0,
     ok: false,
@@ -3671,8 +3706,9 @@ pub static mut HK_BANK_AHEAD_USED: u32 = 0;
 /// Gates that read the runner audio bank themselves (and dropped the prefetch).
 #[no_mangle]
 pub static mut HK_BANK_GATE_READS: u32 = 0;
-/// WORLD.PAK-relative LBA of the two runner audio banks (`AUDIO_BANKS` 2 and `MOSSMAN_BANK`).
-static mut BANK_LBA: [u32; 2] = [0; 2];
+/// WORLD.PAK-relative LBA of the two runner audio banks (`AUDIO_BANKS` 2 and `MOSSMAN_BANK`) and of the
+/// quick map's bank (`MAP_BANK`, slot 2).
+static mut BANK_LBA: [u32; 3] = [0; 3];
 /// Park the head at the first sector a partial prefix lacks, so the gate's read of
 /// the rest pays no long seek (a music refill in between moves the head away; this
 /// brings it back). Off with HK_NO_PARK.
@@ -3711,9 +3747,12 @@ fn bank_settle() {
 }
 /// Whether the gate into `scene` swaps the runner audio family.
 pub fn bank_pending(scene: usize) -> bool {
-    bank_needed(scene) > 0
+    runner_family(scene).is_some_and(|m| !crate::runner_audio::family_ready(m))
 }
 /// Sectors of the runner audio bank `scene`'s family needs, 0 when the SPU already holds it.
+/// Otherwise the quick map's bank when the gate into `scene` would read it back (`Cache::prepare_map`:
+/// a nineteen-page scene such as the False Knight's arena took page 18, and `scene` leaves it alone), so
+/// those 16 sectors ride below the prefix instead of costing two seeks to the disc's start in the black.
 fn bank_needed(scene: usize) -> usize {
     if option_env!("HK_NO_BANK_AHEAD").is_some() {
         return 0;
@@ -3722,8 +3761,13 @@ fn bank_needed(scene: usize) -> usize {
         Some(m) if !crate::runner_audio::family_ready(m) => {
             AUDIO_BANKS[if m { MOSSMAN_BANK } else { 2 }].0.div_ceil(SECTOR_BYTES)
         }
+        _ if map_needed(scene) => AUDIO_BANKS[MAP_BANK].0.div_ceil(SECTOR_BYTES),
         _ => 0,
     }
+}
+/// Whether the gate into `scene` reads the quick map back (the same test as `Cache::prepare_map`).
+fn map_needed(scene: usize) -> bool {
+    !crate::game_map::ready() && scene_pages(scene) < hk_cache::residency::STATIC_PAGES
 }
 /// The runner audio family `scene` plays (true: Mossman), None for a room that places no Runner and
 /// no Zombie Shield.
@@ -3753,12 +3797,18 @@ fn plan_bank(scene: usize, sectors: usize, bank: usize) {
     b.want = None;
     b.ok = false;
     b.scene = EMPTY;
+    b.map = false;
     b.seq = b.seq.wrapping_add(1);
     if bank == 0 || sectors == 0 {
         return;
     }
-    let m = runner_family(scene).unwrap_or(false);
-    let lba = unsafe { BANK_LBA[m as usize] };
+    let runner = runner_family(scene).filter(|&m| !crate::runner_audio::family_ready(m));
+    b.map = runner.is_none();
+    let slot = match runner {
+        Some(m) => m as usize,
+        None => 2,
+    };
+    let lba = unsafe { BANK_LBA[slot] };
     if lba == 0 {
         return;
     }

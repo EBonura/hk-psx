@@ -1,0 +1,15 @@
+name walk-fungus1-11-gate
+title Fungus1_11's top1: the Knight drops through Fungus1_19's bot1 (f11-from-19.mcd) into Fungus1_11 and lands
+max_ticks 6000
+sync poll
+# f11-from-19.mcd: tools/seed_card.py --from-card fungus1-31-entry.mcd --scene 58 --region 923 --x 67.0 --y 3.0 --facing 1, a point
+# over Fungus1_19's bot1 (trigger x 65 to 69, y -1 to 0), so he falls into it on load. Fungus1_11's top1 (x 39 to 43, y 69) takes him in
+# at (41, 72.5) falling at 12 units/s (world.py top entry). Fungus1_19 is 58, Fungus1_11 69.
+# The way back up (Fungus1_11 top1 into Fungus1_19 bot1, a bottom entry) needs a jump from whatever floor lies under the gate and
+# is left to hk-walkplan on the integration build (`hk-walkplan room Fungus1_11 ...`): nothing here was planned against cooked edges.
+card f11-from-19.mcd
+include title-continue.walk
+wait until HK_AMBIENCE_SCENE == 69 timeout 1200
+wait until HK_WALK_READY == 1 timeout 900
+check in-11-from-19 x between 38 44 ; y between 0 69 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+probe gate-19-11 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS

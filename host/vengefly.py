@@ -89,7 +89,11 @@ def recognize(sc, actor):
                 raise ValueError(f'unsupported Vengefly parameter: {state}/{action}.{key}')
     gid = actor['game_object']
     matrix = sc.world(sc.go_transform[gid])
-    if any(abs(matrix[i][j] - (1 if i == j else 0)) > 1e-6 for i in range(2) for j in range(2)):
+    # Unrotated at unit scale, or mirrored in x alone (Fungus1_20_v02's `Buzzer 2 (1)`, scale.x -1): the body box
+    # and the alert circle are centred in x, so a mirror changes only the facing `Idle`'s FaceDirection starts from
+    # (it turns only once IdleBuzz gives the body an x velocity).
+    if abs(abs(matrix[0][0]) - 1) > 1e-6 or any(abs(matrix[i][j] - (1 if i == j else 0)) > 1e-6
+                                                for i, j in ((0, 1), (1, 0), (1, 1))):
         raise ValueError('unsupported Vengefly initial rotation or scale')
     body = body_box(records, 'Vengefly')
     if not body['m_Enabled'] or body['m_IsTrigger'] or body['m_EdgeRadius'] != 0 \
@@ -124,7 +128,7 @@ def recognize(sc, actor):
     bounds = axis_aligned_bounds([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
                                  list(BODY_OFFSET), list(BODY_SIZE))
     return {'kind': 'Vengefly', 'guest_enabled': True, 'alert_radius': ALERT_RADIUS,
-            'body_bounds_local': bounds,
+            'body_bounds_local': bounds, 'initial_direction': 1 if matrix[0][0] < 0 else -1,
             'limitations': ['Gravity-free dynamic body on the bounded terrain solver; Unity fixed-step ordering and Random.Range are not reproduced.',
                             'Startle one-shot and the live buzz loop audio are not presented.',
                             'The breaker corpse is removed on landing; its break pieces are not presented.']}

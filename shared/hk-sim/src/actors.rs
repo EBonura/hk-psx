@@ -104,6 +104,9 @@ pub enum ActorController {
     MossCharger {
         clips: [u16; crate::moss_charger::Clip::COUNT],
         range: [i32; 4],
+        /// The tk2dSprite `_scale.y` (Q16): tk2d builds the frame's collider through it, as it draws the frame.
+        /// One Fungus1_21 placement stands at 0.94; the rest at 1.
+        scale_y: i32,
     },
     /// Moss Knight, driven by `crate::moss_knight::MossKnight`. Its art is a boss bank
     /// (data/moss_knight_art.rs) in its scene: `walk_clip` holds a stand-in and `turn_clip`

@@ -104,8 +104,14 @@ fn clip_of(id: u32) -> Clip {
 impl Vengefly {
     #[inline(never)]
     pub fn new(position: [i32; 2], seed: u32) -> Self {
+        Self::facing_from(position, seed, -1)
+    }
+    /// A placement mirrored in x starts facing right (+1): `Idle`'s FaceDirection keeps the authored facing
+    /// until the body first moves.
+    #[inline(never)]
+    pub fn facing_from(position: [i32; 2], seed: u32, facing: i8) -> Self {
         let mut me =
-            Self { mem: [0; RUNTIME_BYTES / 4], vel: [0; 2], anim_left: 0xffff, facing: -1, fixed_accumulator: 0 };
+            Self { mem: [0; RUNTIME_BYTES / 4], vel: [0; 2], anim_left: 0xffff, facing, fixed_accumulator: 0 };
         let mut env = me.env(Senses { position, hero: position, can_see_hero: false });
         // SAFETY: `mem` is the bank's runtime size, 4-aligned.
         let mut tree = unsafe { Tree::init(bank(), me.mem.as_mut_ptr().cast(), &mut env, seed) };

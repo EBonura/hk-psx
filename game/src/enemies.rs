@@ -1240,6 +1240,9 @@ impl BlockerRuntime {
 struct PigeonRuntime {
     controller: hk_sim::pigeon::Pigeon,
     animation_tick: u32,
+    /// Ticks until the generic range `FSM`'s one `Check` (`Pause` waits a frame), 0 for a bird without one
+    /// (the placement's start-alert flag says it carries one; host/pigeon.py).
+    near_gone: u8,
 }
 impl PigeonRuntime {
     fn clip(&self, spec: &ActorSpec) -> u16 {
@@ -2170,7 +2173,11 @@ impl Actor {
                     end_token: None,
                 }),
                 ActorController::Vengefly { reserve, .. } => Runtime::Vengefly(VengeflyRuntime {
-                    controller: hk_sim::vengefly::Vengefly::new([placement.x, placement.y], seed),
+                    controller: hk_sim::vengefly::Vengefly::facing_from(
+                        [placement.x, placement.y],
+                        seed,
+                        if placement.initial_direction > 0 { 1 } else { -1 },
+                    ),
                     animation_tick: 0,
                     clip: hk_sim::vengefly::Clip::Idle,
                     parked: reserve,
@@ -2246,11 +2253,12 @@ impl Actor {
                     animation_tick: 0,
                 }),
                 // `Init`: `X Min`/`X Max` are the tuft's x less/plus half the range box's width, 2 inside.
-                ActorController::MossCharger { range, .. } => Runtime::MossCharger(MossChargerRuntime {
-                    controller: hk_sim::moss_charger::MossCharger::new(
+                ActorController::MossCharger { range, scale_y, .. } => Runtime::MossCharger(MossChargerRuntime {
+                    controller: hk_sim::moss_charger::MossCharger::scaled(
                         [placement.x, placement.y],
                         (range[2] - range[0]) / 2 - hk_sim::moss_charger::RANGE_MARGIN,
                         seed,
+                        scale_y,
                     ),
                     animation_tick: 0,
                 }),
@@ -2355,6 +2363,7 @@ impl Actor {
                         placement.initial_direction as i8,
                     ),
                     animation_tick: 0,
+                    near_gone: if placement.start_alert { 2 } else { 0 },
                 }),
                 ActorController::HornetEncounter { sighting, .. } => {
                     Runtime::HornetEncounter(hornet_encounter::Sighted::new(sighting, spec.walk_clip))
@@ -3873,6 +3882,20 @@ impl Actor {
         use hk_sim::pigeon::{Action, Phase, WORLD_EDGE};
         if matches!(bird.controller.phase(), Phase::Gone | Phase::Dead) {
             return;
+        }
+        // `Check`: DestroySelf with the hero within `Distance`, compared once (not everyFrame).
+        if bird.near_gone > 0 {
+            bird.near_gone -= 1;
+            if bird.near_gone == 0
+                && hk_sim::fixed::within(
+                    context.hero[0] - self.x,
+                    context.hero[1] - self.y,
+                    hk_sim::pigeon::NEAR_GONE,
+                )
+            {
+                bird.controller.leave();
+                return;
+            }
         }
         bird.animation_tick = bird.animation_tick.saturating_add(1);
         let senses = self.pigeon_senses(context, count, edge);
