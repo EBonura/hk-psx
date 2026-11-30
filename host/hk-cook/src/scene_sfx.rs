@@ -1095,48 +1095,7 @@ pub const EVENTS: &[Event] = &[
         96,
         None,
     ),
-    // Desolate Dive's and Howling Wraiths' sounds, which no per-scene row can carry: the Knight casts in any
-    // scene, and a row per scene is twelve bytes of resident RAM in each. `Spell Control` (resources.assets)
-    // plays each with `AudioPlay` on the Knight's AudioSource, volume 1, pitch 1: `hero_quake_spell_prepare`
-    // entering `Quake Antic`, `hero_quake_spell_impact` entering `Quake1 Land`, `hero_scream_spell` entering
-    // `Scream Antic1`. `["spells"]` admits them to no scene: they are one block (`spell_block`) at one SPU
-    // address that every scene but the few whose stems or bank use it leaves free, uploaded from the chunk of
-    // a scene that carries it and kept until something writes over it (SPELL_ROWS).
-    // Rates by the share of source energy above the new Nyquist, measured on the source WAV (mono, 44,100 Hz):
-    //   hero_quake_spell_prepare 3000 Hz: loss -13.2 dB (-13.7 at 5512, -15.8 at 11025), 0.55 s: what it loses
-    //                  is above 5.5 kHz, so 3000 Hz costs it almost nothing more than 5512.
-    //   hero_quake_spell_impact 3000 Hz: loss -14.1 dB (-16.8 at 5512, -19.9 at 11025), 1.90 s; `gate_slam`'s.
-    //   hero_scream_spell 5512 Hz: loss -12.2 dB (-8.9 at 4000, -15.0 at 8000), 3.03 s; `boss_final_hit`'s.
-    ev(
-        "hero_quake_spell_prepare",
-        "resources.assets",
-        1239,
-        "hero_quake_spell_prepare",
-        3000,
-        &["spells"],
-        99,
-        None,
-    ),
-    ev(
-        "hero_quake_spell_impact",
-        "resources.assets",
-        1167,
-        "hero_quake_spell_impact",
-        3000,
-        &["spells"],
-        99,
-        None,
-    ),
-    ev(
-        "hero_scream_spell",
-        "resources.assets",
-        1197,
-        "hero_scream_spell",
-        5512,
-        &["spells"],
-        99,
-        None,
-    ),    // The Vengefly King's (Fungus1_20_v02, the optional Zote rescue): `Big Buzzer`'s buzz loop (its AudioSource, looped
+    // The Vengefly King's (Fungus1_20_v02, the optional Zote rescue): `Big Buzzer`'s buzz loop (its AudioSource, looped
     // by the guest, `make_loop`), its scream (`Intro Roar`, `Check Dir`) and swoop, the corpse's `boss_final_hit` and
     // `boss_gushing` (the Crossroads_04 rows' clips under their own names), and `Zote Buzzer Control`'s `Land`. Late rows
     // like the others after them: a clip that does not fit the scene's gaps is refused, and its play is a counted miss.
@@ -1208,6 +1167,48 @@ pub const EVENTS: &[Event] = &[
         5512,
         &["scene", "Fungus1_20_v02"],
         86,
+        None,
+    ),
+    // Desolate Dive's and Howling Wraiths' sounds, which no per-scene row can carry: the Knight casts in any
+    // scene, and a row per scene is twelve bytes of resident RAM in each. `Spell Control` (resources.assets)
+    // plays each with `AudioPlay` on the Knight's AudioSource, volume 1, pitch 1: `hero_quake_spell_prepare`
+    // entering `Quake Antic`, `hero_quake_spell_impact` entering `Quake1 Land`, `hero_scream_spell` entering
+    // `Scream Antic1`. `["spells"]` admits them to no scene: they are one block (`spell_block`) at one SPU
+    // address that every scene but the few whose stems or bank use it leaves free, uploaded from the chunk of
+    // a scene that carries it and kept until something writes over it (SPELL_ROWS).
+    // Rates by the share of source energy above the new Nyquist, measured on the source WAV (mono, 44,100 Hz):
+    //   hero_quake_spell_prepare 3000 Hz: loss -13.2 dB (-13.7 at 5512, -15.8 at 11025), 0.55 s: what it loses
+    //                  is above 5.5 kHz, so 3000 Hz costs it almost nothing more than 5512.
+    //   hero_quake_spell_impact 3000 Hz: loss -14.1 dB (-16.8 at 5512, -19.9 at 11025), 1.90 s; `gate_slam`'s.
+    //   hero_scream_spell 5512 Hz: loss -12.2 dB (-8.9 at 4000, -15.0 at 8000), 3.03 s; `boss_final_hit`'s.
+    ev(
+        "hero_quake_spell_prepare",
+        "resources.assets",
+        1239,
+        "hero_quake_spell_prepare",
+        3000,
+        &["spells"],
+        99,
+        None,
+    ),
+    ev(
+        "hero_quake_spell_impact",
+        "resources.assets",
+        1167,
+        "hero_quake_spell_impact",
+        3000,
+        &["spells"],
+        99,
+        None,
+    ),
+    ev(
+        "hero_scream_spell",
+        "resources.assets",
+        1197,
+        "hero_scream_spell",
+        5512,
+        &["spells"],
+        99,
         None,
     ),
 ];
