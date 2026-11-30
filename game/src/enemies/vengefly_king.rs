@@ -15,7 +15,7 @@
 //! Everything here is the `gruz_mother` room module's (host/code_modules.py): the resident side
 //! asks whether the module is in, then calls these.
 use super::{
-    offscreen, project_box_at_depth, Actor, ActorSpec, Draws, Params, Player, RunnerContext, RunnerEvent,
+    draw_bank_parts, Actor, ActorSpec, Draws, Params, Player, RunnerContext, RunnerEvent,
     RunnerEventKind, Runtime, SpawnState, ONE,
 };
 use hk_format::Room;
@@ -320,33 +320,14 @@ pub(super) fn draw(draws: &mut Draws, room: &Room, actor: &Actor, k: &King, spec
             at = (at.0 + spread(r), at.1 + spread(r >> 16));
         }
         if let Some(sprite) = b.frame(k.controller.clip() as usize, k.controller.timer() as u32) {
-            parts(draws, room, &b, sprite, at, k.controller.facing(), camera, flash);
+            draw_bank_parts(draws, room, &b, sprite, at, k.controller.facing(), camera, flash);
         }
     }
     if k.zote_state != ZOTE_NONE {
         if let Some(sprite) = b.frame(Clip::ZoteLand as usize, k.zote_tick as u32) {
             // Zote's sprite faces right as authored.
-            parts(draws, room, &b, sprite, (k.zote[0], k.zote[1]), -1, camera, 0);
+            draw_bank_parts(draws, room, &b, sprite, (k.zote[0], k.zote[1]), -1, camera, 0);
         }
-    }
-}
-fn parts(
-    draws: &mut Draws,
-    room: &Room,
-    bank: &crate::boss_art::Bank,
-    sprite: usize,
-    at: (i32, i32),
-    facing: i32,
-    camera: (i32, i32),
-    flash: u8,
-) {
-    for i in 0..bank.parts(sprite) {
-        let (texture, b) = bank.part(room, sprite, i);
-        let verts = project_box_at_depth(b, at, facing, camera, 0);
-        if offscreen(&verts) || !draws.can_push(texture) {
-            continue;
-        }
-        draws.push(texture, verts, flash);
     }
 }
 

@@ -8001,6 +8001,28 @@ fn project_box(
     }
     verts
 }
+/// Draws one sprite of a boss art bank (`boss_art::Bank`) part by part at `at`, facing `facing`, on the
+/// play plane. Shared and resident: the Moss Knight (`moss_walker` module) and the Vengefly King
+/// (`gruz_mother` module) both draw through it, and a module may not call into another module.
+fn draw_bank_parts(
+    draws: &mut Draws,
+    room: &Room,
+    bank: &crate::boss_art::Bank,
+    sprite: usize,
+    at: (i32, i32),
+    facing: i32,
+    camera: (i32, i32),
+    flash: u8,
+) {
+    for i in 0..bank.parts(sprite) {
+        let (texture, b) = bank.part(room, sprite, i);
+        let verts = project_box_at_depth(b, at, facing, camera, 0);
+        if offscreen(&verts) || !draws.can_push(texture) {
+            continue;
+        }
+        draws.push(texture, verts, flash);
+    }
+}
 fn offscreen(verts: &[(i16, i16); 4]) -> bool {
     verts.iter().all(|v| v.0 < 0)
         || verts.iter().all(|v| v.0 >= 320)
