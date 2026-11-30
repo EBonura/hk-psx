@@ -679,6 +679,11 @@ def actor_sources(sc, bounds=None, summons=True):
                 f'{actor["movement_control"]["kind"]} merged in from an additive scene; only a'
                 ' controller that opts in is admitted from one')
         result.append(actor)
+    # Hornet's Greenpath sightings carry no HealthManager, so the scan above never meets them: their
+    # recognizer finds them by the `Hornet Encounter` FSM and returns records of the same shape
+    # (host/hornet_encounter.py).
+    from hornet_encounter import sources as hornet_sightings
+    result.extend(hornet_sightings(sc, bounds))
     # The Vengefly King's summons are twenty of the scene's Buzzers, parked with it (host/vengefly_king.py).
     kings = [a for a in result if a['movement_supported'] and a['movement_control']['kind'] == 'VengeflyKing']
     if kings and summons:
@@ -1032,6 +1037,19 @@ def generated_actor_records(region):
             # common spec and are never read.
             speed, turn_ticks, turn_cooldown_ticks = 0, 0, 0
             initial_direction, random_start_direction = control['initial_direction'], False
+        elif control['kind'] == 'HornetEncounter':
+            from hornet_encounter import EXTRA_SLOTS as HORNET_SLOTS, VARIANTS as HORNET_VARIANTS
+            names = HORNET_VARIANTS[control['sighting']]['clips']
+            hornet_clips = tuple(slot + '_clip' for slot in HORNET_SLOTS[:len(names) - 2])
+            if any(key not in actor for key in hornet_clips):
+                raise ValueError(f'Hornet Encounter is missing cooked clips: {actor["source"]}')
+            # A sighting with fewer than five clips repeats `walk_clip` in the slots it has no clip for.
+            clips = '[' + ','.join([str(actor[key]) for key in hornet_clips]
+                                   + [str(actor['walk_clip'])] * (len(HORNET_SLOTS) - len(hornet_clips))) + ']'
+            controller = ('hk_sim::ActorController::HornetEncounter {' + f'sighting:{control["sighting_id"]},clips:{clips}' + '}')
+            # The controller owns every velocity and the facing; nothing walks.
+            speed, turn_ticks, turn_cooldown_ticks = 0, 0, 0
+            initial_direction, random_start_direction = control['initial_direction'], False
         elif control['kind'] == 'EggSac':
             if 'idle_clip' not in actor or not actor.get('corpse'):
                 raise ValueError(f'Egg Sac is missing cooked clips or corpse: {actor["source"]}')
@@ -1095,6 +1113,7 @@ def generated_actor_records(region):
             + (shield_clips if control['kind'] == 'ZombieShield' else ()) \
             + (blocker_clips if control['kind'] == 'Blocker' else ()) \
             + (pigeon_clips if control['kind'] == 'Pigeon' else ()) \
+            + (hornet_clips if control['kind'] == 'HornetEncounter' else ()) \
             + (moss_clips if control['kind'] == 'MossWalker' else ()) \
             + (charger_clips if control['kind'] == 'MossCharger' else ()) \
             + (fat_fly_clips if control['kind'] == 'FatFly' else ()) \

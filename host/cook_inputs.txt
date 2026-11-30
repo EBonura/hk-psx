@@ -31,6 +31,8 @@ host/fat_fly.py
 host/hatcher.py
 host/blocker.py
 host/pigeon.py
+# Imported by actors.py: it admits Hornet's three Greenpath sightings and decides their ActorSpec and clip slots.
+host/hornet_encounter.py
 host/zombie_shield.py
 # Imported by actors.py: it admits the Vengefly King and seats its twenty summons.
 host/vengefly_king.py

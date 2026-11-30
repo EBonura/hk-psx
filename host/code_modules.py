@@ -131,7 +131,11 @@ MODULES = {
     'baldur': _sim('baldur', 'blocker') + _actor('advance_baldur', 'advance_blocker'),
     'aspid': _sim('aspid') + _actor('advance_aspid'),
     'hatcher': _sim('hatcher') + _actor('advance_hatcher', 'advance_baby'),
-    'pigeon': _sim('pigeon') + _actor('advance_pigeon', 'pigeon_senses'),
+    # The Pigeon's module also holds Hornet's three Greenpath sightings (game/src/enemies/hornet_encounter.rs and
+    # hk_sim::hornet_encounter): Fungus1_02, Fungus1_10 and Fungus1_30 carry it for her alone, and the resident set has
+    # no code id to spare for a module of its own.
+    'pigeon': _sim('pigeon', 'hornet_encounter') + _actor('advance_pigeon', 'pigeon_senses')
+              + ('*7enemies16hornet_encounter*',),
     # climber_ray_hit stays resident: the SDK scan cannot resolve its
     # modulo-indexed switch table once the table is in a module.
     # Formatting vtables stay resident; only actual controller methods are cold.
@@ -283,7 +287,7 @@ BOOT_MODULES = tuple(m for m in ('title',) if m not in ALWAYS_RESIDENT)
 # enemy rooms) and stay resident.
 KIND_MODULE = {'Crawler': 'crawler', 'FalseKnight': 'false_knight', 'Mawlek': 'mawlek', 'HuskGuard': 'husks', 'ZombieShield': 'husks',
                'Vengefly': 'vengefly', 'Gruzzer': 'gruzzer', 'Baldur': 'baldur', 'Aspid': 'aspid',
-               'Hatcher': 'hatcher', 'HatcherBaby': 'hatcher', 'Pigeon': 'pigeon', 'Climber': 'climber',
+               'Hatcher': 'hatcher', 'HatcherBaby': 'hatcher', 'Pigeon': 'pigeon', 'HornetEncounter': 'pigeon', 'Climber': 'climber',
                'GruzMother': ('gruz_mother', 'gruzzer'), 'GruzzerReserve': 'gruzzer', 'AcidFlyer': 'mosquito', 'Mosquito': 'mosquito', 'MossWalker': 'moss_walker', 'MossKnight': 'moss_walker', 'VengeflyKing': 'gruz_mother', 'MossCharger': 'moss_charger', 'FatFly': 'fat_fly',
                # The Elder Baldur spits Rollers, which run the Baldur's FSM
                # (blocker_roller.rs); both live in the `baldur` module.
