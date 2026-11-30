@@ -46,6 +46,11 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         let v = set && c.env().can_see_hero;
         c.set_bit(1, v);
         r_stateless(c.flags)
+    } else if op == ai::DISTANCE_BETWEEN_POINTS2_D {
+        // DistanceBetweenPoints2D [distanceResult, point1, point2]: Vector2.Distance.
+        let (a, b) = ([c.comp(1, 0), c.comp(1, 1), 0], [c.comp(2, 0), c.comp(2, 1), 0]);
+        c.set(0, distance(a, b));
+        r_stateless(c.flags)
     } else if op == ai::START_WALKER || op == ai::STOP_WALKER || op == ai::SET_WALKER_FACING {
         walker_action(c, op)
     } else if op == ai::FIND_ALERT_RANGE {

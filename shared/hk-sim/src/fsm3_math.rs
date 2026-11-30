@@ -20,6 +20,12 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         let v = c.bit(0);
         c.set_bit(0, !v);
         return crate::fsm3::R_FIN;
+    } else if op == math::BOOL_FLIP_EVERY_FRAME {
+        // BoolFlipEveryFrame [boolVariable]: flips on entry and, with everyFrame, every update.
+        let v = c.bit(0);
+        c.set_bit(0, !v);
+    } else if op == math::SET_VECTOR2_XY {
+        set_vector2_xy(c);
     } else if op == math::FLOAT_MULTIPLY {
         // FloatMultiply [floatVariable, multiplyBy]
         let v = mul_shr_i32(c.fixed(0), c.fixed(1), 16);
@@ -55,4 +61,24 @@ fn random_float(c: &mut Ctx<'_, '_>) {
         }
     };
     c.set(2, v);
+}
+
+/// SetVector2XY [vector2Variable, vector2Value, x, y]: the variable (a null one is left alone) takes the value if it is set,
+/// then each component that is set.
+#[inline(never)]
+fn set_vector2_xy(c: &mut Ctx<'_, '_>) {
+    if c.is_none(0) {
+        return;
+    }
+    let mut v = [c.comp(0, 0), c.comp(0, 1)];
+    if !c.is_none(1) {
+        v = [c.comp(1, 0), c.comp(1, 1)];
+    }
+    for k in 0..2u8 {
+        if !c.is_none(2 + k) {
+            v[k as usize] = c.fixed(2 + k);
+        }
+    }
+    c.set_comp(0, 0, v[0]);
+    c.set_comp(0, 1, v[1]);
 }

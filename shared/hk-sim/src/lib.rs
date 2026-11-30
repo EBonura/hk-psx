@@ -32,6 +32,7 @@ pub mod fsm_actor;
 pub mod fsm3_math;
 pub mod fsm3_object;
 pub mod fsm3_playerdata;
+pub mod fsm3_raycast;
 pub mod fsm3_timers;
 pub mod fsm3_transform;
 pub mod gruz_mother;

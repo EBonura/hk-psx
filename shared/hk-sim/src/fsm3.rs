@@ -170,6 +170,9 @@ pub struct Env {
     pub scale_x: i32,
     /// The clip AudioPlayRandom picked this step (an index into its list).
     pub sound_pick: u8,
+    /// The room's terrain edges (Q16.16 segments, layer Terrain) that RayCast2d casts against; null with no terrain.
+    pub terrain: *const [i32; 4],
+    pub terrain_count: u16,
     /// The save record's PlayerData reserve (null when the tree has no business with it) and the writes made.
     pub pd: *mut i32,
     pub pd_writes: u16,
@@ -242,6 +245,8 @@ impl Env {
             walker_senses: 0,
             scale_x: crate::ONE,
             sound_pick: 0,
+            terrain: core::ptr::null(),
+            terrain_count: 0,
             pd: core::ptr::null_mut(),
             pd_writes: 0,
             trigger: 0,
@@ -771,8 +776,8 @@ pub fn refuse(_c: &mut Ctx<'_, '_>, _op: u8) -> u16 {
 #[inline(never)]
 fn dispatch(c: &mut Ctx<'_, '_>, family: u8, op: u8) -> u16 {
     use crate::{
-        fsm3_ai, fsm3_animation, fsm3_audio, fsm3_events, fsm3_flow, fsm3_math, fsm3_object, fsm3_playerdata,
-        fsm3_fx, fsm3_timers, fsm3_transform,
+        fsm3_ai, fsm3_animation, fsm3_audio, fsm3_events, fsm3_flow, fsm3_fx, fsm3_math, fsm3_object,
+        fsm3_playerdata, fsm3_raycast, fsm3_timers, fsm3_transform,
     };
     // A boss tree runs the boss tier's handlers, which act on its scene objects (fsm3_world.rs).
     #[cfg(feature = "boss")]
@@ -786,6 +791,7 @@ fn dispatch(c: &mut Ctx<'_, '_>, family: u8, op: u8) -> u16 {
         3 => fsm3_timers::entry(c, op),
         4 => fsm3_transform::entry(c, op),
         5 => fsm3_ai::entry(c, op),
+        6 => fsm3_raycast::entry(c, op),
         7 => fsm3_animation::entry(c, op),
         8 => fsm3_object::entry(c, op),
         9 => fsm3_audio::entry(c, op),

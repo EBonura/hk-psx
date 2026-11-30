@@ -24,6 +24,8 @@ struct Fsm {
     pool: Vec<i32>,
     /// Array lists: a count word, then the elements (an ARRAY operand's payload is the word index of the count).
     arrays: Vec<u16>,
+    /// Object handle slots (each starts unset).
+    objs: u16,
     start: u8,
 }
 fn op(tag: u16, payload: u16) -> u16 {
@@ -106,6 +108,7 @@ fn assemble(fsms: &[Fsm], events: usize, queue: u8) -> Vec<u8> {
             b.extend(v.to_le_bytes());
         }
         let init_at = b.len();
+        b.extend(std::iter::repeat(NONE8).take(fsm.objs as usize));
         let end = b.len();
         let d = dir_at + f3::DIR * f;
         let rec = &mut b[d..d + f3::DIR];
@@ -115,6 +118,7 @@ fn assemble(fsms: &[Fsm], events: usize, queue: u8) -> Vec<u8> {
         rec[3] = fsm.states.iter().map(|s| s.actions.len()).max().unwrap_or(0).div_ceil(8) as u8;
         rec[4..6].copy_from_slice(&fsm.cells.to_le_bytes());
         rec[6..8].copy_from_slice(&fsm.bits.to_le_bytes());
+        rec[8..10].copy_from_slice(&fsm.objs.to_le_bytes());
         rec[10] = fsm.scratch;
         for (k, v) in [start, globals_at, arrays_at, pool_at, init_at, end].iter().enumerate() {
             rec[12 + 2 * k..14 + 2 * k].copy_from_slice(&(*v as u16).to_le_bytes());
@@ -127,7 +131,7 @@ fn assemble(fsms: &[Fsm], events: usize, queue: u8) -> Vec<u8> {
     b
 }
 fn fsm(states: Vec<State>) -> Fsm {
-    Fsm { states, globals: vec![], cells: 1, bits: 2, scratch: 0, pool: vec![], arrays: vec![], start: 0 }
+    Fsm { states, globals: vec![], cells: 1, bits: 2, scratch: 0, pool: vec![], arrays: vec![], objs: 0, start: 0 }
 }
 
 struct Run {
@@ -438,4 +442,103 @@ fn walker_actions_drive_the_actors_walker() {
     assert_eq!((w.state(), w.facing()), (walker::WALKING, 1));
     assert_eq!(run.env.vel[0], 65536);
     assert!(w.turn_cooldown() < 0);
+}
+
+// ---- batch 2: the line-of-sight child FSM's types (hero_detect_lineofsight) ----
+
+#[test]
+fn get_hero_set_vector2_xy_and_distance_between_points2d() {
+    // GetHero [obj0]; SetVector2XY [cell0..1, None, x 3, y None] then [cell2..3, cell0..1 (value), None, y 4];
+    // DistanceBetweenPoints2D [cell4, cell0..1, cell2..3]: |(3, 0) - (3, 4)| = 4.
+    let f = Fsm {
+        cells: 5,
+        objs: 1,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(8, ops::object::GET_HERO, 0, vec![op(f3::T_OBJ, 0)]),
+                act(1, ops::math::SET_VECTOR2_XY, 0, vec![cell(0), none(), lit(3), none()]),
+                act(1, ops::math::SET_VECTOR2_XY, 0, vec![cell(2), cell(0), none(), lit(4)]),
+                act(5, ops::ai::DISTANCE_BETWEEN_POINTS2_D, 0, vec![cell(4), cell(0), cell(2)]),
+            ],
+        )])
+    };
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    let t = run.tree();
+    assert_eq!(t.obj(0, 0), f3::ENT_HERO);
+    assert_eq!((t.cell(0, 0), t.cell(0, 1)), (3 * 65536, 0));
+    assert_eq!((t.cell(0, 2), t.cell(0, 3)), (3 * 65536, 4 * 65536));
+    assert_eq!(t.cell(0, 4), 4 * 65536);
+}
+
+#[test]
+fn bool_flip_every_frame_flips_each_update() {
+    let f = fsm(vec![state(&[], vec![act(1, ops::math::BOOL_FLIP_EVERY_FRAME, F_UPDATE, vec![bit(0)])])]);
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    // Entry flips, then the same tick's update pass flips again.
+    assert!(!run.tree().bit_value(0, 0));
+    run.tree().step(PH_UPDATE);
+    assert!(run.tree().bit_value(0, 0));
+}
+
+#[test]
+fn ray_cast2d_hits_the_terrain_raises_its_event_and_repeats() {
+    // RayCast2d (owner) [fromPosition None, direction (1, 0) pool, space world, distance 10, min None, max None, hitEvent E1,
+    // storeDidHit bit0, hitObject None, point None, normal None, distance cell0, fraction None, repeatInterval 2,
+    // layerMask [8], invert false, debugColor None, debug false, slot 0]. A wall at x 6: hit at 6, E1 -> state 1, where a
+    // second cast with interval 2 repeats every second update.
+    let cast = |event: u16, interval: i32| {
+        act(
+            6,
+            ops::raycast::RAY_CAST2D,
+            f3::F_OWNER | F_UPDATE,
+            vec![
+                none(),
+                op(T_CONST, 0),
+                lit(0),
+                lit(10),
+                none(),
+                none(),
+                event,
+                bit(0),
+                none(),
+                none(),
+                none(),
+                cell(0),
+                none(),
+                lit(interval),
+                op(f3::T_ARRAY, 0),
+                lit(0),
+                none(),
+                lit(0),
+                lit(0),
+            ],
+        )
+    };
+    let mut f = Fsm {
+        scratch: 2,
+        ..fsm(vec![state(&[(1, 1)], vec![cast(ev(1), 0)]), state(&[], vec![cast(none(), 2)])])
+    };
+    f.pool = vec![65536, 0];
+    f.arrays = vec![1, lit(8)];
+    let mut run = Run::new(&[f], 2, 0);
+    let wall = Box::leak(Box::new([[6 * 65536, -65536, 6 * 65536, 65536]]));
+    run.env.terrain = wall.as_ptr();
+    run.env.terrain_count = 1;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1, "the hit raised E1");
+    assert!(run.tree().bit_value(0, 0));
+    assert_eq!(run.tree().cell(0, 0), 6 * 65536);
+    // The kernel runs the new state's update pass in the tick it entered it, which counted `repeat` down once; with the
+    // terrain gone, the next update casts again and misses, then one update waits and the one after casts.
+    run.env.terrain_count = 0;
+    run.tree().step(PH_UPDATE);
+    assert!(!run.tree().bit_value(0, 0), "the second update since the cast casts again and misses");
+    run.env.terrain_count = 1;
+    run.tree().step(PH_UPDATE);
+    assert!(!run.tree().bit_value(0, 0), "one update after a cast: no cast");
+    run.tree().step(PH_UPDATE);
+    assert!(run.tree().bit_value(0, 0), "two after: it casts and hits");
 }
