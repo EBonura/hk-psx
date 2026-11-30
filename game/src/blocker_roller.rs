@@ -155,6 +155,10 @@ pub fn tick(
                 r.grounded = false;
             }
             baldur::Action::Play(clip) => {
+                // `Start` and `Stop` play `roller_curl`, as a placed Baldur's.
+                if matches!(clip, baldur::Clip::Start | baldur::Clip::Stop) {
+                    crate::scene_sfx::play_at(crate::scene_sfx::ROLLER_CURL, [r.x, r.y]);
+                }
                 r.clip = clip;
                 r.age = 0;
             }
@@ -175,7 +179,14 @@ pub fn tick(
     };
     let old_x = player.x;
     player.step(p, r.vx.signum(), false, count, &edge);
+    let was_wall = r.wall;
     r.wall = r.vx != 0 && player.x != old_x + r.vx / 60;
+    if r.wall && !was_wall {
+        crate::scene_sfx::play_at(crate::scene_sfx::ROLLER_HIT_WALL, [r.x, r.y]);
+    }
+    if r.controller.phase() == baldur::Phase::Roll {
+        crate::scene_sfx::loop_near(crate::scene_sfx::ROLLER_ROLLING, [r.x, r.y], 4096, 4096);
+    }
     if r.recoil_left != 0 {
         r.recoil_left -= 1;
         p.speed = RECOIL_SPEED;

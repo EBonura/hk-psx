@@ -26,6 +26,11 @@
   ],
   [
     "hk_psx::dialogue::prepare",
+    "shaman",
+    "hk_psx::shaman::live::prepare"
+  ],
+  [
+    "hk_psx::dialogue::prepare",
     "toll",
     "hk_psx::toll::live::prepare"
   ],
@@ -273,6 +278,11 @@
     "hk_psx::frame::interact",
     "hornet_art",
     "hk_psx::enemies::hornet::convo_tick"
+  ],
+  [
+    "hk_psx::frame::interact",
+    "shaman",
+    "hk_psx::shaman::live::tick"
   ],
   [
     "hk_psx::frame::interact",

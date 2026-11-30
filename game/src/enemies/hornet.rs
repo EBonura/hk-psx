@@ -37,7 +37,6 @@ pub struct State {
     convo_prev: u16,
     /// The Cloak was already the Knight's when the room began (no item get), and the ticks its item-get panel has left.
     cloak_seen: bool,
-    cloak_ticks: u16,
     /// The boss bank reader's index and draw queue (boss_bank.rs).
     boss: crate::boss_bank::Mem,
     /// The panel closed since the fight last looked: `CONVO_FINISH`.
@@ -146,16 +145,18 @@ pub fn tick(
         s.convo_open = false;
         s.done = false;
         s.cloak_seen = crate::persist::player(crate::persist::HAS_DASH);
-        s.cloak_ticks = 0;
     }
-    // `Shiny Control`'s big item: the Cloak taken in this room is announced.
+    // `Shiny Control`'s big item: the Cloak taken in this room is announced, on the resident card (dialogue.rs), which holds
+    // while this room's modules change under it.
     if !s.cloak_seen && crate::persist::player(crate::persist::HAS_DASH) {
         s.cloak_seen = true;
-        s.cloak_ticks = 60 * 8;
+        // black_box: the compiler would otherwise fold the lines into immediate string addresses (docs/SCENE-SPECS.md,
+        // hk-resident 11-03).
+        crate::dialogue::card_open(core::hint::black_box(HORNET_ITEM), 60 * 8);
     }
     // With the Cloak taken she has nothing left to do: her fight code (half of the room's pool) is given back, so the Knight's
     // ability art is read into it while the item panel is still up and the first dash draws its effect (modules.rs `retire_boss`).
-    // The panel's countdown and its Cross and Circle (`convo_tick`) live in `hornet_art`, which stays.
+    // The card's countdown and its Cross and Circle are the resident card's (`dialogue::card_tick`).
     if s.cloak_seen {
         crate::modules::retire_boss();
     }
@@ -269,10 +270,7 @@ pub fn tick(
     // `Run`'s `AudioPlayInState`: her own AudioSource's footstep loop sounds while the state lasts. The tree asks for it on
     // entry only and stops it explicitly on three of Run's exits, so the state itself is what keys it here.
     if s.fight.phase == Phase::Fighting && s.fight.boss.tree().state(0) == HORNET_RUN_STATE {
-        crate::scene_sfx::loop_tick(crate::scene_sfx::HORNET_RUN_LOOP, 4096);
-    } else {
-        // Only her own loop: the slot may be another source's.
-        crate::scene_sfx::loop_stop(crate::scene_sfx::HORNET_RUN_LOOP);
+        crate::scene_sfx::loop_offer(crate::scene_sfx::HORNET_RUN_LOOP, 4096, 4096);
     }
     if convo {
         if HORNET_CONVO.is_empty() {
@@ -320,7 +318,9 @@ pub fn draw(_draws: &mut Draws, room: &Room, camera: (i32, i32)) {
     if !crate::boss_bank::attach(room, HORNET_BANK_ID) {
         return;
     }
-    let flash = s.fight.health.flash;
+    // `EnemyHitEffectsUninfected.RecieveHitEffect` calls `SpriteFlash.flashFocusHeal`: white (amount 0.85, 0.35 s down), not
+    // the infected orange. The port's white flash is the False Knight's (full white, the shared 16-tick fade).
+    let flash = super::white(s.fight.health.flash);
     let (tree, world) = match s.fight.phase {
         Phase::Asleep | Phase::Fighting => (0u8, &s.fight.boss.world),
         Phase::Dying => (1u8, s.fight.corpse_world()),
@@ -388,11 +388,7 @@ pub fn convo_tick(bits: u16) {
     let Some(s) = state_block() else { return };
     let pressed = bits & !s.convo_prev;
     s.convo_prev = bits;
-    s.cloak_ticks = s.cloak_ticks.saturating_sub(1);
     let (cross, circle) = (0x4000, 0x2000);
-    if s.cloak_ticks != 0 && pressed & (cross | circle) != 0 {
-        s.cloak_ticks = 0;
-    }
     if !s.convo_open {
         return;
     }
@@ -407,20 +403,7 @@ pub fn convo_tick(bits: u16) {
 /// Her greeting's panel for this frame, composed after the HUD's (`dialogue::prepare`). True while it is up.
 #[inline(never)]
 pub fn convo_prepare() -> bool {
-    use crate::dialogue::{panel_box, panel_text, panel_width};
     let Some(s) = state_block() else { return false };
-    if s.cloak_ticks != 0 && !s.convo_open {
-        // The conversation box's line pitch.
-        const ROW: i16 = 16;
-        let y = panel_box(HORNET_ITEM.len() as i16);
-        // black_box: the compiler would otherwise fold the four lines into immediate string addresses, and the SDK
-        // overlay tool pairs a hoisted `lui` in a branch delay slot with the wrong `addiu`, so whether it passes its
-        // `.data` bounds check would depend on where the linked data ends (docs/SCENE-SPECS.md, hk-resident 11-03).
-        for (i, line) in core::hint::black_box(HORNET_ITEM).iter().enumerate() {
-            panel_text(160 - panel_width(line) / 2, y + i as i16 * ROW, line);
-        }
-        return true;
-    }
     if !s.convo_open {
         return false;
     }

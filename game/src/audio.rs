@@ -464,6 +464,13 @@ pub fn pool_set_gain(claim: Claim, gain: i16) {
     }
 }
 
+/// Set the pitch register of the sound `claim` keyed, if it still has its voice (a loop's SetAudioPitch).
+pub fn pool_set_pitch(claim: Claim, pitch: u16) {
+    if pool_holds(claim) {
+        Voice::new(claim.voice).set_pitch(Pitch::raw(pitch));
+    }
+}
+
 /// Stop the sound `claim` keyed and free its voice; nothing when a heavier sound took it.
 pub fn pool_stop(claim: Claim) {
     if pool_holds(claim) {

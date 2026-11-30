@@ -41,6 +41,9 @@ enum Phase {
     RespawnedGround,
     Lying(u16),
     Rising(u16),
+    /// Vengeful Spirit's pickup: the Knight lies where he woke (`Wake Up Ground`'s lying frame) until the Shaman's
+    /// `Regain Control` (`rise`).
+    Prone,
     Sitting(u16),
     GettingOff(u16),
 }
@@ -60,6 +63,9 @@ pub static mut HK_BENCH_RESTS: u32 = 0;
 pub static mut HK_BENCH_WAKES: u32 = 0;
 #[no_mangle]
 pub static mut HK_GROUND_WAKES: u32 = 0;
+/// Whether the bench or a wake holds the Knight (any phase but Idle), for the routes.
+#[no_mangle]
+pub static mut HK_BENCH_HOLDS: u8 = 0;
 #[derive(Clone, Copy, Default)]
 pub struct Events {
     /// Rest Burst this tick: heal to full and set the respawn marker, then save.
@@ -89,7 +95,18 @@ impl State {
                 | Phase::RespawnedGround
                 | Phase::Lying(_)
                 | Phase::Rising(_)
+                | Phase::Prone
         )
+    }
+    /// After the black of Vengeful Spirit's pickup: lying until `rise`.
+    pub fn prone(&mut self) {
+        self.phase = Phase::Prone;
+    }
+    /// `Regain Control`: he gets up (`Wake Up Ground`'s rising frames), then stands.
+    pub fn rise(&mut self) {
+        if self.phase == Phase::Prone {
+            self.phase = Phase::Rising(0);
+        }
     }
     pub fn locks_control(&self) -> bool {
         self.phase != Phase::Idle
@@ -118,7 +135,8 @@ impl State {
             | Phase::Waking(_)
             | Phase::RespawnedGround
             | Phase::Lying(_)
-            | Phase::Rising(_) => None,
+            | Phase::Rising(_)
+            | Phase::Prone => None,
             Phase::Sitting(t) => Some(if t < 18 {
                 (self.clip_base as usize, t as u32)
             } else {
@@ -148,6 +166,8 @@ impl State {
             Phase::Asleep(t) => Some((ability_art::SIT_FALL_ASLEEP, u32::from(t))),
             Phase::Waking(t) => Some((ability_art::WAKE_TO_SIT, u32::from(t))),
             Phase::Lying(t) => Some((ability_art::WAKE_GROUND_LIE, u32::from(t))),
+            // Only once the lying art is in (it streams with the scene, `carry_streamed_art`); he stands until then.
+            Phase::Prone if ability_art::ready(ability_art::WAKE_GROUND_LIE) => Some((ability_art::WAKE_GROUND_LIE, 0)),
             Phase::Rising(t) => Some((ability_art::WAKE_GROUND_RISE, u32::from(t))),
             _ => None,
         }
@@ -175,6 +195,9 @@ impl State {
         leave: bool,
     ) -> Events {
         let mut events = Events::default();
+        unsafe {
+            HK_BENCH_HOLDS = u8::from(self.phase != Phase::Idle);
+        }
         match self.phase {
             Phase::Idle => {
                 if !(grounded && can_control) {
@@ -250,6 +273,8 @@ impl State {
                     Phase::Lying(t + 1)
                 };
             }
+            // Held until the Shaman's `Regain Control` (`rise`).
+            Phase::Prone => {}
             Phase::Rising(t) => {
                 self.phase = if u32::from(t) + 1 >= WAKE_GROUND_TICKS - LYING_TICKS {
                     Phase::Idle

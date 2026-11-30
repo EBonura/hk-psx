@@ -190,8 +190,15 @@ mod live {
             HK_SLY_PAGE = convo.page().map_or(0, |p| u32::from(p) + 1);
             HK_SLY_RESCUED = u32::from(rescued);
         }
+        // `Audio` keys `Sly_dazed_loop` from the start of the scene; `Box Up` fades it, and once he is up and gone it
+        // goes with him.
+        if scene == SLY_SCENE && convo.page().is_none() && !rescued {
+            crate::scene_sfx::loop_near(crate::scene_sfx::SLY_DAZED_LOOP, SLY_MARKER, 4096, 4096);
+        }
         if event.opened {
             crate::audio::ui_confirm();
+            // `Meet 2` speaks `Sly_wake_talk`, `Repeat` `Sly_talk_03`.
+            crate::scene_sfx::voice(&[if event.rescued { crate::scene_sfx::SLY_WAKE_TALK } else { crate::scene_sfx::SLY_TALK_03 }]);
         }
     }
     /// Compose the panel or the prompt label. False when there is nothing of

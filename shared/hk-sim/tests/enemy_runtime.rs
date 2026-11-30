@@ -623,7 +623,46 @@ mod scene_sfx {
     pub fn play_pitched(_event: u8, _scale: u32) {
         crate::boss_effects::record("scene voice");
     }
-    pub fn loop_tick(_event: u8, _level: i32) {}
+    // The families' own clips and looped AudioSources (game/src/scene_sfx.rs): silent here.
+    pub const BUZZER_STARTLE_01: u8 = 37;
+    pub const BUZZER_STARTLE_02: u8 = 38;
+    pub const BUZZER_STARTLE_03: u8 = 39;
+    pub const HATCHER_GIVE_BIRTH: u8 = 40;
+    pub const ROLLER_CURL: u8 = 41;
+    pub const ROLLER_HIT_WALL: u8 = 42;
+    pub const MOSS_FLYER_WALKER_EMERGE: u8 = 43;
+    pub const CEILING_DROPPER_LOOK_2: u8 = 44;
+    pub const CEILING_DROPPER_LOOK_4: u8 = 45;
+    pub const CEILING_DROPPER_LOOK_5: u8 = 46;
+    pub const SPITTING_ZOMBIE_SPIT: u8 = 47;
+    pub const MOSS_CHARGER_EMERGE: u8 = 48;
+    pub const MOSS_CHARGER_LEAFY_EXPLODE: u8 = 49;
+    pub const MOSS_CHARGER_RETURN: u8 = 50;
+    pub const GRUB_BURROW: u8 = 51;
+    pub const FLUKE_FAIRY_CALL: u8 = 52;
+    pub const MOSQUITO_CHARGE_PREPARE: u8 = 53;
+    pub const MOSQUITO_CHARGE_CHARGE: u8 = 54;
+    pub const MOSQUITO_WALL_HIT: u8 = 55;
+    pub const BUZZER_FLY: u8 = 56;
+    pub const FLY_FLYING: u8 = 57;
+    pub const CLIMER: u8 = 58;
+    pub const CRAWLER: u8 = 59;
+    pub const SPITTER_FLY_LOOP: u8 = 60;
+    pub const HATCHER_FLY_LOOP: u8 = 61;
+    pub const ROLLER_ROLLING: u8 = 62;
+    pub const MOSS_WALKER_FOOTSTEP_LOOP: u8 = 63;
+    pub const MOSQUITO_FLY_LOOP: u8 = 64;
+    pub const MOSS_CHARGER_CHARGING: u8 = 65;
+    pub const MOSS_CHARGER_SMALL_RUN: u8 = 66;
+    pub const MOSSY_VAGABONDS_INFECTED_THROB: u8 = 67;
+    pub const BLOCKER_OPEN: u8 = 68;
+    pub const BLOCKER_CLOSE: u8 = 69;
+    pub const BLOCKER_SPIT: u8 = 70;
+    pub const BLOCKER_SPIT_B: u8 = 71;
+    pub fn loop_offer(_event: u8, _level: i32, _scale: u32) {}
+    pub fn loop_near(_event: u8, _at: [i32; 2], _volume: i32, _scale: u32) {}
+    pub fn play_at(_event: u8, _at: [i32; 2]) {}
+    pub fn play_any_at(_table: &[u8], _at: [i32; 2]) {}
     pub fn loop_stop(_event: u8) {}
     pub fn corpse_smash(_at: [i32; 2]) {}
     pub fn nail_reject(_at: [i32; 2]) {}

@@ -209,7 +209,27 @@ mod live {
     pub fn tick(hero_x: i32, geo: &mut crate::geo::World) {
         let king = unsafe { &mut *(&raw mut KING) };
         let at_cap = geo.active() >= crate::geo::MAX_COINS;
-        if let Some(n) = king.step(&mut Store, hero_x, at_cap) {
+        let before = king.state;
+        let paid = king.step(&mut Store, hero_x, at_cap);
+        {
+            use crate::scene_sfx as sfx;
+            // `Beckon` waves, `Cheer?` cheers, `Gift Anim` plays one of two cheers; his belly loop plays from the
+            // start of the scene (volume 0.75).
+            if king.state != before {
+                let table: &[u8] = if king.state == BECKON {
+                    &[sfx::GRUB_KING_WAVE]
+                } else if king.state == CHEER {
+                    &[sfx::GRUB_KING_CHEER_01]
+                } else if king.state == GIFT {
+                    &[sfx::GRUB_KING_CHEER_03, sfx::GRUB_KING_CHEER_02]
+                } else {
+                    &[]
+                };
+                sfx::voice(table);
+            }
+            sfx::loop_offer(sfx::FAT_GRUBFATHER_GRUBS_BELLY_LOOP, 3072, 4096);
+        }
+        if let Some(n) = paid {
             match REWARDS[n - 1] {
                 Reward::Geo(value, y) => {
                     let fling = crate::geo::Fling { speed: REWARD_SPEED, angle: REWARD_ANGLE, spread: [0, 0] };

@@ -140,6 +140,20 @@ impl Shaman {
             None
         }
     }
+    /// The tick in a scene whose rooms do not carry the `shaman` module: what `step` does away from the Mound
+    /// (the scene is noted, so entering the Mound again runs `Check Summoned`; nothing is open).
+    pub fn idle(&mut self, scene: usize, bits: u16) {
+        self.previous = bits;
+        if bits & ACTIONS == 0 {
+            self.release = false;
+        }
+        if scene != self.scene {
+            self.scene = scene;
+            self.phase = None;
+            self.orb = false;
+        }
+        self.prompt = None;
+    }
     pub fn cancel(&mut self) {
         // A hit only closes a conversation; the pickup has taken control.
         if matches!(self.phase, Some(Phase::Talk(..))) {
@@ -385,8 +399,38 @@ mod live {
     pub fn shade() -> u8 {
         me().shade()
     }
+    /// Away from the Mound's rooms (the module is not resident).
+    pub fn idle(scene: usize, bits: u16) {
+        me().idle(scene, bits)
+    }
+    /// One tick. The `shaman` room module's entry (host/code_modules.py), with `Shaman::step`: never inlined.
+    #[inline(never)]
     pub fn tick(scene: usize, body: [i32; 4], eligible: bool, bits: u16) -> Event {
+        let before = me().phase;
         let event = me().step(&mut Store, scene, body, eligible, bits);
+        {
+            use crate::scene_sfx as sfx;
+            let now = me().phase;
+            // `Conversation Control`: `Meet` speaks one of four, `Summoned 1` and the later talks `Shaman_04`,
+            // `Summoned 2` `Shaman_03`; `Summon Anim` charges the spell and `Spell Appear` brings it.
+            if event.opened {
+                if let Some(Phase::Talk(talk, _)) = now {
+                    if talk == Talk::Meet {
+                        sfx::voice(&[sfx::SHAMAN_01, sfx::SHAMAN_02, sfx::SHAMAN_03, sfx::SHAMAN_04]);
+                    } else if talk == Talk::Summoned2 {
+                        sfx::voice(&[sfx::SHAMAN_03]);
+                    } else {
+                        sfx::voice(&[sfx::SHAMAN_04]);
+                    }
+                }
+            }
+            if now == Some(Phase::Summon(0)) && before != now {
+                sfx::voice(&[sfx::SHAMAN_CHARGING_SPELL]);
+            }
+            if now == Some(Phase::Appear(0)) && before != now {
+                sfx::voice(&[sfx::SHAMAN_SPELL]);
+            }
+        }
         unsafe {
             HK_SHAMAN_STATE = u32::from(state(&Store));
             HK_SHAMAN_TALKS += u32::from(event.opened);
@@ -484,17 +528,25 @@ mod live {
     /// Once per rendered frame, whatever the dialogue panel draws.
     pub fn prepare_veil() {
         let shade = me().shade();
+        // The spell taken: the view whites out over the rumble's last fifth of a second, then goes black.
+        let flash = match me().phase {
+            Some(Phase::Absorb(t)) if t + FLASH_TICKS >= ABSORB_TICKS => ((t + FLASH_TICKS - ABSORB_TICKS) * 255 / FLASH_TICKS) as u8,
+            _ => 0,
+        };
         unsafe {
-            VEILED = shade != 0;
-            VEIL = QuadGouraudBlended::new(
-                [(0, 0), (320, 0), (0, 240), (320, 240)],
-                [(shade, shade, shade); 4],
-                BlendMode::Subtract,
-            );
+            VEILED = shade != 0 || flash != 0;
+            VEIL = if flash != 0 {
+                QuadGouraudBlended::new([(0, 0), (320, 0), (0, 240), (320, 240)], [(flash, flash, flash); 4], BlendMode::Add)
+            } else {
+                QuadGouraudBlended::new([(0, 0), (320, 0), (0, 240), (320, 240)], [(shade, shade, shade); 4], BlendMode::Subtract)
+            };
         }
     }
+    const FLASH_TICKS: u16 = 12;
+    /// The `shaman` module's (dialogue::prepare asks only where it is resident): never inlined.
+    #[inline(never)]
     pub fn prepare(camera: (i32, i32)) -> bool {
-        use crate::dialogue::{panel_box, panel_pages, panel_prompt, panel_text, panel_width};
+        use crate::dialogue::{panel_pages, panel_prompt, panel_text, panel_width};
         let s = me();
         match s.phase {
             Some(Phase::Talk(talk, page)) => {
@@ -502,10 +554,12 @@ mod live {
                 true
             }
             Some(Phase::Message) => {
-                // The conversation box's line pitch.
+                // The spell's full-screen card, as the Cloak's: its name in capitals, then the lines.
+                use crate::dialogue::{caps_text, caps_width, item_card, CARD_LINE_Y, CARD_NAME_Y};
                 const ROW: i16 = 16;
-                let y = panel_box(2 + SPELL_NOTE.len() as i16);
-                panel_text(160 - panel_width(SPELL_NAME) / 2, y, SPELL_NAME);
+                item_card(CARD_LINE_Y + (1 + SPELL_NOTE.len() as i16) * ROW);
+                caps_text(160 - caps_width(SPELL_NAME) / 2, CARD_NAME_Y, SPELL_NAME, 0x80);
+                let y = CARD_LINE_Y - ROW;
                 let o = "O";
                 let w = panel_width(TAP) + 6 + panel_width(o) + 6 + panel_width(SPELL_LINE);
                 let x = 160 - w / 2;

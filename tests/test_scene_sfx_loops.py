@@ -1,4 +1,5 @@
-"""The scene banks' shared loop slot: a looping source stops only its own loop (tests/scene_sfx_loop_runtime.rs)."""
+"""The scene banks' shared loop slot: a looping source stops only its own loop, and a frame with no offer
+ends it (tests/scene_sfx_loop_runtime.rs)."""
 import os
 from pathlib import Path
 import subprocess

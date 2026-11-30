@@ -68,11 +68,31 @@ pub static mut HK_SCENE_SFX_SCENE: u32 = 0;
 /// carrying scene's bank uploads them (`SPELL_CARRIED`), cleared when anything writes those bytes.
 static mut SPELL_READY: bool = false;
 
-/// An ENTRIES row as cooked: (event, SPU address / 8, chunk offset / 16, bytes / 16, rate, pitch register).
+/// An entry row as cooked: (event, SPU address / 8, chunk offset / 16, bytes / 16, rate, pitch register).
 type Packed = (u8, u16, u16, u16, u16, u16);
-fn entries(scene: usize) -> &'static [Packed] {
-    let (_, _, first, count, _) = BANKS[scene];
-    &ENTRIES[first as usize..first as usize + count as usize]
+/// The resident scene's rows, read off the head of its chunk at `upload` (the cook puts them there, so only one
+/// scene's rows are ever in RAM), and how many there are.
+static mut ROWS: [Packed; MAX_ROWS] = [(0, 0, 0, 0, 0, 0); MAX_ROWS];
+static mut ROW_COUNT: usize = 0;
+/// The resident bank's rows: empty unless one is resident (`CURRENT`).
+fn entries() -> &'static [Packed] {
+    // SAFETY: the rows are only written by `upload`, on the main thread, between plays.
+    unsafe { &*core::ptr::slice_from_raw_parts(core::ptr::addr_of!(ROWS).cast::<Packed>(), ROW_COUNT) }
+}
+/// `scene`'s rows from the head of its checked chunk (host/hk-cook/src/scene_sfx.rs `frame_rows`): 12 bytes each, the
+/// event, a zero, then five little-endian u16s.
+fn read_rows(scene: usize, bytes: &[u8]) {
+    let n = (BANKS[scene].2 as usize).min(MAX_ROWS);
+    let half = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+    for i in 0..n {
+        let at = i * 12;
+        unsafe {
+            ROWS[i] = (bytes[at], half(at + 2), half(at + 4), half(at + 6), half(at + 8), half(at + 10));
+        }
+    }
+    unsafe {
+        ROW_COUNT = n;
+    }
 }
 /// A row widened: (event, SPU address, chunk offset, bytes, rate, pitch register).
 fn unpack(e: &Packed) -> (u8, u32, u32, u32, u32, u16) {
@@ -80,7 +100,7 @@ fn unpack(e: &Packed) -> (u8, u32, u32, u32, u32, u16) {
 }
 /// The chunk `scene`'s group carries: its length and FNV-1a.
 pub const fn chunk(scene: usize) -> (usize, u32) {
-    let (len, fnv, _, _, _) = BANKS[scene];
+    let (len, fnv, _, _) = BANKS[scene];
     (len as usize, fnv)
 }
 /// The resident bank is gone (a new admission began, or something else wrote
@@ -88,6 +108,7 @@ pub const fn chunk(scene: usize) -> (usize, u32) {
 pub fn invalidate() {
     unsafe {
         CURRENT = NONE;
+        ROW_COUNT = 0;
         SWITCH_CLOCK = SWITCH_IDLE;
         LOOPING = None;
         HK_SCENE_SFX_SCENE = 0;
@@ -100,7 +121,7 @@ pub fn overwritten(lo: u32, hi: u32) {
     spell_overwritten(lo, hi);
     let current = unsafe { CURRENT };
     if current != NONE
-        && entries(current)
+        && entries()
             .iter()
             .map(unpack)
             .any(|(_, a, _, n, _, _)| a < hi && lo < a + n)
@@ -122,14 +143,15 @@ fn spell_overwritten(lo: u32, hi: u32) {
 pub fn upload(scene: usize, bytes: &[u8]) {
     stop_all();
     invalidate();
-    let (size, _, _, _, spells) = BANKS[scene];
+    let (size, _, _, spells) = BANKS[scene];
     assert!(bytes.len() == size as usize);
+    read_rows(scene, bytes);
     if spells & SPELL_CLOBBERED != 0 {
         unsafe {
             SPELL_READY = false;
         }
     }
-    let rows = entries(scene);
+    let rows = entries();
     let carried = spells & SPELL_CARRIED != 0 && !spell_ready();
     // The block as one more row, of no event (`u8::MAX`): its clips are `SPELL_ROWS`.
     let block: Packed = (
@@ -152,7 +174,7 @@ pub fn upload(scene: usize, bytes: &[u8]) {
             let _ = spu::upload_adpcm(SpuAddr::new(address + (slice * UPLOAD_SLICE) as u32), part);
             crate::input::checkpoint();
         }
-        if event == MINER_IDLE_HUM || event == ZOMBIE_GUARD_RUN_LOOP || event == HORNET_RUN_LOOP {
+        if is_loop(event) {
             make_loop(address, clip);
         }
         total += len;
@@ -168,6 +190,12 @@ pub fn upload(scene: usize, bytes: &[u8]) {
         HK_SCENE_SFX_LOADS = HK_SCENE_SFX_LOADS.saturating_add(1);
         HK_SCENE_SFX_BYTES = HK_SCENE_SFX_BYTES.saturating_add(total);
     }
+}
+/// The events whose clip is a looped AudioSource: the three older ones, and the catalogue's run of family and NPC
+/// loops (host/hk-cook/src/scene_sfx.rs, consecutive from `buzzer_fly`).
+const fn is_loop(event: u8) -> bool {
+    matches!(event, MINER_IDLE_HUM | ZOMBIE_GUARD_RUN_LOOP | HORNET_RUN_LOOP)
+        || (event >= BUZZER_FLY && event <= FAT_GRUBFATHER_GRUBS_BELLY_LOOP)
 }
 /// Turn an uploaded one-shot into a looping sample. The cook ends every clip with a silent
 /// END block after its data; the first data block gets the loop-start flag and the last one
@@ -257,6 +285,10 @@ const fn weight_of(event: u8) -> Weight {
         | HERO_SCREAM_SPELL => Weight::Boss,
         // Hornet's, consecutive in the catalogue (host/hk-cook/src/scene_sfx.rs).
         HORNET_YELL_04..=HORNET_EXPLODE => Weight::Boss,
+        // The families' one-shots (consecutive from the Vengefly's startle to the Squit's wall hit).
+        BUZZER_STARTLE_01..=MOSQUITO_WALL_HIT => Weight::Enemy,
+        // Their looped AudioSources yield first, as an enemy's footsteps do; NPC voices are the world's.
+        BUZZER_FLY..=FAT_GRUBFATHER_GRUBS_BELLY_LOOP => Weight::Ambient,
         ZOMBIE_SHIELD_RAISE
         | ZOMBIE_SHIELD_MOVE
         | ZOMBIE_GUARD_CLUB
@@ -303,7 +335,7 @@ fn play_one_of(table: &[u8], at: [i32; 2], rolloff: hk_sim::fixed::Rolloff) {
     if level == 0 {
         return;
     }
-    let held = |e: &&u8| entries(current).iter().any(|x| x.0 == **e);
+    let held = |e: &&u8| entries().iter().any(|x| x.0 == **e);
     let count = table.iter().filter(held).count() as u32;
     if count == 0 {
         unsafe {
@@ -418,7 +450,7 @@ fn lookup(event: u8) -> Option<(u32, u32, i16, u16, u32)> {
     } else if current == NONE {
         None
     } else {
-        entries(current).iter().find(|e| e.0 == event)
+        entries().iter().find(|e| e.0 == event)
     };
     let Some((_, address, _, bytes, rate, pitch)) = found.map(unpack) else {
         unsafe {
@@ -428,7 +460,7 @@ fn lookup(event: u8) -> Option<(u32, u32, i16, u16, u32)> {
     };
     // A fitted scene cooks a clip at its own rate (host/scene_sfx.py `fit`),
     // so the rate and pitch come from the entry; the gain is the event's.
-    let (_, gain, _) = EVENT_PARAMS[event as usize];
+    let gain = GAIN;
     unsafe {
         HK_SCENE_SFX[event as usize] = HK_SCENE_SFX[event as usize].saturating_add(1);
     }
@@ -460,7 +492,7 @@ pub fn spell_ready() -> bool {
 /// Whether the resident bank holds `event`, without counting a miss.
 pub fn resident(event: u8) -> bool {
     let current = unsafe { CURRENT };
-    current != NONE && entries(current).iter().any(|e| e.0 == event)
+    current != NONE && entries().iter().any(|e| e.0 == event)
 }
 /// `play` with the clip's pitch scaled by `scale` / 4096. One body for every caller: inlined into
 /// each call site it cost more than the sounds it plays.
@@ -482,23 +514,26 @@ pub fn play(event: u8) {
 /// frame the source can be heard: it starts the loop when it holds no voice (the first call, or
 /// after a heavier sound took its voice) and otherwise only moves the volume. A zero level
 /// silences it without key off, so it keeps its place in the loop.
-pub fn loop_tick(event: u8, level: i32) {
+fn loop_tick(event: u8, level: i32, scale: u32) {
     let Some((_, address, _, _, rate, pitch)) = (unsafe {
         let current = CURRENT;
         if current == NONE {
             None
         } else {
-            entries(current).iter().find(|e| e.0 == event)
+            entries().iter().find(|e| e.0 == event)
         }
     })
     .map(unpack) else {
         return;
     };
-    let (_, gain, _) = EVENT_PARAMS[event as usize];
+    let gain = GAIN;
     let gain = (i32::from(gain) * level.clamp(0, 4096) / 4096) as i16;
+    let pitch = (pitch as u32 * scale / 4096).min(0x3fff) as u16;
     match unsafe { LOOPING } {
         Some((looping, claim)) if looping == event && audio::pool_holds(claim) => {
             audio::pool_set_gain(claim, gain);
+            // An AudioSource's SetAudioPitch moves the loop it is playing (the Vengefly's chase).
+            audio::pool_set_pitch(claim, pitch);
         }
         held => {
             if let Some((_, claim)) = held {
@@ -511,8 +546,9 @@ pub fn loop_tick(event: u8, level: i32) {
         }
     }
 }
-/// Stop `event`'s loop, if `loop_tick` started it and it still holds the loop slot (the source went away). The one slot is
-/// shared by every looping source, so a source stops only its own loop: another's keeps playing.
+/// Stop `event`'s loop, if `loop_tick` started it and it still holds the loop slot (no source offered it this frame,
+/// or its source went away). The one slot is shared by every looping source, so a source stops only its own loop:
+/// another's keeps playing.
 pub fn loop_stop(event: u8) {
     unsafe {
         if let Some((looping, claim)) = LOOPING {
@@ -533,14 +569,67 @@ const MYLA_ROLLOFF: (i32, i32) = (39, 56);
 fn myla_level(camera: (i32, i32), at: [i32; 2]) -> i32 {
     hk_sim::fixed::source_rolloff(at[0] - camera.0, at[1] - camera.1, MYLA_ROLLOFF.0, MYLA_ROLLOFF.1) * MYLA_VOLUME / 4096
 }
-/// Every frame the scene is resident: the hum, at the camera's distance from her.
-pub fn myla_hum(camera: (i32, i32), at: Option<[i32; 2]>) {
-    match at {
-        Some(at) if resident(MINER_IDLE_HUM) => loop_tick(MINER_IDLE_HUM, myla_level(camera, at)),
-        // Only her own hum: this runs every frame in every scene, and the one loop voice may be another source's
-        // (Hornet's or a Husk Guard's run), which its owner stops.
-        _ => loop_stop(MINER_IDLE_HUM),
+/// The loudest looped source offered since the last `frame_loops`: (event, level, pitch scale / 4096, the level it
+/// is compared at).
+static mut OFFER: (u8, i32, u32, i32) = (u8::MAX, 0, 4096, 0);
+/// A looped AudioSource of `event` sounds this tick: at `level`/4096 of its gain, its pitch scaled by `scale`/4096
+/// (the loop's voice follows it). The scene has one loop voice, and the loudest offer of a frame keys it; the loop
+/// already sounding is compared a third louder, so two sources at about the same distance do not take the voice
+/// from each other every few frames (each take restarts a loop).
+#[inline(never)]
+pub fn loop_offer(event: u8, level: i32, scale: u32) {
+    unsafe {
+        let held = matches!(LOOPING, Some((e, _)) if e == event);
+        let compared = if held { level + level / 3 } else { level };
+        if compared > OFFER.3 && level > 0 && resident(event) {
+            OFFER = (event, level, scale, compared);
+        }
     }
+}
+/// `loop_offer` for a source at `at` (Q16 world): `volume`/4096 of the clip's gain over the rolloff every enemy
+/// and NPC AudioSource of the first part has from the camera (full to 39 units, silent past 50).
+#[inline(never)]
+pub fn loop_near(event: u8, at: [i32; 2], volume: i32, scale: u32) {
+    let (dx, dy) = unsafe { (at[0] - crate::camera::HK_CAMERA_X, at[1] - crate::camera::HK_CAMERA_Y) };
+    loop_offer(event, hk_sim::fixed::source_rolloff(dx, dy, 39, 50) * volume / 4096, scale);
+}
+/// Once a frame: Myla's hum (from the start of her scene, at the camera's distance from her), then the loudest of
+/// the frame's offers keys or keeps the loop voice; no offer stops it.
+pub fn frame_loops(camera: (i32, i32), myla: Option<[i32; 2]>) {
+    if let Some(at) = myla {
+        loop_offer(MINER_IDLE_HUM, myla_level(camera, at), 4096);
+    }
+    let (event, level, scale, _) = unsafe { core::mem::replace(&mut *(&raw mut OFFER), (u8::MAX, 0, 4096, 0)) };
+    if event == u8::MAX {
+        if let Some((held, _)) = unsafe { LOOPING } {
+            loop_stop(held);
+        }
+    } else {
+        loop_tick(event, level, scale);
+    }
+}
+/// One of `table`'s clips the bank holds, at random, from a source at `at` (the actor rolloff).
+#[inline(never)]
+pub fn play_any_at(table: &[u8], at: [i32; 2]) {
+    play_one_of(table, at, hk_sim::fixed::ACTOR_ROLLOFF);
+}
+/// One clip from a source at `at`.
+pub fn play_at(event: u8, at: [i32; 2]) {
+    play_any_at(core::slice::from_ref(&event), at);
+}
+/// A clip of `table` the bank holds, at random, at full level (a voice in the conversation box); nothing, and no
+/// miss counted, where the bank holds none of them.
+#[inline(never)]
+pub fn voice(table: &[u8]) {
+    if table.iter().any(|&e| resident(e)) {
+        let (cx, cy) = unsafe { (crate::camera::HK_CAMERA_X, crate::camera::HK_CAMERA_Y) };
+        play_one_of(table, [cx, cy], hk_sim::fixed::ACTOR_ROLLOFF);
+    }
+}
+/// The NPCs whose conversation runs on the shared chain (dialogue.rs) speak as it opens: Elderbug's `Conversation
+/// Control` states play one of his five clips. Myla sings instead (`myla_sing`); her scene holds none of these.
+pub fn npc_opened() {
+    voice(&[ELDERBUG_01, ELDERBUG_02, ELDERBUG_03, ELDERBUG_04, ELDERBUG_05]);
 }
 /// Each frame her `Idle` clip is at `frame` (its own index within the clip): one pickaxe clip
 /// on the frame the strike starts, if she is within earshot.

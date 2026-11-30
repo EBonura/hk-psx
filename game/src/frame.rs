@@ -687,6 +687,8 @@ pub fn render(
     if crate::modules::loaded(crate::modules::HORNET_ART) {
         crate::enemies::hornet::convo_prepare();
     }
+    // A big item's card (dialogue.rs), resident, over everything else of the panel.
+    dialogue::card_prepare();
     if let (Some(p), false) = (pickups::prompt(), game.paused) {
         dialogue::panel_prompt(camera, p, "INSPECT");
     }
@@ -775,8 +777,18 @@ pub fn interact(
     if crate::modules::loaded(crate::modules::HORNET_ART) {
         crate::enemies::hornet::convo_tick(pad.bits());
     }
-    if shaman::tick(r.scene, body, can_inspect && !dialogue::open(), pad.bits()).wake {
-        game.wake = true;
+    dialogue::card_tick(pad.bits());
+    // The Shaman's conversation and pickup are room logic in the `shaman` module his rooms carry.
+    if crate::modules::loaded(crate::modules::SHAMAN) {
+        let event = shaman::tick(r.scene, body, can_inspect && !dialogue::open(), pad.bits());
+        if event.wake {
+            game.wake = true;
+        }
+        if event.risen {
+            game.bench.rise();
+        }
+    } else {
+        shaman::idle(r.scene, pad.bits());
     }
     // The Toll Machines (game/src/toll.rs), in the rooms that place one: UP in range, the Yes/No box, the Geo.
     if crate::modules::loaded(crate::modules::TOLL) {
@@ -1140,6 +1152,8 @@ fn wake(game: &mut Game, scene: usize, cache: &disc::Cache) {
     focus_audio::interrupt();
     let hero = hero_params::get(game.settings.cheats);
     game.vitals.add_soul(hero.vitals, hero.reserve, shaman::WAKE_SOUL);
+    // He lies where he wakes until he gets up (the source's prostrate Knight).
+    game.bench.prone();
     if let Some(id) = cache.locate(scene, x, y) {
         game.respawn = Some((scene, [x, y], 1, id));
         game.safe = (x, y, id);

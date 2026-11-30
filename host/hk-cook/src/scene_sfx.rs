@@ -106,7 +106,8 @@ pub enum Trim {
 /// host/secret_breaks.py), ["chests"], ["shinies"], ["pieces"]
 /// (host/pickups.py), ["stalactites"] (scenes with a stalactite hazard),
 /// ["arena", name, ...] for scenes whose arena the port drives,
-/// ["family", actor name prefix], ["grass"], ["drips"], ["corpse_smash"],
+/// ["family", actor name prefix], ["actor", whole names...] (scenes with a supported actor of one of
+/// those names, numbered copies included), ["grass"], ["drips"], ["corpse_smash"],
 /// ["all"] (every scene), ["gate_switches"] (scenes with a `Switch Control`
 /// gate switch), ["nail_reject"] (scenes with an actor whose block plays
 /// `sword_hit_reject`, or a TinkEffect the port carries), ["gate_openings"]
@@ -1414,6 +1415,652 @@ pub const EVENTS: &[Event] = &[
         72,
         None,
     ),
+    // Enemy families' own sounds (install read, 2026-11-28: each placed object's AudioSource and its FSM states'
+    // AudioClips). Every row is late (priority 80 and on): it takes what a scene's earlier clips leave and never
+    // moves one of them. One-shots first, then the looped AudioSources (game/src/scene_sfx.rs `LOOPS`), which the
+    // guest plays on the scene's one loop voice, the loudest source in earshot winning it (`loop_near`).
+    // The Vengefly (`Buzzer`): `chaser`'s Startle plays one of three; its AudioSource loops `buzzer_fly`.
+    ev(
+        "buzzer_startle_01",
+        "sharedassets6.assets",
+        178,
+        "buzzer_startle_01",
+        8000,
+        &["actor", "Buzzer"],
+        80,
+        None,
+    ),
+    ev(
+        "buzzer_startle_02",
+        "sharedassets6.assets",
+        172,
+        "buzzer_startle_02",
+        8000,
+        &["actor", "Buzzer"],
+        81,
+        None,
+    ),
+    ev(
+        "buzzer_startle_03",
+        "sharedassets6.assets",
+        182,
+        "buzzer_startle_03",
+        8000,
+        &["actor", "Buzzer"],
+        82,
+        None,
+    ),
+    // The Aspid Hatcher's `Fire`.
+    ev(
+        "hatcher_give_birth",
+        "resources.assets",
+        1225,
+        "hatcher_give_birth",
+        8000,
+        &["actor", "Hatcher"],
+        83,
+        None,
+    ),
+    // The Baldur (`Roller`, also the Elder Baldur's): `Start` and `Stop` curl, `Collide *` hits the wall.
+    ev(
+        "roller_curl",
+        "sharedassets32.assets",
+        67,
+        "roller_curl",
+        8000,
+        &["actor", "Roller", "Blocker"],
+        84,
+        None,
+    ),
+    ev(
+        "roller_hit_wall",
+        "sharedassets32.assets",
+        127,
+        "roller_hit_wall",
+        5512,
+        &["actor", "Roller", "Blocker"],
+        85,
+        None,
+    ),
+    // The Elder Baldur (`Blocker`): `Open`, `Close` and `Sleep 1`, and `Fire`'s one of two spits.
+    ev(
+        "blocker_open",
+        "resources.assets",
+        1357,
+        "blocker_open",
+        8000,
+        &["actor", "Blocker"],
+        84,
+        None,
+    ),
+    ev(
+        "blocker_close",
+        "resources.assets",
+        1230,
+        "blocker_close",
+        8000,
+        &["actor", "Blocker"],
+        84,
+        None,
+    ),
+    ev(
+        "blocker_spit",
+        "sharedassets33.assets",
+        73,
+        "mawlek_spit",
+        5512,
+        &["actor", "Blocker"],
+        85,
+        None,
+    ),
+    ev(
+        "blocker_spit_b",
+        "sharedassets34.assets",
+        91,
+        "mawlek_spit_b",
+        5512,
+        &["actor", "Blocker"],
+        85,
+        None,
+    ),
+    // Mosscreep (`Moss Walker`): `Shake` plays its emerge and one of three looks.
+    ev(
+        "moss_flyer_walker_emerge",
+        "sharedassets128.assets",
+        12,
+        "moss_flyer_walker_emerge",
+        5512,
+        &["actor", "Moss Walker"],
+        86,
+        None,
+    ),
+    ev(
+        "ceiling_dropper_look_2",
+        "sharedassets48.assets",
+        40,
+        "ceiling_dropper_look_2",
+        5512,
+        &["actor", "Moss Walker"],
+        87,
+        None,
+    ),
+    ev(
+        "ceiling_dropper_look_4",
+        "sharedassets48.assets",
+        36,
+        "ceiling_dropper_look_4",
+        5512,
+        &["actor", "Moss Walker"],
+        88,
+        None,
+    ),
+    ev(
+        "ceiling_dropper_look_5",
+        "sharedassets48.assets",
+        37,
+        "ceiling_dropper_look_5",
+        5512,
+        &["actor", "Moss Walker"],
+        89,
+        None,
+    ),
+    // Obble (`Fat Fly`): `Fatty Fly Attack`'s volley.
+    ev(
+        "spitting_zombie_spit",
+        "sharedassets33.assets",
+        90,
+        "spitting_zombie_spit",
+        11025,
+        &["actor", "Fat Fly"],
+        90,
+        None,
+    ),
+    // The Moss Charger: `Emerge`, `Burst`, `Submerge` and `Dig`.
+    ev(
+        "moss_charger_emerge",
+        "sharedassets139.assets",
+        3,
+        "moss_charger_emerge",
+        5512,
+        &["actor", "Moss Charger"],
+        91,
+        None,
+    ),
+    ev(
+        "moss_charger_leafy_explode",
+        "sharedassets139.assets",
+        4,
+        "moss_charger_leafy_explode",
+        5512,
+        &["actor", "Moss Charger"],
+        92,
+        None,
+    ),
+    ev(
+        "moss_charger_return",
+        "sharedassets139.assets",
+        5,
+        "moss_charger_return",
+        5512,
+        &["actor", "Moss Charger"],
+        93,
+        None,
+    ),
+    ev(
+        "grub_burrow",
+        "sharedassets39.assets",
+        18,
+        "grub_burrow",
+        5512,
+        &["actor", "Moss Charger"],
+        94,
+        None,
+    ),
+    // Squit (`Mosquito`): `Startle`'s call, the charge's prepare and charge, the wall hit.
+    ev(
+        "fluke_fairy_call",
+        "sharedassets27.assets",
+        34,
+        "fluke_fairy_call",
+        8000,
+        &["actor", "Mosquito"],
+        95,
+        None,
+    ),
+    ev(
+        "mosquito_charge_prepare",
+        "sharedassets27.assets",
+        32,
+        "mosquito_charge_prepare",
+        8000,
+        &["actor", "Mosquito"],
+        96,
+        None,
+    ),
+    ev(
+        "mosquito_charge_charge",
+        "sharedassets27.assets",
+        38,
+        "mosquito_charge_charge",
+        8000,
+        &["actor", "Mosquito"],
+        97,
+        None,
+    ),
+    ev(
+        "mosquito_wall_hit",
+        "sharedassets27.assets",
+        33,
+        "mosquito_wall_hit",
+        8000,
+        &["actor", "Mosquito"],
+        98,
+        None,
+    ),
+    // NPC voices: each conversation's `AudioPlayerOneShot` (Elderbug's states play one of five, the Snail Shaman's
+    // `Meet` one of four), and the Shaman's spell sounds.
+    ev(
+        "elderbug_01",
+        "sharedassets7.assets",
+        88,
+        "Elderbug_01",
+        5512,
+        &["scene", "Town"],
+        100,
+        None,
+    ),
+    ev(
+        "elderbug_02",
+        "sharedassets7.assets",
+        91,
+        "Elderbug_02",
+        5512,
+        &["scene", "Town"],
+        101,
+        None,
+    ),
+    ev(
+        "elderbug_03",
+        "sharedassets7.assets",
+        120,
+        "Elderbug_03",
+        5512,
+        &["scene", "Town"],
+        102,
+        None,
+    ),
+    ev(
+        "elderbug_04",
+        "sharedassets7.assets",
+        92,
+        "Elderbug_04",
+        5512,
+        &["scene", "Town"],
+        103,
+        None,
+    ),
+    ev(
+        "elderbug_05",
+        "sharedassets7.assets",
+        103,
+        "Elderbug_05",
+        5512,
+        &["scene", "Town"],
+        104,
+        None,
+    ),
+    ev(
+        "sly_wake_talk",
+        "sharedassets10.assets",
+        30,
+        "Sly_wake_talk",
+        5512,
+        &["scene", "Room_ruinhouse"],
+        100,
+        None,
+    ),
+    ev(
+        "sly_talk_03",
+        "sharedassets10.assets",
+        38,
+        "Sly_talk_03",
+        5512,
+        &["scene", "Room_ruinhouse"],
+        101,
+        None,
+    ),
+    ev(
+        "shaman_01",
+        "sharedassets76.assets",
+        36,
+        "Shaman_01",
+        5512,
+        &["scene", "Crossroads_ShamanTemple"],
+        100,
+        None,
+    ),
+    ev(
+        "shaman_02",
+        "sharedassets76.assets",
+        34,
+        "Shaman_02",
+        5512,
+        &["scene", "Crossroads_ShamanTemple"],
+        101,
+        None,
+    ),
+    ev(
+        "shaman_03",
+        "sharedassets76.assets",
+        33,
+        "Shaman_03",
+        5512,
+        &["scene", "Crossroads_ShamanTemple"],
+        102,
+        None,
+    ),
+    ev(
+        "shaman_04",
+        "sharedassets76.assets",
+        37,
+        "Shaman_04",
+        5512,
+        &["scene", "Crossroads_ShamanTemple"],
+        103,
+        None,
+    ),
+    ev(
+        "shaman_charging_spell",
+        "sharedassets76.assets",
+        35,
+        "shaman_charging_spell",
+        5512,
+        &["scene", "Crossroads_ShamanTemple"],
+        104,
+        None,
+    ),
+    ev(
+        "shaman_spell",
+        "sharedassets43.assets",
+        16,
+        "shaman_spell",
+        5512,
+        &["scene", "Crossroads_ShamanTemple"],
+        105,
+        None,
+    ),
+    ev(
+        "cornifer_01",
+        "sharedassets64.assets",
+        12,
+        "Cornifer_01",
+        5512,
+        &["scene", "Crossroads_33"],
+        100,
+        None,
+    ),
+    ev(
+        "cornifer_02",
+        "sharedassets64.assets",
+        10,
+        "Cornifer_02",
+        5512,
+        &["scene", "Crossroads_33"],
+        101,
+        None,
+    ),
+    ev(
+        "cornifer_03",
+        "sharedassets64.assets",
+        6,
+        "Cornifer_03",
+        5512,
+        &["scene", "Crossroads_33"],
+        102,
+        None,
+    ),
+    ev(
+        "cornifer_05",
+        "sharedassets64.assets",
+        9,
+        "Cornifer_05",
+        5512,
+        &["scene", "Crossroads_33"],
+        103,
+        None,
+    ),
+    ev(
+        "cornifer_06",
+        "sharedassets64.assets",
+        11,
+        "Cornifer_06",
+        5512,
+        &["scene", "Crossroads_33"],
+        104,
+        None,
+    ),
+    ev(
+        "cornifer_07",
+        "sharedassets64.assets",
+        7,
+        "Cornifer_07",
+        5512,
+        &["scene", "Crossroads_33"],
+        105,
+        None,
+    ),
+    ev(
+        "cornifer_08",
+        "sharedassets64.assets",
+        8,
+        "Cornifer_08",
+        5512,
+        &["scene", "Crossroads_33"],
+        106,
+        None,
+    ),
+    ev(
+        "spell_information_screen",
+        "resources.assets",
+        1221,
+        "spell_information_screen",
+        3000,
+        &["scene", "Crossroads_33"],
+        107,
+        None,
+    ),
+    ev(
+        "grub_king_wave",
+        "sharedassets68.assets",
+        25,
+        "Grub_King_wave",
+        5512,
+        &["scene", "Crossroads_38"],
+        100,
+        None,
+    ),
+    ev(
+        "grub_king_cheer_01",
+        "sharedassets68.assets",
+        9,
+        "Grub_king_cheer_01",
+        5512,
+        &["scene", "Crossroads_38"],
+        101,
+        None,
+    ),
+    ev(
+        "grub_king_cheer_02",
+        "sharedassets68.assets",
+        15,
+        "Grub_king_cheer_02",
+        5512,
+        &["scene", "Crossroads_38"],
+        102,
+        None,
+    ),
+    ev(
+        "grub_king_cheer_03",
+        "sharedassets68.assets",
+        11,
+        "Grub_king_cheer_03",
+        5512,
+        &["scene", "Crossroads_38"],
+        103,
+        None,
+    ),
+    // Looped AudioSources, consecutive from `buzzer_fly` to the last row (game/src/scene_sfx.rs `is_loop`). Long
+    // loops start at 4,000 or 3,000 Hz; the allocator lowers any that do not fit.
+    ev(
+        "buzzer_fly",
+        "sharedassets6.assets",
+        151,
+        "buzzer_fly",
+        4000,
+        &["actor", "Buzzer"],
+        120,
+        None,
+    ),
+    ev(
+        "fly_flying",
+        "sharedassets33.assets",
+        22,
+        "fly_flying",
+        5512,
+        &["actor", "Fly", "Fat Fly"],
+        121,
+        None,
+    ),
+    ev(
+        "climer",
+        "sharedassets37.assets",
+        30,
+        "climer",
+        5512,
+        &["actor", "Climber"],
+        122,
+        None,
+    ),
+    ev(
+        "crawler",
+        "sharedassets6.assets",
+        129,
+        "crawler",
+        5512,
+        &["actor", "Crawler"],
+        123,
+        None,
+    ),
+    ev(
+        "spitter_fly_loop",
+        "sharedassets39.assets",
+        20,
+        "spitter_fly_loop",
+        4000,
+        &["actor", "Spitter"],
+        124,
+        None,
+    ),
+    ev(
+        "hatcher_fly_loop",
+        "sharedassets57.assets",
+        12,
+        "hatcher_fly_loop",
+        4000,
+        &["actor", "Hatcher"],
+        125,
+        None,
+    ),
+    ev(
+        "roller_rolling",
+        "sharedassets32.assets",
+        97,
+        "roller_rolling",
+        5512,
+        &["actor", "Roller", "Blocker"],
+        126,
+        None,
+    ),
+    ev(
+        "moss_walker_footstep_loop",
+        "sharedassets128.assets",
+        9,
+        "moss_walker_footstep_loop",
+        5512,
+        &["actor", "Moss Walker"],
+        127,
+        None,
+    ),
+    ev(
+        "mosquito_fly_loop",
+        "sharedassets27.assets",
+        37,
+        "mosquito_fly_loop",
+        5512,
+        &["actor", "Mosquito"],
+        128,
+        None,
+    ),
+    ev(
+        "moss_charger_charging",
+        "sharedassets139.assets",
+        6,
+        "moss_charger_charging",
+        5512,
+        &["actor", "Moss Charger"],
+        129,
+        None,
+    ),
+    ev(
+        "moss_charger_small_run",
+        "sharedassets139.assets",
+        7,
+        "moss_charger_small_run",
+        5512,
+        &["actor", "Moss Charger"],
+        130,
+        None,
+    ),
+    ev(
+        "mossy_vagabonds_infected_throb",
+        "sharedassets37.assets",
+        25,
+        "mossy_vagabonds_infected_throb",
+        3000,
+        &["actor", "Egg Sac"],
+        131,
+        None,
+    ),
+    ev(
+        "cornifer_scribbling_loop",
+        "sharedassets64.assets",
+        14,
+        "cornifer_scribbling_loop",
+        4000,
+        &["scene", "Crossroads_33"],
+        132,
+        None,
+    ),
+    ev(
+        "sly_dazed_loop",
+        "sharedassets20.assets",
+        4,
+        "Sly_dazed_loop",
+        3000,
+        &["scene", "Room_ruinhouse"],
+        134,
+        None,
+    ),
+    ev(
+        "fat_grubfather_grubs_belly_loop",
+        "sharedassets68.assets",
+        23,
+        "Fat_Grubfather_Grubs_Belly_Loop",
+        3000,
+        &["scene", "Crossroads_38"],
+        133,
+        None,
+    ),
 ];
 
 /// Gruz Mother's and Hornet's arena gates sound like every other arena's. The Husk Guard of Crossroads_21 plays the
@@ -2239,6 +2886,18 @@ fn scene_needs(
             "vine_platforms" => vine_platforms.clone(),
             "spells" => HashSet::new(),
             "family" => families.get(kind[1]).cloned().unwrap_or_default(),
+            // Scenes with a supported actor named any of the prefixes (the whole name, or it and a space).
+            "actor" => regions
+                .iter()
+                .filter(|r| {
+                    r["actors"].as_array().into_iter().flatten().any(|a| {
+                        let name = jstr(a, "name");
+                        a.get("movement_supported").is_some_and(|m| m.as_bool().unwrap_or(false))
+                            && kind[1..].iter().any(|p| name == *p || name.starts_with(&format!("{p} ")))
+                    })
+                })
+                .map(scene_of)
+                .collect(),
             other => return err(format!("unknown scene sound selector {other}")),
         };
         for scene in ids {
@@ -2745,7 +3404,45 @@ fn assemble(
 
 // ---------------------------------------------------------------- output
 
-/// `value / unit` for a 16-bit ENTRIES field: twelve bytes a row instead of twenty, which is resident RAM.
+/// Bytes of one entry row in a chunk's head (`frame_rows`): event, a zero byte, then the five u16 fields of
+/// the guest's row, little-endian.
+const ROW_BYTES: usize = 12;
+
+/// Put each scene's entry rows at the head of its own chunk, so they reach RAM with the bank at the gate and
+/// only the resident scene's rows are kept (game/src/scene_sfx.rs `ROWS`), not every scene's. The head is
+/// padded to the 16-byte ADPCM block, and every clip's chunk offset moves past it. A scene with no rows keeps
+/// its chunk as it is (`EMPTY`, or the spell block alone).
+fn frame_rows(banks: &mut BTreeMap<i64, Bank>) {
+    for bank in banks.values_mut() {
+        if bank.entries.is_empty() {
+            continue;
+        }
+        let head = (bank.entries.len() * ROW_BYTES).div_ceil(16) * 16;
+        for e in &mut bank.entries {
+            e.offset += head;
+        }
+        let mut framed = Vec::with_capacity(head + bank.chunk.len());
+        for e in &bank.entries {
+            let index = EVENTS.iter().position(|x| x.name == e.event).unwrap();
+            framed.push(u8::try_from(index).expect("more than 256 scene events"));
+            framed.push(0);
+            for field in [
+                packed(e.spu_address, 8),
+                packed(e.offset as i64, 16),
+                packed(e.bytes as i64, 16),
+                packed(e.rate, 1),
+                u16::try_from(pitch_register(e.rate)).unwrap(),
+            ] {
+                framed.extend_from_slice(&field.to_le_bytes());
+            }
+        }
+        framed.resize(head, 0);
+        framed.extend_from_slice(&bank.chunk);
+        bank.chunk = framed;
+    }
+}
+
+/// `value / unit` for a 16-bit entry-row field: twelve bytes a row instead of twenty.
 /// SPU addresses are in 8-byte units (the SPU's own), chunk offsets and clip lengths in 16-byte ADPCM blocks.
 fn packed(value: i64, unit: i64) -> u16 {
     assert!(value % unit == 0, "ENTRIES field {value} is not a multiple of {unit}");
@@ -2767,53 +3464,35 @@ fn rust(
     for (index, e) in EVENTS.iter().enumerate() {
         lines.push(format!("pub const {}:u8={index};", e.name.to_uppercase()));
     }
-    lines.push("/// (row rate, gain, row pitch register) per event; a fitted scene's entry".into());
-    lines.push("/// carries the rate it was cooked at (ENTRIES).".into());
+    lines.push("/// The gain every scene clip plays at (the source's 1.0 with the banks' mix headroom).".into());
+    lines.push(format!("pub const GAIN:i16={GAIN};"));
+    lines.push("/// The most entry rows a scene's chunk heads (the resident scene's are kept in `ROWS`).".into());
     lines.push(format!(
-        "pub static EVENT_PARAMS:[(u32,i16,u16);{}]=[{}];",
-        EVENTS.len(),
-        EVENTS
-            .iter()
-            .map(|e| format!("({},{GAIN},{}),", e.rate, pitch_register(e.rate)))
-            .collect::<String>()
+        "pub const MAX_ROWS:usize={};",
+        banks.values().map(|b| b.entries.len()).max().unwrap_or(0).max(1)
     ));
-    let (mut entries, mut rows) = (Vec::new(), Vec::new());
+    let mut rows = Vec::new();
     for bank in banks.values() {
         rows.push(format!(
-            "({},{},{},{},{}),",
+            "({},{},{},{}),",
             bank.chunk.len(),
             fnv(&bank.chunk),
-            entries.len(),
             bank.entries.len(),
             bank.spells
         ));
-        for e in &bank.entries {
-            let index = EVENTS.iter().position(|x| x.name == e.event).unwrap();
-            entries.push(format!(
-                "({index},{},{},{},{},{}),",
-                packed(e.spu_address, 8),
-                packed(e.offset as i64, 16),
-                packed(e.bytes as i64, 16),
-                packed(e.rate, 1),
-                pitch_register(e.rate)
-            ));
-        }
     }
     lines.push(
-        "/// Per guest scene id: (chunk bytes, FNV-1a, first entry, entry count, SPELL_* flags)."
+        "/// Per guest scene id: (chunk bytes, FNV-1a, entry rows at the chunk's head, SPELL_* flags). A row is"
+            .into(),
+    );
+    lines.push(
+        "/// (event, 0, SPU address / 8, offset in the chunk / 16, bytes / 16, rate, pitch register), u16s little-endian."
             .into(),
     );
     lines.push(format!(
-        "pub static BANKS:[(u32,u32,u16,u8,u8);{}]=[{}];",
+        "pub static BANKS:[(u32,u32,u8,u8);{}]=[{}];",
         banks.len(),
         rows.concat()
-    ));
-    lines.push(
-        "/// (event, SPU address / 8, offset in the scene chunk / 16, bytes / 16, rate, pitch register).".into(),
-    );
-    lines.push(format!(
-        "pub static ENTRIES:&[(u8,u16,u16,u16,u16,u16)]=&[{}];",
-        entries.concat()
     ));
     lines.push("/// Ordinary Breakables whose break clip is a scene-bank event: (scene * 128 + state, event), sorted.".into());
     lines.push(format!(
@@ -2857,7 +3536,7 @@ fn rust(
             .collect::<String>()
     ));
     lines.push("/// The spell block (`spell_block`): its SPU address and bytes, the BANKS flags (the chunk ends with it;".into());
-    lines.push("/// the bank writes its bytes), and its clips as ENTRIES rows (the offset unused: they play from the block).".into());
+    lines.push("/// the bank writes its bytes), and its clips as entry rows (the offset unused: they play from the block).".into());
     lines.push(format!("pub const SPELL_SPU:u32={};", spells.address));
     lines.push(format!("pub const SPELL_BYTES:u32={};", spells.block.len()));
     lines.push(format!("pub const SPELL_CARRIED:u8={SPELL_CARRIED};"));
@@ -3288,6 +3967,7 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
     let mut clips = Clips::new(root, source)?;
     let mut banks = assemble(&needs, &ambience, &mut clips)?;
     let (spells, plan) = place_spells(&mut banks, &ambience, &report, &mut clips)?;
+    frame_rows(&mut banks);
     let out = root.join("data/scene-sfx");
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     for (scene, bank) in &banks {
@@ -3782,7 +4462,7 @@ mod tests {
     }
 
     #[test]
-    fn the_rust_table_carries_each_entrys_rate_and_pitch() {
+    fn each_entrys_row_heads_its_chunk_with_its_rate_and_pitch() {
         let bank = Bank {
             chunk: vec![0; 128],
             entries: vec![Entry {
@@ -3803,8 +4483,14 @@ mod tests {
             offsets: vec![0, 32, 64],
             address: 4096,
         };
+        let mut banks: BTreeMap<i64, Bank> = [(0, bank)].into_iter().collect();
+        frame_rows(&mut banks);
+        // One 12-byte row, padded to a 16-byte block: the clip moves one block on.
+        let chunk = banks[&0].chunk.clone();
+        assert_eq!(chunk.len(), 16 + 128);
+        assert_eq!(banks[&0].entries[0].offset, 16);
         let text = rust(
-            &[(0, bank)].into_iter().collect(),
+            &banks,
             &BTreeMap::new(),
             &[(3, [1, 2, 3, 4], BOX_NON_THUNKER | BOX_TINK)],
             &[(8, "switch_gate_gate", 45, [5, 6])],
@@ -3812,8 +4498,8 @@ mod tests {
         );
         assert!(text.contains("pub const SPELL_SPU:u32=4096;\npub const SPELL_BYTES:u32=96;"));
         assert!(text.contains(&format!(
-            "pub static BANKS:[(u32,u32,u16,u8,u8);1]=[(128,{},0,1,1),];",
-            fnv(&[0; 128])
+            "pub static BANKS:[(u32,u32,u8,u8);1]=[(144,{},1,1),];",
+            fnv(&chunk)
         )));
         let prepare = EVENTS
             .iter()
@@ -3830,8 +4516,12 @@ mod tests {
             pitch_register(5512)
         )));
         let index = EVENTS.iter().position(|e| e.name == "bench_rest").unwrap();
-        // Address in 8-byte units, offset and length in 16-byte blocks.
-        assert!(text.contains(&format!("({index},8,0,2,4000,{}),", pitch_register(4000))));
+        // Address in 8-byte units, offset and length in 16-byte blocks, little-endian after the event and a zero.
+        let p = pitch_register(4000) as u16;
+        assert_eq!(chunk[..12], [index as u8, 0, 8, 0, 1, 0, 2, 0, 0xa0, 0x0f, p as u8, (p >> 8) as u8]);
+        assert!(chunk[12..16].iter().all(|&b| b == 0));
+        assert!(text.contains("pub const MAX_ROWS:usize=1;"));
+        assert!(!text.contains("ENTRIES"));
         assert!(text.contains("pub static TERRAIN_BOX:&[[i32;4]]=&[[1,2,3,4],];"));
         assert!(text.contains("pub static TERRAIN_BOX_SCENE:&[u8]=&[3,];"));
         assert!(text.contains("pub static TERRAIN_BOX_KIND:&[u8]=&[3,];"));

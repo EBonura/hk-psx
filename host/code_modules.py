@@ -138,7 +138,9 @@ MODULES = {
     # points are guarded by `modules::loaded(SHOP)`.
     'shop': ('*6hk_psx4shop12presentation*', '*6hk_psx3sly4live4tick*', '*6hk_psx3sly4live7prepare*',
              '*6hk_psx3sly8SLY_TEXT*', '*6hk_psx3sly9SLY_LINES*', '*6hk_psx3sly9SLY_PAGES*'),
-    'shaman': ('*6hk_psx6shaman4live4draw*',),
+    # The Snail Shaman's conversation and Vengeful Spirit's pickup (`live::tick`, `Shaman::step`) and his drawing; `idle`
+    # stays resident for the other rooms.
+    'shaman': ('*6hk_psx6shaman4live4draw*', '*6hk_psx6shaman4live4tick*', '*6Shaman4step*', '*6hk_psx6shaman4live7prepare*'),
     'cornifer': ('*6hk_psx6mapper4live4tick*',),
     # The Grubfather's King Control and his reward table (game/src/grubfather.rs); `idle` stays resident.
     'grubfather': ('*6hk_psx10grubfather4live4tick*', '*6hk_psx10grubfather5coins*', '*6hk_psx10grubfather7REWARDS*'),
@@ -212,7 +214,7 @@ if HORNET:
     # traps (the first nail hit on a husk froze the game). Apart
     # from `hornet` because the fight's code only just fits the pool's first 64 KiB window, and this part of her needs no more
     # than the room's pool.
-    MODULES['hornet_art'] = ('*7enemies6hornet4draw*', '*9boss_bank*', '*7enemies6hornet10convo_tick*', '*7enemies6hornet13convo_prepare*', '*7enemies6hornet12HORNET_CONVO*', '*7enemies6hornet11HORNET_ITEM*',
+    MODULES['hornet_art'] = ('*7enemies6hornet4draw*', '*9boss_bank*', '*7enemies6hornet10convo_tick*', '*7enemies6hornet13convo_prepare*', '*7enemies6hornet12HORNET_CONVO*',
                            '*7enemies6hornet15HORNET_ART_*', '*7enemies6hornet16HORNET_ART_*')
 # The development reset (game/src/frame.rs `debug_reset`): only a test disc's Cheats page has its row (game/src/pause.rs
 # `reset_row`), but both builds link it, so the shipping build and its route-input twin run the same code. Read from the disc

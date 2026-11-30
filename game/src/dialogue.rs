@@ -319,6 +319,9 @@ pub fn npc_tick(scene: usize, in_range: Option<u32>, eligible: bool, bits: u16, 
             bits,
         );
         HK_NPC_OPENED += u32::from(event.opened);
+        if event.opened {
+            crate::scene_sfx::npc_opened();
+        }
         HK_NPC_SOURCE = convo.active.map_or(0, |i| NPC_LINES[i].source_id);
         HK_NPC_PAGE = convo.page as u32;
     }
@@ -628,7 +631,7 @@ pub fn prepare(
         } else if crate::mapper::prepare(camera, geo) {
         } else if crate::modules::loaded(crate::modules::SHOP) && crate::sly::prepare(camera) {
         } else if crate::modules::loaded(crate::modules::TOLL) && crate::toll::prepare(camera, geo) {
-        } else if crate::shaman::prepare(camera) {
+        } else if crate::modules::loaded(crate::modules::SHAMAN) && crate::shaman::prepare(camera) {
         } else if closing() {
         } else if let Some(id) = STATE.prompt {
             prompt_marker(camera, POINTS[id].marker, POINTS[id].label);
@@ -868,6 +871,12 @@ fn ornate_frame(rows: i16, under: Under, top: Option<i16>) -> i16 {
     // A frame whose working set lacks the ornaments (the view behind has claimed the whole
     // cache) gets a plain box of the same size, so the lines sit where they would.
     if !crate::dialogue_art::prepared() {
+        // A box still fading in waits for its ornaments (they arrive within a few frames of the open, and the box
+        // is faint then anyway); a plain black box drawn meanwhile read as a black flash before the text.
+        if opening < 128 {
+            unsafe { FADE = 0 };
+            return top + top_h + ORNATE_GAP;
+        }
         panel_frame(10, top - 4, 300, (total + 8) as u16);
         unsafe { FADE = 128 };
         return top + top_h + ORNATE_GAP;
@@ -995,6 +1004,53 @@ fn pause_backdrop(kind: u8, fleurs: bool, bottom: i16) {
     }
     unsafe { FADE = ramp(age, 12, 12) };
 }
+/// A big item's card (`Shiny Control`'s and the Shaman's get-item message, the original's full-screen `Item Get`): the
+/// whole view darkened as behind the pause screens, under their crest and, at `bottom`, their flourish when the
+/// ornaments are in the frame's working set. The caller lays the item's name and lines out between them.
+pub(crate) fn item_card(bottom: i16) {
+    pause_backdrop(6, crate::dialogue_art::pause_prepared(), bottom);
+}
+/// A big item's card that a room module announced (`card_open`), kept here, resident, so it holds while that room's modules
+/// are evicted or moved (the Cloak's card is up as Hornet's fight code is given back and the Knight's art read in).
+static mut CARD_LINES: &[&str] = &[];
+static mut CARD_TICKS: u16 = 0;
+static mut CARD_PREV: u16 = 0;
+/// Show `lines` (the name, then its lines) as a big item card for `ticks`, or until Cross or Circle.
+pub fn card_open(lines: &'static [&'static str], ticks: u16) {
+    unsafe {
+        CARD_LINES = lines;
+        CARD_TICKS = ticks;
+    }
+}
+/// One simulation tick of the card: its countdown and its Cross and Circle.
+pub fn card_tick(bits: u16) {
+    unsafe {
+        let pressed = bits & !CARD_PREV;
+        CARD_PREV = bits;
+        CARD_TICKS = CARD_TICKS.saturating_sub(1);
+        if pressed & (npc_state::CROSS | npc_state::CIRCLE) != 0 {
+            CARD_TICKS = 0;
+        }
+    }
+}
+/// The card for this frame, composed after the rest of the panel; true while it is up.
+#[inline(never)]
+pub fn card_prepare() -> bool {
+    const ROW: i16 = 16;
+    let lines = unsafe { CARD_LINES };
+    if unsafe { CARD_TICKS } == 0 || lines.is_empty() {
+        return false;
+    }
+    item_card(CARD_LINE_Y + lines.len() as i16 * ROW);
+    caps_text(160 - caps_width(lines[0]) / 2, CARD_NAME_Y, lines[0], 0x80);
+    for (i, line) in lines[1..].iter().enumerate() {
+        text(160 - width(line) / 2, CARD_LINE_Y + i as i16 * ROW, line);
+    }
+    true
+}
+/// The card's rows: the name in capitals at `CARD_NAME_Y`, the lines under it at the panel's pitch.
+pub(crate) const CARD_NAME_Y: i16 = 82;
+pub(crate) const CARD_LINE_Y: i16 = 106;
 /// A soft light behind the chosen row, brightest in the middle and gone at both ends.
 fn row_glow(y: i16, height: i16) {
     glow(56, 264, y, height, ROW_GLOW);

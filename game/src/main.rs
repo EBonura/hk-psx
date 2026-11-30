@@ -1420,8 +1420,8 @@ fn main() {
             let other_npc = other
                 .zip(other_room.as_ref())
                 .map(|((_, n), room)| (*n, room));
-            // Myla's hum belongs to her scene, whichever view the camera is in.
-            scene_sfx::myla_hum(
+            // Myla's hum belongs to her scene, whichever view the camera is in; then the frame's loudest loop.
+            scene_sfx::frame_loops(
                 camera,
                 scene_npcs.iter().flatten().next().map(|(_, n)| n.position),
             );
