@@ -1,0 +1,43 @@
+name walk-hornet-sightings
+title Hornet's three Greenpath sightings on one fair route: from Fungus1_02's entry down through 06, 07, 19 and 10 to 30's top gate; GP1 turns (or evades), GP2 runs, GP3 jumps, and hornetGreenpath climbs to 3 (no cheat)
+max_ticks 60000
+sync poll
+# fungus1-02-entry.mcd is a seeded record (tools/seed_card.py --from-card tools/cards/fungus1-07-top.mcd --scene 48 --region 755
+# --x 45.5 --y 61.4 --facing -1 --fireball 1): the arrival from Fungus1_01b, Vengeful Spirit owned, SOUL 0. Its HKS5 record has no
+# hornetGreenpath, so the migration leaves it at a new game's 0. The rooms are the chain fragments walk-new-game-to-hornet plays.
+#
+# Telemetry (game/src/enemies/hornet_encounter.rs): HK_HORNET_SIGHTINGS bit s (0 GP1, 1 GP2, 2 GP3) once that sighting left Idle,
+# bit 8+s once it passed Init's gate, bit 16+s once it was destroyed after running; HK_HORNET_SIGHT_PHASE is (s + 1) << 8 | phase
+# (hk_sim::hornet_encounter::Phase) of the last one advanced; HK_HORNET_GREENPATH the counter as a sighting last read or wrote it.
+#
+# GP1 also evades on any spell (`HERO CAST SPELL`, a global transition), and that path does not count: if the chain's `snipe` casts
+# before the Knight reaches her Turn Range, she evades with the counter still 0. Both are the source's behaviour, so the GP1 still
+# point asks only that she reacted and reads the counter and phase out as a probe.
+card fungus1-02-entry.mcd
+wait 300
+press cross
+wait 40
+press cross
+wait until HK_GAME_MODE == 1 timeout 1200
+wait 60
+check gp1-seated HK_HORNET_GREENPATH == 0 ; expr (u32(HK_HORNET_SIGHTINGS) & 256) != 0 ; HK_DEATHS == 0
+include fungus1-02-chain.walk
+wait until HK_WALK_READY == 1 timeout 300
+probe gp1-state HK_HORNET_GREENPATH HK_HORNET_SIGHT_PHASE HK_HORNET_SIGHTINGS
+check gp1 expr (u32(HK_HORNET_SIGHTINGS) & 1) != 0 ; HK_HORNET_GREENPATH <= 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+check in-fungus1-06 x between 0 6 ; y between 14 19 ; HK_HEALTH >= 1
+include fungus1-06a-chain.walk
+include fungus1-06-vine1.walk
+include fungus1-06b-chain.walk
+include fungus1-06b2-chain.walk
+include fungus1-06v4-chain.walk
+include fungus1-06c-chain.walk
+include fungus1-07-chain.walk
+include fungus1-19-chain.walk
+# GP2 is seated in Fungus1_10 whatever GP1 did (her gate is the counter above 1).
+include fungus1-10-chain.walk
+probe gp2-state HK_HORNET_GREENPATH HK_HORNET_SIGHT_PHASE HK_HORNET_SIGHTINGS
+check gp2 expr (u32(HK_HORNET_SIGHTINGS) & 514) == 514 ; HK_HORNET_GREENPATH == 2 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+include fungus1-30-chain.walk
+probe gp3-state HK_HORNET_GREENPATH HK_HORNET_SIGHT_PHASE HK_HORNET_SIGHTINGS
+check gp3 expr (u32(HK_HORNET_SIGHTINGS) & 1028) == 1028 ; HK_HORNET_GREENPATH == 3 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HEALTH >= 1
