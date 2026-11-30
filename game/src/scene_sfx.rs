@@ -449,10 +449,11 @@ pub fn tink() {
 #[inline(never)]
 fn lookup(event: u8) -> Option<(u32, u32, i16, u16, u32)> {
     let current = unsafe { CURRENT };
-    // The spells' rows are consecutive events (host/hk-cook/src/scene_sfx.rs SPELLS).
+    // The spells' rows are consecutive events (host/hk-cook/src/scene_sfx.rs SPELLS). Where the block is not in
+    // SPU a scene's own row of the event plays, if it has one (King's Pass holds the two charms' sounds).
     let spell = usize::from(event.wrapping_sub(HERO_QUAKE_SPELL_PREPARE));
-    let found = if spell < SPELL_ROWS.len() {
-        SPELL_ROWS.get(spell).filter(|_| spell_ready())
+    let found = if spell < SPELL_ROWS.len() && spell_ready() {
+        SPELL_ROWS.get(spell)
     } else if current == NONE {
         None
     } else {

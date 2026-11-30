@@ -103,6 +103,13 @@ FX_CLIPS = (('Dash Effect', 'knight', 'Dash Effect', 4.11, -0.55, -1.509, 1.509,
 # nearest entry of its coverage class), so they need no CLUT row of their own and leave every other frame as it was.
 SPELL_CLIPS = ('Quake Antic', 'Quake Fall', 'Quake Land', 'Scream Start', 'Scream', 'Scream End')
 SPELL_PALETTE_CLIP = 'Fireball1 Cast'
+# Thorns of Agony's counter (`Thorn Counter`'s `Counter Start` plays it on the Knight): six frames at 20 fps of the Knight
+# and the vines around him, cooked after the spell poses into the `art_thorns` pack (carried while the charm is worn) with
+# the same body palette. Its frames are up to 143x149 texels at the Knight's density, so they are cooked at the density
+# that just fits one 64x64 animation slot (THORN_SLOT_SIDE), as the large wake-up frames are shrunk (GROUND_SHRINK), and
+# drawn grown back to their size like any body frame.
+THORN_CLIPS = ('Thorn Attack',)
+THORN_SLOT_SIDE = 64
 # Effects mapped to the bright palette without being fitted into it, so adding them leaves every earlier frame's
 # texels as they were: the slam and the heads are the same white and blue light as the fireball's.
 FX_PALETTE_FROZEN = ('Quake Slam', 'Scream Heads')
@@ -134,7 +141,8 @@ STREAM_PACKS = (('art_death', 'data/art-death.hk', ('Death',)),
                 ('art_wake', 'data/art-wake.hk', ('Sit Fall Asleep', 'Wake To Sit', 'Wake Up Ground Lie', 'Wake Up Ground Rise')),
                 ('art_fx', 'data/art-fx.hk', ('Dash Effect', 'Double Jump Wings', 'Wall Puff', 'Double Jump Flash')),
                 ('art_fx_spell', 'data/art-fx-spell.hk', ('Fireball Blast', 'Fireball Wall Impact')),
-                ('art_spell', 'data/art-spell.hk', ('Quake Slam', 'Scream Heads') + SPELL_CLIPS))
+                ('art_spell', 'data/art-spell.hk', ('Quake Slam', 'Scream Heads') + SPELL_CLIPS),
+                ('art_thorns', 'data/art-thorns.hk', THORN_CLIPS))
 # One streamed frame's record at the head of its pack: offset into the pack's coded texels (u32), width and
 # height (u16), palette (u32) and the four bounds (i32, Q16): the guest's `Frame` field for field.
 STREAM_RECORD = '<IHHIiiii'
@@ -422,7 +430,7 @@ def cook():
     source = Source()
     anim_obj, table = knight_animation(source)
     by_name = {c['name']: c for c in table['clips']}
-    missing = [n for n in ORDER + LOOK_CLIPS + (HARD_LAND_CLIP,) + CRASH_CLIPS + DEATH_CLIPS + (WAKE_GROUND,) + SPELL_CLIPS
+    missing = [n for n in ORDER + LOOK_CLIPS + (HARD_LAND_CLIP,) + CRASH_CLIPS + DEATH_CLIPS + (WAKE_GROUND,) + SPELL_CLIPS + THORN_CLIPS
                + tuple(c for _, source_, c, *_ in FX_CLIPS if source_ == 'knight') if n not in by_name]
     assert not missing, f'the Knight animation lost {missing}'
     resources = source.file('resources.assets')
@@ -621,13 +629,30 @@ def cook():
         clips.append(dict(name=name, start=start, count=len(clip['frames']),
                           fps=int(clip['fps']), wrap=clip['wrapMode'], loop=int(clip.get('loopStart', 0))))
 
+    # Thorns of Agony's counter (THORN_CLIPS), after the spell poses: the last streamed pack. One density for the clip,
+    # the least shrink that puts its largest frame in one animation slot.
+    for name in THORN_CLIPS:
+        clip = by_name[name]
+        assert clip['wrapMode'] == 2, f'{name} no longer plays once'
+        side = 0
+        for frame in clip['frames']:
+            obj = source.ref(resources, frame['spriteCollection'])
+            _, box = tk_sprite(source, obj.assets_file, source.read(obj), frame['spriteId'], textures)
+            side = max(side, (box[2] - box[0]) * scale, (box[3] - box[1]) * scale)
+        shrink = side / (THORN_SLOT_SIDE - 0.5)  # ceil() of the largest side stays inside the slot
+        start = len(images)
+        for frame in clip['frames']:
+            sprite(frame['spriteCollection'], frame['spriteId'], None, max(1.0, shrink))
+        clips.append(dict(name=name, start=start, count=len(clip['frames']),
+                          fps=int(clip['fps']), wrap=clip['wrapMode'], loop=int(clip.get('loopStart', 0))))
+
     # One CLUT per group of clips that fits a single 256x256 quantizer sheet, so
     # every frame of one animation keeps one palette.
     effect_names = {name for name, _, _ in EFFECT_CLIPS} | {'Soul Burst', 'Heal Flash'} | {name for name, _, _, _ in EFFECT_LIBRARY_CLIPS}
     groups, current = [], []
     corpse_names = {name for name, _, _ in CORPSE_CLIPS}
     for clip in clips:
-        if clip['name'] in effect_names or clip['name'] in fx_names or clip['name'] in SPELL_CLIPS or clip['name'] in corpse_names:
+        if clip['name'] in effect_names or clip['name'] in fx_names or clip['name'] in SPELL_CLIPS + THORN_CLIPS or clip['name'] in corpse_names:
             continue
         indices = list(range(clip['start'], clip['start'] + clip['count']))
         if shelf([images[i].size for i in current + indices]) is None:
@@ -745,7 +770,7 @@ def cook():
     # `quantize_alpha_coverage` decides it, then the nearest colour of that class in the palette.
     anchor = by_clip[SPELL_PALETTE_CLIP]['start']
     spell_clut = next(k for k, group in enumerate(groups) if anchor in group)
-    for name in SPELL_CLIPS:
+    for name in SPELL_CLIPS + THORN_CLIPS:
         clip = by_clip[name]
         for i in range(clip['start'], clip['start'] + clip['count']):
             image = images[i]
