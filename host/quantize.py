@@ -169,11 +169,14 @@ def quantize(im, w, h, fallback=None):
 MEMO_FORMAT = b'HKQM1'
 
 
-def memo_dir():
-    """HK_QUANTIZE_MEMO, else .hkpsx/quantize-memo in this checkout. Entries are written to a temp
-    name and renamed, so lanes may share one directory."""
-    named = os.environ.get('HK_QUANTIZE_MEMO')
-    return Path(named) if named else Path(__file__).resolve().parents[1]/'.hkpsx'/'quantize-memo'
+def memo_root():
+    """The cook memos' directory: HK_COOK_MEMO, else .hkpsx/cook-memo in this checkout; None when
+    HK_COOK_MEMO=off. Entries are written to a temp name and renamed, so lanes may share one, and
+    every entry is regenerable (`cargo hk-build cook-memo report|prune`)."""
+    named = os.environ.get('HK_COOK_MEMO')
+    if named == 'off':
+        return None
+    return Path(named) if named else Path(__file__).resolve().parents[1]/'.hkpsx'/'cook-memo'
 
 
 _CODE = {}
@@ -196,21 +199,22 @@ def code_identity(extra=''):
 
 def memoized(im, w, h, fallback=None, fallback_code=''):
     """quantize(im, w, h, fallback), answered from the memo when the same pixels, size and code
-    were quantized before. HK_QUANTIZE_MEMO=off disables it; HK_QUANTIZE_MEMO_VERIFY=1 recomputes
-    every hit and fails on any difference (the byte-identity audit)."""
-    if os.environ.get('HK_QUANTIZE_MEMO') == 'off':
+    were quantized before. HK_COOK_MEMO=off disables it; HK_COOK_MEMO_VERIFY=1 recomputes every
+    hit and fails on any difference (the byte-identity audit)."""
+    root = memo_root()
+    if root is None:
         return quantize(im, w, h, fallback)
     digest = hashlib.sha256(code_identity(fallback_code))
     digest.update(f'{im.mode}|{im.size[0]}|{im.size[1]}|{w}|{h}|{fallback is not None}|'.encode())
     digest.update(im.tobytes())
     key = digest.hexdigest()
-    path = memo_dir()/key[:2]/key
+    path = root/'quantize'/key[:2]/key
     try:
         raw = zlib.decompress(path.read_bytes())
     except (OSError, zlib.error):
         raw = None
     if raw is not None and raw.startswith(MEMO_FORMAT):
-        try:os.utime(path)  # recency for `cargo hk-build quantize-memo prune`
+        try:os.utime(path)  # recency for `cargo hk-build cook-memo prune`
         except OSError:pass
         at = len(MEMO_FORMAT)
         mode_len, rw, rh, plane_len = struct.unpack_from('<BHHI', raw, at); at += 9
@@ -218,7 +222,7 @@ def memoized(im, w, h, fallback=None, fallback_code=''):
         palette = raw[at:at+32]; at += 32
         plane = list(raw[at:at+plane_len]); at += plane_len
         out = Image.frombytes(mode, (rw, rh), raw[at:])
-        if os.environ.get('HK_QUANTIZE_MEMO_VERIFY') == '1':
+        if os.environ.get('HK_COOK_MEMO_VERIFY') == '1':
             fresh = quantize(im, w, h, fallback)
             if (fresh[0].mode, fresh[0].size, fresh[0].tobytes(), fresh[1], fresh[2]) != \
                     (out.mode, out.size, out.tobytes(), palette, plane):

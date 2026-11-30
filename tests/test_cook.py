@@ -219,9 +219,9 @@ class QuantizeMemoTests(unittest.TestCase):
         im=Image.new('RGBA',(40,24))
         for x in range(40):
             for y in range(24):im.putpixel((x,y),(x*6,y*10,(x*y)%256,255 if (x+y)%5 else 120))
-        saved=os.environ.get('HK_QUANTIZE_MEMO')
+        saved=os.environ.get('HK_COOK_MEMO')
         with tempfile.TemporaryDirectory() as temp:
-            os.environ['HK_QUANTIZE_MEMO']=temp
+            os.environ['HK_COOK_MEMO']=temp
             try:
                 fresh=quantize.quantize(im,20,12)
                 fill=quantize.memoized(im,20,12)
@@ -229,12 +229,12 @@ class QuantizeMemoTests(unittest.TestCase):
                 for got in (fill,hit):
                     self.assertEqual((got[0].mode,got[0].size,got[0].tobytes(),got[1],got[2]),
                                      (fresh[0].mode,fresh[0].size,fresh[0].tobytes(),fresh[1],fresh[2]))
-                self.assertEqual(sum(1 for _ in Path(temp).rglob('*') if _.is_file()),1)
+                self.assertEqual(sum(1 for _ in (Path(temp)/'quantize').rglob('*') if _.is_file()),1)
                 quantize.memoized(im,10,6)
-                self.assertEqual(sum(1 for _ in Path(temp).rglob('*') if _.is_file()),2)
+                self.assertEqual(sum(1 for _ in (Path(temp)/'quantize').rglob('*') if _.is_file()),2)
             finally:
-                if saved is None:os.environ.pop('HK_QUANTIZE_MEMO',None)
-                else:os.environ['HK_QUANTIZE_MEMO']=saved
+                if saved is None:os.environ.pop('HK_COOK_MEMO',None)
+                else:os.environ['HK_COOK_MEMO']=saved
 
 
 if __name__=='__main__':unittest.main()

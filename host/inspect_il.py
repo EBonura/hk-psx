@@ -7,6 +7,34 @@ from dncil.clr.token import Token
 from source import ROOT
 
 def inspect(assembly,types):
+    """The CIL of every method of `types` in `assembly`, as text.
+
+    Parsing Assembly-CSharp.dll costs every process that asks (items.py, shops.py, the gate
+    reader behind each Scene) tens of seconds under load, and the answer is a pure function of
+    the assembly's bytes, the type names and this code: it is kept in the cook memo (host/quantize.py
+    memo_root, il/) by those, with the locked packages and the Python version."""
+    import hashlib,os,sys
+    from quantize import memo_root
+    root=memo_root()
+    if root is None:return _inspect(assembly,types)
+    digest=hashlib.sha256(b'HKIL1')
+    for part in (Path(assembly).read_bytes(),'\n'.join(sorted(types)).encode(),Path(__file__).read_bytes(),
+                 (ROOT/'host/requirements.lock').read_bytes(),sys.version.encode()):
+        digest.update(hashlib.sha256(part).digest())
+    key=digest.hexdigest();path=root/'il'/key[:2]/key
+    try:
+        text=path.read_text()
+        try:os.utime(path)
+        except OSError:pass
+        return text
+    except OSError:pass
+    text=_inspect(assembly,types)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    temp=path.with_name(f'{key}.{os.getpid()}.tmp');temp.write_text(text);temp.replace(path)
+    return text
+
+
+def _inspect(assembly,types):
     pe=dnfile.dnPE(str(assembly)); tables=pe.net.mdtables
     def operand(v):
         if not isinstance(v,Token):return str(v)

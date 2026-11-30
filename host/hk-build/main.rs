@@ -989,20 +989,21 @@ fn restamp_assets(root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The directory host/quantize.py keeps its memo in: HK_QUANTIZE_MEMO, else .hkpsx/quantize-memo.
-fn quantize_memo_dir(root: &Path) -> PathBuf {
-    match std::env::var_os("HK_QUANTIZE_MEMO") {
+/// The directory the cook memos live in (host/quantize.py `memo_root`): HK_COOK_MEMO, else
+/// .hkpsx/cook-memo. `quantize/` holds texture quantiser answers, `scene-read/` retail scene reads.
+fn cook_memo_dir(root: &Path) -> PathBuf {
+    match std::env::var_os("HK_COOK_MEMO") {
         Some(dir) if !dir.is_empty() && dir != "off" => PathBuf::from(dir),
-        _ => root.join(".hkpsx/quantize-memo"),
+        _ => root.join(".hkpsx/cook-memo"),
     }
 }
 
-/// `quantize-memo report`: entries and bytes. `quantize-memo prune --keep-gb N [--apply]`: delete
-/// the least recently used entries (a hit touches its entry) until at most N GB remain; without
+/// `cook-memo report`: entries and bytes. `cook-memo prune --keep-gb N [--apply]`: delete the
+/// least recently used entries (a hit touches its entry) until at most N GB remain; without
 /// `--apply` it only says what it would delete. Every entry is regenerable: a deleted one is
-/// quantized again on its next use.
-fn quantize_memo_command(root: &Path, args: &[String]) -> Result<()> {
-    let dir = quantize_memo_dir(root);
+/// computed again on its next use.
+fn cook_memo_command(root: &Path, args: &[String]) -> Result<()> {
+    let dir = cook_memo_dir(root);
     let mut entries: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
     if dir.is_dir() {
         let mut files = Vec::new();
@@ -1013,7 +1014,7 @@ fn quantize_memo_command(root: &Path, args: &[String]) -> Result<()> {
         }
     }
     let total: u64 = entries.iter().map(|e| e.1).sum();
-    println!("quantize memo {}: {} entries, {:.2} GB", dir.display(), entries.len(), total as f64 / 1e9);
+    println!("cook memo {}: {} entries, {:.2} GB", dir.display(), entries.len(), total as f64 / 1e9);
     match args.first().map(String::as_str) {
         None | Some("report") => Ok(()),
         Some("prune") => {
@@ -1046,7 +1047,7 @@ fn quantize_memo_command(root: &Path, args: &[String]) -> Result<()> {
             );
             Ok(())
         }
-        Some(other) => Err(format!("unknown quantize-memo command {other}").into()),
+        Some(other) => Err(format!("unknown cook-memo command {other}").into()),
     }
 }
 
@@ -2691,7 +2692,7 @@ fn usage() -> ! {
          disc --intro  the same disc with the opening movies (the shipping disc has them already; a\n          \
          disc built with guest features, the replay gates' route-input one, or --no-intro, has not)\n\
          store status|key|restore [--force]|publish [--label L]|dedupe|gc [--keep N] [--apply]|verify|phys DIR...  the shared cook store\n          \
-         quantize-memo report|prune --keep-gb N [--apply]  host/quantize.py's memo (HK_QUANTIZE_MEMO, else .hkpsx/quantize-memo)\n          \
+         cook-memo report|prune --keep-gb N [--apply]  the cook memos (HK_COOK_MEMO, else .hkpsx/cook-memo)\n          \
          (HK_COOK_STORE=DIR; docs/COOK-STORE.md): restore exits 3 when it holds no snapshot for this checkout\n\
          scene-specs cut the ActorSpec statics out of data/regions.rs and pack them (data/scene-specs, data/scene_specs.rs,\n          data/regions_guest.rs; a build does this itself, after the asset stage)\n         intro-cook  encode the install's Prologue and Intro clips into .hkpsx/intro (host/hk-intro-cook; --recook\n          cooks again) and compile the player into data/intro.exe\n\
          walk-compile  compile every walk script into tests/<name>.toml (git-ignored), the gate journey for the disc in --library\n          (its link map as <library>/game.map), for psoxide-test to play"
@@ -2911,9 +2912,9 @@ fn main() {
             }
         }
     }
-    if action == "quantize-memo" {
+    if action == "cook-memo" {
         let rest: Vec<String> = args.collect();
-        if let Err(error) = quantize_memo_command(&root(), &rest) {
+        if let Err(error) = cook_memo_command(&root(), &rest) {
             eprintln!("error: {error}");
             std::process::exit(1);
         }

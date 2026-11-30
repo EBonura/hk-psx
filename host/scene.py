@@ -9,7 +9,7 @@ a room: it has no tilemap, so tools/cook_scene_pack.py derives no envelope for
 it, and its objects, the arena floor included, stand inside Crossroads_10's own
 envelope. It is content merged into the room, not a scene of its own.
 """
-import math
+import hashlib,inspect,math,os,pickle,sys
 from functools import lru_cache
 from pathlib import Path
 from activation import Gates, fresh_save_bool, _fresh_save
@@ -44,6 +44,64 @@ def retarget(tree,id_base,externals):
         for value in tree.values():retarget(value,id_base,externals)
     elif isinstance(tree,list):
         for value in tree:retarget(value,id_base,externals)
+
+_RETAIL_STAMP={}
+
+
+def _retail_stamp(directory):
+    """Name, size and modification time of every file of the retail data directory: any change
+    to the install changes it (the build driver separately hashes every byte before a cook)."""
+    key=str(directory)
+    if key not in _RETAIL_STAMP:
+        digest=hashlib.sha256()
+        for path in sorted(Path(directory).rglob('*')):
+            if path.is_file():
+                info=path.stat();digest.update(f'{path.relative_to(directory)}|{info.st_size}|{info.st_mtime_ns}\n'.encode())
+        _RETAIL_STAMP[key]=digest.hexdigest()
+    return _RETAIL_STAMP[key]
+
+
+def read_objects(source,file):
+    """Every object of one retail file but its Meshes, in file order, as (path_id, typename, tree)
+    or, for one that failed to read, (None, None, error record): what Scene._read reads, kept on disk (scene-read under the cook memo, host/quantize.py
+    memo_root) because reading MonoBehaviours through UnityPy's Python reader is most of what
+    an asset script or a region worker spends loading a scene (geo.py: 107 of 150 s), and loading
+    the pickled answer is about fifteen times faster. The key is the whole retail install's stamp,
+    the file's name, host/source.py, this function's code, the locked packages and the Python
+    version; the trees come back as fresh objects every time."""
+    from quantize import memo_root
+    root=memo_root()
+    key=None
+    if root is not None:
+        digest=hashlib.sha256(b'HKSR1')
+        digest.update(_retail_stamp(source.directory).encode());digest.update(file.name.encode())
+        digest.update((Path(__file__).resolve().parent/'source.py').read_bytes())
+        digest.update(inspect.getsource(read_objects).encode())
+        digest.update((Path(__file__).resolve().parent/'requirements.lock').read_bytes())
+        digest.update(sys.version.encode())
+        key=digest.hexdigest();path=root/'scene-read'/key[:2]/key
+        try:
+            with path.open('rb') as stream:found=pickle.load(stream)
+            try:os.utime(path)
+            except OSError:pass
+            return found
+        except (OSError,EOFError,pickle.UnpicklingError):pass
+    entries=[]
+    for o in list(file.objects.values()):
+        # Standalone Mesh payloads are resolved from their renderer/filter
+        # references. Particle payloads are safe now that each scene runs in
+        # a fresh isolated worker and must remain available to system passes.
+        if o.type.name=='Mesh':continue
+        try:entries.append((o.path_id,source.typename(o),source.read(o)))
+        except Exception as ex:entries.append((None,None,{'id':source.sid(o),'type':source.typename(o),'error':str(ex)}))
+    if key is not None:
+        try:data=pickle.dumps(entries,protocol=5)
+        except (pickle.PicklingError,TypeError,AttributeError):return entries
+        path.parent.mkdir(parents=True,exist_ok=True)
+        temp=path.with_name(f'{key}.{os.getpid()}.tmp');temp.write_bytes(data);temp.replace(path)
+        return pickle.loads(data)
+    return entries
+
 
 class MergedFile:
     """A room's assets file with an additively loaded scene folded into it.
@@ -80,17 +138,15 @@ class Scene:
         self.additive=tuple(Path(file.name).name for _,file in merged)
         self.gates=Gates(self);self.gated_off=self.gates.off
     def _read(self,file,id_base,externals):
-        source=self.source
-        for o in list(file.objects.values()):
-            # Standalone Mesh payloads are resolved from their renderer/filter
-            # references. Particle payloads are safe now that each scene runs in
-            # a fresh isolated worker and must remain available to system passes.
-            if o.type.name=='Mesh':continue
-            try:
-                typename=source.typename(o);tree=source.read(o)
-                if id_base:retarget(tree,id_base,externals)
-                self.objects[o.path_id+id_base]=(typename,tree)
-            except Exception as ex:self.errors.append({'id':source.sid(o),'type':source.typename(o),'error':str(ex)})
+        for path_id,typename,tree in read_objects(self.source,file):
+            if path_id is None:
+                self.errors.append(tree);continue
+            if id_base:
+                try:retarget(tree,id_base,externals)
+                except Exception as ex:
+                    # As when the read and the retarget shared one guard: the object is left out.
+                    self.errors.append({'id':f'{Path(file.name).name}:{path_id}','type':typename,'error':str(ex)});continue
+            self.objects[path_id+id_base]=(typename,tree)
     def _index(self):
         self.gos={i:d for i,(t,d) in self.objects.items() if t=='GameObject'}
         self.transforms={i:d for i,(t,d) in self.objects.items() if t=='Transform'}

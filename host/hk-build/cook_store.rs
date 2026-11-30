@@ -57,9 +57,9 @@ const LANE_STATE: &[&str] = &[
     ".hkpsx/geo-runtime-tests",
     ".hkpsx/focus-audio-runtime-tests",
     ".hkpsx/boss-sim",
-    // host/quantize.py's content-addressed memo: a cache of its own, shareable between lanes
-    // through HK_QUANTIZE_MEMO and pruned with `cargo hk-build quantize-memo prune`.
-    ".hkpsx/quantize-memo",
+    // The cook memos (host/quantize.py memo_root): caches of their own, shareable between lanes
+    // through HK_COOK_MEMO and pruned with `cargo hk-build cook-memo prune`.
+    ".hkpsx/cook-memo",
     ".hkpsx/doctor.json",
     ".hkpsx/sdk.json",
     // Stamps the lane's own `.venv` / `.psoxide`: copied to a lane without them they make the
