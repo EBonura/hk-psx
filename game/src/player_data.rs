@@ -144,8 +144,10 @@ pub const MET_STAG: Field = 114;
 /// first-part run owns Desolate Dive or Howling Wraiths.
 pub const SHADE_MP: Field = 115;
 pub const SHADE_FIREBALL_LEVEL: Field = 116;
+/// Elderbug's once-only news row after a stag station opens (his `Station Opened` state writes it).
+pub const ELDERBUG_SPEECH_STATION: Field = 117;
 
-pub const COUNT: usize = 117;
+pub const COUNT: usize = 118;
 pub const NAMES: [&str; COUNT] = [
     "falseKnightDefeated",
     "falseKnightFirstPlop",
@@ -264,6 +266,7 @@ pub const NAMES: [&str; COUNT] = [
     "metStag",
     "shadeMP",
     "shadeFireballLevel",
+    "elderbugSpeechStation",
 ];
 /// A new game's value. Matches what the owners start on: `shop::State::new`'s
 /// five masks and `charms::State::new`'s three notches (checked where both are
@@ -539,6 +542,7 @@ const _: () = {
     assert!(same(NAMES[ZOTE_RESCUED_BUZZER], "zoteRescuedBuzzer"));
     assert!(same(NAMES[ELDERBUG_SPEECH_SLY], "elderbugSpeechSly"));
     assert!(same(NAMES[ELDERBUG_SPEECH_MAP_SHOP], "elderbugSpeechMapShop"));
+    assert!(same(NAMES[ELDERBUG_SPEECH_STATION], "elderbugSpeechStation"));
     assert!(same(NAMES[MINER_EARLY], "minerEarly"));
     assert!(same(NAMES[MAP_GREENPATH], "mapGreenpath"));
     assert!(same(NAMES[CORN_CROSSROADS_ENCOUNTERED], "corn_crossroadsEncountered"));
