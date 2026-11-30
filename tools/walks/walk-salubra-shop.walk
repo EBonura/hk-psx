@@ -40,6 +40,9 @@ press cross rest 30
 check second-notch-refused HK_SHOP_PURCHASES == 2 ; HK_GEO_WALLET == 1630
 press circle rest 30
 check closed HK_SHOP_OPEN == 0 ; HK_SHOP_CLOSED == 1
+# Met, her talk box is her own again (x 20.3 to 22.7) and the `Shop Region` (x 15.1 to 19.2) is on.
+walk 21.5
+wait 10
 press up rest 20
 check combo HK_SALUBRA_TALKS == 2 ; HK_SALUBRA_TALK == 6
 loop combo-pages until HK_SALUBRA_PAGE == 0 max 6 timeout 1200
