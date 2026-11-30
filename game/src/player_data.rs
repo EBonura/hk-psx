@@ -88,8 +88,31 @@ pub const SLY_RESCUED: Field = 74;
 /// `zoteRescuedBuzzer`: set when the Vengefly King dies with Zote down (Fungus1_20_v02's
 /// `Zote Buzzer Control` `Save`); its `Encounter Control` destroys the King on a later load.
 pub const ZOTE_RESCUED_BUZZER: Field = 75;
+/// The Greenpath map (`mapGreenpath`) and the two mappers' `Encountered Bool`s and Greenpath's `Left Bool`
+/// (Cornifer's `Conversation Control` variables in Crossroads_33 and Fungus1_06; `corn_crossroadsLeft` is id 38).
+/// `Encounter` on his `Encounter Range` child sets the first; `Not At <area>` in a later Cornifer scene's `Init`
+/// turns an encountered area's mapper into a left one (`mapper.rs`).
+pub const MAP_GREENPATH: Field = 76;
+pub const CORN_CROSSROADS_ENCOUNTERED: Field = 77;
+pub const CORN_GREENPATH_ENCOUNTERED: Field = 78;
+pub const CORN_GREENPATH_LEFT: Field = 79;
+/// `corn_crossroadsLeft`, bound to the script bank by name (`script::FIELD_MAP`) and written by Cornifer's `Init`
+/// (`mapper.rs`) and the False Knight's `Open Map Shop and Journal`.
+pub const CORN_CROSSROADS_LEFT: Field = 38;
+/// `scenesVisited` and `scenesMapped`, one bit per catalogue scene id, `MAP_SCENE_WORDS` words each
+/// (`game_map.rs`). The source keeps two lists of scene names; the port's scenes are numbered, so a bit
+/// per scene holds every admitted scene in a few words where a world item per scene would fill
+/// `persist`'s list. Records written before these existed kept them as `persist::Kind::MapScene` items,
+/// which `save::migrate` folds in here.
+pub const PORT_SCENES_VISITED: Field = 80;
+pub const PORT_SCENES_MAPPED: Field = 83;
+pub const MAP_SCENE_WORDS: usize = 3;
+/// What Iselda sells beside the quill and the maps (Room_mapper's `ShopMenuStock`): `hasPin` and `hasMarker`
+/// (her `Pin Update` and `Marker Update`), then each pin's and marker's own bool, from `HAS_PIN`.
+pub const HAS_PIN: Field = 86;
+pub const HAS_MARKER: Field = 87;
 
-pub const COUNT: usize = 76;
+pub const COUNT: usize = 97;
 pub const NAMES: [&str; COUNT] = [
     "falseKnightDefeated",
     "falseKnightFirstPlop",
@@ -167,6 +190,27 @@ pub const NAMES: [&str; COUNT] = [
     "ore",
     "slyRescued",
     "zoteRescuedBuzzer",
+    "mapGreenpath",
+    "corn_crossroadsEncountered",
+    "corn_greenpathEncountered",
+    "corn_greenpathLeft",
+    "port.scenesVisited_0to31",
+    "port.scenesVisited_32to63",
+    "port.scenesVisited_64to95",
+    "port.scenesMapped_0to31",
+    "port.scenesMapped_32to63",
+    "port.scenesMapped_64to95",
+    "hasPin",
+    "hasMarker",
+    "hasPinCocoon",
+    "hasPinShop",
+    "hasPinSpa",
+    "hasPinDreamPlant",
+    "hasPinGhost",
+    "hasMarker_r",
+    "hasMarker_b",
+    "hasMarker_y",
+    "hasMarker_w",
 ];
 /// A new game's value. Matches what the owners start on: `shop::State::new`'s
 /// five masks and `charms::State::new`'s three notches (checked where both are
@@ -437,6 +481,15 @@ const _: () = {
     assert!(same(NAMES[TRINKET_1 + 2], "trinket3") && same(NAMES[ORE], "ore"));
     assert!(same(NAMES[SLY_RESCUED], "slyRescued"));
     assert!(same(NAMES[ZOTE_RESCUED_BUZZER], "zoteRescuedBuzzer"));
+    assert!(same(NAMES[MAP_GREENPATH], "mapGreenpath"));
+    assert!(same(NAMES[CORN_CROSSROADS_ENCOUNTERED], "corn_crossroadsEncountered"));
+    assert!(same(NAMES[CORN_GREENPATH_ENCOUNTERED], "corn_greenpathEncountered"));
+    assert!(same(NAMES[CORN_GREENPATH_LEFT], "corn_greenpathLeft"));
+    assert!(same(NAMES[CORN_CROSSROADS_LEFT], "corn_crossroadsLeft"));
+    assert!(same(NAMES[PORT_SCENES_VISITED], "port.scenesVisited_0to31"));
+    assert!(same(NAMES[PORT_SCENES_MAPPED], "port.scenesMapped_0to31"));
+    assert!(PORT_SCENES_VISITED + MAP_SCENE_WORDS == PORT_SCENES_MAPPED);
+    assert!(same(NAMES[HAS_PIN], "hasPin") && same(NAMES[HAS_MARKER], "hasMarker"));
 };
 #[cfg(not(test))]
 const _: () = {
@@ -459,6 +512,7 @@ const _: () = {
         (p::CORNIFER_INTRODUCED, "corniferIntroduced"),
         (p::OPENED_MAPPER_SHOP, "openedMapperShop"),
         (p::MET_ISELDA, "metIselda"),
+        (p::MAP_GREENPATH, "mapGreenpath"),
         (p::HORNET_1_DEFEATED, "hornet1Defeated"),
         (FIREBALL_LEVEL as u32 + p::FIREBALL_LEVEL as u32, "fireballLevel"),
         (FIREBALL_LEVEL as u32 + p::QUAKE_LEVEL as u32, "quakeLevel"),

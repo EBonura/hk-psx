@@ -51,6 +51,9 @@ ITEM_CATALOG = ROOT / '.hkpsx/item-catalog.json'
 # and the same cooked glyph advances the guest draws with.
 DESC_WIDTH = 264
 DESC_LINES = 6
+# A description that needs a seventh line at DESC_WIDTH (Iselda's Wayward Compass) wraps to the box's own inner width
+# instead: game/src/shop.rs draws the text from x 28 in a frame that runs to x 306.
+DESC_WIDE_WIDTH = 272
 # `ShopItemStats::OnEnable` discounts while charm 10, Defender's Crest, is worn.
 DUNG_CHARM = 10
 
@@ -386,13 +389,14 @@ def shop_region(catalog, scene):
     }
 
 
-def sly_shop(catalog, prices):
+def town_shop(catalog, prices, building_name, door_name):
+    """A Dirtmouth shop: its building's `Check Opened` gate, its `Door Control` door and the shop scene behind it."""
     town = catalog.scene('Town')
-    building = catalog.object(town, 'Sly_shop')
+    building = catalog.object(town, building_name)
     gate = _reader(catalog.fsm(town, building, 'Check Opened'))[3]('Init', 'PlayerDataBoolTest')
     if len(gate) != 1:
-        raise ValueError('the Sly_shop building no longer has one open/closed gate')
-    door_gid = catalog.object(town, 'door_sly')
+        raise ValueError(f'the {building_name} building no longer has one open/closed gate')
+    door_gid = catalog.object(town, door_name)
     door = catalog.fsm(town, door_gid, 'Door Control')
     _, door_vars, _, _, _ = _reader(door)
     destination = door_vars['New Scene']
@@ -405,19 +409,29 @@ def sly_shop(catalog, prices):
         'shop_scene': destination,
         'shop_file': catalog.files[destination],
         'region': shop_region(catalog, shop),
-        'town_building': {'object': 'Sly_shop',
+        'town_building': {'object': building_name,
                           'visible_when': _word(gate[0]['boolName']),
                           'swaps': 'Check Opened enables the open or the closed child'},
-        'town_door': {'object': 'door_sly',
+        'town_door': {'object': door_name,
                       'parents': catalog.parents(town, door_gid),
                       'to_scene': destination,
                       'entry_gate': door_vars['Entry Gate'],
                       'gated_by': _word(gate[0]['boolName']),
-                      'gate_note': 'the door is a child of Sly_shop/open, which '
+                      'gate_note': f'the door is a child of {building_name}/open, which '
                                    'Check Opened deactivates while the bool is false'},
         'transaction': transaction,
         'stock': stock,
     }
+
+
+def sly_shop(catalog, prices):
+    return town_shop(catalog, prices, 'Sly_shop', 'door_sly')
+
+
+def mapper_shop(catalog, prices):
+    """Iselda's shop in Room_mapper, behind Dirtmouth's door_mapper: `openedMapperShop` opens it (Cornifer's
+    `Open map Shop`, the False Knight's `Open Map Shop and Journal`)."""
+    return town_shop(catalog, prices, 'Mappers_house', 'door_mapper')
 
 
 # ------------------------------------------------------------- the stag station
@@ -746,9 +760,16 @@ SPECIAL_DELIVERY = {
     1: ('MaskShard', []),
     2: ('Charm', [('SetPlayerDataBool', 'hasCharm'), ('IncrementPlayerDataInt', 'charmsOwned')]),
     3: ('VesselFragment', []),
+    # Iselda's: `Got Map?` (the first map's prompt, or UpdateGameMap), `Pin Update` and `Marker Update` set
+    # hasPin and hasMarker in states the branch reaches; the branch state itself writes nothing.
+    9: ('Map', []),
     10: ('SimpleKey', [('IncrementPlayerDataInt', 'simpleKeys')]),
     11: ('RancidEgg', [('IncrementPlayerDataInt', 'rancidEggs')]),
+    16: ('Pin', [('SetPlayerDataBool', 'hasPin')]),
+    17: ('Marker', [('SetPlayerDataBool', 'hasMarker')]),
 }
+# The shops the guest links, in COUNTERS order: Sly's first, so his rows keep their indices.
+COUNTER_SHOPS = ('sly_shop', 'mapper_shop')
 
 
 def _discounted(cost, factor=0.8):
@@ -768,78 +789,111 @@ def _discounted(cost, factor=0.8):
 
 
 def shop_rows(report, ui, advances):
-    """Sly's stock as cooked guest rows, with the flags they read and write.
+    """Every linked shop's stock as cooked guest rows, with the flags they read and write.
 
-    The port has no general PlayerData store, so every non-charm bool the shop
-    reads gets a slot in a bitmask this module owns. `gotCharm_N` is the one
-    exception: `game/src/charms.rs` already holds that set, so a charm row
-    points at the charm rather than at a second copy of its bool.
+    Sly's own bools each get a slot in a bitmask `shop::State` owns (`Flag::Slot`), as they always have;
+    `gotCharm_N` points at the charm (`charms.rs` holds that set). Any other shop's bools are PlayerData fields
+    the port keeps (`Flag::Field`, game/src/player_data.rs NAMES). A row whose bool, or whose gate, names a field
+    the port does not keep can never be listed by a port that never sets it, so it is left out and reported in
+    `left_out` rather than cooked as a row that only looks reachable.
     """
     from read_points import wrap_page
-    stock = report['sly_shop']['stock']
-    special_types = report['sly_shop']['transaction']['special_types']
+    from cornifer import player_fields
+    fields = player_fields()
     fragments = json.loads(ITEM_CATALOG.read_text())['fragments']
-    order, rows = [], {}
     slots = []
+    order, rows, owner = [], {}, {}
+    counters, left_out = [], []
 
-    def flag(name):
-        """A PlayerData bool as the guest reads it: a charm, or a cooked slot."""
+    def flag(name, own_slots):
+        """A PlayerData bool as the guest reads it: a charm, Sly's slot, a field, or None."""
         charm = re.fullmatch(r'gotCharm_(\d+)', name)
         if charm:
             return f'Flag::Charm({int(charm.group(1))})'
-        if name not in slots:
+        if name in slots:
+            return f'Flag::Slot({slots.index(name)})'
+        if own_slots:
             slots.append(name)
-        return f'Flag::Slot({slots.index(name)})'
+            return f'Flag::Slot({slots.index(name)})'
+        if name in fields and fields[name] < 256:
+            return f'Flag::Field({fields[name]})'
+        return None
 
-    for name in stock['alternate_when']:
-        flag(name)
-    for key in ('stock', 'stockAlt'):
-        for item in stock['lists'][key]:
-            if item['object'] in rows:
-                continue
-            order.append(item['object'])
-            rows[item['object']] = item
     cooked = []
-    for name in order:
-        item = rows[name]
-        kind, writes = SPECIAL_DELIVERY.get(item['special_type'], (None, None))
-        if kind is None:
-            raise ValueError(f'{name} has unsupported special type {item["special_type"]}')
-        branch = [(w['action'], w['field']) for w in
-                  special_types[str(item['special_type'])]['playerdata']]
-        if branch != writes:
-            raise ValueError(f'special type {item["special_type"]} now writes {branch}')
-        if item['charms_required'] and kind != 'Charm':
-            raise ValueError(f'{name} gates on charms without being one')
-        if kind == 'Charm':
-            charm = re.fullmatch(r'gotCharm_(\d+)', item['sets'])
-            if not charm or item['notch_cost_bool'] != f'charmCost_{charm.group(1)}':
-                raise ValueError(f'{name} is a charm row whose charm cannot be named')
-            delivery = f'Delivery::Charm({int(charm.group(1))})'
-        else:
-            delivery = f'Delivery::{kind}'
-        title = ui[item['name_key']].replace('’', "'").replace('‘', "'")
-        if not all(32 <= ord(c) <= 126 for c in title):
-            raise ValueError(f'{name} has an undrawable title {title!r}')
-        pages = wrap_page(ui[item['description_key']], advances, DESC_WIDTH, DESC_LINES)
-        if len(pages) != 1:
-            raise ValueError(f'{name} needs {len(pages)} description panels')
-        cooked.append({
-            'object': name, 'name': title, 'lines': pages[0], 'cost': item['cost'],
-            'discounted': _discounted(item['cost']),
-            'sets': flag(item['sets']),
-            'requires': flag(item['requires']) if item['requires'] else 'None',
-            'removed_by': flag(item['removed_by']) if item['removed_by'] else 'None',
-            'delivery': delivery, 'charms_required': item['charms_required'],
-            'dung_discount': bool(item['dung_discount']),
-            'price_key': item['price_key'], 'sets_field': item['sets'],
-        })
-    lists = {key: [order.index(i['object']) for i in stock['lists'][key]]
-             for key in ('stock', 'stockAlt')}
+    for shop_key in COUNTER_SHOPS:
+        shop = report[shop_key]
+        own_slots = shop_key == 'sly_shop'
+        stock = shop['stock']
+        special_types = shop['transaction']['special_types']
+        alternate_when = [flag(n, own_slots) for n in stock['alternate_when']]
+        if None in alternate_when:
+            raise ValueError(f'{shop_key} swaps its list on a field the port does not keep')
+        local = {}
+        for key in ('stock', 'stockAlt'):
+            for item in stock['lists'][key]:
+                name = (shop_key, item['object'])
+                if name in local:
+                    continue
+                kind, writes = SPECIAL_DELIVERY.get(item['special_type'], (None, None))
+                if kind is None:
+                    raise ValueError(f'{name} has unsupported special type {item["special_type"]}')
+                branch = [(w['action'], w['field']) for w in
+                          special_types[str(item['special_type'])]['playerdata']]
+                if branch != writes:
+                    raise ValueError(f'special type {item["special_type"]} now writes {branch}')
+                if item['charms_required'] and kind != 'Charm':
+                    raise ValueError(f'{name} gates on charms without being one')
+                sets = flag(item['sets'], own_slots)
+                requires = flag(item['requires'], own_slots) if item['requires'] else 'None'
+                removed_by = flag(item['removed_by'], own_slots) if item['removed_by'] else 'None'
+                missing = [n for n, f in ((item['sets'], sets), (item['requires'], requires),
+                                          (item['removed_by'], removed_by)) if f is None]
+                if missing:
+                    left_out.append({'shop': shop_key, 'object': item['object'], 'fields': missing,
+                                     'reason': 'the port keeps no PlayerData field of this name, so nothing '
+                                               'sets it and the row could never be listed or bought'})
+                    local[name] = None
+                    continue
+                if kind == 'Charm':
+                    charm = re.fullmatch(r'gotCharm_(\d+)', item['sets'])
+                    if not charm or item['notch_cost_bool'] != f'charmCost_{charm.group(1)}':
+                        raise ValueError(f'{name} is a charm row whose charm cannot be named')
+                    delivery = f'Delivery::Charm({int(charm.group(1))})'
+                elif kind in ('Pin', 'Marker'):
+                    field = fields.get(writes[0][1])
+                    if field is None:
+                        raise ValueError(f'game/src/player_data.rs keeps no {writes[0][1]} for {name}')
+                    delivery = f'Delivery::{kind}({field})'
+                else:
+                    delivery = f'Delivery::{kind}'
+                title = ui[item['name_key']].replace('’', "'").replace('‘', "'")
+                if not all(32 <= ord(c) <= 126 for c in title):
+                    raise ValueError(f'{name} has an undrawable title {title!r}')
+                pages = wrap_page(ui[item['description_key']], advances, DESC_WIDTH, DESC_LINES)
+                if len(pages) != 1:
+                    pages = wrap_page(ui[item['description_key']], advances, DESC_WIDE_WIDTH, DESC_LINES)
+                if len(pages) != 1:
+                    raise ValueError(f'{name} needs {len(pages)} description panels')
+                local[name] = len(cooked)
+                cooked.append({
+                    'shop': shop_key, 'object': item['object'], 'name': title, 'lines': pages[0],
+                    'cost': item['cost'], 'discounted': _discounted(item['cost']),
+                    'sets': sets, 'requires': requires, 'removed_by': removed_by,
+                    'delivery': delivery, 'charms_required': item['charms_required'],
+                    'dung_discount': bool(item['dung_discount']),
+                    'price_key': item['price_key'], 'sets_field': item['sets'],
+                })
+        lists = {key: [local[(shop_key, i['object'])] for i in stock['lists'][key]
+                       if local[(shop_key, i['object'])] is not None]
+                 for key in ('stock', 'stockAlt')}
+        counters.append({'shop': shop_key, 'region': shop['region'], 'lists': lists,
+                         'alternate_when': alternate_when})
+    sly = counters[0]
     return {
-        'items': cooked, 'slots': slots, 'lists': lists,
-        'region': report['sly_shop']['region'],
-        'alternate_when': [flag(n) for n in stock['alternate_when']],
+        'items': cooked, 'slots': slots, 'counters': counters, 'left_out': left_out,
+        # Sly's, under the names the guest and the tests have always used.
+        'lists': sly['lists'], 'region': sly['region'], 'alternate_when': sly['alternate_when'],
+        'has_map_field': fields['hasMap'],
         'mask_shards_per_mask': fragments['mask_shard']['fuse']['per_whole'],
         'mask_cap': fragments['mask_shard']['mask_cap'],
         'starting_masks': fragments['mask_shard']['starting_masks'],
@@ -875,17 +929,25 @@ def generated_shop_rs(table, rules):
                 row['delivery'], row['charms_required'],
                 'true' if row['dung_discount'] else 'false'))
     array = lambda values: '&[' + ','.join(str(v) for v in values) + ']'
-    region = table['region']
+    counters = []
+    for i, counter in enumerate(table['counters']):
+        region = counter['region']
+        base, alternate, when = (('BASE_STOCK', 'ALTERNATE_STOCK', 'ALTERNATE_WHEN') if i == 0 else (
+            array(counter['lists']['stock']), array(counter['lists']['stockAlt']),
+            '&[' + ','.join(counter['alternate_when']) + ']'))
+        counters.append('Counter{scene:%d,region:[%s],marker:[%s],prompt:%s,base:%s,alternate:%s,alternate_when:%s}' % (
+            region['scene_id'], ','.join(str(_q16(v)) for v in region['bounds']),
+            ','.join(str(_q16(v)) for v in region['marker']), quoted(region['prompt']), base, alternate, when))
     return '\n'.join([
-        "// Generated Sly's shop; prices and text from the installed language sheets.",
-        f"/// `Shop Region` in {region['scene']}: the strip of floor in front of the",
-        '/// counter its `Out Of Range`/`In Range` pair watches, the `Prompt Marker`',
-        '/// child `ShowPromptMarker` raises over it and the label it raises. Q16 world',
-        '/// units, the same units world::Gate and the NPC talk triggers use.',
-        f"pub const SHOP_SCENE:usize={region['scene_id']};",
-        'pub const SHOP_REGION:[i32;4]=[' + ','.join(str(_q16(v)) for v in region['bounds']) + '];',
-        'pub const SHOP_MARKER:[i32;2]=[' + ','.join(str(_q16(v)) for v in region['marker']) + '];',
-        f"pub const SHOP_PROMPT:&str={quoted(region['prompt'])};",
+        "// Generated shops; prices and text from the installed language sheets.",
+        '/// Each shop\'s `Shop Region`: the strip of floor in front of the counter its',
+        '/// `Out Of Range`/`In Range` pair watches, the `Prompt Marker` child',
+        '/// `ShowPromptMarker` raises over it and the label it raises (Q16 world units,',
+        '/// the same units world::Gate and the NPC talk triggers use), and its lists.',
+        '/// Sly\'s (Room_shop) first, then Iselda\'s (Room_mapper).',
+        f"pub const COUNTERS:[Counter;{len(counters)}]=[" + ','.join(counters) + '];',
+        f"/// `hasMap`, which `Got Map?` reads after a map purchase.",
+        f"pub const HAS_MAP_FIELD:u8={table['has_map_field']};",
         f"pub const ITEM_COUNT:usize={len(entries)};",
         '/// The PlayerData bools the shop reads that are not `gotCharm_N`, in the',
         '/// order `Flag::Slot` indexes them.',
@@ -918,7 +980,7 @@ def cook():
     if not CATALOG_REPORT.is_file():
         raise FileNotFoundError('run host/shops.py collect first; the catalog is its report')
     report = json.loads(CATALOG_REPORT.read_text())
-    if report['format'] != 'HKSHOP01':
+    if report['format'] != 'HKSHOP02':
         raise ValueError('the shop catalog format changed')
     rules = purchase_rules()
     ui = language.sheet(Source(), 'UI')
@@ -1000,6 +1062,7 @@ def collect():
     prices, menu = resources(source)
     admitted = admitted_scenes()
     sly = sly_shop(catalog, prices)
+    mapper = mapper_shop(catalog, prices)
     stag = stag_station(catalog, prices, menu)
     sinks = geo_sinks(catalog, prices, admitted)
     sources = geo_sources(admitted)
@@ -1007,12 +1070,13 @@ def collect():
     unreachable = [d for d in stag['destinations']
                    if d['scene'] and d['scene'] not in admitted.values()]
     report = {
-        'format': 'HKSHOP01',
+        'format': 'HKSHOP02',
         'price_sheet': PRICE_SHEET,
         'price_sheet_entries': len(prices),
         'admitted_scenes': len(admitted),
         'scenes_parsed': sorted(catalog.parsed),
         'sly_shop': sly,
+        'mapper_shop': mapper,
         'stag_station': stag,
         'geo_sources': sources,
         'geo_sinks': sinks,
@@ -1043,9 +1107,11 @@ def collect():
                 'and the station opened, but the only destination inside the slice is '
                 'Crossroads_47 itself, which Current Location Check cancels. Every '
                 'stop that would move the player, Dirtmouth included, is outside it.',
-                'Nail upgrades, charm notches, charm repair, the relic dealer, map and '
-                'quill and pin purchases and the bank all live in unadmitted scenes. '
-                'Cornifer selling the Crossroads map is the one map purchase in reach.',
+                'Nail upgrades, charm notches, charm repair, the relic dealer and the bank '
+                'live in unadmitted scenes. Iselda (Room_mapper, behind door_mapper, which '
+                'openedMapperShop opens) sells the quill, the pins, the markers, Wayward '
+                'Compass and a left Cornifer\'s maps; Cornifer sells the Crossroads and '
+                'Greenpath maps himself.',
                 'Charms can be delivered: the charm branch writes the same gotCharm_N '
                 'bool game/src/charms.rs owns, so a cooked charm row hands the charm '
                 'straight to the inventory the pause screen equips from.',

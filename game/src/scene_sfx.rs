@@ -645,9 +645,11 @@ pub fn voice(table: &[u8]) {
     }
 }
 /// The NPCs whose conversation runs on the shared chain (dialogue.rs) speak as it opens: Elderbug's `Conversation
-/// Control` states play one of his five clips. Myla sings instead (`myla_sing`); her scene holds none of these.
+/// Control` states play one of his five clips, Iselda's one of her three (a scene holds only its own NPC's). Myla sings instead (`myla_sing`); her scene holds none of these.
 pub fn npc_opened() {
     voice(&[ELDERBUG_01, ELDERBUG_02, ELDERBUG_03, ELDERBUG_04, ELDERBUG_05]);
+    // Iselda's `Meet`, `Convo 1` and `Repeat` each play one of hers; only Room_mapper's bank holds them.
+    voice(&[ISELDA_SHOP_TALK_01, ISELDA_SHOP_TALK_02, ISELDA_SHOP_TALK_03]);
 }
 /// Each frame her `Idle` clip is at `frame` (its own index within the clip): one pickaxe clip
 /// on the frame the strike starts, if she is within earshot.

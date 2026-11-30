@@ -377,7 +377,9 @@ def door_destination(sc, gid):
 # cooks with the field as its requirement, and the guest takes it only while the field is set (game/src/world.rs
 # `gate_takes`). Dirtmouth's door_sly is a child of Sly_shop/open, which `Check Opened` turns off until slyRescued;
 # Sly's rescue (game/src/sly.rs) sets it.
-RUNTIME_GATES={('Town','door_sly'):'slyRescued'}
+# Dirtmouth's door_mapper, under Mappers_house/open, likewise waits for openedMapperShop (Cornifer's `Open map Shop`,
+# the False Knight's `Open Map Shop and Journal`; game/src/mapper.rs, game/src/enemies.rs).
+RUNTIME_GATES={('Town','door_sly'):'slyRescued',('Town','door_mapper'):'openedMapperShop'}
 
 
 def runtime_gate(sc, info, gid):

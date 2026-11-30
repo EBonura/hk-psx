@@ -22,8 +22,12 @@
 //! uncharted room only once it does, a bench pin while `hasPinBench` is set
 //! and the Knight marker while Wayward Compass is worn.
 //!
-//! The PlayerData lives in `persist`: the bools as player bits, and
-//! `scenesVisited` / `scenesMapped` as one `MapScene` item per scene.
+//! The PlayerData lives in `player_data`: the bools as fields, and
+//! `scenesVisited` / `scenesMapped` as a bit per catalogue scene id in
+//! `PORT_SCENES_VISITED` and `PORT_SCENES_MAPPED`. `SceneManager.Start` adds
+//! every scene to `scenesVisited` as it loads (`AddSceneMapped`), except a
+//! scene whose manager has `manualMapTrigger` set or sits in map zone 21 or 50
+//! (`visit`, `MAP_AUTO_VISIT`).
 use crate::persist;
 use psx_gpu::{material::BlendMode, ot::OrderingTable, prim::QuadGouraudBlended};
 use psx_vram::{upload_bytes, Clut, TextureDepth, TexturePage, VramRect};
@@ -36,6 +40,9 @@ pub struct MapTex {
 }
 pub struct MapArea {
     pub name: &'static str,
+    /// The PlayerData field whose map this area is (`Quick Map`'s `Check
+    /// Area`), or `OWNED_ALWAYS` for Dirtmouth's, a new-save default.
+    pub owner: u8,
     pub first: u8,
     pub count: u8,
     pub w: i16,
@@ -107,11 +114,17 @@ pub static mut HK_MAP_OPEN: u32 = 0;
 pub static mut HK_MAP_ROOMS_DRAWN: u32 = 0;
 #[no_mangle]
 pub static mut HK_MAP_MARKER: u32 = 0;
+/// Bench pins drawn by the last open frame.
+#[no_mangle]
+pub static mut HK_MAP_PINS_DRAWN: u32 = 0;
 /// `scenesVisited` and `scenesMapped` counts, for routes.
 #[no_mangle]
 pub static mut HK_MAP_VISITED: u32 = 0;
 #[no_mangle]
 pub static mut HK_MAP_MAPPED: u32 = 0;
+/// The owned area maps, a bit per `MAP_AREAS` row (0 Dirtmouth, 1 the Crossroads, 2 Greenpath).
+#[no_mangle]
+pub static mut HK_MAP_AREAS: u32 = 0;
 
 static mut READY: bool = false;
 pub fn ready() -> bool {
@@ -157,21 +170,57 @@ pub fn cancel() {
         HK_MAP_OPEN = 0;
     }
 }
-fn scene_bits(scene: usize) -> u8 {
-    persist::get(persist::Kind::MapScene, scene, 0).unwrap_or(0)
-}
-// ponytail: `GameManager.AddToScenesVisited` is not recorded. scenesVisited
-// only reaches the map through the quill (`UpdateGameMap`), which is Iselda's
-// and her shop is not on the disc, so each visit would spend a 128-slot world
-// item for nothing. Record visits (as a per-scene bitmask in the save, not
-// items) when the quill can be had; VISITED is the bit update_game_map reads.
-/// The area map a room belongs to is owned.
-fn area_owned(area: usize) -> bool {
-    match area {
-        0 => true,
-        1 => persist::player(persist::MAP_CROSSROADS),
-        _ => false,
+const _: () = assert!(SCENE_MAP.len() <= 32 * crate::player_data::MAP_SCENE_WORDS);
+/// `VISITED` and `MAPPED` of one scene.
+pub fn scene_bits(scene: usize) -> u8 {
+    use crate::player_data::{store, PORT_SCENES_MAPPED, PORT_SCENES_VISITED};
+    let (word, bit) = (scene / 32, scene % 32);
+    if word >= crate::player_data::MAP_SCENE_WORDS {
+        return 0;
     }
+    let pd = store();
+    let on = |field: usize| pd.get(field + word) as u32 >> bit & 1 != 0;
+    u8::from(on(PORT_SCENES_VISITED)) * VISITED | u8::from(on(PORT_SCENES_MAPPED)) * MAPPED
+}
+/// Set `bits` (`VISITED`, `MAPPED`) for one scene; they are never cleared.
+pub fn add_scene_bits(scene: usize, bits: u8) {
+    use crate::player_data::{store, PORT_SCENES_MAPPED, PORT_SCENES_VISITED};
+    let (word, bit) = (scene / 32, scene % 32);
+    if word >= crate::player_data::MAP_SCENE_WORDS {
+        return;
+    }
+    let pd = store();
+    for (flag, field) in [(VISITED, PORT_SCENES_VISITED), (MAPPED, PORT_SCENES_MAPPED)] {
+        if bits & flag != 0 {
+            pd.set(
+                field + word,
+                (pd.get(field + word) as u32 | 1 << bit) as i32,
+            );
+        }
+    }
+}
+/// `SceneManager.Start`'s `AddSceneMapped`: the scene the Knight has just
+/// loaded joins `scenesVisited`, unless its manager leaves that to a map
+/// trigger or to its zone (`MAP_AUTO_VISIT`, cooked per scene). A visit never
+/// maps anything by itself: only `update_game_map` (a bench rest, a bought
+/// map) does, and only with the quill.
+pub fn visit(scene: usize) {
+    let auto = MAP_AUTO_VISIT
+        .get(scene / 32)
+        .is_some_and(|word| word >> (scene % 32) & 1 != 0);
+    if auto {
+        add_scene_bits(scene, VISITED);
+    }
+    // Once per scene load, so a loaded save's counts are published too.
+    publish();
+}
+/// `MapArea::owner` of an area whose map a new save already holds.
+pub const OWNED_ALWAYS: u8 = 255;
+/// The area map a room belongs to is owned (`PlayerData.HasMapForScene`).
+fn area_owned(area: usize) -> bool {
+    MAP_AREAS
+        .get(area)
+        .is_some_and(|a| a.owner == OWNED_ALWAYS || persist::player(u32::from(a.owner)))
 }
 fn scene_area(scene: usize) -> Option<usize> {
     let room = SCENE_MAP.get(scene)?.room;
@@ -181,13 +230,15 @@ fn scene_area(scene: usize) -> Option<usize> {
 /// map is owned (`HasMapForScene`) joins `scenesMapped`. Returns whether any did.
 pub fn update_game_map() -> bool {
     if !persist::player(persist::HAS_QUILL) {
+        // A map bought without the quill still changes what is owned.
+        publish();
         return false;
     }
     let mut changed = false;
     for scene in 0..SCENE_MAP.len() {
         let bits = scene_bits(scene);
         if bits & VISITED != 0 && bits & MAPPED == 0 && scene_area(scene).is_some_and(area_owned) {
-            persist::set(persist::Kind::MapScene, scene, 0, bits | MAPPED);
+            add_scene_bits(scene, MAPPED);
             changed = true;
         }
     }
@@ -195,14 +246,21 @@ pub fn update_game_map() -> bool {
     changed
 }
 pub fn publish() {
-    let (mut visited, mut mapped) = (0, 0);
-    for (_, _, bits) in persist::store().all(persist::Kind::MapScene) {
-        visited += u32::from(bits & VISITED != 0);
-        mapped += u32::from(bits & MAPPED != 0);
+    use crate::player_data::{store, MAP_SCENE_WORDS, PORT_SCENES_MAPPED, PORT_SCENES_VISITED};
+    let pd = store();
+    let count = |field: usize| {
+        (0..MAP_SCENE_WORDS)
+            .map(|w| (pd.get(field + w) as u32).count_ones())
+            .sum()
+    };
+    let mut owned = 0;
+    for area in 0..MAP_AREAS.len() {
+        owned |= u32::from(area_owned(area)) << area;
     }
     unsafe {
-        HK_MAP_VISITED = visited;
-        HK_MAP_MAPPED = mapped;
+        HK_MAP_VISITED = count(PORT_SCENES_VISITED);
+        HK_MAP_MAPPED = count(PORT_SCENES_MAPPED);
+        HK_MAP_AREAS = owned;
     }
 }
 /// One tick of `Map Control`. `can_open` is `CanQuickMap` and everything else
@@ -308,6 +366,7 @@ pub fn prepare(scene: usize, hero: [i32; 2]) {
         unsafe {
             HK_MAP_ROOMS_DRAWN = 0;
             HK_MAP_MARKER = 0;
+            HK_MAP_PINS_DRAWN = 0;
         }
         return;
     };
@@ -342,6 +401,7 @@ pub fn prepare(scene: usize, hero: [i32; 2]) {
             _ => sprite(ox + room.x, oy + room.y, &room.full, 0),
         }
     }
+    let mut pins_drawn = 0;
     if pins {
         for pin in MAP_PINS {
             let local = pin.room as usize - a.first as usize;
@@ -352,6 +412,7 @@ pub fn prepare(scene: usize, hero: [i32; 2]) {
                 continue;
             }
             sprite(ox + pin.x, oy + pin.y, &MAP_BENCH_PIN, 1);
+            pins_drawn += 1;
         }
     }
     let mut marker = false;
@@ -382,6 +443,7 @@ pub fn prepare(scene: usize, hero: [i32; 2]) {
     unsafe {
         HK_MAP_ROOMS_DRAWN = drawn;
         HK_MAP_MARKER = u32::from(marker);
+        HK_MAP_PINS_DRAWN = pins_drawn;
     }
 }
 /// OT insertion prepends: the backdrop goes in last so it draws first, under

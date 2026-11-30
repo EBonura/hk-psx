@@ -49,6 +49,18 @@ AREAS = [
     ('Town_Tutorial', 'mapDirtmouth', 'TOWN'),
     ('Crossroads', 'mapCrossroads', 'CROSSROADS'),
 ]
+# Greenpath (`Green_Path`, owned by mapGreenpath, which Cornifer in Fungus1_06 and Iselda sell) is not cooked yet: the
+# one page this map owns is full. At SCALE 0.21 it holds 247 of 255 rows (the Shaman, the Roller and the orb about 135,
+# Dirtmouth 56, the Crossroads 67), and Greenpath's 25 rooms need about 63 more; at the smallest of SCALES (0.20) the
+# three areas pack to 295 rows. Fitting it needs a page decision (a second reservation in
+# shared/hk-cache/src/residency.rs, or each area's rooms streamed into the page as the Knight enters the area, which
+# reads at the area's gates) or a smaller scale for every area. Until then a Greenpath scene has no map room and the
+# quick map there says NO_MAP, as in an area whose map is not owned. Adding the row below is all the cook needs:
+#     ('Green_Path', 'mapGreenpath', 'GREEN_PATH'),
+# `mapDirtmouth` is a new-save default that nothing clears, so the port keeps no field for it: its area is always
+# owned (OWNED_ALWAYS). Every other owner is the PlayerData field of that name (game/src/player_data.rs NAMES).
+NEW_SAVE_OWNERS = {'mapDirtmouth'}
+OWNED_ALWAYS = 255
 # Pixels per map unit on the PS1 screen (x100). The source quick map shows the
 # Game Map at scale 1.55 under a HUD camera 16.2 units tall; 240 lines over
 # that is 23 pixels per unit. Larger keeps the one-pixel line art legible; the
@@ -343,8 +355,15 @@ def cook():
         box = [min(xs), max(ys), max(xs), min(ys)]  # left, top (map y up), right, bottom
         area_extent.append(box)
         name = zones[area['zone_key']]
-        lines.append('MapArea{name:%s,first:%d,count:%d,w:%d,h:%d},' % (
-            _quote(name), first, len(members), round(box[2] - box[0]), round(box[1] - box[3])))
+        if area['owner'] in NEW_SAVE_OWNERS:
+            owner = OWNED_ALWAYS
+        else:
+            from cornifer import player_fields
+            owner = player_fields().get(area['owner'])
+            if owner is None or owner >= OWNED_ALWAYS:
+                raise ValueError(f'{area["owner"]} owns the {area["name"]} map and game/src/player_data.rs has no field for it')
+        lines.append('MapArea{name:%s,owner:%d,first:%d,count:%d,w:%d,h:%d},' % (
+            _quote(name), owner, first, len(members), round(box[2] - box[0]), round(box[1] - box[3])))
         first += len(members)
     lines.append('];')
     lines.append('pub static MAP_ROOMS:&[MapRoom]=&[')
@@ -411,6 +430,20 @@ def cook():
         if door:
             doors.append({'scene': s['scene_name'], 'via': door[0]['scene_name']})
     lines.append('pub static SCENE_MAP:[SceneMap;%d]=[%s];' % (count, ','.join(scene_rows)))
+    # SceneManager.Start's AddSceneMapped: a scene joins scenesVisited as it loads unless its manager sets
+    # manualMapTrigger (a trigger does it instead, which the port does not reproduce) or its mapZone is 21 or 50.
+    auto, manual = [0] * ((count + 31) // 32), []
+    for sid in range(count):
+        s = by_id.get(sid)
+        if s is None:
+            continue
+        manager = _scene_manager(source, s['file'])
+        if manager is None or manager.get('manualMapTrigger') or manager.get('mapZone') in MAP_ZONES_NOT_VISITED:
+            manual.append({'scene': s['scene_name'], 'manualMapTrigger': bool(manager and manager.get('manualMapTrigger')),
+                           'mapZone': manager and manager.get('mapZone')})
+            continue
+        auto[sid // 32] |= 1 << (sid % 32)
+    lines.append('pub const MAP_AUTO_VISIT:[u32;%d]=[%s];' % (len(auto), ','.join(str(w) for w in auto)))
     OUTPUT_RS.write_text('\n'.join(lines) + '\n')
     # The blob streams from WORLD.PAK before the title like the world one-shot
     # bank (host/build_guest.py AUDIO_BANKS), so it costs no linked RAM; the
@@ -430,6 +463,7 @@ def cook():
         'areas': [{'name': a['name'], 'owner': a['owner'], 'rooms': [r['name'] for r in ordered if r['area'] == i]}
                   for i, a in enumerate(areas)],
         'bench_pins': [p['room'] for p in bench_pins], 'door_rooms': doors, 'refused': refused,
+        'not_visited_on_load': manual,
         'marker_source': marker['source'],
         'rs_sha256': hashlib.sha256(OUTPUT_RS.read_bytes()).hexdigest(),
         'bin_sha256': hashlib.sha256(blob).hexdigest(),
@@ -440,6 +474,18 @@ def cook():
     preview.save(ROOT / '.hkpsx/game-map-page.png')
     print(f'Game map: {len(ordered)} rooms in {len(areas)} areas, {len(bench_pins)} bench pins, '
           f'{rows} of {PAGE} page rows, {len(blob)} bytes', flush=True)
+
+
+# SceneManager::AddSceneMapped skips these map zones.
+MAP_ZONES_NOT_VISITED = (21, 50)
+
+
+def _scene_manager(source, file_name):
+    """A scene's SceneManager fields, or None when it has none."""
+    for o in source.file(file_name).objects.values():
+        if o.type.name == 'MonoBehaviour' and source.typename(o) == 'SceneManager':
+            return source.read(o)
+    return None
 
 
 def _quote(text):

@@ -1,0 +1,18 @@
+# Greenpath's Cornifer from greenpath-cornifer.mcd's Continue: the meeting and the purchase of mapGreenpath, through
+# the first map's prompt and Iselda's mention (walk-cornifer-greenpath, walk-greenpath-map).
+check start HK_CORNIFER_HERE == 1 ; HK_CORNIFER_TALKS == 0 ; HK_GEO_WALLET == 200 ; HK_REGION_ID == 775 ; HK_CORNIFER_MAPS == 0 ; HK_DEATHS == 0
+walk 160.3
+wait 10
+press up rest 20
+check meet HK_CORNIFER_TALKS == 1 ; HK_CORNIFER_STEP == 1
+loop meeting until HK_CORNIFER_STEP == 2 max 12 timeout 2400
+press cross rest 30
+end
+check yes-no HK_CORNIFER_STEP == 2 ; HK_CORNIFER_SOLD == 0 ; HK_GEO_WALLET == 200
+press cross rest 30
+check bought HK_CORNIFER_SOLD == 1 ; HK_CORNIFER_STEP == 3 ; HK_GEO_WALLET == 140 ; HK_CORNIFER_MAPS == 2 ; expr (u32(HK_WORLD_PLAYER) & 0x10000) != 0
+press cross rest 30                            # Map Input: jump
+loop iselda-mention until HK_CORNIFER_STEP == 0 max 8 timeout 1600
+press cross rest 30
+end
+check closed HK_CORNIFER_STEP == 0 ; HK_CORNIFER_SOLD == 1

@@ -3931,6 +3931,10 @@ impl Actor {
                     // The death state's own PlayerData write, apart from the
                     // arena's: the source keeps both.
                     crate::persist::set_player(crate::persist::FALSE_KNIGHT_DEFEATED);
+                    // `Open Map Shop and Journal`, in the same death sequence (host/false_knight.py
+                    // PLAYER_DATA): Iselda's door opens and the Crossroads Cornifer has left (mapper.rs).
+                    crate::persist::set_player(crate::persist::OPENED_MAPPER_SHOP);
+                    crate::persist::set_player(crate::player_data::CORN_CROSSROADS_LEFT as u32);
                     unsafe {
                         HK_FK_DEATHS = HK_FK_DEATHS.saturating_add(1);
                         HK_FK_KILL_CHEATS = crate::cheats::HK_CHEATS;

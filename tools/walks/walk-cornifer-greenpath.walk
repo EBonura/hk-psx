@@ -1,0 +1,15 @@
+name walk-cornifer-greenpath
+title Greenpath's Cornifer: UP at his talk trigger in Fungus1_06, the meeting, Yes buys mapGreenpath for 60, the first map's prompt and Iselda's mention, then his bought line
+max_ticks 9000
+sync poll
+# A seeded card (tools/seed_card.py from fungus1-06-entry.mcd: scene 50, region index 774, x 156.0, y 4.5, 200 Geo, and
+# PlayerData bits 18 hasQuill and 19 hasPinBench, as if bought from Iselda), so this proves the purchase and the map,
+# not the way to Greenpath. Cornifer's talk trigger is the strip under him (x 158.2 to 162.5). His `Set Map Price`
+# charges MAP_GREENPATH 80 times 0.75. No map was held, so `Get F Map` raises the prompt and Map Input waits for jump,
+# attack, cast or the map button; then `Iselda Mention`. `Geo Pause and GetMap` calls UpdateGameMap: with the quill
+# the visited Fungus1_06 joins scenesMapped. walk-greenpath-map goes on to the quick map.
+card greenpath-cornifer.mcd
+include title-continue.walk
+include greenpath-cornifer-buy.walk
+press up rest 20
+check introduction HK_CORNIFER_TALKS == 2 ; HK_CORNIFER_STEP == 1 ; HK_CORNIFER_SOLD == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0

@@ -1,5 +1,14 @@
-//! Cornifer's Crossroads conversation and the map he sells (host/cornifer.py
-//! documents the FSM this follows and asserts it against the install).
+//! Cornifer's conversation and the map he sells, in every scene the port has
+//! him in (host/cornifer.py documents the FSM this follows and asserts it
+//! against the install). The Crossroads and Greenpath Cornifers run one FSM
+//! template; a `Site` row holds what differs (the area's map bool, its price
+//! and greeting, his `Left Bool` and `Encountered Bool`).
+//!
+//! Where he is: `Encounter` sets the site's `Encountered Bool` the first time
+//! the hero body enters his `Encounter Range`. A later load of any Cornifer
+//! scene runs `Init`'s `Not At <area>` chain, which turns every other site
+//! whose mapper was encountered into a left one, and `Check Active` removes
+//! this scene's Cornifer once his own `Left Bool` is set (`enter`).
 //!
 //! The panel is the dialogue panel's: same box, same pages, same X to page on
 //! and O to close. The yes/no box is the source's `Text YN` with its `Toll
@@ -8,7 +17,53 @@
 //! The first map ever raises the source's first-map prompt (`Get F Map` to
 //! `Map Input`), which waits for jump, attack, cast or the map button.
 use crate::persist;
+
+/// One Cornifer: his scene and cooked NPC, the area's toll and conversation,
+/// and the PlayerData field ids his FSM's variables name.
+pub struct Site {
+    pub scene: usize,
+    pub source: u32,
+    pub label: &'static str,
+    pub marker: [i32; 2],
+    /// `Map Cost`: the `Prices` sheet's `MAP_<Area>` times 0.75.
+    pub price: u32,
+    /// `Got Map Bool`, `Left Bool` and `Encountered Bool`.
+    pub map: u32,
+    pub left: u32,
+    pub encountered: u32,
+    /// `Encounter Range`'s trigger, Q16 world units.
+    pub encounter: [i32; 4],
+    pub greet: &'static [&'static [&'static str]],
+    pub bought: &'static [&'static [&'static str]],
+}
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/cornifer.rs"));
+
+/// The site row for this scene, if Cornifer is placed in it.
+pub fn site_of(scene: usize) -> Option<usize> {
+    SITES.iter().position(|s| s.scene == scene)
+}
+/// `Init` as a scene with Cornifer loads: `Not At <area>` for every other site
+/// (an encountered mapper elsewhere has left), then `Check Active`. Returns
+/// whether this scene's Cornifer is gone.
+pub fn enter(pd: &mut impl Player, scene: usize) -> bool {
+    let Some(here) = site_of(scene) else {
+        return false;
+    };
+    for (i, site) in SITES.iter().enumerate() {
+        if i != here && pd.get(site.encountered) {
+            pd.set(site.left);
+        }
+    }
+    pd.get(SITES[here].left)
+}
+/// `Encounter`: the hero body (left, bottom, right, top; Q16) inside the
+/// site's `Encounter Range` sets its `Encountered Bool`.
+pub fn encounter(pd: &mut impl Player, site: &Site, body: [i32; 4]) {
+    let b = site.encounter;
+    if b[0] <= body[2] && b[2] >= body[0] && b[1] <= body[3] && b[3] >= body[1] && !pd.get(site.encountered) {
+        pd.set(site.encountered);
+    }
+}
 
 const UP: u16 = 0x10;
 const DOWN: u16 = 0x40;
@@ -31,14 +86,14 @@ pub enum Talk {
     Iselda,
 }
 impl Talk {
-    pub fn pages(self) -> &'static [&'static [&'static str]] {
+    pub fn pages(self, site: &Site) -> &'static [&'static [&'static str]] {
         match self {
             Talk::Meet => MEET,
-            Talk::Greet => GREET,
+            Talk::Greet => site.greet,
             Talk::Again => AGAIN,
             Talk::Refuse => REFUSE,
             Talk::NotEnough => NOT_ENOUGH,
-            Talk::Bought => BOUGHT,
+            Talk::Bought => site.bought,
             Talk::Intro1 => INTRO_1,
             Talk::Intro2 => INTRO_2,
             Talk::Iselda => ISELDA,
@@ -62,6 +117,8 @@ pub trait Player {
 pub struct Convo {
     pub step: Option<Step>,
     pub prompt: bool,
+    /// The `SITES` row the conversation (or the prompt) is about.
+    pub site: usize,
     /// `Spoken`: an FSM variable, so it lasts while the scene does.
     spoken: bool,
     spoken_scene: usize,
@@ -79,6 +136,7 @@ impl Convo {
         Self {
             step: None,
             prompt: false,
+            site: 0,
             spoken: false,
             spoken_scene: usize::MAX,
             previous: 0,
@@ -107,7 +165,9 @@ impl Convo {
         self.release = self.previous & ACTIONS != 0;
     }
     /// One tick. `in_range` is whether the hero body is inside Cornifer's talk
-    /// trigger in `scene`; `geo` is the wallet.
+    /// trigger in `scene`; `geo` is the wallet. A scene with no Cornifer, or
+    /// one whose Cornifer has left, never prompts (the caller passes
+    /// `in_range` false for a gone one).
     pub fn step(
         &mut self,
         pd: &mut impl Player,
@@ -128,8 +188,12 @@ impl Convo {
             self.spoken_scene = scene;
         }
         let mut event = Event::default();
+        let here = site_of(scene);
         let Some(step) = self.step else {
-            self.prompt = eligible && !self.release && in_range && scene == CORNIFER_SCENE;
+            self.prompt = eligible && !self.release && in_range && here.is_some();
+            if let Some(site) = here {
+                self.site = site;
+            }
             if self.prompt && pressed & UP != 0 {
                 event.opened = true;
                 // Open map Shop, then Convo Choice.
@@ -138,7 +202,7 @@ impl Convo {
                     pd.set(persist::MET_CORNIFER);
                     self.spoken = true;
                     Step::Pages(Talk::Meet, 0)
-                } else if pd.get(persist::MAP_CROSSROADS) {
+                } else if pd.get(SITES[self.site].map) {
                     if !pd.get(persist::CORNIFER_INTRODUCED) {
                         pd.set(persist::CORNIFER_INTRODUCED);
                         Step::Pages(Talk::Intro1, 0)
@@ -155,14 +219,15 @@ impl Convo {
             }
             return event;
         };
-        if scene != CORNIFER_SCENE {
+        if here != Some(self.site) {
             self.cancel();
             return event;
         }
-        let affordable = geo >= CORNIFER_PRICE;
+        let site = &SITES[self.site];
+        let affordable = geo >= site.price;
         self.step = match step {
             Step::Pages(talk, page) if pressed & CROSS != 0 => {
-                if page + 1 < talk.pages().len() {
+                if page + 1 < talk.pages(site).len() {
                     Some(Step::Pages(talk, page + 1))
                 } else {
                     match talk {
@@ -181,9 +246,9 @@ impl Convo {
                     Some(Step::YesNo(1 - row))
                 } else if pressed & CROSS != 0 && row == 0 && affordable {
                     // Take Geo, then Geo Pause and GetMap and First Map?.
-                    event.paid = CORNIFER_PRICE;
+                    event.paid = site.price;
                     event.bought = true;
-                    pd.set(persist::MAP_CROSSROADS);
+                    pd.set(site.map);
                     if !pd.get(persist::HAS_MAP) {
                         pd.set(persist::HAS_MAP);
                         Some(Step::FirstMap)
@@ -231,8 +296,26 @@ mod live {
         }
     }
     static mut CONVO: Convo = Convo::new();
+    /// This scene's Cornifer had left when it loaded (`Check Active`).
+    static mut GONE: bool = false;
     #[no_mangle]
     pub static mut HK_CORNIFER_TALKS: u32 = 0;
+    /// The scene's Cornifer, as of its load: 0 none placed, 1 present, 2 gone (his `Left Bool` was set).
+    #[no_mangle]
+    pub static mut HK_CORNIFER_HERE: u32 = 0;
+    /// The sites whose map is owned, a bit per `SITES` row (1 the Crossroads, 2 Greenpath), as of the last scene
+    /// load or purchase.
+    #[no_mangle]
+    pub static mut HK_CORNIFER_MAPS: u32 = 0;
+    fn publish_maps() {
+        let mut maps = 0;
+        for (i, site) in SITES.iter().enumerate() {
+            maps |= u32::from(persist::player(site.map)) << i;
+        }
+        unsafe {
+            HK_CORNIFER_MAPS = maps;
+        }
+    }
     #[no_mangle]
     pub static mut HK_CORNIFER_SOLD: u32 = 0;
     /// The open step, for routes: 0 closed, 1 pages, 2 yes/no, 3 first-map prompt.
@@ -259,19 +342,48 @@ mod live {
         }
     }
     pub fn speaking() -> Option<u32> {
-        open().then_some(CORNIFER_SOURCE)
+        open().then(|| SITES[unsafe { CONVO.site }].source)
     }
-    /// Whether this cooked NPC is the one this module speaks for.
-    pub fn owns(source: u32) -> bool {
-        source == CORNIFER_SOURCE
+    /// Whether this cooked NPC is a Cornifer this module speaks for.
+    pub fn owns(scene: usize, source: u32) -> bool {
+        site_of(scene).is_some_and(|i| SITES[i].source == source)
+    }
+    /// A scene has loaded: `Init` (`enter`). Resident, beside `gone`, so a left
+    /// Cornifer is neither drawn nor talked to whatever the module holds.
+    pub fn enter_scene(scene: usize) {
+        let gone = enter(&mut Store, scene);
+        publish_maps();
+        unsafe {
+            GONE = gone;
+            HK_CORNIFER_HERE = match site_of(scene) {
+                None => 0,
+                Some(_) if gone => 2,
+                Some(_) => 1,
+            };
+        }
+    }
+    /// Whether this cooked NPC is a Cornifer gone from the scene as it loaded.
+    pub fn gone(scene: usize, source: u32) -> bool {
+        (unsafe { GONE }) && owns(scene, source)
     }
     /// One tick; returns the Geo the purchase took. Never inlined: it is the
     /// `cornifer` room module's entry (host/code_modules.py), so a copy inlined
     /// into its caller would be resident code and leave the module empty.
     #[inline(never)]
-    pub fn tick(scene: usize, in_range: bool, eligible: bool, bits: u16, geo: u32) -> u32 {
+    pub fn tick(
+        scene: usize,
+        body: [i32; 4],
+        in_range: bool,
+        eligible: bool,
+        bits: u16,
+        geo: u32,
+    ) -> u32 {
         let convo = unsafe { &mut *(&raw mut CONVO) };
         let before = convo.step;
+        let here = site_of(scene).filter(|_| unsafe { !GONE });
+        if let Some(site) = here {
+            encounter(&mut Store, &SITES[site], body);
+        }
         let event = convo.step(
             &mut Store,
             scene,
@@ -319,15 +431,30 @@ mod live {
                 sfx::voice(&[sfx::SPELL_INFORMATION_SCREEN]);
             }
             // His AudioSource hums and scribbles from the start of the scene; `Box Up` stops it, `End` plays it again.
-            if scene == CORNIFER_SCENE && convo.step.is_none() {
-                sfx::loop_near(sfx::CORNIFER_SCRIBBLING_LOOP, CORNIFER_MARKER, 4096, 4096);
+            if let (Some(site), None) = (here, convo.step) {
+                sfx::loop_near(sfx::CORNIFER_SCRIBBLING_LOOP, SITES[site].marker, 4096, 4096);
             }
         }
         // Geo Pause and GetMap: UpdateGameMap after the bool is set.
         if event.bought {
             crate::game_map::update_game_map();
+            publish_maps();
         }
         event.paid
+    }
+    /// The first map's prompt (`FIRST MAP UP`: GET_MAP_1, hold the map button,
+    /// GET_MAP_2), which Cornifer's `Get F Map` and Iselda's both raise.
+    pub fn first_map_prompt() {
+        use crate::dialogue::{panel_box, panel_text, panel_width};
+        // The conversation box's line pitch.
+        const ROW: i16 = 16;
+        let y = panel_box(3);
+        panel_text(160 - panel_width(GET_MAP_1) / 2, y, GET_MAP_1);
+        let hold = "L2";
+        let line_w = panel_width(HOLD) + 8 + panel_width(hold);
+        panel_text(160 - line_w / 2, y + ROW, HOLD);
+        panel_text(160 - line_w / 2 + panel_width(HOLD) + 8, y + ROW, hold);
+        panel_text(160 - panel_width(GET_MAP_2) / 2, y + 2 * ROW, GET_MAP_2);
     }
     /// Compose the panel, the box or the prompt label. Returns false when there
     /// is nothing of Cornifer's to draw, so the caller can draw something else.
@@ -338,15 +465,16 @@ mod live {
         // The conversation box's line pitch.
         const ROW: i16 = 16;
         let convo = unsafe { &*(&raw const CONVO) };
+        let site = &SITES[convo.site];
         match convo.step {
-            Some(Step::Pages(talk, page)) => panel_pages(talk.pages(), page),
+            Some(Step::Pages(talk, page)) => panel_pages(talk.pages(site), page),
             Some(Step::YesNo(row)) => {
                 let y = panel_box(4);
                 let q = PROMPT[0][0];
                 panel_text(160 - panel_width(q) / 2, y, q);
                 // The box's Geo Text and Geo Sprite: the coin, then the toll.
-                panel_price(y + ROW, CORNIFER_PRICE);
-                let affordable = geo >= CORNIFER_PRICE;
+                panel_price(y + ROW, site.price);
+                let affordable = geo >= site.price;
                 for (i, label) in ["Yes", "No"].iter().enumerate() {
                     let y = y + (2 + i as i16) * ROW;
                     if i == 0 && !affordable {
@@ -358,20 +486,12 @@ mod live {
                     }
                 }
             }
-            Some(Step::FirstMap) => {
-                let y = panel_box(3);
-                panel_text(160 - panel_width(GET_MAP_1) / 2, y, GET_MAP_1);
-                let hold = "L2";
-                let line_w = panel_width(HOLD) + 8 + panel_width(hold);
-                panel_text(160 - line_w / 2, y + ROW, HOLD);
-                panel_text(160 - line_w / 2 + panel_width(HOLD) + 8, y + ROW, hold);
-                panel_text(160 - panel_width(GET_MAP_2) / 2, y + 2 * ROW, GET_MAP_2);
-            }
+            Some(Step::FirstMap) => first_map_prompt(),
             None => {
                 if !convo.prompt {
                     return false;
                 }
-                panel_prompt(camera, CORNIFER_MARKER, CORNIFER_LABEL);
+                panel_prompt(camera, site.marker, site.label);
             }
         }
         true
@@ -383,8 +503,8 @@ pub use live::*;
 #[cfg(test)]
 mod tests {
     use super::*;
-    // PlayerData field ids reach 39 (`openedMapperShop`), so the fake holds 64.
-    struct Pd(u64);
+    // PlayerData field ids reach 79 (`corn_greenpathLeft`), so the fake holds 128.
+    struct Pd(u128);
     impl Player for Pd {
         fn get(&self, b: u32) -> bool {
             self.0 & (1 << b) != 0
@@ -393,11 +513,17 @@ mod tests {
             self.0 |= 1 << b;
         }
     }
-    fn press(c: &mut Convo, pd: &mut Pd, bits: u16, geo: u32) -> Event {
-        let e = c.step(pd, CORNIFER_SCENE, true, true, bits, geo, 0x100);
-        c.step(pd, CORNIFER_SCENE, true, true, 0, geo, 0x100);
+    const CROSSROADS: usize = 0;
+    const GREENPATH: usize = 1;
+    fn press_at(c: &mut Convo, pd: &mut Pd, site: usize, bits: u16, geo: u32) -> Event {
+        let e = c.step(pd, SITES[site].scene, true, true, bits, geo, 0x100);
+        c.step(pd, SITES[site].scene, true, true, 0, geo, 0x100);
         e
     }
+    fn press(c: &mut Convo, pd: &mut Pd, bits: u16, geo: u32) -> Event {
+        press_at(c, pd, CROSSROADS, bits, geo)
+    }
+    const CORNIFER_PRICE: u32 = SITES[CROSSROADS].price;
     fn page_through(c: &mut Convo, pd: &mut Pd, geo: u32) {
         while let Some(Step::Pages(..)) = c.step {
             press(c, pd, CROSS, geo);
@@ -408,7 +534,7 @@ mod tests {
         // Cornifer's room: a button is down at the last tick the conversation is stepped. The Knight leaves
         // for a room where the module is not loaded (only `idle` runs) with that button let go.
         let (mut c, mut pd) = (Convo::new(), Pd(0));
-        c.step(&mut pd, CORNIFER_SCENE, true, true, CROSS, 0, 0x100);
+        c.step(&mut pd, SITES[CROSSROADS].scene, true, true, CROSS, 0, 0x100);
         c.idle(0);
         c.cancel();
         assert!(!c.consumes_actions(), "the stale pad was cross; the Knight let go rooms ago");
@@ -470,5 +596,74 @@ mod tests {
         press(&mut c, &mut pd, DOWN, 500);
         press(&mut c, &mut pd, CROSS, 500);
         assert_eq!(c.step, Some(Step::Pages(Talk::Refuse, 0)));
+    }
+    #[test]
+    fn the_sites_are_the_crossroads_and_greenpath() {
+        assert_eq!(SITES.len(), 2);
+        assert_eq!(SITES[CROSSROADS].map, persist::MAP_CROSSROADS);
+        assert_eq!(SITES[GREENPATH].map, persist::MAP_GREENPATH);
+        // `Set Map Price`: the sheet's MAP_CROSSROADS 40 and MAP_GREENPATH 80, times 0.75.
+        assert_eq!((SITES[CROSSROADS].price, SITES[GREENPATH].price), (30, 60));
+        assert!(SITES[CROSSROADS].scene != SITES[GREENPATH].scene);
+    }
+    #[test]
+    fn greenpath_sells_its_own_map_and_greets_with_its_own_line() {
+        let (mut c, mut pd) = (Convo::new(), Pd(0));
+        // Met and holding the Crossroads map already: Greenpath still greets and sells.
+        pd.set(persist::MET_CORNIFER);
+        pd.set(persist::MAP_CROSSROADS);
+        pd.set(persist::HAS_MAP);
+        pd.set(persist::CORNIFER_INTRODUCED);
+        press_at(&mut c, &mut pd, GREENPATH, UP, 100);
+        assert_eq!(c.step, Some(Step::Pages(Talk::Greet, 0)));
+        assert!(core::ptr::eq(Talk::Greet.pages(&SITES[GREENPATH]), SITES[GREENPATH].greet));
+        while let Some(Step::Pages(..)) = c.step {
+            press_at(&mut c, &mut pd, GREENPATH, CROSS, 100);
+        }
+        assert_eq!(c.step, Some(Step::YesNo(0)));
+        let e = press_at(&mut c, &mut pd, GREENPATH, CROSS, 100);
+        assert_eq!((e.paid, e.bought), (SITES[GREENPATH].price, true));
+        assert!(pd.get(persist::MAP_GREENPATH));
+        // Not the first map: no first-map prompt, straight to the end.
+        assert_eq!(c.step, None);
+        press_at(&mut c, &mut pd, GREENPATH, UP, 40);
+        assert_eq!(c.step, Some(Step::Pages(Talk::Bought, 0)));
+        // The Crossroads one still sells nothing new: his map is the Crossroads one, already held.
+        let (mut d, _) = (Convo::new(), ());
+        press_at(&mut d, &mut pd, CROSSROADS, UP, 40);
+        assert_eq!(d.step, Some(Step::Pages(Talk::Bought, 0)));
+    }
+    #[test]
+    fn a_conversation_does_not_follow_the_knight_into_the_other_site() {
+        let (mut c, mut pd) = (Convo::new(), Pd(0));
+        press_at(&mut c, &mut pd, CROSSROADS, UP, 100);
+        assert!(c.open());
+        c.step(&mut pd, SITES[GREENPATH].scene, true, true, 0, 100, 0x100);
+        assert!(!c.open());
+    }
+    #[test]
+    fn meeting_him_in_greenpath_takes_him_out_of_the_crossroads() {
+        let mut pd = Pd(0);
+        let (cross, green) = (&SITES[CROSSROADS], &SITES[GREENPATH]);
+        // Nothing encountered: both are there.
+        assert!(!enter(&mut pd, cross.scene));
+        assert!(!enter(&mut pd, green.scene));
+        // The Crossroads Encounter Range: only the trigger's box sets it.
+        let b = cross.encounter;
+        encounter(&mut pd, cross, [b[2] + 1, b[1], b[2] + 2, b[3]]);
+        assert!(!pd.get(cross.encountered));
+        encounter(&mut pd, cross, [b[0], b[1], b[0] + 1, b[1] + 1]);
+        assert!(pd.get(cross.encountered));
+        // Back into the Crossroads scene: its own Not At is skipped, so he stays.
+        assert!(!enter(&mut pd, cross.scene));
+        assert!(!pd.get(cross.left));
+        // Greenpath's Init: Not At Crossroads sets corn_crossroadsLeft; Greenpath's own Cornifer stays.
+        assert!(!enter(&mut pd, green.scene));
+        assert!(pd.get(cross.left));
+        assert_eq!(cross.left, 38, "corn_crossroadsLeft");
+        // And the Crossroads Cornifer's Check Active destroys him on the next load.
+        assert!(enter(&mut pd, cross.scene));
+        // A scene with no Cornifer runs nothing.
+        assert!(!enter(&mut pd, usize::MAX));
     }
 }

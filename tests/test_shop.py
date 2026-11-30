@@ -48,8 +48,10 @@ class CookedStockTests(unittest.TestCase):
             r'Item\{name:"([^"]*)",lines:&\[([^\]]*)\],cost:(\d+),', self.text)
 
     def test_every_row_is_drawable_and_priced(self):
-        self.assertEqual(int(re.search(r'ITEM_COUNT:usize=(\d+);', self.text).group(1)), 14)
-        self.assertEqual(len(self.rows), 14)
+        # Sly's fourteen, then Iselda's (Room_mapper).
+        count = int(re.search(r'ITEM_COUNT:usize=(\d+);', self.text).group(1))
+        self.assertEqual(len(self.rows), count)
+        self.assertGreater(count, 14)
         for name, lines, cost in self.rows:
             self.assertTrue(name.isascii() and name.isprintable(), name)
             self.assertGreater(int(cost), 0, name)
@@ -90,11 +92,22 @@ class CookedStockTests(unittest.TestCase):
         # the count without the two later mask shards that serialize the first
         # shard's 150 and sell for 800 and 1500.
         self.assertEqual(len(stale), 11, 'the serialized costs are stale editor data')
-        costs = sorted(int(cost) for _, _, cost in self.rows)
+        # Sly's rows come first (host/shops.py COUNTER_SHOPS), so his fourteen keep their indices.
+        costs = sorted(int(cost) for _, _, cost in self.rows[:14])
         self.assertEqual(costs, sorted(i['cost'] for i in items.values()))
         # The serialized values would have shipped a different shop.
         self.assertNotEqual(costs, sorted(i['serialized_cost'] for i in items.values()))
         self.assertEqual(sum(costs), 9260)
+
+    def test_iseldas_counter_sells_the_quill_the_bench_pin_and_the_left_mappers_maps(self):
+        counters = re.search(r'COUNTERS:\[Counter;(\d+)\]', self.text)
+        self.assertEqual(int(counters.group(1)), 2)
+        self.assertIn('Counter{scene:67,', self.text)
+        names = [name for name, _, _ in self.rows]
+        for name in ('Quill', 'Bench Pin', 'Forgotten Crossroads', 'Greenpath', 'Wayward Compass'):
+            self.assertIn(name, names[14:], f'Iselda does not sell {name}')
+        prices = {name: int(cost) for name, _, cost in self.rows[14:]}
+        self.assertEqual((prices['Quill'], prices['Bench Pin'], prices['Greenpath']), (120, 100, 80))
 
     @unittest.skipUnless(COOKED.is_file(), 'run host/shops.py first')
     def test_the_purchase_rules_were_read_from_the_shipped_assembly(self):

@@ -1,0 +1,20 @@
+name walk-greenpath-map
+title The Greenpath map: bought from Cornifer in Fungus1_06 with the quill and the bench pin held, L1 opens the quick map on Greenpath's charted rooms, the room the quill mapped and the two bench pins
+max_ticks 9000
+sync poll
+# The card holds hasQuill and hasPinBench (bits 18 and 19, as if bought from Iselda; walk-iselda-shop buys them).
+# `Geo Pause and GetMap` calls UpdateGameMap: with the quill the visited Fungus1_06 joins scenesMapped (its full
+# sprite replaces Cornifer's rough one). `Quick Map` shows Greenpath's 12 charted rooms and the bench pins of the two
+# charted bench rooms, Fungus1_01b and Fungus1_31 (Game_Map/Green_Path, read by host/game_map.py).
+# RED until Greenpath's room art is cooked (host/game_map.py AREAS: the map's page is full); until then the area has
+# no rooms and the map says NO_MAP.
+card greenpath-cornifer.mcd
+include title-continue.walk
+include greenpath-cornifer-buy.walk
+check mapped HK_MAP_MAPPED == 1 ; expr (u32(HK_MAP_AREAS) & 4) == 4
+wait 30
+hold l1 until HK_MAP_OPEN == 1 timeout 120
+hold l1 for 20
+check greenpath-map HK_MAP_OPENS == 1 ; HK_MAP_ROOMS_DRAWN == 12 ; HK_MAP_PINS_DRAWN == 2 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+wait 30
+check map-closed HK_MAP_OPEN == 0
