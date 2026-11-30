@@ -54,6 +54,9 @@ pub struct Game {
     // The seated save prompt and what follows it: the notice while the card is
     // written, the result, and a failure the player has to see (save_ui.rs).
     pub save_ui: save_ui::Ui,
+    // A rest made while a title card was up: the card takes its quick fade-out first and the
+    // seated prompt opens when it has gone, so the two are never drawn together.
+    pub save_after_card: bool,
     // Pending Save Game record, written at the frame boundary once the player
     // accepts the bench prompt. Nothing else ever writes the card.
     pub save_requested: Option<save::Save>,
@@ -518,6 +521,7 @@ pub fn render(
     // spoken for.
     let fx = !game.vitals.dead && !game.door.hidden() && ability_fx::request(&mut needed, &mut needed_len);
     let slashes = hit_fx::request(&mut needed, &mut needed_len);
+    let corpse_parts = crate::hurt_fx::request(&mut needed, &mut needed_len);
     if early {
         render::bind_animation(room, &needed[..needed_len], true);
     } else {
@@ -606,6 +610,8 @@ pub fn render(
     if slashes {
         prims += hit_fx::draw(camera);
     }
+    // The thrown nail and head, the last-mask steam and burst and the death's flare.
+    prims += crate::hurt_fx::draw(camera, corpse_parts);
     // The flash of a break and the light it throws go over the Knight and his slash.
     prims += game.state.draw_front_particles(r.scene, camera);
     // Lines Anim and Heal Anim sit just in front of the Knight, additive.
@@ -1217,6 +1223,8 @@ pub fn simulate(
 ) {
     battle_gates::tick();
     hit_fx::tick();
+    crate::hud::tick(game.vitals.health, game.vitals.soul, game.geo.wallet());
+    crate::hurt_fx::tick(game.vitals.health, game.vitals.dead, [game.player.x, game.player.y]);
     ability_fx::tick();
     drip::tick(r.scene);
     // What the enemies see is the camera as the previous tick left it: in the
@@ -1267,6 +1275,7 @@ pub fn simulate(
     } else if game.vitals.needs_death_respawn() {
         game.death_hold = 0;
         hit_fx::clear();
+        crate::hurt_fx::clear();
         ability_fx::clear();
         // The screen is already black; the load carries on from there (exit_fade.rs).
         exit_fade::arm(255, 1);
@@ -1527,7 +1536,11 @@ pub fn simulate(
         );
         // The seated prompt owns input while it is up, so the bench
         // neither reads a leave press nor starts another rest.
-        let asking = game.save_ui.modal();
+        if game.save_after_card && !title_card::up() {
+            game.save_after_card = false;
+            game.save_ui.ask();
+        }
+        let asking = game.save_ui.modal() || game.save_after_card;
         let edges = save_ui::Edges {
             up: pressed(button::UP),
             down: pressed(button::DOWN),
@@ -1618,7 +1631,14 @@ pub fn simulate(
             game.respawn = Some((r.scene, stand, game.player.facing, game.region_id));
             // The bench updates the map with the quill (`UpdateGameMap`).
             game_map::update_game_map();
-            game.save_ui.ask();
+            // A title card that is up fades out quickly first (the source's fadeOutTimeFast,
+            // which its Area Title Control runs when a conversation starts); the prompt follows.
+            if title_card::up() {
+                title_card::quick_out();
+                game.save_after_card = true;
+            } else {
+                game.save_ui.ask();
+            }
         }
         let locked = game.focus.locks_control()
             || dialogue::open()
@@ -2639,6 +2659,7 @@ fn take_gate(
         (g.spawn, g.target_region)
     };
     hit_fx::clear();
+    crate::hurt_fx::clear();
     ability_fx::clear();
     thorns_reset();
     game.geo.leave_scene(r.scene, geo::GEO_PARAMS);

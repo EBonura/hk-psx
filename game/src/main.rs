@@ -104,6 +104,13 @@ mod great_door;
 mod gruz_art;
 mod hard_landing;
 mod hit_fx;
+// The last-mask burst and steam, and with `death-fx` the death's flare, thrown parts and ash: about 3.6 and 3.2 KB of
+// resident RAM, which the image does not have to spare (docs/DEATH.md), so both are features.
+#[cfg(feature = "last-mask-fx")]
+mod hurt_fx;
+#[cfg(not(feature = "last-mask-fx"))]
+#[path = "hurt_fx_off.rs"]
+mod hurt_fx;
 #[cfg(any(feature = "hero-light", feature = "hero-vignette"))]
 mod hero_light;
 mod impact;
@@ -852,8 +859,8 @@ fn respond_to_hurt(
     audio::hurt();
     // `Knight Damage`'s `Gen` state, on the DAMAGE event TakeDamage sends:
     // AverageShake to the camera on every hit, and the dark slashes it flings
-    // (hit_fx.rs). Its Hit Crack and Hit Pt particles, the vignette flash and the
-    // low-health steam are not reproduced.
+    // (hit_fx.rs). Its Hit Crack and Hit Pt particles and the vignette flash are not
+    // reproduced; the last-mask burst and steam are hurt_fx.rs.
     camera::request(camera::Shake::Average);
     // The death FSM starts hero_damage and hero_death_v2 together; the hurt
     // clip above stands in for the first. Its Initiate state bursts the slashes
@@ -870,6 +877,7 @@ fn respond_to_hurt(
         // own snapshot again (`music::respawn`).
         music::boss_silence(DEATH_MUSIC_FADE_TICKS);
         hit_fx::death(at);
+        hurt_fx::death(at, player.y + PARAMS.bottom, player.facing);
     } else {
         hit_fx::hit(at);
     }
@@ -1160,6 +1168,7 @@ fn main() {
         inventory_held: false,
         prev_pad: ButtonState::from_bits(0),
         save_ui: save_ui::Ui::Idle,
+        save_after_card: false,
         save_requested: None,
         quitting: false,
         respawn: None,
@@ -1369,6 +1378,7 @@ fn main() {
         }
         if scene_ticks_scene_changed {
             title_card::enter_scene(r.scene);
+            hud::geo_refresh(game.geo.wallet());
         }
         let mut pending_target: Option<usize> = None;
         // The gate the prefetch is reading for (index into the scene's gate list).
@@ -1512,7 +1522,11 @@ fn main() {
                         game.pause_menu.reset_requested = false;
                         sim_clock = frame::reset_session(&mut game, &mut target, sim_clock);
                         hk_clock.realign(sim_clock.wrapping_add(1));
-                    } else if !game.paused && !ui_consumed && !game.vitals.tick() {
+                    } else if !game.paused && !ui_consumed && {
+                        // `Death Crack` runs through the hit stop: it is not scaled by time.
+                        hurt_fx::tick_unscaled();
+                        !game.vitals.tick()
+                    } {
                         frame::simulate(
                             &mut game,
                             r,

@@ -1,0 +1,55 @@
+name walk-last-mask-death
+title one mask left, then a death, in Hornet's arena: the HUD mask breaking, the one-mask state and the death, stills at each (with the last-mask-fx and death-fx features, hurt_fx.rs's burst, steam, flare, nail, head and ash)
+max_ticks 30000
+sync poll
+# hornet-04-entry.mcd (walk-hornet-death's card): the Knight walks in, takes her greeting, then runs back and forth without
+# striking. Five masks, no cheat: the hit that leaves one mask starts the burst, then she kills him.
+card hornet-04-entry.mcd
+wait 300
+press cross
+wait 53
+press cross
+wait until HK_GAME_MODE == 1 timeout 1200
+include fungus1-04.walk
+wait until HK_HORNET_ENCOUNTERS == 1 timeout 300
+wait until expr u8(HK_HERO_LOCK) == 1 timeout 300
+loop greeting until expr u8(HK_HERO_LOCK) == 0 max 14 timeout 1800
+press cross
+wait 45
+end
+wait until expr u8(HK_HERO_LOCK) == 0 timeout 900
+loop run-until-hit until expr u32(HK_HEALTH) <= 4 max 400 timeout 20000
+hold left until expr u32(HK_HEALTH) <= 4 || (u32(HK_INPUT_POLLS) & 63) == 0 timeout 90
+hold right until expr u32(HK_HEALTH) <= 4 || (u32(HK_INPUT_POLLS) & 63) == 32 timeout 90
+end
+# The HUD's Health Break: the lost mask's quarters fly apart over its empty pose for 18 ticks.
+wait 3
+check hud-mask-break HK_HEALTH == 4
+wait 6
+check hud-mask-break-late HK_HEALTH == 4
+loop run-until-low until expr u32(HK_HEALTH) <= 1 || u32(HK_DEATHS) > 0 max 400 timeout 20000
+hold left until expr u32(HK_HEALTH) <= 1 || u32(HK_DEATHS) > 0 || (u32(HK_INPUT_POLLS) & 63) == 0 timeout 90
+hold right until expr u32(HK_HEALTH) <= 1 || u32(HK_DEATHS) > 0 || (u32(HK_INPUT_POLLS) & 63) == 32 timeout 90
+end
+# Last HP?: one mask, alive (with the last-mask-fx feature, hurt_fx.rs's burst starts here).
+check last-mask-burst HK_HEALTH == 1 ; HK_DEATHS == 0
+wait 8
+check last-mask-burst-late HK_HEALTH == 1
+wait 50
+check last-mask-steam HK_HEALTH == 1
+loop run-until-dead until expr u32(HK_DEATHS) > 0 max 400 timeout 20000
+hold left until expr u32(HK_DEATHS) > 0 || (u32(HK_INPUT_POLLS) & 63) == 0 timeout 90
+hold right until expr u32(HK_DEATHS) > 0 || (u32(HK_INPUT_POLLS) & 63) == 32 timeout 90
+end
+check killing-tick HK_DEATHS == 1
+wait 6
+check death-flare HK_DEATHS == 1
+# The hit stop is 24 ticks; Blow throws the nail 42 simulated ticks after it, the head follows at 108.
+wait 80
+check death-nail HK_DEATHS == 1
+wait 80
+check death-head HK_DEATHS == 1
+wait 600
+wait until HK_WALK_READY == 1 timeout 3000
+wait 120
+check respawned HK_DEATHS == 1 ; HK_HEALTH == 5

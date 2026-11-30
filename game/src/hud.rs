@@ -67,6 +67,133 @@ fn sprite(icon: usize, x: i16, y: i16, cut: u16, gain: u8) -> Sprite {
         material,
     )
 }
+/// `Health Break` and `Health Refill` (the health masks' tk2d clips, resources.assets 21155) play six
+/// frames at 20 fps each: 18 ticks. Their frames are not cooked (the HUD's art is linked and VRAM has
+/// no room for twelve more poses, and every byte of HUD code is resident), so the masks' own two poses
+/// act them out: a lost mask stays full for the break, flashing white, then darkening as it drops,
+/// then shows empty; a regained one comes in from white.
+const MASK_ANIM_TICKS: u8 = 18;
+static mut BREAK_AGE: [u8; 9] = [0; 9];
+static mut REFILL_AGE: [u8; 9] = [0; 9];
+static mut SEEN_HEALTH: u16 = u16::MAX;
+/// The SOUL orb's liquid: `MP Lose` moves it down with an `iTweenMoveTo` of 0.5 s (30 ticks; the
+/// action's default ease, linear); `MP Gain` sets it at once.
+const SOUL_DRAIN_TICKS: u8 = 30;
+static mut SOUL_SHOWN: u16 = 0;
+static mut SOUL_FROM: u16 = 0;
+static mut SOUL_TO: u16 = 0;
+static mut SOUL_AGE: u8 = 0;
+/// GeoCounter (Assembly-CSharp): a change waits 1.5 s (`addRollerStartTimer`) with "+ N" (or "- N")
+/// under the coin, then rolls into the total by `changePerTick` = max(1, N * 0.025 * 1.75) every
+/// 0.025 s, the shown amount counting down with it. Time here is in thirds of a millisecond, so a
+/// 60 Hz tick is 50 and a digit step 75.
+const GEO_WAIT_TICKS: u8 = 90;
+static mut GEO_SHOWN: u32 = u32::MAX;
+static mut GEO_SEEN: u32 = 0;
+static mut GEO_ADD: u32 = 0;
+static mut GEO_TAKE: u32 = 0;
+static mut GEO_WAIT: u8 = 0;
+static mut GEO_STEP: u32 = 1;
+static mut GEO_TIMER: i32 = 0;
+/// One simulation tick of the HUD's own animations.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+pub fn tick(health: u16, soul: u16, geo: u32) {
+    unsafe {
+        if SEEN_HEALTH == u16::MAX {
+            (SEEN_HEALTH, SOUL_SHOWN, SOUL_TO) = (health, soul, soul);
+        }
+        for i in 0..9u16 {
+            let k = i as usize;
+            if i >= health && i < SEEN_HEALTH {
+                (BREAK_AGE[k], REFILL_AGE[k]) = (1, 0);
+            } else if i < health && i >= SEEN_HEALTH {
+                (BREAK_AGE[k], REFILL_AGE[k]) = (0, 1);
+            } else {
+                for age in [&mut BREAK_AGE[k], &mut REFILL_AGE[k]] {
+                    if *age != 0 {
+                        *age = if *age >= MASK_ANIM_TICKS { 0 } else { *age + 1 };
+                    }
+                }
+            }
+        }
+        SEEN_HEALTH = health;
+        if soul < SOUL_TO {
+            (SOUL_FROM, SOUL_TO, SOUL_AGE) = (SOUL_SHOWN, soul, 1);
+        } else if soul > SOUL_TO {
+            (SOUL_SHOWN, SOUL_TO, SOUL_AGE) = (soul, soul, 0);
+        }
+        if SOUL_AGE != 0 {
+            let a = u32::from(SOUL_AGE);
+            SOUL_SHOWN = (u32::from(SOUL_FROM)
+                - (u32::from(SOUL_FROM) - u32::from(SOUL_TO)) * a / u32::from(SOUL_DRAIN_TICKS))
+                as u16;
+            SOUL_AGE = if SOUL_AGE >= SOUL_DRAIN_TICKS { 0 } else { SOUL_AGE + 1 };
+        }
+        geo_tick(geo);
+    }
+}
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+unsafe fn geo_tick(geo: u32) {
+    if GEO_SHOWN == u32::MAX {
+        geo_refresh(geo);
+    }
+    if geo > GEO_SEEN {
+        // AddGeo cancels a running take: the total jumps to what was left.
+        if GEO_TAKE > 0 {
+            (GEO_SHOWN, GEO_TAKE) = (GEO_SEEN, 0);
+        }
+        GEO_ADD += geo - GEO_SEEN;
+        GEO_WAIT = GEO_WAIT_TICKS;
+        GEO_STEP = (GEO_ADD * 7 / 160).max(1);
+    } else if geo < GEO_SEEN {
+        if GEO_ADD > 0 {
+            (GEO_SHOWN, GEO_ADD) = (GEO_SEEN, 0);
+        }
+        GEO_TAKE += GEO_SEEN - geo;
+        GEO_WAIT = GEO_WAIT_TICKS;
+        GEO_STEP = (GEO_TAKE * 7 / 160).max(1);
+    }
+    GEO_SEEN = geo;
+    if GEO_WAIT > 0 {
+        GEO_WAIT -= 1;
+        return;
+    }
+    if GEO_ADD == 0 && GEO_TAKE == 0 {
+        GEO_SHOWN = geo;
+        return;
+    }
+    GEO_TIMER -= 50;
+    while GEO_TIMER < 0 && (GEO_ADD > 0 || GEO_TAKE > 0) {
+        GEO_TIMER += 75;
+        if GEO_ADD > 0 {
+            let n = GEO_STEP.min(GEO_ADD);
+            (GEO_ADD, GEO_SHOWN) = (GEO_ADD - n, GEO_SHOWN + n);
+        } else {
+            let n = GEO_STEP.min(GEO_TAKE).min(GEO_SHOWN);
+            (GEO_TAKE, GEO_SHOWN) = (GEO_TAKE - n.max(1).min(GEO_TAKE), GEO_SHOWN - n);
+        }
+    }
+    if GEO_ADD == 0 && GEO_TAKE == 0 {
+        (GEO_SHOWN, GEO_TIMER) = (geo, 0);
+    }
+}
+/// A new scene, a load or a respawn (`NewSceneRefresh`): the counter shows the purse, no roller runs.
+pub fn geo_refresh(geo: u32) {
+    unsafe {
+        (GEO_SHOWN, GEO_SEEN, GEO_ADD, GEO_TAKE, GEO_WAIT, GEO_TIMER) = (geo, geo, 0, 0, 0, 0);
+    }
+}
+/// The Geo total to draw, and the amount waiting beside it: positive for "+ N", negative for "- N".
+pub fn geo_counter(geo: u32) -> (u32, i32) {
+    unsafe {
+        if GEO_SHOWN == u32::MAX {
+            return (geo, 0);
+        }
+        (GEO_SHOWN, GEO_ADD as i32 - GEO_TAKE as i32)
+    }
+}
 /// Whether this frame's screen covers the HUD (set by `dialogue::prepare`, before the frame is submitted).
 static mut HIDDEN: bool = false;
 pub fn hide(hidden: bool) {
@@ -74,6 +201,8 @@ pub fn hide(hidden: bool) {
 }
 /// Prepend before scenery, leaving the HUD last in GPU order. Caller owns
 /// every static packet until both DMA and rasterization finish.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn append(
     ot: &mut OrderingTable<1>,
     health: u16,
@@ -99,10 +228,23 @@ pub fn append(
             }
         }
         for i in (0..max_health.min(9)).rev() {
-            let (x, y) = mask_position(i);
-            MASKS[i as usize] = sprite(usize::from(i >= health), x, y, 0, 128);
-            crate::display::ot_add(ot, 0, &mut MASKS[i as usize], Sprite::WORDS);
+            let (x, mut y) = mask_position(i);
+            let k = i as usize;
+            let (refill, broke) = (u16::from(REFILL_AGE[k]), u16::from(BREAK_AGE[k]));
+            // A regained mask comes in from white. A lost one stays a full mask for the break: white,
+            // then darkening as it drops, and the empty pose when the 18 ticks are over.
+            let (icon, gain) = if broke != 0 && i >= health {
+                y += (broke * broke / 24) as i16;
+                (0, if broke < 4 { 255 } else { (128 - (broke - 4) * 128 / 14) as u8 })
+            } else if refill != 0 && i < health {
+                (0, (255 - refill * 127 / 18) as u8)
+            } else {
+                (usize::from(i >= health), 128)
+            };
+            MASKS[k] = sprite(icon, x, y, 0, gain);
+            crate::display::ot_add(ot, 0, &mut MASKS[k], Sprite::WORDS);
         }
+        let soul = if SOUL_AGE != 0 { SOUL_SHOWN } else { soul };
         let fill_h = u16_at(DATA, 34);
         let state = hud_state::SoulSpec {
             cut_zero: fixed(56),

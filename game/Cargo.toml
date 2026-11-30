@@ -34,6 +34,10 @@ tour-walk = ["gate-tour"]
 default = ["hero-light", "hero-vignette", "original-latency", "load-log"]
 hero-light = []
 hero-vignette = []
+# The one-mask warning (hurt_fx.rs: the last-mask burst and the leak steam) and the death's flare, thrown nail and
+# head and ash. Off: they cost resident RAM the image has not got (docs/DEATH.md, RAM).
+last-mask-fx = []
+death-fx = ["last-mask-fx"]
 # The original's one-frame walk/jump latency in the Knight's simulation
 # (input.rs hero_latency); menus stay immediate. The route tapes are encoded
 # for it; a build without it needs the tapes as of e3cbd87.
