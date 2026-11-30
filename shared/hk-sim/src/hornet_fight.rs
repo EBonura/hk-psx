@@ -14,6 +14,7 @@
 use crate::fsm3_world::{flag, k, Ent};
 use hk_format::fsm3::NONE8;
 use crate::hornet::{corpse, fight, Boss};
+use crate::hero_attack::AttackType;
 use crate::{ActorHealth, EnemyParams, Hit, ONE};
 
 /// Where the fight is.
@@ -56,9 +57,10 @@ pub enum Effect {
     Persist { field: u8, value: i32 },
     /// The Knight is hurt by an active DamageHero object, by this much, away from `from_x`.
     HeroHurt { damage: u8, from_x: i32 },
-    /// The boss was hit and took damage; `hp` is what is left. `nail` is false for Thorns of Agony's strike (attack type
-    /// Generic), which `HealthManager.TakeDamage` answers as the nail's except for `SoulGain`.
-    Struck { hp: i32, nail: bool },
+    /// The boss was hit and took damage; `hp` is what is left. `HealthManager.TakeDamage` answers every `attack` alike
+    /// except that `SoulGain` is the nail's alone (and the effect it spawns: the nail's strike, `fireballHitPrefab` for a
+    /// spell).
+    Struck { hp: i32, attack: AttackType },
     /// The corpse sent `HORNET LEAVE`: the Cloak Corpse starts to fall.
     CloakLeaves,
     /// The arena's battle gates close (`BG CLOSE`, from the Encounter) or open (`HORNET KILLED`).
@@ -88,13 +90,15 @@ pub mod field {
     pub const EQUIPPED_CHARM_15: u8 = 5;
 }
 
-/// A nail strike this tick: the slash polygon and the direction (0 horizontal, 2 up, 3 down), with the damage it deals.
+/// A strike this tick: the hit's polygon and the direction (0 horizontal, 2 up, 3 down), with the damage it deals and
+/// its `damages_enemy` `magnitudeMult` (Q16; `Recoil.RecoilByDirection` scales the recoil speed by it).
 #[derive(Clone, Copy)]
 pub struct Strike<'a> {
     pub polygon: &'a [[i32; 2]],
     pub kind: u8,
     pub damage: i32,
     pub facing: i32,
+    pub magnitude: i32,
 }
 
 /// What the world gave the fight this tick.
@@ -109,6 +113,9 @@ pub struct Input<'a> {
     pub strike: Option<Strike<'a>>,
     /// Thorns of Agony's strike this tick (`Thorn Hit`, attack type Generic, untagged); `kind` and `facing` are not read.
     pub thorns: Option<Strike<'a>>,
+    /// Vengeful Spirit's ball this tick (attack type Spell, tag `Hero Spell`): its box as a polygon, `facing` its flight
+    /// (`damages_enemy` `direction` 0 or 180); `kind` is not read.
+    pub spell: Option<Strike<'a>>,
     /// The conversation the last `Effect::Conversation` started has finished.
     pub conversation_done: bool,
 }
@@ -231,7 +238,10 @@ impl Fight {
             self.strike(&s, sink);
         }
         if let Some(s) = input.thorns {
-            self.generic(&s, sink);
+            self.receive(&s, AttackType::Generic, sink);
+        }
+        if let Some(s) = input.spell {
+            self.spell(&s, sink);
         }
         if input.conversation_done {
             self.boss.tree().event(fight::FSM_ENCOUNTER, fight::EV_CONVO_FINISH);
@@ -351,16 +361,27 @@ impl Fight {
         }
         self.reached = true;
         let away = if s.kind == 0 { s.facing } else { 0 };
-        self.hit(s.damage, away, true, sink);
+        self.hit(s.damage, away * s.magnitude, AttackType::Nail, sink);
     }
 
     #[cfg_attr(target_arch = "mips", optimize(size))]
-    /// Thorns of Agony's `Thorn Hit` against the boss's collider: `HealthManager.Hit` takes attack type Generic as it takes
-    /// the nail (the same `IsBlockingByDirection`, evasion and `TakeDamage`: `TOOK DAMAGE`, `RecoilByDirection` by the
-    /// cardinal of the wedge that reaches her), without the nail's `SoulGain`. It is untagged, so the Encounter's
-    /// `ATTACKED` box and the needle's TinkEffect (both `Nail Attack` triggers) do not see it, and the Knight takes no
-    /// nail recoil from it (`reached` stays the nail's).
-    fn generic(&mut self, s: &Strike<'_>, sink: &mut impl FnMut(Effect)) {
+    /// Vengeful Spirit's ball. On the Encounter's `Attack Detect` box (a `Hero Spell` trigger) it sends `ATTACKED`, which in
+    /// `Idle` starts the fight without the conversation; then it is a hit like any other (`receive`).
+    fn spell(&mut self, s: &Strike<'_>, sink: &mut impl FnMut(Effect)) {
+        if crate::polygon_hits_box(s.polygon, fight::ATTACK_DETECT) {
+            self.boss.tree().event(fight::FSM_ENCOUNTER, fight::EV_ATTACKED);
+        }
+        self.receive(s, AttackType::Spell, sink);
+    }
+
+    #[cfg_attr(target_arch = "mips", optimize(size))]
+    /// A hit that is not the nail's against the boss's collider: `HealthManager.Hit` takes it as it takes the nail's (the
+    /// same `IsBlockingByDirection`, evasion and `TakeDamage`: `TOOK DAMAGE`, `RecoilByDirection` by the hit's cardinal and
+    /// magnitude), without the nail's `SoulGain`. Neither Thorns' `Thorn Hit` (untagged) nor the ball (`Hero Spell`) is a
+    /// `Nail Attack`, so the Encounter's `ATTACKED` box and the needle's TinkEffect do not see them, and the Knight takes no
+    /// nail recoil from them (`reached` stays the nail's). Thorns' cardinal is the wedge's that reaches her (Hit R/U/L/D);
+    /// the ball's is its `direction`, 0 or 180.
+    fn receive(&mut self, s: &Strike<'_>, attack: AttackType, sink: &mut impl FnMut(Effect)) {
         let e = self.boss.world.ent[0];
         if self.phase == Phase::Dying || !e.on(flag::COLLIDER) || !self.boss.world.active_in_hierarchy(0) {
             return;
@@ -369,27 +390,31 @@ impl Fight {
         if !crate::polygon_hits_box(s.polygon, b) {
             return;
         }
-        let n = s.polygon.len() as i32;
-        let at = s.polygon.iter().fold([0, 0], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n]);
-        let away = match crate::thorns::cardinal(b[0] / 2 + b[2] / 2 - at[0], b[1] / 2 + b[3] / 2 - at[1]) {
-            0 => 1,
-            2 => -1,
-            _ => 0,
+        let away = if attack == AttackType::Spell {
+            s.facing.signum()
+        } else {
+            let n = s.polygon.len() as i32;
+            let at = s.polygon.iter().fold([0, 0], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n]);
+            match crate::thorns::cardinal(b[0] / 2 + b[2] / 2 - at[0], b[1] / 2 + b[3] / 2 - at[1]) {
+                0 => 1,
+                2 => -1,
+                _ => 0,
+            }
         };
-        self.hit(s.damage, away, false, sink);
+        self.hit(s.damage, away * s.magnitude, attack, sink);
     }
 
     #[cfg_attr(target_arch = "mips", optimize(size))]
     /// `HealthManager.Hit` past the collider test: the blocking and evasion checks, then `TakeDamage`'s recoil (`away` its
-    /// horizontal sign, 0 for an up or down hit) and `TOOK DAMAGE`.
-    fn hit(&mut self, damage: i32, away: i32, nail: bool, sink: &mut impl FnMut(Effect)) {
+    /// horizontal sign times the hit's magnitude in Q16, 0 for an up or down hit) and `TOOK DAMAGE`.
+    fn hit(&mut self, damage: i32, away: i32, attack: AttackType, sink: &mut impl FnMut(Effect)) {
         let p = EnemyParams { invincible: self.invincible, ..self.params };
         match self.health.strike(p, damage.clamp(0, 255) as u16) {
             Hit::Damaged | Hit::Killed => {
                 self.phase = Phase::Fighting;
                 self.recoil_left = psx_math::int32::mul_shr_i32(fight::RECOIL_TIME, 60, 16) as u16 + 1;
-                self.recoil_vx = away * self.recoil_speed;
-                sink(Effect::Struck { hp: self.health.hp as i32, nail });
+                self.recoil_vx = psx_math::int32::mul_shr_i32(away, self.recoil_speed, 16);
+                sink(Effect::Struck { hp: self.health.hp as i32, attack });
                 // HealthManager.TakeDamage: `TOOK DAMAGE` to every FSM on the boss object.
                 self.send_to_owner_fsms(0, fight::EV_TOOK_DAMAGE);
                 if self.health.dead {

@@ -36,6 +36,22 @@ fn ticks(w:&mut World,n:usize,hero:[i32;4])->Tick {let mut last=Tick::default();
  ticks(&mut w,2,FAR);w.begin_attack();assert_eq!(w.rocks(0,&[ROCK],SHAPE).hits,1);
  assert_eq!(w.hits_remaining(0,0),Some(2));
 }
+/// Vengeful Spirit's ball: `Check If Nail` takes attack type 2 too, once per ball, as its trigger enters (`strike_ball`).
+#[test]fn a_ball_strikes_a_rock_once_as_it_enters_and_needs_no_swing(){
+ let ball=|x:i32|[[x-ONE/2,-ONE/2],[x+ONE/2,-ONE/2],[x+ONE/2,ONE/2],[x-ONE/2,ONE/2]];
+ let mut w=World::new();let one=|w:&mut World,now:&[[i32;2]],before:Option<&[[i32;2]]>|w.strike_ball(0,now,before,|each|each(&ROCK));
+ // Short of the rock, then into it: one hit, though no swing was ever begun.
+ assert_eq!(one(&mut w,&ball(-3*ONE),None).hits,0);
+ let (a,b)=(ball(-2*ONE),ball(-ONE));
+ assert_eq!(one(&mut w,&b,Some(&a)).hits,1);
+ // Still inside it the next ticks, past the cooldown too: nothing more.
+ for i in 0..4 {let (p,n)=(ball(-ONE+i*ONE/4),ball(-ONE+(i+1)*ONE/4));ticks(&mut w,2,FAR);assert_eq!(one(&mut w,&n,Some(&p)).hits,0);}
+ assert_eq!(w.hits_remaining(0,0),Some(4));
+ // A ball launched inside the rock (no box a tick ago) enters it at once; the swing that follows is a hit of its own.
+ ticks(&mut w,2,FAR);assert_eq!(one(&mut w,&ball(0),None).hits,1);
+ ticks(&mut w,2,FAR);w.begin_attack();assert_eq!(w.rocks(0,&[ROCK],SHAPE).hits,1);
+ assert_eq!(w.hits_remaining(0,0),Some(2));
+}
 #[test]fn exact_rock_polygon_excludes_points_inside_only_bounding_box(){
  const NARROW:&[[i32;2]]=&[[0,0],[ONE,0],[0,ONE]];
  let r=RockSpec{points:NARROW,..ROCK};let poly=[[ONE*3/4,ONE*3/4],[ONE,ONE*3/4],[ONE,ONE]];

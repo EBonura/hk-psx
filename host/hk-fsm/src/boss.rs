@@ -386,7 +386,81 @@ pub fn hornet_extra(source: &Source, boss: i64, cooked: &Cooked) -> Result<Strin
         let _ = writeln!(out, "/// The Encounter FSM, which a nail strike on its box starts.");
         let _ = writeln!(out, "pub const FSM_ENCOUNTER: u8 = {i};");
     }
+    let detect = attack_detect_box(source)?;
+    let _ = writeln!(out, "/// The Encounter's `Attack Detect` children (their `Detect` FSM): the world box a `Hero Spell` entering sends `ATTACKED` to");
+    let _ = writeln!(out, "/// the Encounter from (min x, min y, max x, max y).");
+    let _ = writeln!(out, "pub const ATTACK_DETECT: [i32; 4] = [{}, {}, {}, {}];", q(detect[0]), q(detect[1]), q(detect[2]), q(detect[3]));
     Ok(out)
+}
+
+/// The world box of the Encounter's `Attack Detect` children in level133. Each carries a `Detect` FSM whose only trigger is a
+/// `Trigger2dEvent` on tag `Hero Spell` (`NAIL HIT`), and whose `Send` state sends `ATTACKED` to its parent, the Encounter
+/// (`Idle` -> `Attacked` -> `Leap Antic`: the fight starts without the conversation). `Detect` unparents the object as it starts,
+/// so the box stays where the scene put it. Both copies are the same box; anything else is refused.
+fn attack_detect_box(source: &Source) -> Result<[f64; 4]> {
+    const LEVEL: &str = "level133";
+    let file = source.file(LEVEL)?;
+    let read = |pid: i64| -> Result<Value> { Ok(source.read(&source.object(&file, pid)?)?) };
+    let component = |go: &Value, class: i32| -> Result<Option<Value>> {
+        for c in go.get("m_Component").and_then(Value::list).ok_or("components")? {
+            let id = c.get("component").and_then(|v| v.get("m_PathID")).and_then(Value::int).ok_or("component")?;
+            let obj = source.object(&file, id)?;
+            if obj.class_id() == class {
+                return Ok(Some(source.read(&obj)?));
+            }
+        }
+        Ok(None)
+    };
+    let fsms = level_fsms(source, LEVEL)?;
+    let encounter = match fsms.iter().filter(|(_, _, n)| n == "Encounter").collect::<Vec<_>>().as_slice() {
+        [(go, _, _)] => *go,
+        other => return Err(format!("{} Encounter FSMs in {LEVEL}", other.len()).into()),
+    };
+    let mut boxes: Vec<[f64; 4]> = vec![];
+    for (go, _, name) in fsms.iter().filter(|(_, _, n)| n == "Detect") {
+        let tree = read(*go)?;
+        if tree.get("m_Name").and_then(Value::str).as_deref() != Some("Attack Detect") {
+            return Err(format!("{LEVEL}: a Detect FSM ({name}) off an Attack Detect object").into());
+        }
+        // World position: the local positions and scales up the parent chain (no rotation anywhere on it).
+        let mut transform = component(&tree, 4)?.ok_or("Attack Detect has no Transform")?;
+        let mut parent_go = None;
+        let (mut at, mut scale) = ([0.0f64; 2], [1.0f64; 2]);
+        let mut chain = vec![];
+        loop {
+            let q = transform.get("m_LocalRotation");
+            let qz = q.and_then(|v| v.get("z")).and_then(Value::float).unwrap_or(0.0);
+            if qz.abs() > 1e-6 {
+                return Err(format!("{LEVEL}: Attack Detect sits under a rotation").into());
+            }
+            chain.push((v3(transform.get("m_LocalPosition")), v3(transform.get("m_LocalScale"))));
+            let father = transform.get("m_Father").and_then(|v| v.get("m_PathID")).and_then(Value::int).unwrap_or(0);
+            if father == 0 {
+                break;
+            }
+            transform = read(father)?;
+            if parent_go.is_none() {
+                parent_go = transform.get("m_GameObject").and_then(|v| v.get("m_PathID")).and_then(Value::int);
+            }
+        }
+        if parent_go != Some(encounter) {
+            return Err(format!("{LEVEL}: an Attack Detect that is not the Encounter's child").into());
+        }
+        for (pos, s) in chain.iter().rev() {
+            at = [at[0] + pos[0] * scale[0], at[1] + pos[1] * scale[1]];
+            scale = [scale[0] * s[0], scale[1] * s[1]];
+        }
+        let collider = component(&tree, 61)?.ok_or("Attack Detect has no BoxCollider2D")?;
+        let (size, offset) = (v3(collider.get("m_Size")), v3(collider.get("m_Offset")));
+        let c = [at[0] + offset[0] * scale[0], at[1] + offset[1] * scale[1]];
+        let h = [(size[0] * scale[0]).abs() / 2.0, (size[1] * scale[1]).abs() / 2.0];
+        boxes.push([c[0] - h[0], c[1] - h[1], c[0] + h[0], c[1] + h[1]]);
+    }
+    match boxes.as_slice() {
+        [first, rest @ ..] if rest.iter().all(|b| b == first) => Ok(*first),
+        [] => Err(format!("{LEVEL}: no Attack Detect").into()),
+        _ => Err(format!("{LEVEL}: the Attack Detect boxes differ").into()),
+    }
 }
 
 /// `HORNET LEAVE` and `EnemyKillShake` as Rust constant names: HORNET_LEAVE, ENEMY_KILL_SHAKE.

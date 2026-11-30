@@ -1252,6 +1252,33 @@ pub const EVENTS: &[Event] = &[
         99,
         None,
     ),
+    // Fury of the Fallen's activation: the Knight's `Charm Effects` `Fury` FSM (resources.assets 4333) plays
+    // `hero_fury_charm_burst` (1344) with `AudioPlayerOneShotSingle` (`Audio Player UI`, volume 1, pitch 1) entering
+    // `Activate`. Fury wakes in any scene, so it rides the spell block. 2.80 s; loss -19.1 dB at 3000 Hz (-22.1 at
+    // 5512, -24.5 at 8000), less than the Dive's two lose at 3000.
+    ev(
+        "hero_fury_charm_burst",
+        "resources.assets",
+        1344,
+        "hero_fury_charm_burst",
+        3000,
+        &["spells"],
+        99,
+        None,
+    ),
+    // Thorns of Agony's counter: the `Thorn Counter` FSM (the same object) plays `hero_thorn_counter` (1251) with
+    // `AudioPlayerOneShotSingle` (volume 1, pitch 1) entering `Counter Start`, in any scene. 1.51 s; loss -15.4 dB at
+    // 3000 Hz (-17.4 at 5512, -19.1 at 8000).
+    ev(
+        "hero_thorn_counter",
+        "resources.assets",
+        1251,
+        "hero_thorn_counter",
+        3000,
+        &["spells"],
+        99,
+        None,
+    ),
     // Greenpath's Hornet (Fungus1_04): every clip her two trees play (the fight's `Control` and `Encounter`, the corpse's
     // `Control`), one row each; `HORNET_SFX` (data/hornet_sfx.rs) maps each tree's clip id to its row. They follow the
     // spell rows so every earlier event keeps its index, and they are late (priority 62 on, after the arena's two gate
@@ -2232,10 +2259,12 @@ const LATE_IN: [(&str, &str, i64); 11] = [
 ];
 
 /// The `["spells"]` rows, in the order of their offsets in the spell block (`spell_block`).
-const SPELLS: [&str; 3] = [
+const SPELLS: [&str; 5] = [
     "hero_quake_spell_prepare",
     "hero_quake_spell_impact",
     "hero_scream_spell",
+    "hero_fury_charm_burst",
+    "hero_thorn_counter",
 ];
 /// BANKS flags: the chunk ends with the spell block, and the bank writes the block's SPU bytes.
 const SPELL_CARRIED: u8 = 1;
@@ -4653,8 +4682,8 @@ mod tests {
             spells: SPELL_CARRIED,
         };
         let spells = Spells {
-            block: vec![0; 96],
-            offsets: vec![0, 32, 64],
+            block: vec![0; 160],
+            offsets: vec![0, 32, 64, 96, 128],
             address: 4096,
         };
         let mut banks: BTreeMap<i64, Bank> = [(0, bank)].into_iter().collect();
@@ -4670,7 +4699,7 @@ mod tests {
             &[(8, "switch_gate_gate", 45, [5, 6])],
             &spells,
         );
-        assert!(text.contains("pub const SPELL_SPU:u32=4096;\npub const SPELL_BYTES:u32=96;"));
+        assert!(text.contains("pub const SPELL_SPU:u32=4096;\npub const SPELL_BYTES:u32=160;"));
         assert!(text.contains(&format!(
             "pub static BANKS:[(u32,u32,u8,u8);1]=[(144,{},1,1),];",
             fnv(&chunk)
@@ -4681,13 +4710,17 @@ mod tests {
             .unwrap();
         // Each clip at the block's address plus its offset (in 8-byte units) and its own length.
         assert!(text.contains(&format!(
-            "pub static SPELL_ROWS:[(u8,u16,u16,u16,u16,u16);3]=[({},512,0,2,3000,{}),({},516,0,2,3000,{}),({},520,0,2,5512,{}),];",
+            "pub static SPELL_ROWS:[(u8,u16,u16,u16,u16,u16);5]=[({},512,0,2,3000,{}),({},516,0,2,3000,{}),({},520,0,2,5512,{}),({},524,0,2,3000,{}),({},528,0,2,3000,{}),];",
             prepare,
             pitch_register(3000),
             prepare + 1,
             pitch_register(3000),
             prepare + 2,
-            pitch_register(5512)
+            pitch_register(5512),
+            prepare + 3,
+            pitch_register(3000),
+            prepare + 4,
+            pitch_register(3000)
         )));
         let index = EVENTS.iter().position(|e| e.name == "bench_rest").unwrap();
         // Address in 8-byte units, offset and length in 16-byte blocks, little-endian after the event and a zero.

@@ -106,6 +106,10 @@ def source_spell_values(source):
     damage = ball_scalar(damages[0]['setValue'])
     walls = ball_actions('Idle', 'Collision2dEventLayer')
     assert walls and all(a['sendEvent'] == 'WALL' for a in walls), 'the wall stop moved'
+    # `damages_enemy`: attack type Spell, `direction` 0 (`Cast Left` sets 180), and the `magnitudeMult` that
+    # `Recoil.RecoilByDirection` scales a struck enemy's recoil speed by.
+    hit = fsm_variables(_fsm_on(source, file, ball, 'damages_enemy'))
+    assert hit['attackType'] == 2 and hit['direction'] == 0, 'the ball is no longer a rightward spell'
     return {
         'fireball': {
             'tap_seconds': tap,
@@ -116,6 +120,7 @@ def source_spell_values(source):
             'lifetime': lifetime,
             'recycle': recycle,
             'damage': damage,
+            'magnitude': hit['magnitudeMult'],
             'collider': _collider(source, file, ball),
             'gate': 'fireballLevel > 0',
         },
@@ -151,6 +156,7 @@ def generated_spell_params(values):
         ('speed', round(f['speed'] * 65536)),
         ('life_ticks', ticks(f['lifetime'])),
         ('damage', f['damage']),
+        ('magnitude', round(f['magnitude'] * 65536)),
         ('bounds', '[' + ','.join(str(round(v * 65536)) for v in bounds) + ']'),
     )) + '};\n'
     return out

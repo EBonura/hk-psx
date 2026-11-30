@@ -4,7 +4,7 @@ max_ticks 12000
 sync poll
 # charms-kp-thorns.mcd is charms-kp-fury.mcd's record (the pit's far rim in Tutorial_01, beside the Crawler) with Thorns of Agony
 # equipped instead (port.equippedCharm_1to32 = 2048). HK_THORNS counts the strikes, HK_THORN_HITS the enemy hits the strikes made
-# (never a nail hit on the same tick), HK_CRAWLER_* the Crawler.
+# (never a nail hit on the same tick), HK_THORN_HELD the ticks `Thorn Counter` held the Knight (22: 0.06 s, then the clip's 0.3 s), HK_CRAWLER_* the Crawler.
 card charms-kp-thorns.mcd
 include title-continue.walk
 check five-masks HK_HEALTH == 5 ; HK_CHARMS_EQUIPPED == 1 ; HK_THORNS == 0 ; HK_ENEMY_HITS == 0 ; HK_CHEATS == 0
@@ -15,4 +15,4 @@ hold left until expr i32(HK_CRAWLER_X) > i32(HK_PLAYER_X) || u32(HK_HEALTH) < 5 
 end
 check hurt HK_HEALTH == 4 ; HK_THORNS == 0 ; HK_ENEMY_HITS == 0
 wait 120                                       # the freeze, the recoil, then the counter
-check thorns HK_THORNS == 1 ; HK_THORN_HITS ge 1 ; expr u32(HK_ENEMY_HITS) == u32(HK_THORN_HITS) ; HK_DEATHS == 0 ; HK_CHEATS == 0
+check thorns HK_THORNS == 1 ; HK_THORN_HITS ge 1 ; HK_THORN_HELD == 22 ; expr u32(HK_ENEMY_HITS) == u32(HK_THORN_HITS) ; HK_DEATHS == 0 ; HK_CHEATS == 0

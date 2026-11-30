@@ -286,7 +286,9 @@ const fn weight_of(event: u8) -> Weight {
         // The Knight's spells, as the hard landing the Dive's impact replaces.
         | HERO_QUAKE_SPELL_PREPARE
         | HERO_QUAKE_SPELL_IMPACT
-        | HERO_SCREAM_SPELL => Weight::Boss,
+        | HERO_SCREAM_SPELL
+        | HERO_FURY_CHARM_BURST
+        | HERO_THORN_COUNTER => Weight::Boss,
         // Hornet's, consecutive in the catalogue (host/hk-cook/src/scene_sfx.rs).
         HORNET_YELL_04..=HORNET_EXPLODE => Weight::Boss,
         // The families' one-shots (consecutive from the Vengefly's startle to the Squit's wall hit).

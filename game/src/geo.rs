@@ -197,6 +197,8 @@ pub struct World {
     loose: [Option<Coin>; MAX_COINS],
     pending: [Option<Pending>; MAX_PENDING],
     swing: u32,
+    /// The token of the last ball strike (`strike_ball`), high bit set so it never meets a swing's.
+    ball_token: u32,
     phase: u8,
     wallet: u32,
     pub hit_events: u32,
@@ -228,6 +230,7 @@ impl World {
             loose: [None; MAX_COINS],
             pending: [None; MAX_PENDING],
             swing: 0,
+            ball_token: 0,
             phase: 0,
             wallet: 0,
             hit_events: 0,
@@ -339,16 +342,42 @@ impl World {
     /// Caller supplies the current active nail polygon and starts one swing
     /// token per attack, never per rendered frame. Repeated room copies share
     /// source/state identities, so overlaps cannot mint duplicate payouts.
-    #[inline(never)]
     pub fn strike(
         &mut self,
         scene: usize,
         polygon: &[[i32; 2]],
         rocks: impl FnOnce(&mut dyn FnMut(&RockSpec<'_>)),
     ) -> Strike {
+        let swing = self.swing;
+        self.strike_as(scene, polygon, None, swing, rocks)
+    }
+    /// Vengeful Spirit's ball, `polygon` now and `before` a tick ago (none on its launch tick). `Geo Rock`'s `Check If
+    /// Nail` takes attack type 2 (the spell) as it takes the nail (its second `IntSwitch`, 0 and 2 to `Hit`); the rock
+    /// hears `TAKE DAMAGE` once per ball, as `damages_enemy`'s trigger enters, so only a rock the ball reaches this tick
+    /// and did not reach before is struck. Each struck rock takes a token of its own, apart from the nail's swings.
+    pub fn strike_ball(
+        &mut self,
+        scene: usize,
+        polygon: &[[i32; 2]],
+        before: Option<&[[i32; 2]]>,
+        rocks: impl FnOnce(&mut dyn FnMut(&RockSpec<'_>)),
+    ) -> Strike {
+        self.ball_token = self.ball_token.wrapping_add(1) | 0x8000_0000;
+        let token = self.ball_token;
+        self.strike_as(scene, polygon, before, token, rocks)
+    }
+    #[inline(never)]
+    fn strike_as(
+        &mut self,
+        scene: usize,
+        polygon: &[[i32; 2]],
+        before: Option<&[[i32; 2]]>,
+        token: u32,
+        rocks: impl FnOnce(&mut dyn FnMut(&RockSpec<'_>)),
+    ) -> Strike {
         checkpoint();
         let mut event = Strike::default();
-        if self.swing == 0 || !(3..=16).contains(&polygon.len()) {
+        if token == 0 || !(3..=16).contains(&polygon.len()) {
             return event;
         }
         // `rocks` hands over the scene's rocks one at a time (its bank, in the guest).
@@ -365,6 +394,9 @@ impl World {
             if !polygon_hits_box(polygon, spec.bounds) || !spec.overlaps(polygon) {
                 return;
             }
+            if before.is_some_and(|b| polygon_hits_box(b, spec.bounds) && spec.overlaps(b)) {
+                return;
+            }
             let existing = self.rocks.iter().flatten().find(|r| r.key == key).copied();
             let mut state = existing.unwrap_or(Rock {
                 source: spec.source_id,
@@ -379,7 +411,7 @@ impl World {
                 state.left = state.left.min(spec.hits);
             }
             assert_eq!(state.source, spec.source_id, "Geo rock state alias");
-            if state.left == 0 || state.cooldown != 0 || state.swing == self.swing {
+            if state.left == 0 || state.cooldown != 0 || state.swing == token {
                 return;
             }
             // Source Hit always emits per-hit coins, including its final hit.
@@ -413,7 +445,7 @@ impl World {
             self.rocks[slot] = Some(Rock {
                 left,
                 cooldown: spec.hit_cooldown,
-                swing: self.swing,
+                swing: token,
                 ..state
             });
             event.hits += 1;

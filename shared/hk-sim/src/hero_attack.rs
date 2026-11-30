@@ -36,6 +36,18 @@ pub enum Source {
     Thorns,
 }
 
+/// The original's `AttackTypes` as a `damages_enemy` carries it: Nail 0, Generic 1, Spell 2. A receiver that reads the
+/// type (`Breakable.Hit`, `HealthManager.TakeDamage`) branches on this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttackType {
+    /// The nail's slashes (tag `Nail Attack`).
+    Nail,
+    /// Thorns of Agony's `Thorn Hit` (untagged).
+    Generic,
+    /// Vengeful Spirit's ball (tag `Hero Spell`) and the other spells' hits.
+    Spell,
+}
+
 /// Room for the nail's cooked polygons, the Dream Nail's and any later spell's.
 pub const MAX_POINTS: usize = 16;
 
@@ -193,6 +205,29 @@ impl HeroHit {
     /// The polygon, or an empty slice for a box-shaped hit.
     pub fn points(&self) -> &[[i32; 2]] {
         &self.points[..self.len as usize]
+    }
+
+    /// The `AttackTypes` its `damages_enemy` carries; the Dream Nail has none (`EnemyDreamnailReaction`).
+    pub fn attack_type(&self) -> Option<AttackType> {
+        match (self.class, self.source) {
+            (Class::Slash, _) => Some(AttackType::Nail),
+            (Class::Spell, Source::Thorns) => Some(AttackType::Generic),
+            (Class::Spell, _) => Some(AttackType::Spell),
+            (Class::Dream, _) => None,
+        }
+    }
+
+    /// The same hit with its box written out as a four-point polygon, for the receivers that test an exact shape (a
+    /// Breakable's own collider, Hornet's). A polygon hit is returned as it is.
+    pub fn outlined(&self) -> Self {
+        if self.len != 0 {
+            return *self;
+        }
+        let [x0, y0, x1, y1] = self.bounds;
+        let mut hit = *self;
+        hit.points[..4].copy_from_slice(&[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+        hit.len = 4;
+        hit
     }
 
     /// The one overlap test every receiver uses: the exact polygon against

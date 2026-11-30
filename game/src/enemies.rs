@@ -45,6 +45,10 @@ pub static mut HK_HORNET_PHASE: u32 = 0;
 #[cfg(feature = "hornet")]
 #[no_mangle]
 pub static mut HK_HORNET_HP: u32 = 0;
+/// Hits Vengeful Spirit's ball dealt Hornet (attack type Spell).
+#[cfg(feature = "hornet")]
+#[no_mangle]
+pub static mut HK_HORNET_SPELL_HITS: u32 = 0;
 #[cfg(feature = "hornet")]
 #[no_mangle]
 pub static mut HK_HORNET_TICKS: u32 = 0;

@@ -32,7 +32,7 @@ fn trace_clips_over_simulated_fights() {
             hero[0] += (target - hero[0]).clamp(-step, step);
             let near = (at[0] - hero[0]).abs() < 3 * ONE && tick > 900;
             let poly = [[at[0] - ONE, at[1] - 2 * ONE], [at[0] + ONE, at[1] - 2 * ONE], [at[0] + ONE, at[1] + ONE], [at[0] - ONE, at[1] + ONE]];
-            let strike = (near && tick % 40 == 0).then_some(Strike { polygon: &poly, kind: 0, damage: 1, facing: 1 });
+            let strike = (near && tick % 40 == 0).then_some(Strike { polygon: &poly, kind: 0, damage: 1, facing: 1, magnitude: ONE });
             let body = [hero[0] - ONE / 4, hero[1], hero[0] + ONE / 4, hero[1] + ONE + ONE / 2];
             let input = Input {
                 hero,
@@ -42,6 +42,7 @@ fn trace_clips_over_simulated_fights() {
                 dt_real: ONE,
                 strike,
                 thorns: None,
+                spell: None,
                 conversation_done: std::mem::take(&mut convo),
             };
             let mut effects = vec![];

@@ -1,52 +1,77 @@
-//! Thorns of Agony's `Thorn Counter`: `HeroController.Update` sends `THORN COUNTER` when a hit's damage recoil ends,
-//! and the vines strike `STRIKE_TICKS` later. A hazard respawn and a death end no recoil, so they send none. A strike
-//! still due when the Knight dies, respawns from a hazard, takes a gate or the session resets is dropped (`reset`), so it
-//! never lands in the next scene or life.
+//! Thorns of Agony's `Thorn Counter` (the Knight's `Charm Effects`, resources.assets 4333): `HeroController.Update` sends
+//! `THORN COUNTER` when a hit's damage recoil ends. `Counter Start` holds the Knight where he is (`SetPosition` and a zero
+//! `SetVelocity2d` every frame, `AffectedByGravity` false, `RelinquishControl`, `StopAnimationControl`), plays
+//! `hero_thorn_counter` and his `Thorn Attack` clip, and waits 0.06 s; `Set Thorn Scale` faces `Thorn Hit` his way and
+//! `Counter` turns it on (`AverageShake`) until the clip ends (six frames at 20 fps, with a 0.3 s `Wait` beside it);
+//! `Counter End` gives control back. A hazard respawn and a death end no recoil, so they send none. A counter still running
+//! when the Knight dies, respawns from a hazard, takes a gate or the session resets is dropped (`reset`), so it never lands
+//! in the next scene or life.
 use crate::Vitals;
 
-/// From the recoil's end to the strike: `Counter Start`'s 0.06 s wait, then the six-frame `Thorn Attack` clip at 20 fps.
-pub const STRIKE_TICKS: u8 = 22;
+/// From `Counter Start` to the strike: its 0.06 s `Wait` (`Set Thorn Scale` waits for nothing).
+pub const STRIKE_TICKS: u8 = 4;
+/// From `Counter Start` to `Counter End`: the 0.06 s, then `Counter`'s 0.3 s (the `Thorn Attack` clip's six frames at 20 fps
+/// that its `Tk2dWatchAnimationEvents` waits on, and its own `Wait`). The Knight is held for all of it.
+pub const HOLD_TICKS: u8 = 22;
 
-/// The Knight's recoil at the last simulated tick, and the ticks before a due strike.
+/// The Knight's recoil at the last simulated tick, and the ticks left of a running counter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counter {
     recoil: u16,
-    wait: u8,
+    left: u8,
+    started: bool,
 }
 
 impl Counter {
     pub const fn new() -> Self {
-        Self { recoil: 0, wait: 0 }
+        Self { recoil: 0, left: 0, started: false }
     }
     /// One simulated tick of the Knight in control. Returns the strike's damage on the tick it lands, else 0; `damage` is
     /// the composed `HeroParams::thorns` (0 without the charm).
     pub fn tick(&mut self, vitals: &Vitals, damage: u16) -> u16 {
+        self.started = false;
         if vitals.dead || vitals.hazard_pending {
             self.reset();
             return 0;
         }
         let ended = self.recoil == 1 && vitals.recoil_ticks == 0;
         self.recoil = vitals.recoil_ticks;
-        if ended && damage != 0 {
-            self.wait = STRIKE_TICKS;
+        // A `THORN COUNTER` that arrives while the FSM is past `Idle` has no transition and is dropped.
+        if ended && damage != 0 && self.left == 0 {
+            self.left = HOLD_TICKS;
+            self.started = true;
             return 0;
         }
-        if self.wait == 0 {
+        if self.left == 0 {
             return 0;
         }
-        self.wait -= 1;
-        if self.wait == 0 {
+        self.left -= 1;
+        if HOLD_TICKS - self.left == STRIKE_TICKS {
             damage
         } else {
             0
         }
     }
-    /// Drop a strike still due and the recoil it was counting from.
+    /// Drop a running counter and the recoil it was counting from.
     pub fn reset(&mut self) {
         *self = Self::new();
     }
+    /// The strike is still to come.
     pub fn pending(&self) -> bool {
-        self.wait != 0
+        self.left > HOLD_TICKS - STRIKE_TICKS
+    }
+    /// `Counter Start` was entered this tick: its sound and the Knight's `Thorn Attack` start.
+    pub fn started(&self) -> bool {
+        self.started
+    }
+    /// From `Counter Start` to `Counter End`: the Knight is held where he is, without control, gravity or his own
+    /// animation.
+    pub fn holding(&self) -> bool {
+        self.left != 0
+    }
+    /// Ticks since `Counter Start` while the counter runs (0 on its first tick), for the clip's frame.
+    pub fn elapsed(&self) -> Option<u8> {
+        (self.left != 0).then(|| HOLD_TICKS - self.left)
     }
 }
 
@@ -105,6 +130,21 @@ mod tests {
         assert_eq!(strikes.iter().filter(|&&d| d != 0).count(), 1);
         assert_eq!(strikes[STRIKE_TICKS as usize - 1], 5);
         assert!(!c.pending());
+    }
+    #[test]
+    fn the_knight_is_held_from_the_counter_to_its_end_and_the_start_is_one_tick() {
+        let (mut c, mut v) = (Counter::new(), Vitals::new(P));
+        through_recoil(&mut c, &mut v);
+        assert!(c.started() && c.holding());
+        assert_eq!(c.elapsed(), Some(0));
+        let mut held = 1;
+        while c.holding() {
+            c.tick(&v, 5);
+            assert!(!c.started());
+            held += u32::from(c.holding());
+        }
+        assert_eq!(held, u32::from(HOLD_TICKS));
+        assert_eq!(c.elapsed(), None);
     }
     #[test]
     fn each_quarter_is_its_wedges_direction() {
