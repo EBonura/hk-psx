@@ -335,6 +335,19 @@ SCENE_TABLE = (
      'runtime_bounds': [-2, -6, 82, 36], 'camera_global_bounds': [0, 0, 80, 35]},
     {'scene_id': 69, 'scene_name': 'Fungus1_11', 'file': 'level140',
      'runtime_bounds': [-2, -6, 57, 74], 'camera_global_bounds': [0, 0, 55, 69]},
+    # Salubra's charm shop, behind Crossroads_04's door_charmshop: a `Door Control` door with no gate, so it opens on
+    # a fresh save. Envelope and camera are tools/cook_scene_pack.py's `envelope` (2026-11-30, scene id 70; the same
+    # 37x31 box as Room_mapper's grid, four views). The pack stage was not run (it needs a full cook's data/regions):
+    # the first integration build measures it. Her shelf is host/shops.py's `charm_shop`, her conversation
+    # host/salubra.py (game/src/salubra.rs).
+    {'scene_id': 70, 'scene_name': 'Room_Charm_Shop', 'file': 'level10',
+     'runtime_bounds': [-1, -5, 36, 26], 'camera_global_bounds': [0, 0, 35, 25]},
+    # Greenpath's stag station, off Fungus1_22's left1 (an enabled gate both ways, no Door Control): the second station
+    # a first-part player can open (its bell box takes 140 Geo, STAGWAY_GREENPATH), so a ride between it and
+    # Crossroads_47 is the first-part stag travel (game/src/stag.rs). Envelope and camera are
+    # tools/cook_scene_pack.py's `envelope` (2026-11-30, scene id 71); its pack stage was not run.
+    {'scene_id': 71, 'scene_name': 'Fungus1_16_alt', 'file': 'level145',
+     'runtime_bounds': [-1, -5, 49, 20], 'camera_global_bounds': [0, 0, 47, 19]},
 )
 SCENE_COUNT = len(SCENE_TABLE)
 SCENE_FILES = tuple(scene['file'] for scene in SCENE_TABLE)

@@ -135,6 +135,8 @@ mod script;
 mod shaman;
 mod shop;
 mod sly;
+mod salubra;
+mod stag;
 mod soul_totems;
 mod spstack;
 mod texture_upload;

@@ -6,6 +6,10 @@
 //! taken. All the machines of a scene share the bit (the source broadcasts `TOLL GATE OPEN` to every gate),
 //! and once it is set the machines answer nothing.
 //!
+//! A stag station's `Station Bell` box is the same box with its own question (TOLLBOOTH_STAG): its `Yes` sets the
+//! station's opened PlayerData field and increments `stationsOpened` at once (`Stag Bell` `Yes`), and once the field
+//! is set the box answers nothing (`Init` goes to `Opened`). Its id is `STATION_IDS` plus that field.
+//!
 //! The state machine is `Convo`, run on the host in tests/toll_runtime.rs; the guest half (`live`: the
 //! one box, its telemetry and its drawing) is the `toll` room module (host/code_modules.py).
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/toll.rs"));
@@ -176,7 +180,11 @@ mod live {
         state: &mut crate::world::State,
     ) -> u32 {
         let convo = unsafe { &mut *(&raw mut CONVO) };
-        let event = convo.step(scene, body, eligible, bits, geo, |id| state.broken(id));
+        let station = |id: usize| id.checked_sub(STATION_IDS);
+        let event = convo.step(scene, body, eligible, bits, geo, |id| match station(id) {
+            Some(field) => crate::player_data::store().flag(field),
+            None => state.broken(id),
+        });
         unsafe {
             HK_TOLL_OPENED += u32::from(event.opened);
             HK_TOLL_PAID += event.paid;
@@ -186,7 +194,20 @@ mod live {
             crate::audio::ui_confirm();
         }
         if event.paid > 0 {
-            state.toll_paid(event.id, TOLL_WAIT);
+            match station(event.id) {
+                Some(field) => {
+                    // `Stag Bell` `Yes`: the opened field and `stationsOpened`, then the bell can ring.
+                    let pd = crate::player_data::store();
+                    pd.put(field, true);
+                    let opened = pd.get(crate::player_data::STATIONS_OPENED);
+                    pd.set(crate::player_data::STATIONS_OPENED, opened + 1);
+                    crate::stag::box_paid();
+                    crate::persist::publish();
+                }
+                None => {
+                    state.toll_paid(event.id, TOLL_WAIT);
+                }
+            }
         }
         event.paid
     }
@@ -201,9 +222,10 @@ mod live {
             return false;
         };
         if convo.open() {
-            let lines = QUESTION.len() as i16;
+            let question = QUESTIONS[machine.question as usize];
+            let lines = question.len() as i16;
             let y = panel_box(lines + 3);
-            for (i, line) in QUESTION.iter().enumerate() {
+            for (i, line) in question.iter().enumerate() {
                 panel_text(160 - panel_width(line) / 2, y + i as i16 * ROW, line);
             }
             // The box's Geo Text and Geo Sprite: the coin, then the toll.

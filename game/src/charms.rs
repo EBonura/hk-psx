@@ -301,7 +301,9 @@ pub static mut HK_CHARM_OVERCHARMED: u32 = 0;
 pub fn state() -> &'static mut State {
     unsafe { &mut *core::ptr::addr_of_mut!(STATE) }
 }
-fn publish() {
+/// The board's telemetry and the cached hero parameters, after anything moved it (a pickup, a shop's charm or
+/// notch, `game/src/shop.rs`).
+pub(crate) fn publish() {
     let s = state();
     unsafe {
         HK_CHARMS_OWNED = (1..=CHARM_COUNT).filter(|&n| s.owns(n)).count() as u32;

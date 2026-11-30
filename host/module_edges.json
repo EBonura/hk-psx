@@ -31,8 +31,18 @@
   ],
   [
     "hk_psx::dialogue::prepare",
+    "shop",
+    "hk_psx::salubra::live::prepare"
+  ],
+  [
+    "hk_psx::dialogue::prepare",
     "toll",
     "hk_psx::toll::live::prepare"
+  ],
+  [
+    "hk_psx::dialogue::prepare",
+    "toll",
+    "hk_psx::stag::live::prepare"
   ],
   [
     "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
@@ -361,8 +371,18 @@
   ],
   [
     "hk_psx::frame::interact",
+    "shop",
+    "hk_psx::salubra::live::tick"
+  ],
+  [
+    "hk_psx::frame::interact",
     "toll",
     "hk_psx::toll::live::tick"
+  ],
+  [
+    "hk_psx::frame::interact",
+    "toll",
+    "hk_psx::stag::live::tick"
   ],
   [
     "hk_psx::frame::render",

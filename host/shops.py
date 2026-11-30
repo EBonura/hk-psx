@@ -396,8 +396,21 @@ def town_shop(catalog, prices, building_name, door_name):
     gate = _reader(catalog.fsm(town, building, 'Check Opened'))[3]('Init', 'PlayerDataBoolTest')
     if len(gate) != 1:
         raise ValueError(f'the {building_name} building no longer has one open/closed gate')
-    door_gid = catalog.object(town, door_name)
-    door = catalog.fsm(town, door_gid, 'Door Control')
+    record = door_shop(catalog, prices, 'Town', door_name)
+    record['town_building'] = {'object': building_name,
+                               'visible_when': _word(gate[0]['boolName']),
+                               'swaps': 'Check Opened enables the open or the closed child'}
+    record['town_door'].update(gated_by=_word(gate[0]['boolName']),
+                               gate_note=f'the door is a child of {building_name}/open, which '
+                                         'Check Opened deactivates while the bool is false')
+    return record
+
+
+def door_shop(catalog, prices, door_scene, door_name):
+    """A shop scene behind a `Door Control` door: the door, the counter, the transaction and the stock."""
+    outside = catalog.scene(door_scene)
+    door_gid = catalog.object(outside, door_name)
+    door = catalog.fsm(outside, door_gid, 'Door Control')
     _, door_vars, _, _, _ = _reader(door)
     destination = door_vars['New Scene']
     if destination not in catalog.files:
@@ -409,16 +422,12 @@ def town_shop(catalog, prices, building_name, door_name):
         'shop_scene': destination,
         'shop_file': catalog.files[destination],
         'region': shop_region(catalog, shop),
-        'town_building': {'object': building_name,
-                          'visible_when': _word(gate[0]['boolName']),
-                          'swaps': 'Check Opened enables the open or the closed child'},
         'town_door': {'object': door_name,
-                      'parents': catalog.parents(town, door_gid),
+                      'scene': door_scene,
+                      'parents': catalog.parents(outside, door_gid),
                       'to_scene': destination,
                       'entry_gate': door_vars['Entry Gate'],
-                      'gated_by': _word(gate[0]['boolName']),
-                      'gate_note': f'the door is a child of {building_name}/open, which '
-                                   'Check Opened deactivates while the bool is false'},
+                      'gated_by': None},
         'transaction': transaction,
         'stock': stock,
     }
@@ -432,6 +441,37 @@ def mapper_shop(catalog, prices):
     """Iselda's shop in Room_mapper, behind Dirtmouth's door_mapper: `openedMapperShop` opens it (Cornifer's
     `Open map Shop`, the False Knight's `Open Map Shop and Journal`)."""
     return town_shop(catalog, prices, 'Mappers_house', 'door_mapper')
+
+
+# Salubra's `Conversation Control` state that hides her `Shop Region` on a load before she is met, and the state
+# whose entry turns it back on (`To Shop`, which also opens the shelf: `DO SHOP OPEN`).
+CHARM_SLUG = 'Charm Slug'
+
+
+def charm_shop(catalog, prices):
+    """Salubra's shop in Room_Charm_Shop, behind Crossroads_04's door_charmshop (no gate on the door).
+
+    Her `Shop Region` waits for her: `Met?` in her `Conversation Control` deactivates it on a load while
+    `metCharmSlug` is unset, and her first conversation (`Meet` sets the field) ends in `To Shop`, which activates it
+    and sends `DO SHOP OPEN`. So the counter's `needs` is that field (game/src/shop.rs `Counter::needs`), and the
+    shelf's first opening is the conversation's (game/src/salubra.rs).
+    """
+    record = door_shop(catalog, prices, 'Crossroads_04', 'door_charmshop')
+    shop = catalog.scene(record['shop_scene'])
+    slug = catalog.object(shop, CHARM_SLUG)
+    states, _, _, actions, _ = _reader(catalog.fsm(shop, slug, 'Conversation Control'))
+    tests = actions('Met?', 'PlayerDataBoolTest')
+    hides = [a for a in actions('Met?', 'ActivateGameObject') if a['activate']['value'] is False]
+    finds = [a for a in actions('Met?', 'FindGameObject') if _word(a['objectName']) == 'Shop Region']
+    if len(tests) != 1 or len(hides) != 1 or len(finds) != 1:
+        raise ValueError('Salubra\'s Met? no longer hides her Shop Region on one PlayerData bool')
+    shows = [a for a in actions('To Shop', 'ActivateGameObject') if a['activate']['value'] is True]
+    opens = [a for a in actions('To Shop', 'SendEventByName') if _word(a['sendEvent']) == 'DO SHOP OPEN']
+    if len(shows) != 1 or len(opens) != 1:
+        raise ValueError('Salubra\'s To Shop no longer shows her Shop Region and opens the shelf')
+    record['region']['needs'] = _word(tests[0]['boolName'])
+    record['region']['needs_source'] = 'Conversation Control Met? (FindGameObject Shop Region, ActivateGameObject false)'
+    return record
 
 
 # ------------------------------------------------------------- the stag station
@@ -760,6 +800,8 @@ SPECIAL_DELIVERY = {
     1: ('MaskShard', []),
     2: ('Charm', [('SetPlayerDataBool', 'hasCharm'), ('IncrementPlayerDataInt', 'charmsOwned')]),
     3: ('VesselFragment', []),
+    # Salubra's notches: `Notch` increments `charmSlots`.
+    8: ('Notch', [('IncrementPlayerDataInt', 'charmSlots')]),
     # Iselda's: `Got Map?` (the first map's prompt, or UpdateGameMap), `Pin Update` and `Marker Update` set
     # hasPin and hasMarker in states the branch reaches; the branch state itself writes nothing.
     9: ('Map', []),
@@ -768,8 +810,13 @@ SPECIAL_DELIVERY = {
     16: ('Pin', [('SetPlayerDataBool', 'hasPin')]),
     17: ('Marker', [('SetPlayerDataBool', 'hasMarker')]),
 }
+# Special types the guest leaves out, each with why. Type 15 is Salubra's Blessing (`Blessing` sends SALUBRA
+# BLESSING to her `Give Blessing` FSM: a cinematic, the blessing and her achievement). Its row needs salubraNotch4,
+# which needs 25 charms owned (`charmsRequired`), more than the whole first part holds, so it could never be listed.
+LEFT_OUT_TYPES = {15: 'Salubra\'s Blessing: Give Blessing (cinematic, charm) is not ported; the row needs '
+                      'salubraNotch4, whose own charmsRequired is 25, beyond the first part'}
 # The shops the guest links, in COUNTERS order: Sly's first, so his rows keep their indices.
-COUNTER_SHOPS = ('sly_shop', 'mapper_shop')
+COUNTER_SHOPS = ('sly_shop', 'mapper_shop', 'charm_shop')
 
 
 def _discounted(cost, factor=0.8):
@@ -834,6 +881,11 @@ def shop_rows(report, ui, advances):
                 name = (shop_key, item['object'])
                 if name in local:
                     continue
+                if item['special_type'] in LEFT_OUT_TYPES:
+                    left_out.append({'shop': shop_key, 'object': item['object'], 'fields': [item['sets']],
+                                     'reason': LEFT_OUT_TYPES[item['special_type']]})
+                    local[name] = None
+                    continue
                 kind, writes = SPECIAL_DELIVERY.get(item['special_type'], (None, None))
                 if kind is None:
                     raise ValueError(f'{name} has unsupported special type {item["special_type"]}')
@@ -841,8 +893,8 @@ def shop_rows(report, ui, advances):
                           special_types[str(item['special_type'])]['playerdata']]
                 if branch != writes:
                     raise ValueError(f'special type {item["special_type"]} now writes {branch}')
-                if item['charms_required'] and kind != 'Charm':
-                    raise ValueError(f'{name} gates on charms without being one')
+                if item['charms_required'] and kind not in ('Charm', 'Notch'):
+                    raise ValueError(f'{name} gates on charms without being a charm or a notch')
                 sets = flag(item['sets'], own_slots)
                 requires = flag(item['requires'], own_slots) if item['requires'] else 'None'
                 removed_by = flag(item['removed_by'], own_slots) if item['removed_by'] else 'None'
@@ -886,8 +938,12 @@ def shop_rows(report, ui, advances):
         lists = {key: [local[(shop_key, i['object'])] for i in stock['lists'][key]
                        if local[(shop_key, i['object'])] is not None]
                  for key in ('stock', 'stockAlt')}
+        needs = shop['region'].get('needs')
+        needs_flag = flag(needs, False) if needs else 'None'
+        if needs_flag is None:
+            raise ValueError(f'{shop_key} opens its counter on {needs}, which the port does not keep')
         counters.append({'shop': shop_key, 'region': shop['region'], 'lists': lists,
-                         'alternate_when': alternate_when})
+                         'alternate_when': alternate_when, 'needs': needs_flag})
     sly = counters[0]
     return {
         'items': cooked, 'slots': slots, 'counters': counters, 'left_out': left_out,
@@ -912,9 +968,8 @@ def _q16(value):
 def generated_shop_rs(table, rules):
     """The guest table. `Item`, `Flag` and `Delivery` live in game/src/shop.rs."""
     def quoted(value):
-        if '"' in value or '\\' in value:
-            raise ValueError(f'unquotable cooked text {value!r}')
-        return '"' + value + '"'
+        # Salubra's Quick Focus description quotes "focus": escaped, not refused.
+        return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
     if len(table['slots']) > 32:
         raise ValueError(f'{len(table["slots"])} shop bools exceed the cooked bitmask')
     entries = []
@@ -935,16 +990,19 @@ def generated_shop_rs(table, rules):
         base, alternate, when = (('BASE_STOCK', 'ALTERNATE_STOCK', 'ALTERNATE_WHEN') if i == 0 else (
             array(counter['lists']['stock']), array(counter['lists']['stockAlt']),
             '&[' + ','.join(counter['alternate_when']) + ']'))
-        counters.append('Counter{scene:%d,region:[%s],marker:[%s],prompt:%s,base:%s,alternate:%s,alternate_when:%s}' % (
+        needs = counter['needs']
+        counters.append('Counter{scene:%d,region:[%s],marker:[%s],prompt:%s,base:%s,alternate:%s,alternate_when:%s,'
+                        'needs:%s}' % (
             region['scene_id'], ','.join(str(_q16(v)) for v in region['bounds']),
-            ','.join(str(_q16(v)) for v in region['marker']), quoted(region['prompt']), base, alternate, when))
+            ','.join(str(_q16(v)) for v in region['marker']), quoted(region['prompt']), base, alternate, when,
+            f'Some({needs})' if needs != 'None' else 'None'))
     return '\n'.join([
         "// Generated shops; prices and text from the installed language sheets.",
         '/// Each shop\'s `Shop Region`: the strip of floor in front of the counter its',
         '/// `Out Of Range`/`In Range` pair watches, the `Prompt Marker` child',
         '/// `ShowPromptMarker` raises over it and the label it raises (Q16 world units,',
         '/// the same units world::Gate and the NPC talk triggers use), and its lists.',
-        '/// Sly\'s (Room_shop) first, then Iselda\'s (Room_mapper).',
+        '/// Sly\'s (Room_shop) first, then Iselda\'s (Room_mapper), then Salubra\'s (Room_Charm_Shop).',
         f"pub const COUNTERS:[Counter;{len(counters)}]=[" + ','.join(counters) + '];',
         f"/// `hasMap`, which `Got Map?` reads after a map purchase.",
         f"pub const HAS_MAP_FIELD:u8={table['has_map_field']};",
@@ -1063,6 +1121,7 @@ def collect():
     admitted = admitted_scenes()
     sly = sly_shop(catalog, prices)
     mapper = mapper_shop(catalog, prices)
+    salubra = charm_shop(catalog, prices)
     stag = stag_station(catalog, prices, menu)
     sinks = geo_sinks(catalog, prices, admitted)
     sources = geo_sources(admitted)
@@ -1077,6 +1136,7 @@ def collect():
         'scenes_parsed': sorted(catalog.parsed),
         'sly_shop': sly,
         'mapper_shop': mapper,
+        'charm_shop': salubra,
         'stag_station': stag,
         'geo_sources': sources,
         'geo_sinks': sinks,
@@ -1103,12 +1163,12 @@ def collect():
                 'entry gate left1). regions.door_destination reads that FSM, so the '
                 'gate cooks, and Room_shop\'s own left1 targets Town/door_sly for the '
                 'way back. Both directions are in data/regions.rs.',
-                'The only station in the slice is Crossroads_47. Its toll can be paid '
-                'and the station opened, but the only destination inside the slice is '
-                'Crossroads_47 itself, which Current Location Check cancels. Every '
-                'stop that would move the player, Dirtmouth included, is outside it.',
-                'Nail upgrades, charm notches, charm repair, the relic dealer and the bank '
-                'live in unadmitted scenes. Iselda (Room_mapper, behind door_mapper, which '
+                'The stations in the slice are Crossroads_47 and Fungus1_16_alt (Greenpath): '
+                'their bell boxes are toll machines (host/tolls.py) and the bell, the Stag and '
+                'the rides between them are game/src/stag.rs (host/stag.py). Dirtmouth\'s '
+                'station (Room_Town_Stag_Station) is not admitted, so its menu row is left out.',
+                'Nail upgrades, charm repair, the relic dealer and the bank live in unadmitted '
+                'scenes; Salubra (Room_Charm_Shop) sells her charms and notches (charm_shop). Iselda (Room_mapper, behind door_mapper, which '
                 'openedMapperShop opens) sells the quill, the pins, the markers, Wayward '
                 'Compass and a left Cornifer\'s maps; Cornifer sells the Crossroads and '
                 'Greenpath maps himself.',
@@ -1127,8 +1187,8 @@ def collect():
             'transaction from it. What the source also runs from that trigger and '
             'this does not: the hero alignment walk and turn, Sly\'s intro '
             'conversation, the shop window art and the confirm sub-window.',
-            'The stag station, Cornifer and the City lift are catalogued only. Their '
-            'Geo is still taken by no code in the port.',
+            'The City lift is catalogued only; its Geo is taken by no code in the port. '
+            'The stag bells (host/tolls.py) and Cornifer (game/src/mapper.rs) take theirs.',
             'Prices come from the decrypted EN_Prices sheet because ShopItemStats::Awake '
             'overwrites the serialized cost with it. Only the English sheet is read; '
             'the other eleven language sheets are not checked for disagreement.',

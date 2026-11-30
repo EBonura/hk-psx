@@ -105,9 +105,14 @@ const ASSET_SCRIPTS: &[&str] = &[
     // Sly's rescue (data/sly.rs for game/src/sly.rs): wraps his pages the same way and reads his placement
     // out of data/regions.json.
     "sly.py",
+    // Salubra's conversation (data/salubra.rs for game/src/salubra.rs): the same, for Room_Charm_Shop.
+    "salubra.py",
     // The Grubfather's rewards (data/grubfather.rs for game/src/grubfather.rs): reads the item names
     // the way pickups.py does, from the UI sheet.
     "grubfather.py",
+    // The stag stations (data/stag.rs for game/src/stag.rs): the bells, the Stags and the menu, from the source and
+    // data/regions.json (the arrival point and its region). tolls.py reads the same stations' bell boxes.
+    "stag.py",
     // The Toll Machines: reads the region report's links (host/world_links.py) and the Prices and Prompts
     // sheets, writes data/toll.rs for the toll module (game/src/toll.rs).
     "tolls.py",

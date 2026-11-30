@@ -1,0 +1,54 @@
+name walk-stag-crossroads
+title The Crossroads stag station: the bell box takes 50 Geo, a nail hit rings the bell, the Stag arrives, his meeting, the menu, a ride to Greenpath's station and back
+max_ticks 20000
+sync poll
+# A seeded card (tools/seed_card.py from secret-c04.mcd: Crossroads_47 region slot 533 at x 18, y 6.4, 300 Geo; then
+# `seed_card.py hks6 --player-field openedGreenpath=1`, so Greenpath's row is listed without the journey to its bell;
+# walk-stag-greenpath-bell earns that one). The bell box (`Station Bell`, `Stag Bell`) is x 18.3 to 21.3 on the floor;
+# Yes sets openedCrossroads and stationsOpened. Its `Bell` (x 19.4 to 20.2, y 7.4 to 8.4) rings to an upward slash; the
+# Stag, away on a new save (stagPosition -1), takes position 1 and arrives (Arrive Pause, his Arrive clip, Activate:
+# about 273 ticks). His `Travel Range` is x 15.0 to 17.5: `Listen` (`Meeting`, STAG_MEET, sets metStag) runs on into the
+# menu. Rows: Forgotten Crossroads (cancels: he is here), Greenpath. The ride arrives at Fungus1_16_alt's door_stagExit.
+card stag-c47.mcd
+include title-continue.walk
+check start HK_GEO_WALLET == 300 ; HK_REGION_ID == 534 ; HK_STAG_PHASE == 0 ; HK_TOLL_PAID == 0 ; HK_DEATHS == 0
+walk 19.8
+wait 10
+press up rest 20
+check box HK_TOLL_STEP == 1 ; HK_TOLL_OPENED == 1
+press cross rest 30
+check paid HK_TOLL_PAID == 50 ; HK_GEO_WALLET == 250 ; HK_STAG_PHASE == 1
+hold up+square for 4
+wait until HK_WALK_READY == 1 timeout 300
+check rang HK_STAG_RINGS >= 1 ; HK_STAG_PHASE == 2
+wait until HK_STAG_PHASE == 3 timeout 600
+check arrived HK_STAG_ARRIVALS == 1
+walk 16.3
+wait 10
+press up rest 20
+check meet HK_STAG_PANEL == 1
+loop meeting until HK_STAG_PANEL == 2 max 8 timeout 1600
+press cross rest 30
+end
+check menu HK_STAG_PANEL == 2 ; HK_STAG_RIDES == 0
+press cross rest 30
+check here-cancels HK_STAG_PANEL == 0 ; HK_STAG_RIDES == 0
+press up rest 20
+check menu-again HK_STAG_PANEL == 2
+press down rest 20
+press cross rest 30
+check ride HK_STAG_RIDES == 1
+wait until HK_AMBIENCE_SCENE == 71 timeout 900
+wait until HK_GAME_MODE == 1 timeout 1800
+wait until HK_WALK_READY == 1 timeout 300
+check at-greenpath HK_STAG_PHASE == 3 ; HK_DEATHS == 0 ; x between 15 18
+walk 16.3
+wait 10
+press up rest 20
+check menu-greenpath HK_STAG_PANEL == 2
+press cross rest 30
+check ride-back HK_STAG_RIDES == 2
+wait until HK_AMBIENCE_SCENE == 38 timeout 900
+wait until HK_GAME_MODE == 1 timeout 1800
+wait until HK_WALK_READY == 1 timeout 300
+check back-at-crossroads HK_STAG_PHASE == 3 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; x between 15 18

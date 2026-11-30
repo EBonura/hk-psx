@@ -122,8 +122,25 @@ pub const MAP_SCENE_WORDS: usize = 3;
 /// (her `Pin Update` and `Marker Update`), then each pin's and marker's own bool, from `HAS_PIN`.
 pub const HAS_PIN: Field = 89;
 pub const HAS_MARKER: Field = 90;
+/// Salubra (Room_Charm_Shop `Charm Slug`): `metCharmSlug`, which her `Meet` sets and her `Met?` reads to open
+/// her `Shop Region`; then the four notches her shelf sells, and the three one-time lines her `Choice` picks
+/// (game/src/salubra.rs, data/shop.rs).
+pub const MET_CHARM_SLUG: Field = 100;
+pub const SALUBRA_NOTCH_1: Field = 101;
+pub const SALUBRA_CONVO_COMBO: Field = 105;
+/// The stag stations (game/src/stag.rs): each station's `Station Opened Bool` (`openedCrossroads`,
+/// `openedGreenpath`, and Dirtmouth's `openedTown`, which a new save starts with), Dirtmouth's
+/// `openedTownBuilding` (the Gate Switch inside its station), the count the bells keep, where the Stag
+/// is (`stagPosition`, -1 on a new save: at no station), and `metStag`.
+pub const OPENED_CROSSROADS: Field = 108;
+pub const OPENED_GREENPATH: Field = 109;
+pub const OPENED_TOWN_BUILDING: Field = 110;
+pub const OPENED_TOWN: Field = 111;
+pub const STATIONS_OPENED: Field = 112;
+pub const STAG_POSITION: Field = 113;
+pub const MET_STAG: Field = 114;
 
-pub const COUNT: usize = 100;
+pub const COUNT: usize = 115;
 pub const NAMES: [&str; COUNT] = [
     "falseKnightDefeated",
     "falseKnightFirstPlop",
@@ -225,6 +242,21 @@ pub const NAMES: [&str; COUNT] = [
     "hasMarker_b",
     "hasMarker_y",
     "hasMarker_w",
+    "metCharmSlug",
+    "salubraNotch1",
+    "salubraNotch2",
+    "salubraNotch3",
+    "salubraNotch4",
+    "salubraConvoCombo",
+    "salubraConvoOvercharm",
+    "salubraConvoTruth",
+    "openedCrossroads",
+    "openedGreenpath",
+    "openedTownBuilding",
+    "openedTown",
+    "stationsOpened",
+    "stagPosition",
+    "metStag",
 ];
 /// A new game's value. Matches what the owners start on: `shop::State::new`'s
 /// five masks and `charms::State::new`'s three notches (checked where both are
@@ -233,6 +265,9 @@ pub const fn default(field: Field) -> i32 {
     match field {
         MAX_HEALTH_BASE => 5,
         CHARM_SLOTS => 3,
+        // `SetupNewPlayerData`: Dirtmouth's station is open and the Stag is at none.
+        OPENED_TOWN => 1,
+        STAG_POSITION => -1,
         _ => 0,
     }
 }
@@ -297,9 +332,9 @@ impl PlayerData {
     /// Back to a new game's values, in place.
     #[inline(never)]
     pub fn reset(&mut self) {
-        self.values = [0; COUNT];
-        self.values[MAX_HEALTH_BASE] = default(MAX_HEALTH_BASE);
-        self.values[CHARM_SLOTS] = default(CHARM_SLOTS);
+        for (id, value) in self.values.iter_mut().enumerate() {
+            *value = default(id);
+        }
     }
     pub fn get(&self, field: Field) -> i32 {
         self.values[field]
@@ -507,6 +542,13 @@ const _: () = {
     assert!(same(NAMES[PORT_SCENES_MAPPED], "port.scenesMapped_0to31"));
     assert!(PORT_SCENES_VISITED + MAP_SCENE_WORDS == PORT_SCENES_MAPPED);
     assert!(same(NAMES[HAS_PIN], "hasPin") && same(NAMES[HAS_MARKER], "hasMarker"));
+    assert!(same(NAMES[MET_CHARM_SLUG], "metCharmSlug") && same(NAMES[SALUBRA_NOTCH_1], "salubraNotch1"));
+    assert!(same(NAMES[SALUBRA_CONVO_COMBO], "salubraConvoCombo"));
+    assert!(same(NAMES[SALUBRA_CONVO_COMBO + 2], "salubraConvoTruth"));
+    assert!(same(NAMES[OPENED_CROSSROADS], "openedCrossroads") && same(NAMES[OPENED_GREENPATH], "openedGreenpath"));
+    assert!(same(NAMES[OPENED_TOWN_BUILDING], "openedTownBuilding") && same(NAMES[OPENED_TOWN], "openedTown"));
+    assert!(same(NAMES[STATIONS_OPENED], "stationsOpened") && same(NAMES[STAG_POSITION], "stagPosition"));
+    assert!(same(NAMES[MET_STAG], "metStag"));
 };
 #[cfg(not(test))]
 const _: () = {

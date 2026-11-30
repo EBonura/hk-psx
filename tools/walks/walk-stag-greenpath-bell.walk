@@ -1,0 +1,32 @@
+name walk-stag-greenpath-bell
+title Greenpath's stag station: from Fungus1_22's top left, left1 into Fungus1_16_alt, the bell box takes 140 Geo, the bell rings, the Stag arrives and meets the Knight
+max_ticks 12000
+sync poll
+# A seeded card (tools/seed_card.py from secret-c04.mcd: Fungus1_22 region slot 969 at x 3, y 103.4, 300 Geo, facing
+# left). It proves the station, not the climb to Fungus1_22's left1. The bell box takes STAGWAY_GREENPATH, 140 Geo, and
+# sets openedGreenpath; the menu then lists Greenpath only (the Crossroads station is shut on this card).
+card stag-f22.mcd
+include title-continue.walk
+check start HK_GEO_WALLET == 300 ; HK_REGION_ID == 970 ; HK_DEATHS == 0
+hold left until HK_AMBIENCE_SCENE == 71 timeout 900
+wait until HK_GAME_MODE == 1 timeout 1800
+wait until HK_WALK_READY == 1 timeout 300
+check in-the-station HK_STAG_PHASE == 0 ; HK_GEO_WALLET == 300
+walk 19.8
+wait 10
+press up rest 20
+check box HK_TOLL_STEP == 1
+press cross rest 30
+check paid HK_TOLL_PAID == 140 ; HK_GEO_WALLET == 160 ; HK_STAG_PHASE == 1
+hold up+square for 4
+wait until HK_WALK_READY == 1 timeout 300
+wait until HK_STAG_PHASE == 3 timeout 600
+walk 16.3
+wait 10
+press up rest 20
+check meet HK_STAG_PANEL == 1
+loop meeting until HK_STAG_PANEL == 2 max 8 timeout 1600
+press cross rest 30
+end
+press cross rest 30
+check only-greenpath-cancels HK_STAG_PANEL == 0 ; HK_STAG_RIDES == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0

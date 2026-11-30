@@ -1,0 +1,54 @@
+name walk-salubra-shop
+title Salubra: from Crossroads_04 by door_charmshop, UP into Room_Charm_Shop, her meeting (three pages) opens her shelf, Lifeblood Heart for 250 and a notch for 120, then her Combo line; out by left1 to the door
+max_ticks 12000
+sync poll
+# A seeded card (tools/seed_card.py from secret-c04.mcd: Crossroads_04 region slot 171 at x 141.5, y 11.4, 2,000 Geo;
+# then `seed_card.py hks6 --player-field port.gotCharm_1to32=2091`: Gathering Swarm, Wayward Compass, Stalwart Shell,
+# Fury of the Fallen and Thorns of Agony, so charmsOwned is 5). It proves the room, her conversation and her shelf, not
+# the journey. door_charmshop is a `Door Control` door with no gate (side 5): UP with the body on its strip (x 143.2 to
+# 144.9). Unmet, her `Met?` widens her talk box to x 16.0 to 22.6 and switches her `Shop Region` off; `Meet` sets
+# metCharmSlug, `Meet2`, then `Meet 3A` (a charm is owned), and `To Shop` opens the shelf (HK_SHOP_COUNTER 3). Her shelf
+# on a fresh save: Lifeblood Heart, Longnail, Steady Body, Shaman Stone, Quick Focus, then the four notches. The first
+# notch needs 5 charms owned (`charmsRequired`), the second 10. With 6 charms her next talk is `Combo` (bounds 1, 6, 12).
+card salubra-c04.mcd
+include title-continue.walk
+check start HK_GEO_WALLET == 2000 ; HK_REGION_ID == 172 ; HK_CHARMS_OWNED == 5 ; HK_SALUBRA_TALKS == 0 ; HK_DEATHS == 0
+walk 144.06
+wait 10
+press up
+wait until HK_AMBIENCE_SCENE == 70 timeout 900
+wait until HK_GAME_MODE == 1 timeout 1800
+wait until HK_WALK_READY == 1 timeout 300
+check in-the-shop HK_SHOP_OPENED == 0 ; HK_SHOP_PROMPT == 0 ; HK_GEO_WALLET == 2000
+walk 19.0
+wait 10
+press up rest 20
+check meet HK_SALUBRA_TALKS == 1 ; HK_SALUBRA_TALK == 1 ; HK_SALUBRA_PAGE == 1
+press cross rest 30
+check meet-2 HK_SALUBRA_TALK == 2 ; HK_SALUBRA_PAGE == 2
+press cross rest 30
+check meet-3a HK_SALUBRA_TALK == 3 ; HK_SALUBRA_PAGE == 3
+press cross rest 30
+check to-shop HK_SALUBRA_PAGE == 0 ; HK_SHOP_OPEN == 1 ; HK_SHOP_COUNTER == 3 ; HK_SHOP_OPENED == 1
+press cross rest 30
+check lifeblood-heart HK_SHOP_PURCHASES == 1 ; HK_GEO_WALLET == 1750 ; HK_CHARMS_OWNED == 6
+repeat 4 press down rest 20
+press cross rest 30
+check notch HK_SHOP_PURCHASES == 2 ; HK_GEO_WALLET == 1630 ; expr (u32(HK_CHARM_NOTCHES) >> 8) == 4
+press down rest 20
+press cross rest 30
+check second-notch-refused HK_SHOP_PURCHASES == 2 ; HK_GEO_WALLET == 1630
+press circle rest 30
+check closed HK_SHOP_OPEN == 0 ; HK_SHOP_CLOSED == 1
+# Met, her talk box is her own again (x 20.3 to 22.7) and the `Shop Region` (x 15.1 to 19.2) is on.
+walk 21.5
+wait 10
+press up rest 20
+check combo HK_SALUBRA_TALKS == 2 ; HK_SALUBRA_TALK == 6
+loop combo-pages until HK_SALUBRA_PAGE == 0 max 6 timeout 1200
+press cross rest 30
+end
+hold left until HK_REGION_ID == 172 timeout 900
+wait until HK_GAME_MODE == 1 timeout 1800
+wait until HK_WALK_READY == 1 timeout 300
+check back-in-crossroads HK_SHOP_PURCHASES == 2 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; x between 140 148
