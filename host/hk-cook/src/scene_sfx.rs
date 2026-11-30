@@ -1305,7 +1305,8 @@ pub const EVENTS: &[Event] = &[
         12,
         "Hornet_Fight_Yell_03",
         8000,
-        &["scene", "Fungus1_04"],
+        // Also GP1's evade in Fungus1_02 (`Hornet Encounter` `Evade`, the same asset).
+        &["scene", "Fungus1_04", "Fungus1_02"],
         80,
         None,
     ),
@@ -1405,7 +1406,8 @@ pub const EVENTS: &[Event] = &[
         1268,
         "hornet_jump",
         11025,
-        &["scene", "Fungus1_04"],
+        // Also GP3's `Leave` and `Jump Out` in Fungus1_30 (`Hornet Encounter`, the same asset).
+        &["scene", "Fungus1_04", "Fungus1_30"],
         67,
         None,
     ),
@@ -1415,7 +1417,8 @@ pub const EVENTS: &[Event] = &[
         9,
         "hornet_ground_land",
         11025,
-        &["scene", "Fungus1_04"],
+        // Also GP3's `Land` in Fungus1_30 (`Hornet Encounter`, the same asset).
+        &["scene", "Fungus1_04", "Fungus1_30"],
         66,
         None,
     ),
