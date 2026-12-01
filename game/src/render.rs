@@ -160,6 +160,21 @@ unsafe extern "C" {
     #[link_name = "HK_RENDER_TEMPLATES"]
     static mut TEMPLATES: [QuadTextured; MAX_TEXTURES];
 }
+/// The texture templates. In a dev 8 MiB build they sit at an absolute address above 2 MiB, which module code may not
+/// name (the shared publisher bounds every module relocation by a section), so code inlined into a module reaches them
+/// through this resident call there; a retail build reads the static directly.
+#[cfg(feature = "dev-ram-8m")]
+#[inline(never)]
+fn templates() -> &'static mut [QuadTextured; MAX_TEXTURES] {
+    // SAFETY: single-threaded guest; the linker gives HK_RENDER_TEMPLATES its own range (host/dev_ram.py).
+    unsafe { &mut *(&raw mut TEMPLATES) }
+}
+#[cfg(not(feature = "dev-ram-8m"))]
+#[inline(always)]
+fn templates() -> &'static mut [QuadTextured; MAX_TEXTURES] {
+    // SAFETY: single-threaded guest.
+    unsafe { &mut *(&raw mut TEMPLATES) }
+}
 // host/dev_ram.py sizes the dev-high templates as SCENE_TEXTURE_CAPACITY x 40.
 const _: () = assert!(core::mem::size_of::<QuadTextured>() == 40);
 static mut PACKETS: [Packet; CAP] = [const { Packet::ZERO }; CAP];
@@ -464,12 +479,12 @@ pub fn init(
                 }
                 if t.is_streamed() {
                     STREAMED[i / 32] |= 1 << (i % 32);
-                    TEMPLATES[i] = ZERO;
+                    templates()[i] = ZERO;
                 } else {
                     let page = crate::disc::scene_page_base(bank) + t.page as usize;
                     let (x, y) = hk_cache::residency::page_xy(page);
                     let tp = TexturePage::new(x, y, TextureDepth::Bit4);
-                    TEMPLATES[i] = template(t, tp, t.u, t.v);
+                    templates()[i] = template(t, tp, t.u, t.v);
                 }
             }
             // The scene's shared draw pool, for warm_step; legacy rooms have none.
@@ -632,7 +647,7 @@ fn derive_draw(d: &Draw) -> u16 {
         let xy = &d.xy;
         let axis = xy[1] == xy[3] && xy[0] == xy[4] && xy[2] == xy[6] && xy[5] == xy[7];
         if axis && cover[0] <= 4 {
-            let uv = uv_rect(&TEMPLATES[texture]);
+            let uv = uv_rect(&templates()[texture]);
             let full = cover[0] == 1
                 && cover[4] == 0
                 && cover[5] == 0
@@ -773,7 +788,7 @@ fn collect_occluders(camera: (i32, i32)) {
                 }
                 [l, t, r, b]
             } else {
-                let uv = uv_rect(&TEMPLATES[d.texture()]);
+                let uv = uv_rect(&templates()[d.texture()]);
                 match (&mut *(&raw mut CORE_MAP_CACHE)).map(xy, uv.w, uv.h, core) {
                     Some(r) => r,
                     None => continue,
@@ -1370,7 +1385,7 @@ pub fn bind_animation(room: &Room, animation_ids: &[u16], early: bool) -> hk_cac
             let slot = animation_cache::slot(id);
             let (u, v) = animation_cache::uv(slot);
             let (px, py) = animation_cache::page(slot);
-            TEMPLATES[id as usize] = template(t, TexturePage::new(px, py, TextureDepth::Bit4), u, v);
+            templates()[id as usize] = template(t, TexturePage::new(px, py, TextureDepth::Bit4), u, v);
         }
     }
     stats
@@ -1435,7 +1450,7 @@ pub fn texture_flash(id: usize, verts: [(i16, i16); 4], tint: (u8, u8, u8)) {
         if STREAMED[id / 32] & (1 << (id % 32)) != 0 {
             animation_cache::slot(id as u16);
         }
-        let mut words = quad_words(&TEMPLATES[id], verts, tint, None, 128);
+        let mut words = quad_words(&templates()[id], verts, tint, None, 128);
         // Semi-transparent command bit, the silhouette CLUT, ABR 1 (B+F).
         words[0] |= 1 << 25;
         words[2] = (words[2] & 0xffff)
@@ -1502,7 +1517,7 @@ pub fn texture_sub(id: usize, verts: [(i16, i16); 4], tint: (u8, u8, u8), rect: 
         if STREAMED[id / 32] & (1 << (id % 32)) != 0 {
             animation_cache::slot(id as u16);
         }
-        let t = &TEMPLATES[id];
+        let t = &templates()[id];
         let (u, v) = (
             (t.uv0_clut & 255) as u8 + rect[0],
             ((t.uv0_clut >> 8) & 255) as u8 + rect[1],
@@ -1790,7 +1805,7 @@ fn draw_scenery_xy(draw: usize, xy: [i32; 8], camera: (i32, i32)) -> u32 {
                 0
             };
         PACKETS[USED].write_plain(quad_words(
-            &TEMPLATES[d.texture()],
+            &templates()[d.texture()],
             verts,
             d.tint(),
             None,
@@ -1854,7 +1869,7 @@ pub fn texture_material_alpha(id: usize, verts: [(i16, i16); 4], tint: (u8, u8, 
         if STREAMED[id / 32] & (1 << (id % 32)) != 0 {
             animation_cache::slot(id as u16);
         }
-        let mut words = quad_words(&TEMPLATES[id], verts, tint, None, 128);
+        let mut words = quad_words(&templates()[id], verts, tint, None, 128);
         if material == SOURCE_ALPHA_COVERAGE {
             words[4] &= !(3 << 21);
         }
@@ -2177,7 +2192,7 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
                 n += ramp_band(d, f.min(256), v);
                 continue;
             }
-            let t = &TEMPLATES[d.texture()];
+            let t = &templates()[d.texture()];
             let uv = uv_rect(t);
             let opacity = OPACITIES[i] as u16 | if flags & BLACK_AVERAGE != 0 { 256 } else { 0 };
             if flags & LEGAL_EXTENT != 0 || scenery_geometry::legal(&v) {
