@@ -197,7 +197,7 @@ def recognize(sc, actor):
     _pieces(sc, children)
     return {
         'kind': 'MegaMossCharger', 'guest_enabled': True, 'fsm_sha256': CONTROL_SHA256,
-        'initial_direction': 1, 'invincible': False, 'contact_damage': 1, 'no_corpse': True,
+        'initial_direction': 1, 'invincible': False, 'contact_damage': 1, 'no_corpse': True, 'union_body': True,
         # The stand-in clip the common spec slots hold; the bank draws it.
         'art_bindings': {'walk': 'Sleep', 'turn': 'Sleep'},
         'limitations': [
