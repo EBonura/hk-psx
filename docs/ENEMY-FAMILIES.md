@@ -81,3 +81,15 @@ trigger event, bottom contact feeds CheckCollisionSide(Enter) in its Lunge state
 RECOIL HORIZONTAL (the hits do nothing to it, as in the original). FindGameObject by the tag "Player" is now the hero (the
 cooker writes the tag as INLINE 1), and CheckCollisionSide may leave a side's event unset. Walk `walk-zombie-leap-tree`.
 The Mossman_Runner is not a row: its placements are cooked by the Mossman postpass, not as ZombieSwipeWalker actors.
+
+### Critter families (12-01): the Pigeon on its original trees
+
+`host/critter_families.json` row `pigeon` (switch off) and `host/hk-fsm` `critter.rs` (in `cook_all`): each admitted Pigeon placement's
+four FSMs (`Pigeon`, the `Hero Range` and `Enemy Range` line-of-sight children, the `Waker`), found on the placement and its
+children in the scene file and cooked as one tree to `data/critter_fsm3.rs` (31 placements, one bank, 240 runtime bytes).
+`shared/hk-sim/src/pigeon_fsm.rs` (in the `pigeon` module) runs it and answers in `pigeon::Actions`: the `Hero Range` circle's
+enter, stay and exit are that child's trigger only (`Env::trigger_fsms`), its RayCast2d casts against the room's edges, the hero's
+spell is `HERO CAST SPELL`, AddForce2d runs at 50 fixed steps a second, and the mirror is SetScale, FlipScale and
+Tk2dSpriteSetScale together. The game's Pigeon arm runs it in a dev build when the row is on; the tree lives in the dev tree
+table beside the Walker trees. Walk `walk-pigeon-tree` (`HK_CRITTER_TREE_FLIGHTS`). Not carried: the children's own positions
+(the raycast starts at the bird), ActivateAllChildren, the Waker's flock cascade, FaceAngle's rotation, `Set Size`'s scale.
