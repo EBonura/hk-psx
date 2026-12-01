@@ -71,6 +71,9 @@ const ASSET_SCRIPTS: &[&str] = &[
     // The Blockers' Terrain Block edges, after the gates: its scratch budget
     // check adds the gates' rows in the same catalogue slot.
     "blocker_terrain.py",
+    // The lifts (data/lift.rs): their Lift Control specs, and per catalogue slot the draws to move and the collider
+    // edges to exclude. Shares the scripted-edge scratch with the two above.
+    "lift.py",
     // Soul totems and area titles, read from the source scenes; the totems
     // before the scene sounds, which give their scenes the totem's sound.
     "soul_totems.py",

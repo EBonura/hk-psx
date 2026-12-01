@@ -8,7 +8,8 @@ sync poll
 # Yes sets openedCrossroads and stationsOpened. Its `Bell` (x 19.4 to 20.2, y 7.4 to 8.4) rings to an upward slash; the
 # Stag, away on a new save (stagPosition -1), takes position 1 and arrives (Arrive Pause, his Arrive clip, Activate:
 # about 273 ticks). His `Travel Range` is x 15.0 to 17.5: `Listen` (`Meeting`, STAG_MEET, sets metStag) runs on into the
-# menu. Rows: Forgotten Crossroads (cancels: he is here), Greenpath. The ride arrives at Fungus1_16_alt's door_stagExit.
+# menu. Rows (`Check Result`'s order): Forgotten Crossroads (cancels: he is here), Dirtmouth (no gate), Greenpath. The
+# ride arrives at Fungus1_16_alt's door_stagExit.
 card stag-c47.mcd
 include title-continue.walk
 check start HK_GEO_WALLET == 300 ; HK_REGION_ID == 534 ; HK_STAG_PHASE == 0 ; HK_TOLL_PAID == 0 ; HK_DEATHS == 0
@@ -35,6 +36,7 @@ press cross rest 30
 check here-cancels HK_STAG_PANEL == 0 ; HK_STAG_RIDES == 0
 press up rest 20
 check menu-again HK_STAG_PANEL == 2
+press down rest 20
 press down rest 20
 press cross rest 30
 check ride HK_STAG_RIDES == 1

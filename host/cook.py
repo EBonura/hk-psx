@@ -796,6 +796,10 @@ def cook(source=None,scene=None,region=None,output=None,shared_pixels=None,share
     forced_renderers=cut_renderers|{i for b in breakables for key in ('off_renderer_ids','on_renderer_ids') for i in b[key]}
     bit_gids,bit_renderers=bit_enabled(sc)
     forced_renderers|=bit_renderers
+    # A lift's art travels between the views of its scene (host/lift.py), so every view draws it; game/src/lift.rs
+    # hides the cooked draw and draws it again at the lift's height.
+    from lift import lift_renderers
+    forced_renderers|=lift_renderers(sc)
     forced_renderers|={int(sid.split(':')[-1]) for b in breakables for fade in b.get('mask_fades',[]) for sid in fade['renderer_sources']}
     # A secret's art has to be a draw in every view that binds the secret, the
     # way a Breakable's whole and remnant parts are.

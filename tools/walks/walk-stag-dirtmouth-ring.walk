@@ -1,0 +1,47 @@
+name walk-stag-dirtmouth-ring
+title The Crossroads bell rung and a ride to Dirtmouth's stag station and back: the box takes 50 Geo, the bell calls the Stag, his meeting, the menu's Dirtmouth row, the Dirtmouth Stag there, the ride back
+max_ticks 20000
+sync poll
+# The card of walk-stag-crossroads (stag-c47.mcd: Crossroads_47 region slot 533, 300 Geo, openedGreenpath set). The
+# Stag is away on a new save (stagPosition -1); the ring calls him and he takes position 1. Menu rows (`Check Result`'s
+# order): Forgotten Crossroads, Dirtmouth (no gate), Greenpath. Choosing Dirtmouth sets stagPosition 0, so the
+# Dirtmouth Stag stands at Room_Town_Stag_Station's door_stagExit when the Knight arrives, and his Travel Range (x about
+# 54.5 to 57, the Stag mirrored) is where the Knight lands. From there his menu's first row rides back.
+card stag-c47.mcd
+include title-continue.walk
+check start HK_GEO_WALLET == 300 ; HK_REGION_ID == 534 ; HK_STAG_PHASE == 0 ; HK_DEATHS == 0
+walk 19.8
+wait 10
+press up rest 20
+check box HK_TOLL_STEP == 1
+press cross rest 30
+check paid HK_TOLL_PAID == 50 ; HK_STAG_PHASE == 1
+hold up+square for 4
+wait until HK_WALK_READY == 1 timeout 300
+check rang HK_STAG_RINGS >= 1
+wait until HK_STAG_PHASE == 3 timeout 600
+walk 16.3
+wait 10
+press up rest 20
+check meet HK_STAG_PANEL == 1
+loop meeting until HK_STAG_PANEL == 2 max 8 timeout 1600
+press cross rest 30
+end
+check menu HK_STAG_PANEL == 2
+press down rest 20
+press cross rest 30
+check ride HK_STAG_RIDES == 1
+wait until HK_AMBIENCE_SCENE == 72 timeout 900
+wait until HK_GAME_MODE == 1 timeout 1800
+wait until HK_WALK_READY == 1 timeout 300
+# still: Room_Town_Stag_Station's lower floor, the Dirtmouth Stag beside the Knight.
+check at-dirtmouth HK_STAG_PHASE == 3 ; HK_DEATHS == 0 ; x between 54 57
+wait 10
+press up rest 20
+check menu-dirtmouth HK_STAG_PANEL == 2
+press cross rest 30
+check ride-back HK_STAG_RIDES == 2
+wait until HK_AMBIENCE_SCENE == 38 timeout 900
+wait until HK_GAME_MODE == 1 timeout 1800
+wait until HK_WALK_READY == 1 timeout 300
+check back-at-crossroads HK_STAG_PHASE == 3 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; x between 15 18

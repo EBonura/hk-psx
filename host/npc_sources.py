@@ -22,6 +22,8 @@ alignment walk and the NPC name plate.
 """
 from functools import lru_cache
 
+from PIL import Image
+
 from cook import FOCAL, CAM_Z, guest_wrap, tk_sprite
 from focus import fsm_variables
 # The parent walk, the deactivator component names and the new-save PlayerData
@@ -94,6 +96,9 @@ DRAWN = {
     ('Crossroads_38', 'Grub King'): ('Cry', 'Idle', 'Beckon', 'Cheer', 'Gift'),
     ('Crossroads_47', 'Stag'): ('Idle',),
     ('Fungus1_16_alt', 'Stag'): ('Idle',),
+    # Dirtmouth's Stag faces the other way (localScale.x negative): a drawn NPC has no talk clip to choose by side, so
+    # his frames are cooked mirrored (`append_npc_art`).
+    ('Room_Town_Stag_Station', 'Stag'): ('Idle',),
 }
 CONTROL_FSM = 'npc_control'
 CONVO_FSM = 'Conversation Control'
@@ -275,10 +280,12 @@ def append_npc_art(source, sc, npcs, atlas, frames, clips):
         sx = abs(matrix[0][0] * sprite['_scale']['x'])
         sy = abs(matrix[1][1] * sprite['_scale']['y'])
         # Hero Is Left / Hero Is Right read this scale to choose the talk clip,
-        # so a mirrored NPC would invert the guest's own side test, and the
-        # cooked frames would face the wrong way besides.
-        if matrix[0][0] <= 0:
+        # so a mirrored NPC would invert the guest's own side test. A drawn-only
+        # NPC chooses no talk clip, so its frames are cooked mirrored instead.
+        mirrored = matrix[0][0] < 0
+        if matrix[0][0] == 0 or (mirrored and not npc.get('drawn_only')):
             raise ValueError(f'{npc["name"]} is mirrored; the talk clip choice is unmodelled')
+        npc['mirrored'] = mirrored
         colour = sprite['_color']
         npc['clip_base'] = len(clips)
         npc['visual_scale'] = [sx, sy]
@@ -300,11 +307,15 @@ def append_npc_art(source, sc, npcs, atlas, frames, clips):
                 if sid not in collections:
                     collections[sid] = source.read(collection_o)
                 index = frame['spriteId']
-                key = (sid, index, sx, sy, colour['a'])
+                key = (sid, index, sx, sy, colour['a'], mirrored)
                 if key not in cache:
                     image, box = tk_sprite(source, collection_o.assets_file, collections[sid], index, textures)
                     image.putalpha(image.getchannel('A').point(lambda a: round(a * colour['a'])))
                     box = (box[0] * sx, box[1] * sy, box[2] * sx, box[3] * sy)
+                    if mirrored:
+                        # The object's negative x scale: the frame and its box turn about the NPC's origin.
+                        image = image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                        box = (-box[2], box[1], -box[0], box[3])
                     width, height = (box[2] - box[0]) * scale, (box[3] - box[1]) * scale
                     try:
                         cache[key] = (atlas.add_tiled(image, width, height), box)

@@ -44,6 +44,7 @@ pub mod hard_landing;
 pub mod hatcher;
 pub mod hatchling;
 pub mod hornet_encounter;
+pub mod lift;
 pub mod waves;
 pub mod wire;
 #[cfg(feature = "boss")]

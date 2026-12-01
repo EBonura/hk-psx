@@ -372,7 +372,12 @@ def entry_ground_y(scene_file, x, y):
 # The PlayerData fields a gate may need (host/regions.py RUNTIME_GATES), in the order the guest numbers them: a gate's
 # need is its index here plus one, 0 for none, in the top four bits of its bank object's state word, and
 # game/src/world.rs binds each name to its player_data field (`GATE_NEEDS` in data/regions.rs).
-GATE_NEEDS = ('slyRescued', 'openedMapperShop')
+GATE_NEEDS = ('slyRescued', 'openedMapperShop', 'openedTownBuilding')
+# The PlayerData bools a `Switch Control` sets as it is hit (`Player Data?`, with its `SetPlayerData` on) that the port
+# keeps and reads elsewhere: Room_Town_Stag_Station's Gate Switch sets openedTownBuilding, which Dirtmouth's
+# door_station needs (GATE_NEEDS). host/world_links.py records each switch's bool; game/src/world.rs `hit_object` sets
+# it when the switch takes the hit.
+SWITCH_FIELDS = ('openedTownBuilding',)
 
 
 def gate_need(gate):
@@ -536,6 +541,11 @@ def generate(report, out_path=None):
     # The guest sizes its per-scene persistent state tables from the catalog.
     out = [f'pub const SCENES: usize = {SCENES};\n', rust_catalog(floors),
            'pub const GATE_NEEDS: [&str; %d] = [%s];' % (len(GATE_NEEDS), ', '.join(f'"{f}"' for f in GATE_NEEDS))]
+    # (scene * 128 + the switch's state index, the bool it sets), sorted: a switch's bit and its PlayerData.
+    switch_fields = sorted((link['scene_id'] * 128 + link['state_index'], link['sets_playerdata'])
+                           for link in report.get('links', []) if link.get('sets_playerdata') in SWITCH_FIELDS)
+    out.append('pub static SWITCH_FIELDS: &[(u32, &str)] = &[%s];'
+               % ', '.join(f'({state}, "{field}")' for state, field in switch_fields))
     # Reveal-mask controllers are not linked: each scene's ride in its own
     # metadata bank, where the trigger polygon the guest tests against is one
     # of the bank's own polygons. Only the per-scene pool bound is checked
