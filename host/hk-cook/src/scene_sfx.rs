@@ -703,7 +703,7 @@ pub const EVENTS: &[Event] = &[
     ),
     // A grub jar's `Bottle Control` Shatter plays one of `crystal_break_1` and `_2` (the port keeps
     // the first), and the freed grub's `Grub Control` Leave one of `grub_free_1` and `_2`. The
-    // eight jars' scenes, late rows like the stalactites'. 5512 Hz like the bank's other short
+    // nine jars' scenes (Fungus1_13's since 12-01), late rows like the stalactites'. 5512 Hz like the bank's other short
     // percussive clips, not measured per clip. (The Great Door's stage hits, 4, 8 and 13, play
     // `breakable_wall_death`, whose row above reaches King's Pass through `wall_deaths`.)
     ev(
@@ -721,6 +721,7 @@ pub const EVENTS: &[Event] = &[
             "Crossroads_48",
             "Fungus1_06",
             "Fungus1_07",
+            "Fungus1_13",
             "Fungus1_21",
         ],
         62,
@@ -741,6 +742,7 @@ pub const EVENTS: &[Event] = &[
             "Crossroads_48",
             "Fungus1_06",
             "Fungus1_07",
+            "Fungus1_13",
             "Fungus1_21",
         ],
         63,

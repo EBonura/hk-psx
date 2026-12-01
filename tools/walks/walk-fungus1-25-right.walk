@@ -1,0 +1,21 @@
+name walk-fungus1-25-right
+title Fungus1_25's right1 both ways: from Fungus1_04's left1 (f25-from-04.mcd) left into Fungus1_25 and straight back out into Fungus1_04
+max_ticks 12000
+sync poll
+# f25-from-04.mcd: tools/seed_card.py --from-card fungus1-31-entry.mcd --scene 62 --region 993 --x 2.0 --y 5.400625 --facing -1 --player-bit 26
+# (Fungus1_04 on the floor by its left1, trigger x -1 to 0, y 4 to 8; hornet1Defeated set so Hornet's arena stays open behind him; no cheat,
+# Vengeful Spirit owned, 60 Geo). Arrivals are world.py's gate rule (entry_ground_y under the destination gate): Fungus1_25 right1 lands at
+# (89.5, 10.40), Fungus1_04 left1 at (0.5, 5.40).
+def in_f04 u32(HK_AMBIENCE_SCENE) == 62
+def in_f25 u32(HK_AMBIENCE_SCENE) == 75
+card f25-from-04.mcd
+include title-continue.walk
+check start expr $in_f04 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold left until expr $in_f25 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check in-25-from-04 x between 88 90 ; y between 10.2 10.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+probe gate-04-25 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+hold right until expr $in_f04 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check back-in-04 x between 0 2 ; y between 5.2 5.6 ; HK_DEATHS == 0
+probe gate-25-04 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS

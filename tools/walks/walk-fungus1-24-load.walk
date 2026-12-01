@@ -1,0 +1,10 @@
+name walk-fungus1-24-load
+title Fungus1_24 loads and the Knight stands and walks, from a seeded card inside it (its gates name only Queen's Gardens rooms, so none resolves)
+max_ticks 6000
+sync poll
+# f24-inside.mcd: --scene 78 --region 1238 --x 2.0 --y 10.400625 --facing 1 (the floor by its dropped left1).
+card f24-inside.mcd
+include title-continue.walk
+check in-24 expr u32(HK_AMBIENCE_SCENE) == 78 ; x between 1.5 2.5 ; y between 10.2 10.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold right for 120
+show walked HK_AMBIENCE_SCENE HK_DEATHS

@@ -1,0 +1,14 @@
+name walk-fungus1-13-grub
+title Fungus1_13's grub jar broken from a seeded card beside it: the jar shatters and the grub is freed
+max_ticks 6000
+sync poll
+# f13-grub.mcd: --scene 74 --region 1159 --x 133.5 --y 24.400625 --facing 1 (the floor left of the Grub Bottle at 135.6, 24.4). Seeded, no cheat.
+def in_f13 u32(HK_AMBIENCE_SCENE) == 74
+card f13-grub.mcd
+include title-continue.walk
+check start expr $in_f13 ; HK_GRUBS_FREED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold right until x ge 134.4 timeout 120
+press square
+wait until HK_GRUBS_FREED ge 1 timeout 240
+wait 120
+show freed HK_GRUBS_FREED HK_GRUBS

@@ -1,0 +1,21 @@
+name walk-fungus1-13-right
+title Fungus1_13's right1 both ways: from Fungus1_12's left1 (f13-from-12.mcd) left into Fungus1_13 and straight back out into Fungus1_12
+max_ticks 12000
+sync poll
+# f13-from-12.mcd: tools/seed_card.py --from-card fungus1-31-entry.mcd --scene 73 --region 1134 --x 2.0 --y 7.400625 --facing -1
+# (Fungus1_12 on the floor by its left1, trigger x -1 to 0, y 6 to 10; region 1134 is Fungus1_12's first view, after region 1133).
+# Fungus1_13 right1 lands at (219.5, 17.40), Fungus1_12 left1 at (0.5, 7.40). Fungus1_12 itself is reached only through Fungus1_29,
+# which is not admitted: this card proves the pair, not the way to it.
+def in_f12 u32(HK_AMBIENCE_SCENE) == 73
+def in_f13 u32(HK_AMBIENCE_SCENE) == 74
+card f13-from-12.mcd
+include title-continue.walk
+check start expr $in_f12 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold left until expr $in_f13 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check in-13-from-12 x between 218 220.5 ; y between 17.2 17.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+probe gate-12-13 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+hold right until expr $in_f12 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check back-in-12 x between 0 2 ; y between 7.2 7.6 ; HK_DEATHS == 0
+probe gate-13-12 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS

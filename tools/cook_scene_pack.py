@@ -115,7 +115,7 @@ def mandatory_packets(room):
     Mirrors host/scenery_geometry.generate so an over-budget view is split before
     similarity/packing instead of failing the whole scene at pack time.
     """
-    from scenery_geometry import packet_bound, CHILD_CAPACITY
+    from scenery_geometry import record_packets, CHILD_CAPACITY
     import struct
     if room[:8] != b'HKROOM02':
         raise ValueError('unsupported room format')
@@ -125,9 +125,10 @@ def mandatory_packets(room):
     for index in range(counts[2]):
         pos = draw_start + index * 44
         texture, = struct.unpack_from('<H', room, pos)
-        coords = struct.unpack_from('<8i', room, pos + 8)
         _, _, _, w, h = struct.unpack_from('<5H', room, 40 + texture * 16)
-        bound = packet_bound(list(zip(coords[::2], coords[1::2])), w, h)['packets']
+        # record_packets, not packet_bound: a ramp band (Greenpath's acid `water_fog`) is clipped by the renderer
+        # whatever its size, and packet_bound refused Fungus1_13's 158-unit fog strips over a 4x4 texture.
+        bound = record_packets(room[pos:pos + 44], w, h)['packets']
         if bound > CHILD_CAPACITY:
             raise ValueError(f'draw {index} needs {int(bound)} children > {CHILD_CAPACITY}')
         total += bound.on_screen

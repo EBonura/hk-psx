@@ -1,0 +1,18 @@
+name walk-fungus1-13-vessel
+title Fungus1_13's Vessel Fragment taken on touch from a seeded card under it
+max_ticks 6000
+sync poll
+# f13-vessel.mcd: --scene 74 --region 1168 --x 99.5 --y 37.400625 --facing 1 (the floor under the fragment's touch box x 100.55 to 101.35,
+# y 38.18 to 38.98). A walk under it may touch it; a jump there surely does.
+def in_f13 u32(HK_AMBIENCE_SCENE) == 74
+card f13-vessel.mcd
+include title-continue.walk
+check start expr $in_f13 ; HK_PICKUPS_TAKEN == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold right until x ge 100.9 timeout 120
+wait until HK_PICKUPS_TAKEN ge 1 timeout 60
+if HK_PICKUPS_TAKEN == 0
+press cross for 12
+end
+wait until HK_PICKUPS_TAKEN ge 1 timeout 240
+wait 120
+show taken HK_PICKUPS_TAKEN

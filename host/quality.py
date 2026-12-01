@@ -357,6 +357,33 @@ SCENE_TABLE = (
     # scene id 72): the plain grid is nine views; the pack stage was not run.
     {'scene_id': 72, 'scene_name': 'Room_Town_Stag_Station', 'file': 'level9',
      'runtime_bounds': [-1, -5, 71, 36], 'camera_global_bounds': [0, 0, 70, 35]},
+    # Six more Greenpath rooms (12-01). Envelopes and cameras are tools/cook_scene_pack.py's `envelope`; view figures
+    # are its view cook (the pack stage was not run: it needs a whole cook). Gates, by the pairs they name:
+    #   Fungus1_12 left1 / Fungus1_13 right1 resolve both ways; Fungus1_12 right1 names Fungus1_29 left1 and Fungus1_13
+    #     left1 Fungus3_22, neither admitted, so the pair is reached only once Fungus1_29 (off Fungus1_11's left1) is.
+    #     Fungus1_13 holds a Grub Bottle, a Geo chest (15/4/2), a Vessel Fragment and a lore tablet.
+    #   Fungus1_25 right1 / Fungus1_04 left1 and Fungus1_25 left1 / Fungus1_26 right1 resolve both ways: the road west
+    #     of Hornet's arena. Fungus1_26's door_SlugShrine (Room_Slug_Shrine) and left1 (Fungus1_Slug, the Lake of Unn)
+    #     drop: neither is admitted.
+    #   Fungus1_23 (left1 Fungus3_48, right1 Fungus3_13) and Fungus1_24 (left1 Fungus3_05: the Queen's Gardens map's
+    #     Cornifer and a bench) name only Queen's Gardens rooms, so every gate of theirs drops and no admitted scene
+    #     reaches them.
+    # Plain grid unless MEASURED_VIEW_LAYOUTS names the scene: Fungus1_12 10 views, worst 6 pages, 154 CLUT slots, 156
+    # records, 68,088 room bytes past its pages, 576 packets; Fungus1_13 40 views, 11 pages, 156, 164, 66,488, 679;
+    # Fungus1_25 8 views, 6, 140, 140, 58,628, 425; Fungus1_26 25 views, 12, 160, 162, 64,404, 746; Fungus1_23 21 views,
+    # 9, 158, 161, 62,568, 527.
+    {'scene_id': 73, 'scene_name': 'Fungus1_12', 'file': 'level141',
+     'runtime_bounds': [-2, -5, 34, 68], 'camera_global_bounds': [0, 0, 32, 67]},
+    {'scene_id': 74, 'scene_name': 'Fungus1_13', 'file': 'level142',
+     'runtime_bounds': [-2, -5, 222, 48], 'camera_global_bounds': [0, 0, 220, 47]},
+    {'scene_id': 75, 'scene_name': 'Fungus1_25', 'file': 'level153',
+     'runtime_bounds': [-2, -5, 92, 26], 'camera_global_bounds': [0, 0, 90, 25]},
+    {'scene_id': 76, 'scene_name': 'Fungus1_26', 'file': 'level154',
+     'runtime_bounds': [-2, -5, 112, 66], 'camera_global_bounds': [0, 0, 110, 65]},
+    {'scene_id': 77, 'scene_name': 'Fungus1_23', 'file': 'level151',
+     'runtime_bounds': [-2, -5, 152, 31], 'camera_global_bounds': [0, 0, 150, 30]},
+    {'scene_id': 78, 'scene_name': 'Fungus1_24', 'file': 'level152',
+     'runtime_bounds': [-2, -5, 96, 41], 'camera_global_bounds': [0, 0, 95, 40]},
 )
 SCENE_COUNT = len(SCENE_TABLE)
 SCENE_FILES = tuple(scene['file'] for scene in SCENE_TABLE)
@@ -567,6 +594,13 @@ MEASURED_VIEW_LAYOUTS = {
     'Fungus1_03': ((-2, -6, 22, 10), (22, -6, 46, 10), (46, -6, 70, 10), (70, -6, 82, 10),
                    (-2, 10, 22, 26), (22, 10, 34, 26), (34, 10, 46, 26), (46, 10, 70, 26), (70, 10, 82, 26),
                    (-2, 26, 22, 36), (22, 26, 46, 36), (46, 26, 70, 36), (70, 26, 82, 36)),
+    # Measured 12-01 by the same view cook: three of Fungus1_24's grid views, [-2, 11, 22, 27], [10, 11, 22, 27] (the
+    # first's second half) and [22, 11, 46, 27], are over the draw-packet reservation and halve as below. 18 views;
+    # worst 8 pages, 176 CLUT slots, 179 records, 75,208 room bytes past its pages, 752 packets.
+    'Fungus1_24': ((-2, -5, 22, 11), (22, -5, 46, 11), (46, -5, 70, 11), (70, -5, 94, 11), (94, -5, 96, 11),
+                   (-2, 11, 10, 27), (10, 11, 22, 19), (10, 19, 22, 27), (22, 11, 34, 27), (34, 11, 46, 27),
+                   (46, 11, 70, 27), (70, 11, 94, 27), (94, 11, 96, 27),
+                   (-2, 27, 22, 41), (22, 27, 46, 41), (46, 27, 70, 41), (70, 27, 94, 41), (94, 27, 96, 41)),
 }
 # Scenes after the two hand-tuned ones use the grid over their catalog envelope.
 GRID_SCENE_LAYOUTS = {scene['scene_id']: MEASURED_VIEW_LAYOUTS.get(scene['scene_name'])
