@@ -7,9 +7,12 @@ sync poll
 # History 1, `Sly Rescued` once (slyRescued and not elderbugSpeechSly); then History 1 (elderbugHistory1); then, unless
 # `Given Hint` is set this scene load, `Hint Choice` sets it and, with hasSpell and not hasDash, says ELDERBUG_HINT_GREENPATH;
 # after that the generic line. HK_NPC_CONVERSATION is the cooked index plus one: 1 intro, 2 History 1, 3 generic, 4 Sly's
-# news, 10 the Greenpath hint, 11 the intro after the Crossroads (.hkpsx/npc-lines.json `choice` has the order).
-# A seeded card (tools/seed_card.py hks6 from town-shop.mcd, new-game PlayerData plus slyRescued=1 and fireballLevel=1): it
-# proves the choice, not the rescue or the spell.
+# news, 11 the Greenpath hint (ELDERBUG_HINT_GREENPATH), 12 the intro after the Crossroads (.hkpsx/npc-lines.json
+# `choice` has the order; a row added ahead of a line moves its number).
+# A seeded card (tools/seed_card.py hks6 from town-shop.mcd, new-game PlayerData plus slyRescued=1, fireballLevel=1 and
+# currentArea=1, Dirtmouth's areaID, as a save at the Dirtmouth bench carries it): it proves the choice, not the rescue or
+# the spell. Without currentArea the Continue announces Dirtmouth with its first-visit title, and every NPC is inert for
+# the 7 s it is up (title_card::npcs_inert), longer than this whole walk.
 card town-elderbug-news.mcd
 include title-continue.walk
 check start HK_REGION_ID == 100 ; HK_NPC_MET == 0 ; HK_DEATHS == 0
@@ -30,7 +33,7 @@ press cross rest 30
 end
 wait 10
 press up rest 20
-check hint-open HK_NPC_SOURCE == 1001 ; HK_NPC_CONVERSATION == 10
+check hint-open HK_NPC_SOURCE == 1001 ; HK_NPC_CONVERSATION == 11
 loop pages-hint until HK_NPC_SOURCE == 0 max 12 timeout 900
 press cross rest 30
 end
