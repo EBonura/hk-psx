@@ -810,3 +810,172 @@ fn distance_fly_closes_and_backs_off_and_collision2d_event_takes_a_contact() {
     run.tree().step(k::PH_COLLISION_ENTER);
     assert_eq!(run.tree().state(0), 1);
 }
+
+#[test]
+fn plant_turret_rotation_actions_turn_the_actor() {
+    use hk_sim::fsm3 as k;
+    const DEG: i32 = 1 << 16;
+    // iTweenRotateTo (owner) [id, transformRotation, vectorRotation (0, 0, 90), time 0.5, delay 0, speed, easeInOutCirc (20),
+    // loop 0, space 0, startEvent, finishEvent E1, realTime, stopOnExit, loopDontFinish, scratch 0], then E1 -> state 1.
+    let mut f = Fsm {
+        scratch: 12,
+        ..fsm(vec![
+            state(
+                &[(1, 1)],
+                vec![act(
+                    4,
+                    ops::transform::I_TWEEN_ROTATE_TO,
+                    f3::F_OWNER | F_UPDATE,
+                    vec![
+                        none(),
+                        none(),
+                        op(T_CONST, 0),
+                        op(T_CONST, 3),
+                        lit(0),
+                        none(),
+                        lit(20),
+                        lit(0),
+                        lit(0),
+                        none(),
+                        ev(1),
+                        lit(0),
+                        lit(1),
+                        lit(1),
+                        lit(0),
+                    ],
+                )],
+            ),
+            state(&[], vec![]),
+        ])
+    };
+    f.pool = vec![0, 0, 90 << 16, 32768];
+    let mut run = Run::new(&[f], 2, 0);
+    let (mut steps, mut saw_half) = (0, false);
+    while run.tree().state(0) == 0 && steps < 40 {
+        run.tree().step(PH_UPDATE);
+        saw_half |= run.env.rotation == 45 * DEG;
+        steps += 1;
+    }
+    assert!(saw_half, "easeInOutCirc passes 45 degrees at half time");
+    assert!((31..=33).contains(&steps), "0.5 s of ticks, then the finish event ({steps})");
+    assert_eq!(run.env.rotation, 90 * DEG);
+
+    // LookAt2dGameObjectSmooth (owner) [hero, rotationOffset 90, speed 3, debug, colour]: the hero straight left is 180
+    // degrees, the goal 90; from 100 it steps 3 a call (entry and update both call it) and lands on 90.
+    let f = Fsm {
+        objs: 1,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(8, ops::object::GET_HERO, 0, vec![op(f3::T_OBJ, 0)]),
+                act(
+                    4,
+                    ops::transform::LOOK_AT2D_GAME_OBJECT_SMOOTH,
+                    f3::F_OWNER | F_UPDATE,
+                    vec![op(f3::T_OBJ, 0), lit(90), lit(3), lit(0), none()],
+                ),
+            ],
+        )])
+    };
+    let mut run = Run::new(&[f], 1, 0);
+    run.env.hero = [-10 << 16, 0, 0];
+    run.env.rotation = 100 * DEG;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.env.rotation, 94 * DEG);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.env.rotation, 91 * DEG);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.env.rotation, 90 * DEG, "a step past the goal lands on it");
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.env.rotation, 90 * DEG);
+
+    // RotateTo (owner) [targetAngle 30, speed 60 a second], update only: one degree a tick, then it holds.
+    let f = fsm(vec![state(&[], vec![act(4, ops::transform::ROTATE_TO, f3::F_OWNER | F_UPDATE, vec![lit(30), lit(60)])])]);
+    let mut run = Run::new(&[f], 1, 0);
+    for _ in 0..40 {
+        run.tree().step(PH_UPDATE);
+    }
+    assert_eq!(run.env.rotation, 30 * DEG);
+
+    // GetRotation (owner) [quaternion, vector, x, y, z, space]: z reads the actor's angle into a variable.
+    let f = fsm(vec![state(&[], vec![act(4, ops::transform::GET_ROTATION, f3::F_OWNER, vec![none(), none(), none(), none(), cell(0), lit(0)])])]);
+    let mut run = Run::new(&[f], 1, 0);
+    run.env.rotation = 180 * DEG;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 0), 180 * DEG);
+    let _ = k::PH_ENTER;
+}
+
+#[test]
+fn plant_turret_senses_shot_and_health_requests() {
+    use hk_sim::fsm3 as k;
+    const DEG: i32 = 1 << 16;
+    // GetAngleToTarget2D (owner) [hero, 0, 0, cell 0]: the hero down-left is 225 degrees.
+    // FloatTestToBool [cell 0, 200, 0, bit 0, bit 1, bit 2]: greater.
+    // FloatAddV2 [cell 1, 5, perSecond, activeBool bit 3 (false)]: nothing; [cell 2, 5, perSecond, None]: adds.
+    // CreateObject [prefab, point, None, None, store obj 1, 0, 0] then FireAtTarget [obj 1, hero, 12, None, 0].
+    // SetInvincible (owner) [true, 0].
+    let mut f = Fsm {
+        objs: 2,
+        cells: 3,
+        bits: 4,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(8, ops::object::GET_HERO, 0, vec![op(f3::T_OBJ, 0)]),
+                act(5, ops::ai::GET_ANGLE_TO_TARGET2_D, f3::F_OWNER, vec![op(f3::T_OBJ, 0), lit(0), lit(0), cell(0)]),
+                act(0, ops::flow::FLOAT_TEST_TO_BOOL, 0, vec![cell(0), op(T_CONST, 0), lit(0), bit(0), bit(1), bit(2)]),
+                act(1, ops::math::FLOAT_ADD_V2, 0, vec![cell(1), lit(5), lit(0), bit(3)]),
+                act(1, ops::math::FLOAT_ADD_V2, 0, vec![cell(2), lit(5), lit(0), none()]),
+                act(8, ops::object::CREATE_OBJECT, 0, vec![none(), none(), none(), none(), op(f3::T_OBJ, 1), lit(0), lit(0)]),
+                act(5, ops::ai::FIRE_AT_TARGET, 0, vec![op(f3::T_OBJ, 1), op(f3::T_OBJ, 0), lit(12), none(), op(T_CONST, 1)]),
+                act(12, ops::combat::SET_INVINCIBLE, f3::F_OWNER, vec![lit(1), lit(0)]),
+            ],
+        )])
+    };
+    f.pool = vec![200 << 16, 0];
+    let mut run = Run::new(&[f], 1, 0);
+    run.env.hero = [-(1 << 16), -(1 << 16), 0];
+    run.tree().step(PH_UPDATE);
+    let angle = run.tree().cell(0, 0);
+    assert!((angle - 225 * DEG).abs() < DEG / 8, "225 degrees, near enough ({angle})");
+    assert_eq!(run.tree().cell(0, 1), 0, "an activeBool that is false holds the add");
+    assert_eq!(run.tree().cell(0, 2), 5 << 16);
+    assert_eq!(run.env.spawn.count, 1);
+    assert_eq!(run.env.spawn.target, f3::ENT_HERO);
+    assert_eq!(run.env.spawn.speed, 12 << 16);
+    assert_eq!(run.env.health & (k::HEALTH_INVINCIBLE | k::HEALTH_INVINCIBLE_ON), k::HEALTH_INVINCIBLE | k::HEALTH_INVINCIBLE_ON);
+    let block = run.tree().block();
+    assert!(!block.bit_value(0, 0) && !block.bit_value(0, 1) && block.bit_value(0, 2), "225 is greater than 200");
+}
+
+#[test]
+fn bool_test_multi_and_wait_random() {
+    // BoolTestMulti [vars [bit 0, bit 1], states [true, false], E1, None, store bit 2]: bit 0 set, bit 1 clear -> E1.
+    let mut f = Fsm {
+        bits: 3,
+        ..fsm(vec![
+            state(
+                &[(1, 1)],
+                vec![
+                    act(1, ops::math::SET_BOOL_VALUE, 0, vec![bit(0), lit(1)]),
+                    act(0, ops::flow::BOOL_TEST_MULTI, 0, vec![op(f3::T_ARRAY, 0), op(f3::T_ARRAY, 3), ev(1), none(), bit(2)]),
+                ],
+            ),
+            // WaitRandom [1, 1, E1, realTime, scratch 0]: one second, then state 2.
+            state(&[(1, 2)], vec![act(3, ops::timers::WAIT_RANDOM, F_UPDATE, vec![lit(1), lit(1), ev(1), lit(0), lit(0)])]),
+            state(&[], vec![]),
+        ])
+    };
+    f.scratch = 4;
+    f.arrays = vec![2, bit(0), bit(1), 2, lit(1), lit(0)];
+    let mut run = Run::new(&[f], 2, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1);
+    let mut ticks = 0;
+    while run.tree().state(0) == 1 && ticks < 100 {
+        run.tree().step(PH_UPDATE);
+        ticks += 1;
+    }
+    assert!((59..=61).contains(&ticks), "one second of ticks ({ticks})");
+}

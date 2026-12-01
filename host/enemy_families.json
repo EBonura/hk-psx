@@ -46,6 +46,105 @@
         "The Ready Grass particles and the ready growl are not presented."
       ],
       "runtime": 32
+    },
+    {
+      "name": "plant_turret",
+      "id": 1,
+      "name_prefixes": [
+        "Plant Turret"
+      ],
+      "exclude_prefixes": [
+        "Plant Turret Right"
+      ],
+      "components": [
+        "HealthManager",
+        "EnemyDeathEffects",
+        "FSMActivator",
+        "CircleCollider2D",
+        "tk2dSprite",
+        "tk2dSpriteAnimator"
+      ],
+      "fsms": [
+        {
+          "on": "",
+          "name": "Plant Turret",
+          "digest": "ba4fc22006d1dff25ebc2b6c24de01cffb1902f67eb5fcfdee547d3a676d6119"
+        },
+        {
+          "on": "Spit Effect",
+          "name": "FSM",
+          "digest": "cc4d4809795ffc13d5628bf06b0fdd128d889a52cab132f74db297a17e443278",
+          "inert": "deactivate_after_anim on the Spit Effect sprite: it switches the effect off when its clip ends. The effect is not presented, so its tree has nothing to switch."
+        }
+      ],
+      "activator": true,
+      "trigger_child": null,
+      "turns": true,
+      "body": "circle",
+      "points": [
+        "Shot Spawn",
+        "Spit Effect"
+      ],
+      "vary": [
+        "Distance Max"
+      ],
+      "unread_initials": [
+        "Angle To Hero"
+      ],
+      "shot": "plant_turret",
+      "rest": "Sleep",
+      "clips": [
+        "Sleep",
+        "Wake",
+        "Idle",
+        "Shoot",
+        "Hide",
+        "Death"
+      ],
+      "limitations": [
+        "Dropped as inert plumbing: the Spit Effect's deactivate_after_anim (see host/enemy_families.json).",
+        "Not presented: the Cover and Under sprites (the leaves in front and the dark hole behind, detached at Initialise), the Spit Effect flash, the Burst Grass particles, the wake and spit sounds.",
+        "The corpse is the object's own Death clip played in place; the original flings a Corpse Plant Turret (EnemyDeathEffects).",
+        "iTweenRotateTo starts on the state's entry frame; iTween's own Start may begin it a frame later."
+      ],
+      "runtime": 144
+    },
+    {
+      "name": "lazy_flyer",
+      "id": 2,
+      "name_prefixes": [
+        "Lazy Flyer Enemy"
+      ],
+      "components": [
+        "HealthManager",
+        "DamageHero",
+        "BoxCollider2D",
+        "tk2dSprite",
+        "tk2dSpriteAnimator"
+      ],
+      "fsms": [
+        {
+          "on": "",
+          "name": "Lazy Flyer",
+          "digest": "c781ea1a57c03d2d4f4c354ea977998da9f67922fac60f4251d8b82fce0c6d18"
+        }
+      ],
+      "trigger_child": null,
+      "moves": true,
+      "scaled": true,
+      "scale_x": 1.0,
+      "body": "box",
+      "rest": "Fly",
+      "clips": [
+        "Fly",
+        "Turn"
+      ],
+      "limitations": [
+        "A kinematic body moved by its velocity with no terrain contact, as its Rigidbody2D (kinematic, gravity 0) has none.",
+        "The corpse (EnemyDeathEffects' corpse prefab) is not presented: the Aluba is gone when it dies.",
+        "Its flight and turn sounds are not presented."
+      ],
+      "runtime": 48
     }
   ]
 }

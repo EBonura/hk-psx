@@ -49,6 +49,17 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         }
         let v = c.fixed(0) + d;
         c.set(0, v);
+    } else if op == math::FLOAT_ADD_V2 {
+        // FloatAddV2 [floatVariable, add, perSecond, activeBool]: FloatAdd while `activeBool` is None or true (its everyFrame
+        // runs in OnUpdate, or in OnFixedUpdate with fixedUpdate: the cooker's flags).
+        if c.is_none(3) || c.bit(3) {
+            let mut d = c.fixed(1);
+            if c.bit(2) {
+                d = psx_math::int32::mul_div_i32(d, c.env().dt_scaled, 60 << 16);
+            }
+            let v = c.fixed(0) + d;
+            c.set(0, v);
+        }
     } else if op == math::FLOAT_SUBTRACT {
         // FloatSubtract [floatVariable, subtract, perSecond]: with perSecond, `subtract * Time.deltaTime`.
         let mut d = c.fixed(1);

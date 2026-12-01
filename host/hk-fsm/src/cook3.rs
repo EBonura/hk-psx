@@ -16,6 +16,8 @@ pub struct Cooked {
     pub irs: Vec<FsmIr>,
     /// FSM names in bank order.
     pub names: Vec<String>,
+    /// The entity handle of each scene object (by path id) the tree names.
+    pub entities: std::collections::HashMap<i64, u8>,
 }
 
 impl Cooked {
@@ -48,6 +50,12 @@ pub fn cook_tree(fsms: &[(i64, &Value)]) -> Result<Cooked> {
 /// `cook_tree` with the PlayerData field list (name -> slot is the position) that the player-data actions
 /// resolve their field names against.
 pub fn cook_tree_with(fsms: &[(i64, &Value)], fields: Option<&[String]>) -> Result<Cooked> {
+    cook_tree_zeroed(fsms, fields, &[])
+}
+
+/// `cook_tree_with` with the initial values of the named float or int variables of every FSM left at zero: a family whose
+/// placements differ only there cooks to one bank, and the actor's adapter writes each placement's value (enemy_family.rs).
+pub fn cook_tree_zeroed(fsms: &[(i64, &Value)], fields: Option<&[String]>, zeroed: &[String]) -> Result<Cooked> {
     let mut ctx = TreeCtx::new();
     let mut stats = Stats::default();
     for (go, _) in fsms {
@@ -59,6 +67,15 @@ pub fn cook_tree_with(fsms: &[(i64, &Value)], fields: Option<&[String]>) -> Resu
         let ir = Enc::new(&mut ctx, &mut stats, fsm)?.encode()?;
         names.push(ir.name.clone());
         irs.push(ir);
+    }
+    for name in zeroed {
+        for ir in &mut irs {
+            let Some(&(_, tag, slot)) = ir.vars.iter().find(|v| v.0 == *name) else { continue };
+            if tag != T_CELL {
+                return Err(format!("variable {name} is not a float or an int, so its initial value cannot be a placement's").into());
+            }
+            ir.init.retain(|(s, _)| *s != slot);
+        }
     }
     if !stats.unsupported.is_empty() {
         return Err(format!("unsupported parameter forms: {:?}", stats.unsupported).into());
@@ -118,7 +135,7 @@ pub fn cook_tree_with(fsms: &[(i64, &Value)], fields: Option<&[String]>) -> Resu
     for (s, i) in &ctx.strings {
         strings[*i as usize] = s.clone();
     }
-    Ok(Cooked { bank, events: ctx.events.clone(), strings, irs, names })
+    Ok(Cooked { bank, events: ctx.events.clone(), strings, irs, names, entities: ctx.entities.clone() })
 }
 
 /// The names behind a cooked tree's ids, as lines the oracle replay reads (`tools/hkref` traces use names):
@@ -209,6 +226,42 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                         return Err(format!("FindGameObject query other than the main camera or the hero: {:?} {:?}", text(ir, a.operands[0]), text(ir, a.operands[1])).into());
                     }
                 }
+                if key == op_of("iTweenRotateTo") && !ctx.boss {
+                    // [owner?, id, transformRotation, vectorRotation, time, delay, speed, easeType, loopType, space, ...]: the light
+                    // handler eases to a vector over `time` with an ease it knows, no delay, no speed, no loop.
+                    let b = (a.flags & F_OWNER == 0) as usize;
+                    let none = opd(T_NONE, 0)?;
+                    let ease = a.operands[b + 6];
+                    let known_ease = [19, 20, 21].iter().any(|k| opd(T_INLINE, *k).ok() == Some(ease));
+                    if a.operands[b + 1] != none
+                        || a.operands[b + 4] != opd(T_INLINE, 0)?
+                        || a.operands[b + 5] != none
+                        || a.operands[b + 7] != opd(T_INLINE, 0)?
+                        || !known_ease
+                    {
+                        return Err(
+                            "iTweenRotateTo with a transform target, a delay, a speed, a loop or an ease the light tier lacks".into()
+                        );
+                    }
+                }
+                if key == op_of("FireAtTarget") && !ctx.boss {
+                    // [gameObject, target, speed, position, spread]: the adapter aims without a spread draw.
+                    let zero = |w: u16| {
+                        w == opd(T_INLINE, 0).unwrap_or(0)
+                            || w >> 13 == T_NONE
+                            || (w >> 13 == T_CONST && ir.pool.get((w & 0x1fff) as usize) == Some(&0))
+                    };
+                    if !zero(a.operands[4]) {
+                        return Err("FireAtTarget with a spread".into());
+                    }
+                }
+                if key == op_of("CreateObject") && !ctx.boss {
+                    // [gameObject, spawnPoint, position, rotation, storeObject, ...]: at the spawn point, no override.
+                    let none = opd(T_NONE, 0)?;
+                    if a.operands[2] != none || a.operands[3] != none || a.operands[4] >> 13 != T_OBJ {
+                        return Err("CreateObject with a position or rotation override, or no object store".into());
+                    }
+                }
                 if key == op_of("FaceDirection") {
                     // [gameObject?, spriteFacesRight, ...]: the sprite faces left natively.
                     let b = (a.flags & F_OWNER == 0) as usize;
@@ -227,20 +280,8 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                         return Err("CheckCollisionSide with stored outputs, an event that is not one, or trigger filtering".into());
                     }
                 }
-                if key == op_of("RandomFloat") {
-                    let lit = |w: u16| -> Option<i32> {
-                        match w >> 13 {
-                            T_INLINE => Some(inline_value(w & 0x1fff) << 16),
-                            T_CONST => Some(ir.pool[(w & 0x1fff) as usize] as i32),
-                            _ => None,
-                        }
-                    };
-                    if let (Some(lo), Some(hi)) = (lit(a.operands[0]), lit(a.operands[1])) {
-                        if hi < lo {
-                            return Err("RandomFloat with max below min".into());
-                        }
-                    }
-                }
+                // RandomFloat with max below min (the Lazy Flyer's `Left`: -3 to -4) is admitted: `Random.Range` takes the two
+                // ends in either order, and both tiers' `min + draw * (max - min)` covers the same interval either way.
                 if key == wait {
                     // [time, finishEvent, realTime, scratch]: the time is a literal under 500 s.
                     let (tag, p) = (a.operands[0] >> 13, (a.operands[0] & 0x1fff) as usize);

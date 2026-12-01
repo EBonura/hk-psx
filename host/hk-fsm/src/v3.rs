@@ -48,7 +48,7 @@ const STRING_WRITERS: &[&str] = &["SetStringValue", "BuildString", "ConvertIntTo
 const FIXED_EVERY: &[&str] = &["AddForce2d"];
 
 /// Action types whose callbacks run in the fixed-step pass whatever their parameters say.
-const FIXED_ALWAYS: &[&str] = &["IdleBuzz", "ChaseObject", "Decelerate", "DistanceFly"];
+const FIXED_ALWAYS: &[&str] = &["IdleBuzz", "ChaseObject", "Decelerate", "DistanceFly", "DecelerateV2"];
 
 /// Boss trees only: types that never finish and run every fixed step (they define `OnFixedUpdate` and have no `everyFrame`)...
 const BOSS_FIXED_ALWAYS: &[&str] = &["DecelerateV2", "DecelerateXY"];
@@ -72,6 +72,8 @@ const SCRATCH: &[(&str, u8, bool)] = &[
     ("iTweenMoveTo", 24, false),
     ("iTweenScaleTo", 24, false),
     ("iTweenMoveBy", 24, false),
+    // Light trees: the elapsed ticks, the start and the end angle.
+    ("iTweenRotateTo", 12, false),
 ];
 /// A temporary slot operand before the final base is known: marker bit 12 plus the offset.
 const TEMP_SLOT: u32 = 0x1000;

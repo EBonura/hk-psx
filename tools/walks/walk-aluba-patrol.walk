@@ -1,0 +1,25 @@
+name walk-aluba-patrol
+title the Aluba (Lazy Flyer Enemy) over the Lake of Unn flies its beat on its original tree and turns at both ends
+max_ticks 9000
+sync poll
+# The Aluba at (31.0, 22.7) runs its `Lazy Flyer` tree on the compact tier (host/enemy_families.json row lazy_flyer): Fly at 3 to 4
+# units/s for 2 s, then Detect Turn tests x against its start +-10; past it, Turn Pause (0 to 1 s), Turn Anim (the Turn clip,
+# DecelerateV2 0.95 a fixed step), then the other way. HK_FSM_ACTOR_PLAY is 2 << 8 | clip: 512 Fly, 513 Turn. Over the acid it
+# cannot be reached without Isma's Tear or a pogo chain, so this walk watches it from the east shore (the Slug Shrine door is at
+# x 78) and proves the beat, not the kill; its death (1 HP, gone, corpse not presented) is the same path as every compact actor.
+# Not planned with hk-walkplan: Fungus1_26 was not in the packs this was written against.
+def in_f25 u32(HK_AMBIENCE_SCENE) == 75
+def in_f26 u32(HK_AMBIENCE_SCENE) == 76
+card f26-from-25.mcd
+include title-continue.walk
+check start expr $in_f25 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold left until expr $in_f26 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+at 109.5 15.4
+walk 84
+wait until HK_FSM_ACTOR_PLAY == 513 timeout 1200
+wait until HK_FSM_ACTOR_PLAY == 512 timeout 120
+wait until HK_FSM_ACTOR_PLAY == 513 timeout 1200
+wait until HK_FSM_ACTOR_PLAY == 512 timeout 120
+check aluba-beat HK_FSM_ACTOR_PLAY == 512 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+show aluba HK_FSM_ACTOR_PLAY

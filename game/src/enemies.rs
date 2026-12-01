@@ -930,6 +930,18 @@ struct FsmRuntime {
     family: u8,
     /// Killed: the death clip plays out, then nothing draws.
     dying: bool,
+    /// The trees have started. A family whose tree turns its object reads the hero on entry, so its trees start on the
+    /// first step, where the hero is known; the others start when the actor is made.
+    started: bool,
+    /// The seed the trees start with.
+    seed: u32,
+    /// What the trees' SetInvincible last wrote: 0 nothing yet (the HealthManager's authored flag holds), 1 off, 2 on.
+    invincible: u8,
+    /// A moving family's body (`fsm_actor::moves`): its velocity and transform x scale (Q16), and the 50 Hz fixed-step
+    /// accumulator (sixtieths).
+    vel: [i32; 2],
+    scale_x: i32,
+    fixed_acc: u8,
 }
 impl FsmRuntime {
     fn clip_id(&self, spec: &ActorSpec) -> u16 {
@@ -937,6 +949,24 @@ impl FsmRuntime {
             panic!("FsmActor runtime with other metadata")
         };
         clips[self.clip as usize]
+    }
+}
+/// The last clip a compact-tier family's tree started, as `family << 8 | clip slot` (tools/walks/walk-plant-turret-kill.walk
+/// waits on the Plant Turret's Idle and Shoot), and the objects those trees made (CreateObject).
+#[no_mangle]
+pub static mut HK_FSM_ACTOR_PLAY: u32 = 0;
+#[no_mangle]
+pub static mut HK_FSM_ACTOR_SHOTS: u32 = 0;
+/// The room edges of the actor being stepped (`advance_in_view`), which the compact tier's RayCast2d casts against.
+static mut FSM_TERRAIN: (*const [i32; 4], usize) = (core::ptr::null(), 0);
+fn fsm_terrain() -> &'static [[i32; 4]] {
+    // SAFETY: set from a 'static edge cache slice before the actor's step; null before the first.
+    unsafe {
+        if FSM_TERRAIN.0.is_null() {
+            &[]
+        } else {
+            core::slice::from_raw_parts(FSM_TERRAIN.0, FSM_TERRAIN.1)
+        }
     }
 }
 /// A box nothing can overlap: an `FsmActor` whose frame carries no collider.
@@ -1441,7 +1471,12 @@ enum ShotKind {
     /// Knight without ending and breaks on terrain; drawn from the knight's
     /// bank (`shot_clip` is the bank's anchor clip).
     GrassBall,
+    /// The Plant Turret's `Spike Ball` (host/plant_turret.py): gravity 0.05, a 0.4 radius, DamageHero 1; it breaks on
+    /// terrain and on the hero, with no impact clip.
+    SpikeBall,
 }
+/// `RunnerEventKind::Fire`'s `impact_clip` for a `Spike Ball` (it has no impact clip).
+const SPIKE_BALL: u16 = 0xfffd;
 #[derive(Clone, Copy)]
 struct Shot {
     scene: u8,
@@ -1458,7 +1493,7 @@ struct Shot {
 impl Shot {
     fn gravity(&self) -> i32 {
         match self.kind {
-            ShotKind::Spit => SHOT_GRAVITY,
+            ShotKind::Spit | ShotKind::SpikeBall => SHOT_GRAVITY,
             ShotKind::Goop | ShotKind::Mawlek => GOOP_GRAVITY,
             ShotKind::Barrel => hk_sim::false_knight::BARREL_GRAVITY,
             ShotKind::GrassBall => hk_sim::moss_knight::GRAVITY,
@@ -1467,7 +1502,7 @@ impl Shot {
     fn half(&self) -> [i32; 2] {
         if self.kind == ShotKind::Barrel {
             hk_sim::false_knight::BARREL_HALF
-        } else if self.kind == ShotKind::GrassBall {
+        } else if matches!(self.kind, ShotKind::GrassBall | ShotKind::SpikeBall) {
             GRASS_BALL_HALF
         } else {
             SHOT_HALF
@@ -2157,6 +2192,11 @@ impl Actor {
                 invincible: self.mega_moss_charger().is_none_or(|m| m.invincible()),
                 ..spec.health
             },
+            // A compact-tier tree's SetInvincible, once it has written one (the Plant Turret's Hide and Wake).
+            _ if matches!(self.runtime, Runtime::FsmActor(f) if f.invincible != 0) => hk_sim::EnemyParams {
+                invincible: matches!(self.runtime, Runtime::FsmActor(f) if f.invincible == 2),
+                ..spec.health
+            },
             _ => spec.health,
         }
     }
@@ -2479,7 +2519,9 @@ impl Actor {
                 ActorController::MegaMossCharger => {
                     Runtime::MegaMossCharger(mega_moss_charger::seat([placement.x, placement.y], seed))
                 }
-                ActorController::FsmActor { family, .. } => Self::spawn_fsm_actor(family, seed, placement.state),
+                ActorController::FsmActor { family, vary, .. } => {
+                    Self::spawn_fsm_actor(family, seed, placement.state, placement.rotation_q16, vary)
+                }
                 ActorController::Gruzzer => Runtime::Gruzzer(GruzzerRuntime {
                     controller: hk_sim::gruzzer::Gruzzer::new(seed),
                     activation: if scene == 4 && (7038..=7046).contains(&placement.source_id) { 255 } else { 0 },
@@ -2978,6 +3020,8 @@ impl Actor {
         // The light tier's RayCast2d reads the room's edges as a slice (dev builds' trees, `walker_trees::terrain`).
         #[cfg(feature = "dev-ram-8m")]
         walker_trees::set_terrain(edges);
+        // SAFETY: single-threaded; the compact tier's RayCast2d reads it in this actor's step (`fsm_terrain`).
+        unsafe { FSM_TERRAIN = (edges.as_ptr(), edges.len()) }
         self.advance_body(spec, active_room, count, terrain(edges), context, emit);
         unsafe {
             ACTOR_SLOT = EDGE_SLOTS;
@@ -3086,7 +3130,7 @@ impl Actor {
         }
         if self.fsm_ready() {
             self.spawn_state = SpawnState::Ready;
-            self.advance_fsm_actor(spec, context);
+            self.advance_fsm_actor(spec, context, emit);
             return;
         }
         if let Some(mut fly) = self.gruzzer() {
@@ -3527,33 +3571,139 @@ impl Actor {
     }
     // The compact tier's adapter functions below stream as the `actor_fsm` module (code_modules.py); each is its own
     // function so resident code holds one call per site.
-    /// A new compact-tier actor: the tree spawned running, its first clip playing.
+    /// A new compact-tier actor: the tree spawned running, its first clip playing (or, for a family whose tree turns its
+    /// object, seated at its placement's rotation to start on its first step).
     #[inline(never)]
-    fn spawn_fsm_actor(family: u8, seed: u32, state: u16) -> Runtime {
+    fn spawn_fsm_actor(family: u8, seed: u32, state: u16, rotation: i32, vary: [i32; 2]) -> Runtime {
         // The tree's memory is this placement's slice of the room's state block; without the block the object stays a still prop.
         let Some(block) = crate::modules::fsm_state_block() else {
             return Runtime::Static { animation_tick: 0 };
         };
-        // SAFETY: the cook gave every placement of the scene its own word-aligned slice of the block, sized for its family.
-        let (fsm, play) = unsafe { hk_sim::fsm_actor::FsmActor::new(family, seed, block.add(state as usize).cast()) };
-        let (clip, animation_tick) = play.unwrap_or_else(|| hk_sim::fsm_actor::rest(family));
-        Runtime::FsmActor(FsmRuntime { fsm, animation_tick, clip, family, dying: false })
+        // SAFETY: the cook sized the block for every placement's slice; `state` is this one's offset.
+        let mem = unsafe { block.add(state as usize) }.cast();
+        let (clip, animation_tick) = hk_sim::fsm_actor::rest(family);
+        // A tree that turns or moves its object reads the hero or its own position on entry: it starts on the first step.
+        if hk_sim::fsm_actor::turns(family) || hk_sim::fsm_actor::moves(family) {
+            // SAFETY: the cook gave every placement of the scene its own word-aligned slice of the block, sized for its family.
+            let fsm = unsafe { hk_sim::fsm_actor::FsmActor::seat(family, mem, rotation) };
+            return Runtime::FsmActor(FsmRuntime {
+                fsm,
+                animation_tick,
+                clip,
+                family,
+                dying: false,
+                started: false,
+                seed,
+                invincible: 0,
+                vel: [0; 2],
+                scale_x: ONE,
+                fixed_acc: 0,
+            });
+        }
+        // SAFETY: as above.
+        let (fsm, out) = unsafe {
+            hk_sim::fsm_actor::FsmActor::new(family, seed, mem, rotation, hk_sim::fsm_actor::Senses::trigger(false), &vary)
+        };
+        let (clip, animation_tick) = out.play.unwrap_or((clip, animation_tick));
+        let invincible = fsm.invincible().map_or(0, |on| 1 + u8::from(on));
+        Runtime::FsmActor(FsmRuntime {
+            fsm,
+            animation_tick,
+            clip,
+            family,
+            dying: false,
+            started: true,
+            seed,
+            invincible,
+            vel: [0; 2],
+            scale_x: ONE,
+            fixed_acc: 0,
+        })
     }
     /// One 60 Hz step of a compact-tier family: whether the hero's body is in the trigger box (the actor's own frame,
-    /// turned by the placement's quarter), then the trees.
+    /// turned by the placement's quarter), then the trees; an object they make (CreateObject, FireAtTarget) goes to the
+    /// shot pool through `emit`.
     #[inline(never)]
-    fn advance_fsm_actor(&mut self, spec: &ActorSpec, context: RunnerContext) {
-        let ActorController::FsmActor { trigger, .. } = spec.controller else {
+    fn advance_fsm_actor(&mut self, spec: &ActorSpec, context: RunnerContext, emit: &mut impl FnMut(RunnerEvent)) {
+        let ActorController::FsmActor { trigger, vary, clips, .. } = spec.controller else {
             panic!("FsmActor runtime with other metadata")
         };
         let Runtime::FsmActor(f) = &mut self.runtime else { return };
         let t = hk_sim::fsm_actor::turned(trigger, self.spawn_quarter as i32);
         let hb = context.hero_body;
         let inside = hb[0] <= self.x + t[2] && hb[2] >= self.x + t[0] && hb[1] <= self.y + t[3] && hb[3] >= self.y + t[1];
+        let edges = fsm_terrain();
         f.animation_tick = f.animation_tick.saturating_add(1);
-        if let Some((clip, from)) = f.fsm.tick(inside) {
+        // Unity's 50 Hz fixed steps inside the 60 Hz tick.
+        let moves = hk_sim::fsm_actor::moves(f.family);
+        let mut fixed_steps = 0;
+        if moves {
+            f.fixed_acc += 50;
+            while f.fixed_acc >= 60 {
+                f.fixed_acc -= 60;
+                fixed_steps += 1;
+            }
+        }
+        let senses = hk_sim::fsm_actor::Senses {
+            inside,
+            pos: [self.x, self.y, 0],
+            hero: [context.hero[0], context.hero[1], 0],
+            terrain: edges.as_ptr(),
+            terrain_count: edges.len().min(u16::MAX as usize) as u16,
+            trigger_frame: hk_sim::fsm_actor::triggered(f.family, f.clip, f.animation_tick),
+            vel: f.vel,
+            scale_x: f.scale_x,
+            fixed_steps,
+        };
+        let out = if f.started {
+            f.fsm.tick(senses)
+        } else {
+            f.started = true;
+            let rotation = f.fsm.rotation();
+            // SAFETY: `seat` was given this placement's slice of the state block; the trees start in it now.
+            unsafe { f.fsm.start(f.seed, rotation, senses, &vary) }
+        };
+        if let Some((clip, from)) = out.play {
             f.clip = clip;
             f.animation_tick = from;
+            // SAFETY: single-threaded; a probe the walks read.
+            unsafe { HK_FSM_ACTOR_PLAY = u32::from(f.family) << 8 | u32::from(clip) }
+        }
+        f.invincible = f.fsm.invincible().map_or(0, |on| 1 + u8::from(on));
+        if moves {
+            // A kinematic body: the velocity the tree left moves it each fixed step; nothing stops it (no terrain contact).
+            (f.vel, f.scale_x) = (out.vel, out.scale_x);
+            self.x += f.vel[0] / 50 * i32::from(fixed_steps);
+            self.y += f.vel[1] / 50 * i32::from(fixed_steps);
+        }
+        // A family with no shot art (255) makes nothing the pool can draw.
+        if out.spawn.count != 0 && hk_sim::fsm_actor::shot_slot(f.family) != 255 {
+            let s = out.spawn;
+            let at = hk_sim::fsm_actor::point_at(f.family, s.point, [self.x, self.y], f.fsm.rotation());
+            // FireAtTarget: from where the object is made toward the target (the hero) plus its offset, at its speed. An
+            // unfired object would stand still; no admitted family makes one.
+            let velocity = if s.target == hk_format::fsm3::ENT_HERO {
+                let deg = hk_sim::fsm3::atan2_deg(context.hero[1] + s.offset[1] - at[1], context.hero[0] + s.offset[0] - at[0]);
+                hk_sim::fsm3::turn([s.speed, 0], deg)
+            } else {
+                [0, 0]
+            };
+            let shot_clip = clips[hk_sim::fsm_actor::shot_slot(f.family) as usize];
+            // SAFETY: as above.
+            unsafe { HK_FSM_ACTOR_SHOTS = HK_FSM_ACTOR_SHOTS.wrapping_add(1) }
+            emit(RunnerEvent {
+                scene: self.scene,
+                source_id: self.source_id,
+                position: [self.x, self.y],
+                facing: -1,
+                kind: RunnerEventKind::Fire {
+                    velocity,
+                    offset: [at[0] - self.x, at[1] - self.y],
+                    goop: false,
+                    shot_clip,
+                    impact_clip: SPIKE_BALL,
+                },
+            });
         }
     }
     /// A killed compact-tier object plays its death clip where it stood.
@@ -3573,18 +3723,27 @@ impl Actor {
     fn fsm_bounds(&self) -> [i32; 4] {
         let Runtime::FsmActor(f) = &self.runtime else { return NO_FRAME_BOX };
         match hk_sim::fsm_actor::hurt_box(f.family, f.clip, f.animation_tick) {
+            // A negative x scale mirrors the collider (a moving family's facing).
+            Some(b) if !f.dying && f.scale_x < 0 => [-b[2], b[1], -b[0], b[3]],
             Some(frame) if !f.dying => hk_sim::fsm_actor::turned(frame, self.spawn_quarter as i32),
             _ => NO_FRAME_BOX,
         }
     }
     /// The clip and tick to draw; `None` once a killed object's death clip has played out.
     #[inline(never)]
-    fn fsm_draw(&self, spec: &ActorSpec) -> Option<(u16, u32)> {
+    /// With it, the object's turn as the draw reads it (Q16 degrees): its tree's rotation, or the placement's quarter.
+    /// And the facing the draw mirrors by: -1 draws the art as authored, 1 mirrors it (a negative x scale).
+    fn fsm_draw(&self, spec: &ActorSpec) -> Option<(u16, u32, i32, i32)> {
         let Runtime::FsmActor(f) = &self.runtime else { return None };
         if f.dying && hk_sim::fsm_actor::finished(f.family, f.clip, f.animation_tick) {
             return None;
         }
-        Some((f.clip_id(spec), f.animation_tick))
+        // A family with no death clip is gone when it dies (its corpse is not presented).
+        if self.health.dead && hk_sim::fsm_actor::death(f.family).is_none() {
+            return None;
+        }
+        let turn = if hk_sim::fsm_actor::turns(f.family) { f.fsm.rotation() } else { self.spawn_quarter as i32 * 90 * ONE };
+        Some((f.clip_id(spec), f.animation_tick, turn, if f.scale_x < 0 { 1 } else { -1 }))
     }
     fn vengefly_senses(
         &self,
@@ -6547,7 +6706,7 @@ impl EnemyWorld {
                 }
             }
             if hit_terrain || (hit_hero && shot.kind != ShotKind::GrassBall) {
-                if matches!(shot.kind, ShotKind::Barrel | ShotKind::GrassBall) {
+                if matches!(shot.kind, ShotKind::Barrel | ShotKind::GrassBall | ShotKind::SpikeBall) {
                     if shot.kind == ShotKind::Barrel {
                         unsafe { HK_FK_BARRELS_BROKEN = HK_FK_BARRELS_BROKEN.saturating_add(1) }
                     }
@@ -7309,6 +7468,8 @@ impl EnemyWorld {
                         ShotKind::Goop
                     } else if impact_clip == moss_knight::BALL_SHOT {
                         ShotKind::GrassBall
+                    } else if impact_clip == SPIKE_BALL {
+                        ShotKind::SpikeBall
                     } else {
                         ShotKind::Spit
                     };
@@ -8309,10 +8470,12 @@ impl EnemyWorld {
                 _ if actor.parked_reserve() => continue,
                 _ => 128,
             };
+            let mut fsm_turn = 0;
             let (clip_id, animation_tick, position, facing) = if actor.fsm_ready() {
                 // A killed object plays its death clip out and is gone; the art faces left (-1 native), turned below.
-                let Some((clip, tick)) = actor.fsm_draw(spec) else { continue };
-                (clip, tick, (actor.x, actor.y), -1)
+                let Some((clip, tick, turn, facing)) = actor.fsm_draw(spec) else { continue };
+                fsm_turn = turn;
+                (clip, tick, (actor.x, actor.y), facing)
             } else if actor.health.dead {
                 let (Some(corpse), Some(corpse_spec)) = (actor.corpse, spec.corpse) else {
                     continue;
@@ -8527,8 +8690,8 @@ impl EnemyWorld {
                 .climber()
                 .filter(|_| !actor.health.dead)
                 .map(|c| -c.controller.rotation())
-                // A compact-tier object keeps its placement's quarter turn.
-                .or_else(|| actor.fsm_ready().then(|| -(actor.spawn_quarter as i32) * 90 * ONE))
+                // A compact-tier object keeps its placement's quarter turn, or turns as its tree turns it.
+                .or_else(|| actor.fsm_ready().then(|| -fsm_turn))
                 // A wall or roof Moss Walker is drawn under its transform.
                 .or_else(|| {
                     actor

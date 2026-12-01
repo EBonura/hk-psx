@@ -14,7 +14,7 @@
 //!   control record and the actor spec (host/enemy_family.py).
 //!
 //! Python twin of the admission rules: host/enemy_family.py. Rust twin: host/hk-cook/src/enemy_family.rs.
-use crate::cook3::{cook_tree, write_families_pub, write_names_pub, Cooked};
+use crate::cook3::{cook_tree_zeroed, write_families_pub, write_names_pub, Cooked};
 use hk_format::fsm3::Bank;
 use hk_unity::scene::Scene;
 use hk_unity::{Source, Value};
@@ -35,11 +35,33 @@ struct Row {
     name: String,
     id: u8,
     prefixes: Vec<String>,
+    /// Names a prefix takes in that are another object.
+    excludes: Vec<String>,
     fsms: Vec<FsmRow>,
     rest: String,
     clips: Vec<String>,
     /// The bank's runtime block in bytes, pinned in the manifest so the Python cook can lay out the room's state block without parsing banks.
     runtime: usize,
+    /// Children whose positions the tree reads (a spawn point, an effect sprite): their entity handles and local offsets go
+    /// in the family table (`Env::points`).
+    points: Vec<String>,
+    /// The tree turns the object (iTweenRotateTo, LookAt2dGameObjectSmooth, RotateTo).
+    turns: bool,
+    /// The object's own collider (`Family::body`): "circle" (a CircleCollider2D as its 2r square) or "box" (a BoxCollider2D,
+    /// scaled by the placement's local scale), always there; anything else: none.
+    body: Option<String>,
+    /// The object is a kinematic body its tree moves (`Family::moves`).
+    moves: bool,
+    /// The x scale the tree gives the object as it starts (the Lazy Flyer's SetScale x = 1 or -1 over an authored 0.83):
+    /// the box and the art take it instead of the placement's.
+    scale_x: Option<f64>,
+    /// Float variables whose initial value is the placement's (the control record carries it; the bank holds zero).
+    vary: Vec<String>,
+    /// Variables whose initial value differs between placements but that the tree writes before it reads them: the bank
+    /// holds zero for every placement.
+    unread_initials: Vec<String>,
+    /// The row names a shot module (host/plant_turret.py): its art is the clip after the bound ones.
+    shot: bool,
 }
 
 fn manifest(root: &std::path::Path) -> Result<Vec<Row>> {
@@ -67,10 +89,31 @@ fn manifest(root: &std::path::Path) -> Result<Vec<Row>> {
             name: row["name"].as_str().ok_or("name")?.to_owned(),
             id: u8::try_from(row["id"].as_u64().ok_or("id")?)?,
             prefixes: strings("name_prefixes")?,
+            excludes: match row.get("exclude_prefixes") {
+                Some(_) => strings("exclude_prefixes")?,
+                None => Vec::new(),
+            },
             fsms,
             rest: row["rest"].as_str().ok_or("rest")?.to_owned(),
             clips: strings("clips")?,
             runtime: row["runtime"].as_u64().ok_or("runtime")? as usize,
+            points: match row.get("points") {
+                Some(_) => strings("points")?,
+                None => Vec::new(),
+            },
+            turns: row.get("turns").and_then(serde_json::Value::as_bool).unwrap_or(false),
+            body: row.get("body").and_then(serde_json::Value::as_str).map(str::to_owned),
+            moves: row.get("moves").and_then(serde_json::Value::as_bool).unwrap_or(false),
+            scale_x: row.get("scale_x").and_then(serde_json::Value::as_f64),
+            vary: match row.get("vary") {
+                Some(_) => strings("vary")?,
+                None => Vec::new(),
+            },
+            unread_initials: match row.get("unread_initials") {
+                Some(_) => strings("unread_initials")?,
+                None => Vec::new(),
+            },
+            shot: row.get("shot").is_some(),
         });
     }
     for (i, r) in rows.iter().enumerate() {
@@ -113,6 +156,10 @@ struct Placement {
     source_id: i64,
     fsms: Vec<(i64, Value)>,
     library: String,
+    /// The row's points: each child's path id and local offset (Q16).
+    points: Vec<(i64, [i32; 2])>,
+    /// The root's CircleCollider2D as its 2r square (Q16), when the row asks for it.
+    body: Option<[i32; 4]>,
 }
 
 /// Every placement of `row` in one scene.
@@ -123,7 +170,10 @@ fn scan(sc: &Scene, row: &Row, out: &mut Vec<Placement>) -> Result<()> {
         }
         let Some(gid) = go_of(&o.tree) else { continue };
         let name = sc.go(gid).and_then(|g| g.get("m_Name")).and_then(Value::str).unwrap_or_default();
-        if !row.prefixes.iter().any(|p| name.starts_with(p.as_str())) || !sc.active(gid) {
+        if !row.prefixes.iter().any(|p| name.starts_with(p.as_str()))
+            || row.excludes.iter().any(|p| name.starts_with(p.as_str()))
+            || !sc.active(gid)
+        {
             continue;
         }
         let own = records(sc, gid);
@@ -154,7 +204,43 @@ fn scan(sc: &Scene, row: &Row, out: &mut Vec<Placement>) -> Result<()> {
             .ok_or(format!("{name}: no animator"))?
             .2;
         let library = sc.deref(animator.get("library").ok_or("library")?)?.sid();
-        out.push(Placement { scene: sc.base.name.clone(), source_id: o.id, fsms, library });
+        let mut points = Vec::new();
+        for want in &row.points {
+            let kid = kids.iter().find(|k| k.0 == *want).ok_or(format!("{name}: no child {want}"))?.1;
+            let tid = *sc.go_transform.get(&kid).ok_or("point transform")?;
+            let p = sc.transform(tid).and_then(|t| t.get("m_LocalPosition")).ok_or("point position")?;
+            let c = |k: &str| p.get(k).and_then(Value::float).ok_or("point coordinate");
+            points.push((kid, [q16(c("x")?), q16(c("y")?)]));
+        }
+        let body = if row.body.as_deref() == Some("box") {
+            let boxes: Vec<&Value> = own.iter().filter(|r| r.1 == "BoxCollider2D").map(|r| r.2).collect();
+            let [b] = boxes.as_slice() else { return Err(format!("{name}: expected one BoxCollider2D").into()) };
+            if !b.get("m_Enabled").is_some_and(Value::truthy) {
+                return Err(format!("{name}: its BoxCollider2D is off").into());
+            }
+            let tid = *sc.go_transform.get(&gid).ok_or("actor transform")?;
+            let scale = sc.transform(tid).and_then(|t| t.get("m_LocalScale")).ok_or("actor scale")?;
+            let f = |v: Option<&Value>| v.and_then(Value::float).ok_or("box field");
+            let (sx, sy) = (row.scale_x.map_or_else(|| f(scale.get("x")).map(f64::abs), Ok)?, f(scale.get("y"))?.abs());
+            let (offset, size) = (b.get("m_Offset"), b.get("m_Size"));
+            let (ox, oy) = (f(offset.and_then(|o| o.get("x")))? * sx, f(offset.and_then(|o| o.get("y")))? * sy);
+            let (hx, hy) = (f(size.and_then(|o| o.get("x")))? * sx / 2.0, f(size.and_then(|o| o.get("y")))? * sy / 2.0);
+            Some([q16(ox - hx), q16(oy - hy), q16(ox + hx), q16(oy + hy)])
+        } else if row.body.as_deref() == Some("circle") {
+            let circles: Vec<&Value> = own.iter().filter(|r| r.1 == "CircleCollider2D").map(|r| r.2).collect();
+            let [circle] = circles.as_slice() else { return Err(format!("{name}: expected one CircleCollider2D").into()) };
+            if !circle.get("m_Enabled").is_some_and(Value::truthy) {
+                return Err(format!("{name}: its CircleCollider2D is off").into());
+            }
+            let f = |v: Option<&Value>| v.and_then(Value::float).ok_or("circle field");
+            let offset = circle.get("m_Offset");
+            let (ox, oy) = (f(offset.and_then(|o| o.get("x")))?, f(offset.and_then(|o| o.get("y")))?);
+            let r = f(circle.get("m_Radius"))?;
+            Some([q16(ox - r), q16(oy - r), q16(ox + r), q16(oy + r)])
+        } else {
+            None
+        };
+        out.push(Placement { scene: sc.base.name.clone(), source_id: o.id, fsms, library, points, body });
     }
     Ok(())
 }
@@ -165,6 +251,8 @@ struct ClipRow {
     fps: u8,
     wrap: u8,
     loop_start: u8,
+    /// The frame tk2d raises the clip's trigger event on (255: none; a clip with two is refused).
+    trigger: u8,
 }
 
 /// The cooked clips of the row's library and the box each of their frames puts on the sprite.
@@ -185,7 +273,9 @@ fn library(sc: &Scene, row: &Row) -> Result<Library> {
                     .and_then(|g| sc.go(g))
                     .and_then(|g| g.get("m_Name"))
                     .and_then(Value::str)
-                    .is_some_and(|n| row.prefixes.iter().any(|p| n.starts_with(p.as_str())))
+                    .is_some_and(|n| {
+                        row.prefixes.iter().any(|p| n.starts_with(p.as_str())) && !row.excludes.iter().any(|p| n.starts_with(p.as_str()))
+                    })
         })
         .ok_or("no placement")?;
     let gid = go_of(&hm.tree).ok_or("object")?;
@@ -215,7 +305,14 @@ fn library(sc: &Scene, row: &Row) -> Result<Library> {
             _ => return Err(format!("clip {name}: unsupported wrap mode {wrap}").into()),
         };
         let loop_start = clip.get("loopStart").and_then(Value::int).unwrap_or(0) as u8;
-        clips.push(ClipRow { frames: frames.len() as u8, fps: fps as u8, wrap, loop_start });
+        let triggers: Vec<usize> =
+            frames.iter().enumerate().filter(|(_, f)| f.get("triggerEvent").is_some_and(Value::truthy)).map(|(i, _)| i).collect();
+        let trigger = match triggers.as_slice() {
+            [] => 255,
+            [one] => *one as u8,
+            _ => return Err(format!("clip {name}: more than one trigger frame").into()),
+        };
+        clips.push(ClipRow { frames: frames.len() as u8, fps: fps as u8, wrap, loop_start, trigger });
         let mut held: Option<[i32; 4]> = None;
         for (index, frame) in frames.iter().enumerate() {
             let coll = source.deref(&lib_obj.file, frame.get("spriteCollection").ok_or("spriteCollection")?)?;
@@ -278,9 +375,27 @@ pub fn cook_families(root: &std::path::Path) -> Result<()> {
         }
         let mut cooked: Option<Cooked> = None;
         let mut dropped = 0usize;
+        // The row's points as `(entity handle, local offset)`, and the body box: the same for every placement.
+        let mut points: Option<Vec<(u8, [i32; 2])>> = None;
         for p in &placements {
             let trees: Vec<(i64, &Value)> = p.fsms.iter().map(|(g, f)| (*g, f)).collect();
-            let c = cook_tree(&trees).map_err(|e| format!("{} {}:{}: {e}", row.name, p.scene, p.source_id))?;
+            let zeroed: Vec<String> = row.vary.iter().chain(&row.unread_initials).cloned().collect();
+            let c = cook_tree_zeroed(&trees, None, &zeroed).map_err(|e| format!("{} {}:{}: {e}", row.name, p.scene, p.source_id))?;
+            let mut these = Vec::new();
+            for (kid, offset) in &p.points {
+                let h = *c.entities.get(kid).ok_or(format!("{} {}:{}: the tree never names point {kid}", row.name, p.scene, p.source_id))?;
+                these.push((h, *offset));
+            }
+            match &points {
+                None => points = Some(these),
+                Some(first) if *first != these => {
+                    return Err(format!("{}: points differ at {}:{}", row.name, p.scene, p.source_id).into())
+                }
+                _ => {}
+            }
+            if p.body != placements[0].body {
+                return Err(format!("{}: the body collider differs at {}:{}", row.name, p.scene, p.source_id).into());
+            }
             match &cooked {
                 None => cooked = Some(c),
                 Some(first) if first.bank != c.bank => {
@@ -337,7 +452,10 @@ pub fn cook_families(root: &std::path::Path) -> Result<()> {
             lib.clips.len(),
             lib.clips
                 .iter()
-                .map(|c| format!("ClipInfo {{ frames: {}, fps: {}, wrap: {}, loop_start: {} }}", c.frames, c.fps, c.wrap, c.loop_start))
+                .map(|c| format!(
+                    "ClipInfo {{ frames: {}, fps: {}, wrap: {}, loop_start: {}, trigger: {} }}",
+                    c.frames, c.fps, c.wrap, c.loop_start, c.trigger
+                ))
                 .collect::<Vec<_>>()
                 .join(", ")
         )?;
@@ -355,11 +473,36 @@ pub fn cook_families(root: &std::path::Path) -> Result<()> {
         )?;
         let death = row.clips.iter().position(|c| c == "Death").map_or(255, |i| i);
         let rest = row.clips.iter().position(|c| *c == row.rest).ok_or("rest clip is not a bound clip")?;
+        let points = points.unwrap_or_default();
+        // The cell each varying variable starts in: `(fsm, slot)`, in manifest order (the control record's `vary_q16`).
+        let mut vary = Vec::new();
+        for name in &row.vary {
+            let hit = bank.irs.iter().enumerate().find_map(|(f, ir)| ir.vars.iter().find(|v| v.0 == *name).map(|v| (f, v.2)));
+            let (f, slot) = hit.ok_or(format!("{}: no FSM declares {name}", row.name))?;
+            vary.push((f as u8, slot));
+        }
+        writeln!(
+            rs,
+            "static VARY_{up}: [(u8, u16); {}] = [{}];",
+            vary.len(),
+            vary.iter().map(|(f, s)| format!("({f}, {s})")).collect::<Vec<_>>().join(", ")
+        )?;
+        writeln!(
+            rs,
+            "static POINTS_{up}: [(u8, [i32; 2]); {}] = [{}];",
+            points.len(),
+            points.iter().map(|(h, o)| format!("({h}, {o:?})")).collect::<Vec<_>>().join(", ")
+        )?;
+        let body = placements[0].body.map_or("None".to_owned(), |b| format!("Some({b:?})"));
         writeln!(
             families,
-            "    Family {{ name: \"{}\", bank: &BANK_{up}, clips: &CLIPS_{up}, boxes: &BOXES_{up}, slots: &SLOTS_{up}, \
-             env_clips: {env:?}, death_slot: {death}, rest_slot: {rest}, runtime: RUNTIME_{up} as u16 }},",
-            row.name
+            "    Family {{ name: \"{}\", bank: &BANK_{up}, clips: &CLIPS_{up}, boxes: &BOXES_{up}, body: {body}, slots: &SLOTS_{up}, \
+             env_clips: {env:?}, death_slot: {death}, rest_slot: {rest}, runtime: RUNTIME_{up} as u16, points: &POINTS_{up}, \
+             turns: {}, vary: &VARY_{up}, shot_slot: {}, moves: {} }},",
+            row.name,
+            row.turns,
+            if row.shot { row.clips.len() } else { 255 },
+            row.moves
         )?;
         runtimes.push(runtime);
         println!(

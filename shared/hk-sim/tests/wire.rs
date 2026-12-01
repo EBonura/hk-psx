@@ -117,7 +117,7 @@ fn controllers() -> Vec<C> {
         },
         C::Pigeon { clips: [3, 4] },
         C::HornetEncounter { sighting: 2, clips: [7, 8, 9] },
-        C::FsmActor { family: 7, clips: core::array::from_fn(|i| 300 + i as u16), trigger: [1, 2, 3, 4] },
+        C::FsmActor { family: 7, clips: core::array::from_fn(|i| 300 + i as u16), trigger: [1, 2, 3, 4], vary: [5, -6] },
         C::Static { idle_clip: 42 },
         C::FalseKnight {
             jump_antic_clip: 1,

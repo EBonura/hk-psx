@@ -191,6 +191,15 @@ pub struct Env {
     /// The save record's PlayerData reserve (null when the tree has no business with it) and the writes made.
     pub pd: *mut i32,
     pub pd_writes: u16,
+    /// The actor's z rotation, Q16.16 degrees in [0, 360) as Unity's `eulerAngles.z` reads it: GetRotation reads it,
+    /// iTweenRotateTo, LookAt2dGameObjectSmooth and RotateTo turn it.
+    pub rotation: i32,
+    /// The actor's children the tree names, as `(entity handle, local x, local y)` in the actor's unturned frame (Q16.16),
+    /// `point_count` of them; null when the tree names none. `position_of` turns them by `rotation`.
+    pub points: *const (u8, [i32; 2]),
+    pub point_count: u8,
+    /// The CreateObject and FireAtTarget request of this step (`Spawn::count` 0: none).
+    pub spawn: Spawn,
     /// The hero's contact with this script's trigger volume this tick: bit 0 entered, 1 inside, 2 left.
     pub trigger: u8,
     /// The FSMs (bit per FSM index) whose Trigger2dEvent reads `trigger`; the others' volumes have no hero contact. All by
@@ -254,6 +263,33 @@ pub const HEALTH_IS_DEAD_ON: u8 = 16;
 /// `Env::fx`: SetParticleEmission turned an emitter's emission on or off.
 pub const FX_EMISSION_ON: u8 = 4;
 pub const FX_EMISSION_OFF: u8 = 8;
+/// `Env::health`: SetInvincible wrote `invincible` (its value in the next bit).
+pub const HEALTH_INVINCIBLE: u8 = 32;
+pub const HEALTH_INVINCIBLE_ON: u8 = 64;
+/// `Env::fx`: ActivateGameObject switched one of the actor's children on (an effect sprite; the adapter presents what it
+/// has).
+pub const FX_CHILD_ON: u8 = 16;
+/// The object CreateObject made this step, as the handle it stores (the light tier makes at most one a step).
+pub const ENT_SPAWNED: u8 = 0xfc;
+
+/// CreateObject and FireAtTarget on the light tier: the object is made by the actor's adapter after the pass, at the
+/// spawn point CreateObject named; FireAtTarget's aim is taken from that point when the adapter makes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spawn {
+    /// Objects asked for this step (0 or 1).
+    pub count: u8,
+    /// The prefab (the tree's entity handle for it) and the spawn point (an entity handle, NONE8: the actor).
+    pub prefab: u8,
+    pub point: u8,
+    /// FireAtTarget on the made object: the target (NONE8: not fired), its offset, the speed and the spread (Q16.16).
+    pub target: u8,
+    pub offset: [i32; 2],
+    pub speed: i32,
+    pub spread: i32,
+}
+impl Spawn {
+    pub const NONE: Spawn = Spawn { count: 0, prefab: NONE8, point: NONE8, target: NONE8, offset: [0; 2], speed: 0, spread: 0 };
+}
 
 impl Env {
     pub const fn new() -> Self {
@@ -299,6 +335,10 @@ impl Env {
             terrain_count: 0,
             pd: core::ptr::null_mut(),
             pd_writes: 0,
+            rotation: 0,
+            points: core::ptr::null(),
+            point_count: 0,
+            spawn: Spawn::NONE,
             trigger: 0,
             trigger_fsms: 0xff,
             #[cfg(feature = "boss")]
@@ -317,15 +357,57 @@ impl Env {
     }
 }
 impl Env {
-    /// Where entity `handle` is: the actor, the hero, the camera; anything else is the origin.
+    /// Where entity `handle` is: the actor, the hero, the camera, one of the actor's `points` (its local offset turned by
+    /// the actor's rotation); anything else is the origin.
     pub fn position_of(&self, handle: u8) -> [i32; 3] {
         match handle {
             f3::ENT_SELF => self.pos,
             f3::ENT_HERO => self.hero,
             f3::ENT_CAMERA => self.camera,
-            _ => [0; 3],
+            _ => self.point(handle).map_or([0; 3], |o| {
+                let t = turn(o, self.rotation);
+                [self.pos[0] + t[0], self.pos[1] + t[1], self.pos[2]]
+            }),
         }
     }
+    /// The local offset of child `handle`, if the tree's actor has it.
+    pub fn point(&self, handle: u8) -> Option<[i32; 2]> {
+        if self.points.is_null() {
+            return None;
+        }
+        // SAFETY: the adapter points `points` at `point_count` entries of its family's static table.
+        let points = unsafe { core::slice::from_raw_parts(self.points, self.point_count as usize) };
+        points.iter().find(|p| p.0 == handle).map(|p| p.1)
+    }
+}
+
+/// `v` turned counter-clockwise by `deg` (Q16.16 degrees), Q16.16.
+#[inline(never)]
+pub fn turn(v: [i32; 2], deg: i32) -> [i32; 2] {
+    if deg == 0 {
+        return v;
+    }
+    let q12 = (deg.rem_euclid(360 << 16) / 5760) as u16;
+    let (s, c) = (psx_math::sincos::sin_q12(q12), psx_math::sincos::cos_q12(q12));
+    use psx_math::int32::mul_shr_i32;
+    [mul_shr_i32(v[0], c, 12) - mul_shr_i32(v[1], s, 12), mul_shr_i32(v[0], s, 12) + mul_shr_i32(v[1], c, 12)]
+}
+
+/// `Mathf.Atan2(y, x) * Rad2Deg` as Q16.16 degrees in (-180, 180].
+#[inline(never)]
+pub fn atan2_deg(y: i32, x: i32) -> i32 {
+    let d = psx_math::sincos::atan2_q12_fine(y, x) as i32 * 5760;
+    if d > 180 << 16 {
+        d - (360 << 16)
+    } else {
+        d
+    }
+}
+
+/// An angle as Unity's `eulerAngles.z` reads it back: Q16.16 degrees in [0, 360).
+#[inline(always)]
+pub fn euler(deg: i32) -> i32 {
+    deg.rem_euclid(360 << 16)
 }
 impl Default for Env {
     fn default() -> Self {

@@ -28,12 +28,34 @@ struct Row {
     name: String,
     id: i64,
     prefixes: Vec<String>,
+    /// Names a prefix takes in that are another object (`Plant Turret Right` under `Plant Turret`).
+    excludes: Vec<String>,
     components: Vec<String>,
     fsms: Vec<FsmRow>,
-    trigger_child: String,
+    trigger_child: Option<String>,
     rest: String,
     clips: Vec<String>,
     limitations: Vec<String>,
+    /// The FSMs are authored off and the FSMActivator switches them on.
+    activator: bool,
+    /// The tree turns the object: any rotation of unit scale is admitted.
+    turns: bool,
+    /// Float variables whose initial value is the placement's, and variables the tree writes before it reads.
+    vary: Vec<String>,
+    unread_initials: Vec<String>,
+    /// The x scale the tree gives the object as it starts (the art takes it).
+    scale_x: Option<f64>,
+    /// Any uniform positive scale of the placement is admitted (the art and box take it).
+    scaled: bool,
+    /// The tree moves its object and plays its clip on its first step (no rest-frame check).
+    moves: bool,
+}
+
+impl Row {
+    /// Whether the row names a placement called `name`.
+    fn names(&self, name: &str) -> bool {
+        self.prefixes.iter().any(|p| name.starts_with(p.as_str())) && !self.excludes.iter().any(|p| name.starts_with(p.as_str()))
+    }
 }
 
 fn rows() -> Result<Vec<Row>> {
@@ -60,12 +82,20 @@ fn rows() -> Result<Vec<Row>> {
             name: row["name"].as_str().ok_or("name")?.to_owned(),
             id: row["id"].as_i64().ok_or("id")?,
             prefixes: strings(row, "name_prefixes")?,
+            excludes: if row.get("exclude_prefixes").is_some() { strings(row, "exclude_prefixes")? } else { Vec::new() },
             components: strings(row, "components")?,
             fsms,
-            trigger_child: row["trigger_child"].as_str().ok_or("trigger_child")?.to_owned(),
+            trigger_child: row["trigger_child"].as_str().map(str::to_owned),
             rest: row["rest"].as_str().ok_or("rest")?.to_owned(),
             clips: strings(row, "clips")?,
             limitations: strings(row, "limitations")?,
+            activator: row["activator"].as_bool().unwrap_or(false),
+            turns: row["turns"].as_bool().unwrap_or(false),
+            vary: if row.get("vary").is_some() { strings(row, "vary")? } else { Vec::new() },
+            unread_initials: if row.get("unread_initials").is_some() { strings(row, "unread_initials")? } else { Vec::new() },
+            scale_x: row["scale_x"].as_f64(),
+            scaled: row["scaled"].as_bool().unwrap_or(false),
+            moves: row["moves"].as_bool().unwrap_or(false),
         });
     }
     Ok(out)
@@ -73,7 +103,7 @@ fn rows() -> Result<Vec<Row>> {
 
 /// Whether a manifest row names a placement called `name`.
 pub fn named(name: &str) -> Result<bool> {
-    Ok(rows()?.iter().any(|r| r.prefixes.iter().any(|p| name.starts_with(p.as_str()))))
+    Ok(rows()?.iter().any(|r| r.names(name)))
 }
 
 /// The control record of a placement of a manifest family, or an error naming what differs.
@@ -81,7 +111,7 @@ pub fn recognize(sc: &Scene, source: &Source, gid: i64, name: &str) -> Result<Js
     let all = rows()?;
     let row = all
         .iter()
-        .find(|r| r.prefixes.iter().any(|p| name.starts_with(p.as_str())))
+        .find(|r| r.names(name))
         .ok_or_else(|| format!("no enemy family row names {name}"))?;
     let records = component_records(sc, gid);
     if row.components.iter().any(|c| !records.iter().any(|r| r.1 == c)) {
@@ -116,48 +146,55 @@ pub fn recognize(sc: &Scene, source: &Source, gid: i64, name: &str) -> Result<Js
     if keys != wanted {
         return err(format!("{}: unexpected PlayMaker FSM set", row.name));
     }
+    // A row with `activator`: the FSMs are authored off and the FSMActivator switches them on (FSMActivator.Activate).
+    if row.activator && !records.iter().any(|r| r.1 == "FSMActivator" && r.2.get("m_Enabled").is_some_and(Value::truthy)) {
+        return err(format!("{}: no enabled FSMActivator to switch its trees on", row.name));
+    }
+    // Placement-varying initial values: the digest leaves them out (host/enemy_family.py).
+    let ignore: Vec<&str> = row.vary.iter().chain(&row.unread_initials).map(String::as_str).collect();
     for want in &row.fsms {
         let Some(hit) = found.iter().rev().find(|f| f.0 == want.on && f.1 == want.name) else {
             return err(format!("{}: FSM {} missing", row.name, want.name));
         };
-        if !hit.3 || fsm_digest(hit.2, &[])? != want.digest {
+        if (!hit.3 && !row.activator) || fsm_digest(hit.2, &ignore)? != want.digest {
             return err(format!("{}: FSM {} differs from the pinned original", row.name, want.name));
         }
     }
-    let trigger = kid(&children, &row.trigger_child).ok_or("trigger child")?;
-    let ttid = *sc.go_transform.get(&trigger).ok_or("trigger transform")?;
-    let local = sc.transform(ttid).ok_or("transform missing")?;
+    let mut vary_q16 = Vec::new();
+    for name in &row.vary {
+        let values: Vec<f64> = found
+            .iter()
+            .filter_map(|f| f.2.get("variables").and_then(|v| v.get("floatVariables")).and_then(Value::list))
+            .flatten()
+            .filter(|v| v.get("name").and_then(Value::str).as_deref() == Some(name.as_str()))
+            .filter_map(|v| v.get("value").and_then(Value::float))
+            .collect();
+        let [value] = values.as_slice() else { return err(format!("{}: expected one float variable {name}", row.name)) };
+        vary_q16.push(Json::Int(py_round(value * 65536.0)));
+    }
     let zero = |v: &Value, keys: &[&str], want: f64| -> bool {
         keys.iter().all(|k| v.get(k).and_then(Value::float) == Some(want))
     };
-    if !sc.active(trigger)
-        || !zero(get(local, "m_LocalPosition")?, &["x", "y", "z"], 0.0)
-        || !zero(get(local, "m_LocalScale")?, &["x", "y", "z"], 1.0)
-        || !(zero(get(local, "m_LocalRotation")?, &["x", "y", "z"], 0.0)
-            && get(local, "m_LocalRotation")?.get("w").and_then(Value::float) == Some(1.0))
-    {
-        return err(format!("{}: the {} child is not seated on the actor", row.name, row.trigger_child));
-    }
-    let trigger_records = component_records(sc, trigger);
-    let boxes: Vec<&Value> = trigger_records.iter().filter(|r| r.1 == "BoxCollider2D").map(|r| r.2).collect();
-    if boxes.len() != 1 || !get(boxes[0], "m_Enabled")?.truthy() || !get(boxes[0], "m_IsTrigger")?.truthy() {
-        return err(format!("{}: unsupported {} trigger", row.name, row.trigger_child));
-    }
-    let offset = xy(boxes[0], "m_Offset")?;
-    let size = xy(boxes[0], "m_Size")?;
-    let trigger_q16 = [
-        py_round((offset[0] - size[0] / 2.0) * 65536.0),
-        py_round((offset[1] - size[1] / 2.0) * 65536.0),
-        py_round((offset[0] + size[0] / 2.0) * 65536.0),
-        py_round((offset[1] + size[1] / 2.0) * 65536.0),
-    ];
-    // The quarter turn of the world basis: a proper rotation of unit scale.
+    let trigger_q16 = match &row.trigger_child {
+        Some(child) => trigger_box(sc, &children, &row.name, child)?,
+        // A tree that listens on no trigger box gets a box at the origin it never reads.
+        None => [0; 4],
+    };
+    // The world basis: a quarter turn of unit scale, or any proper rotation of unit scale for a tree that turns its object.
     let tid = *sc.go_transform.get(&gid).ok_or("actor has no transform")?;
     let m = u(sc.world(tid))?;
-    let quarter = py_round(m[1][0].atan2(m[0][0]).to_degrees() / 90.0).rem_euclid(4);
-    let (cos, sin) = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][quarter as usize];
+    let degrees = m[1][0].atan2(m[0][0]).to_degrees();
+    let (rotation_q16, cos, sin) = if row.turns {
+        (py_round(degrees.rem_euclid(360.0) * 65536.0).rem_euclid(360 * 65536), degrees.to_radians().cos(), degrees.to_radians().sin())
+    } else {
+        let quarter = py_round(degrees / 90.0).rem_euclid(4);
+        let (cos, sin) = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][quarter as usize];
+        (quarter * 90 * 65536, cos, sin)
+    };
     let basis = [[cos, -sin], [sin, cos]];
-    if (0..2).any(|i| (0..2).any(|j| (m[i][j] - basis[i][j]).abs() > BASIS_TOLERANCE)) {
+    // A `scaled` row admits a uniform positive scale: the basis divided by it must be the rotation.
+    let s = if row.scaled { m[0][0].hypot(m[1][0]) } else { 1.0 };
+    if s <= 0.0 || (0..2).any(|i| (0..2).any(|j| (m[i][j] / s - basis[i][j]).abs() > BASIS_TOLERANCE)) {
         return err("unsupported enemy family rotation or scale");
     }
     let animator = records.iter().rev().find(|r| r.1 == "tk2dSpriteAnimator").map(|r| r.2);
@@ -175,25 +212,69 @@ pub fn recognize(sc: &Scene, source: &Source, gid: i64, name: &str) -> Result<Js
     if row.clips.iter().any(|c| by_name(c).is_none()) {
         return err(format!("{}: animation library lacks a clip", row.name));
     }
-    let rest = by_name(&row.rest).ok_or("rest clip")?;
-    let last = get(rest, "frames")?.list().unwrap_or(&[]).last().and_then(|f| f.get("spriteId")).and_then(Value::int);
-    if last != get(sprite, "_spriteId")?.int() {
-        return err(format!("{}: the authored sprite is not the last frame of {}", row.name, row.rest));
+    if row.activator {
+        // FSMActivator.Activate plays the animator's default clip: the object shows it until its tree plays one.
+        let default = get(animator, "defaultClipId")?.int().and_then(|i| usize::try_from(i).ok()).and_then(|i| clips.get(i));
+        if default.and_then(|c| c.get("name")).and_then(Value::str).as_deref() != Some(row.rest.as_str()) {
+            return err(format!("{}: the default clip FSMActivator plays is not {}", row.name, row.rest));
+        }
+    } else if !row.moves {
+        let rest = by_name(&row.rest).ok_or("rest clip")?;
+        let last = get(rest, "frames")?.list().unwrap_or(&[]).last().and_then(|f| f.get("spriteId")).and_then(Value::int);
+        if last != get(sprite, "_spriteId")?.int() {
+            return err(format!("{}: the authored sprite is not the last frame of {}", row.name, row.rest));
+        }
     }
     let mut bindings = vec![("walk".to_string(), js(&row.rest)), ("turn".to_string(), js(&row.rest))];
     for (i, c) in row.clips.iter().enumerate() {
         bindings.push((format!("f{i}"), js(c)));
     }
-    Ok(Json::Obj(vec![
+    let mut record = vec![
         ("kind".into(), js("FsmActor")),
         ("guest_enabled".into(), Json::Bool(true)),
         ("family".into(), js(&row.name)),
         ("family_id".into(), Json::Int(row.id)),
-        ("rotation_q16".into(), Json::Int(quarter * 90 * 65536)),
+        ("rotation_q16".into(), Json::Int(rotation_q16)),
+        ("vary_q16".into(), Json::List(vary_q16)),
         ("trigger_q16".into(), Json::List(trigger_q16.iter().map(|&v| Json::Int(v)).collect())),
         ("no_corpse".into(), Json::Bool(true)),
         ("art_axes".into(), js("basis")),
         ("art_bindings".into(), Json::Obj(bindings)),
-        ("limitations".into(), Json::List(row.limitations.iter().map(|s| js(s)).collect())),
-    ]))
+    ];
+    if let Some(sx) = row.scale_x {
+        record.push(("art_sx".into(), Json::Float(sx)));
+    }
+    record.push(("limitations".into(), Json::List(row.limitations.iter().map(|s| js(s)).collect())));
+    Ok(Json::Obj(record))
+}
+
+/// The trigger box of child `child`, seated on the actor, in the actor's own frame (Q16).
+fn trigger_box(sc: &Scene, children: &[(String, i64)], family: &str, child: &str) -> Result<[i64; 4]> {
+    let trigger = kid(children, child).ok_or("trigger child")?;
+    let ttid = *sc.go_transform.get(&trigger).ok_or("trigger transform")?;
+    let local = sc.transform(ttid).ok_or("transform missing")?;
+    let zero = |v: &Value, keys: &[&str], want: f64| -> bool {
+        keys.iter().all(|k| v.get(k).and_then(Value::float) == Some(want))
+    };
+    if !sc.active(trigger)
+        || !zero(get(local, "m_LocalPosition")?, &["x", "y", "z"], 0.0)
+        || !zero(get(local, "m_LocalScale")?, &["x", "y", "z"], 1.0)
+        || !(zero(get(local, "m_LocalRotation")?, &["x", "y", "z"], 0.0)
+            && get(local, "m_LocalRotation")?.get("w").and_then(Value::float) == Some(1.0))
+    {
+        return err(format!("{family}: the {child} child is not seated on the actor"));
+    }
+    let trigger_records = component_records(sc, trigger);
+    let boxes: Vec<&Value> = trigger_records.iter().filter(|r| r.1 == "BoxCollider2D").map(|r| r.2).collect();
+    if boxes.len() != 1 || !get(boxes[0], "m_Enabled")?.truthy() || !get(boxes[0], "m_IsTrigger")?.truthy() {
+        return err(format!("{family}: unsupported {child} trigger"));
+    }
+    let offset = xy(boxes[0], "m_Offset")?;
+    let size = xy(boxes[0], "m_Size")?;
+    Ok([
+        py_round((offset[0] - size[0] / 2.0) * 65536.0),
+        py_round((offset[1] - size[1] / 2.0) * 65536.0),
+        py_round((offset[0] + size[0] / 2.0) * 65536.0),
+        py_round((offset[1] + size[1] / 2.0) * 65536.0),
+    ])
 }

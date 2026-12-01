@@ -93,3 +93,67 @@ spell is `HERO CAST SPELL`, AddForce2d runs at 50 fixed steps a second, and the 
 Tk2dSpriteSetScale together. The game's Pigeon arm runs it in a dev build when the row is on; the tree lives in the dev tree
 table beside the Walker trees. Walk `walk-pigeon-tree` (`HK_CRITTER_TREE_FLIGHTS`). Not carried: the children's own positions
 (the raycast starts at the bird), ActivateAllChildren, the Waker's flock cascade, FaceAngle's rotation, `Set Size`'s scale.
+
+## Plant Turret (Gulka), 12-01
+
+Row `plant_turret` (11 placements: Fungus1_11 x3, Fungus1_12 x5, Fungus1_29 x3; Fungus1_12's `Plant Turret Right` is a
+different tree and is left out by `exclude_prefixes`). The placement's `Plant Turret` tree runs as authored on the compact tier; what
+the row needed that the Plant Trap did not:
+
+* `activator`: the tree is authored off and the object's `FSMActivator` switches it on (FSMActivator.Activate, which also plays the
+  animator's default clip, `Sleep`: that is the rest clip, not the authored sprite).
+* `turns`: the tree turns the object (iTweenRotateTo back to its rest angle in Check and Hide, LookAt2dGameObjectSmooth toward the
+  hero in Shot Pause, Shoot Antic and Fire). Any rotation of unit scale is admitted and the actor keeps its z angle (`FsmActor`
+  rotation, drawn as the Climber's); the hurt box still turns by the placement's quarter.
+* `body: circle`: no frame carries a collider; the object's CircleCollider2D is its box (`Family::body`).
+* `points`: `Shot Spawn` and `Spit Effect`, the children the tree names, as entity handles and local offsets (`Env::points`):
+  CreateObject's spawn point is `Shot Spawn` turned by the object's angle.
+* `vary` / `unread_initials`: placements differ in `Distance Max` (12, or 18 for Fungus1_12's (4) and (5)), which the control record
+  carries (`vary_q16`) and the adapter writes after the tree starts, and in `Angle To Hero`'s initial value, which the tree writes
+  (GetAngleToTarget2D) before any action reads it, so the bank holds zero. The digest leaves both out.
+* `shot`: host/plant_turret.py checks the `Spike Ball` prefab (0.4 circle trigger, gravity 0.05, DamageHero 1) and cooks its sprite;
+  the guest's shot pool flies it (`ShotKind::SpikeBall`): aimed from the spawn point at the hero at 12 units/s (FireAtTarget,
+  spread 0), it breaks on terrain and on the hero.
+* The adapter starts a turning family's trees on its first step, where the hero is known (the tree reads the hero on entry).
+
+Actions added to the light tier from the IL (Assembly-CSharp.dll): GetRotation, iTweenRotateTo (iTween's clerp and the easeOutCirc
+/ easeInOutCirc / linear eases; the cook admits only those, a vector target, no delay, speed or loop), LookAt2dGameObjectSmooth (3
+degrees a frame, the goal not wrapped, as DoLookAt has it), RotateTo, GetAngleToTarget2D, FloatAddV2, FloatTestToBool,
+BoolTestMulti, WaitRandom, SetInvincible (a request; `HealthManager.invincible` starts as authored, true), CreateObject and
+FireAtTarget (a request the adapter turns into a pooled shot), ActivateGameObject of a child (a request), AudioPlaySimple's clip
+(`Env::one_shot`); Tk2dPlayAnimationWithEvents now raises its trigger event on the clip's trigger frame (`ClipInfo::trigger`,
+`fsm_actor::triggered`). Tests: shared/hk-sim tests/fsm3_kernel.rs (3), tests/fsm_actor.rs (3 turret scenarios on the cooked bank:
+asleep out of range or out of the cone, wake-idle-shoot-idle with a spit on Shoot's trigger frame, hide when the hero comes within
+5 units and no wake behind a floor).
+
+Walk `walk-plant-turret-kill` (card f11-from-19.mcd): the hk-walkplan route to under the turret at (22.4, 53.2) in Fungus1_11, then
+jumps timed off the Shoot clip (`HK_FSM_ACTOR_PLAY`), two hits; `HK_FSM_ACTOR_SHOTS` counts its spits. Not run yet.
+
+Not presented: the Cover and Under sprites (leaves in front, the dark hole behind; the tree detaches them at Initialise), the Spit
+Effect flash, Burst Grass, the wake and spit sounds, the Spike Ball's break and its return off the nail (`Nail Hit`), the corpse
+(the Death clip plays in place; the original flings `Corpse Plant Turret`). iTween starts on the state's entry frame; its own Start
+may begin a frame later.
+
+## Aluba (Lazy Flyer Enemy), 12-01
+
+Row `lazy_flyer` (Fungus1_26's one placement; Fungus3_48's is another digest and stays refused). Its `Lazy Flyer` tree flies
+the object left and right: Init takes its x and sets Left X and Right X 10 units either side (`Flight Distance`), then (both of
+SendRandomEvent's events lead to `Right` in the original) Right or Left sets the x scale to 1 or -1, draws Fly Speed 3 to 4 (Left's
+RandomFloat runs from -3 to -4, which the cook now admits: Random.Range takes its ends in either order), Fly plays `Fly` and sets
+the velocity for 2 s, Detect Turn sends TURN past either bound, Turn Pause waits 0 to 1 s still flying, Turn Anim plays `Turn` and
+decelerates by 0.95 a fixed step, Turn picks the other side. What the row needed:
+
+* `moves`: the object is a kinematic body (Rigidbody2D kinematic, gravity 0, a trigger box: no terrain contact) its tree moves.
+  The adapter keeps its velocity and x scale, runs the tree's 50 Hz fixed steps inside the 60 Hz tick (before the update), moves
+  it by the velocity each fixed step, mirrors its box and its sprite by the scale's sign, and starts its trees on the first step
+  (Init reads its position).
+* `scaled` (a uniform 0.83 placement scale is admitted) and `scale_x: 1.0` (SetScale writes x = 1 or -1 on the first step and
+  leaves y at 0.83, so the art and the box take x 1, y 0.83). `body: box`: the root BoxCollider2D, scaled. DamageHero 1, 1 HP.
+* No Death clip: the object is gone when it dies (the corpse is not presented).
+* DecelerateV2 on the light tier (on entry and every fixed step, the boss tier's rule; FIXED_ALWAYS). Every other light bank cooks
+  byte-identical to the base.
+
+Test: shared/hk-sim tests/fsm_actor.rs (the beat on the cooked bank: Fly at 3 to 4 units/s, the scale's sign with the velocity, a
+Turn at each end, 17.8 to 45.1 over a minute from a start at 31). Walk `walk-aluba-patrol` (card f26-from-25.mcd) watches the beat
+from the east shore (512 Fly, 513 Turn on `HK_FSM_ACTOR_PLAY`); over the acid the Knight of the first part cannot reach it, so no
+kill walk. Not run yet.

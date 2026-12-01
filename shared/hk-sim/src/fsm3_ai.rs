@@ -54,6 +54,10 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         // FaceAngle [gameObject, angleOffset]: the transform turned to the velocity's angle. The port draws its sprites unrotated,
         // so the angle goes nowhere. Finished unless every frame.
         r_stateless(c.flags)
+    } else if op == ai::GET_ANGLE_TO_TARGET2_D {
+        get_angle_to_target(c)
+    } else if op == ai::FIRE_AT_TARGET {
+        fire_at_target(c)
     } else if op == ai::DISTANCE_BETWEEN_POINTS2_D {
         // DistanceBetweenPoints2D [distanceResult, point1, point2]: Vector2.Distance.
         let (a, b) = ([c.comp(1, 0), c.comp(1, 1), 0], [c.comp(2, 0), c.comp(2, 1), 0]);
@@ -368,4 +372,40 @@ fn distance_fly(c: &mut Ctx<'_, '_>) -> u16 {
     e.vel = [v[0].clamp(-max, max), v[1].clamp(-max, max)];
     e.dirty |= crate::fsm3::DIRTY_VEL | crate::fsm3::DIRTY_VEL_X | crate::fsm3::DIRTY_VEL_Y;
     R_CONT
+}
+
+/// GetAngleToTarget2D of the owner [target, offsetX, offsetY, storeAngle]: `Atan2` from the object to the target plus the
+/// offset, in degrees, brought into [0, 360) (Assembly-CSharp.dll `DoGetAngle`). Finished unless every frame.
+#[inline(never)]
+fn get_angle_to_target(c: &mut Ctx<'_, '_>) -> u16 {
+    let b = c.skip();
+    let (me, you) = (c.target(), c.obj(b));
+    let (ox, oy) = (if c.is_none(b + 1) { 0 } else { c.fixed(b + 1) }, if c.is_none(b + 2) { 0 } else { c.fixed(b + 2) });
+    let e = c.env();
+    let (a, t) = (e.position_of(me), e.position_of(you));
+    let mut deg = crate::fsm3::atan2_deg(t[1] + oy - a[1], t[0] + ox - a[0]);
+    while deg < 0 {
+        deg += 360 << 16;
+    }
+    c.set(b + 3, deg);
+    r_stateless(c.flags)
+}
+
+/// FireAtTarget [gameObject, target, speed, position, spread]: on the object CreateObject made this step, a request
+/// (`Env::spawn`): the adapter aims it from where it makes it at the target's position plus `position`, turned by a
+/// `Random.Range(-spread, spread)` draw, at `speed` (Assembly-CSharp.dll `DoSetVelocity`). On any other object it does
+/// nothing on this tier. Finished unless every frame.
+#[inline(never)]
+fn fire_at_target(c: &mut Ctx<'_, '_>) -> u16 {
+    if c.obj(0) == crate::fsm3::ENT_SPAWNED {
+        let target = c.obj(1);
+        let (speed, spread) = (c.fixed(2), if c.is_none(4) { 0 } else { c.fixed(4) });
+        let offset = if c.is_none(3) { [0; 2] } else { [c.comp(3, 0), c.comp(3, 1)] };
+        let s = &mut c.env().spawn;
+        s.target = target;
+        s.speed = speed;
+        s.spread = spread;
+        s.offset = offset;
+    }
+    r_stateless(c.flags)
 }

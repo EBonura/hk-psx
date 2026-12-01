@@ -234,6 +234,8 @@ pub enum ActorController {
         family: u8,
         clips: [u16; 8],
         trigger: [i32; 4],
+        /// The placement's initial values of the family's varying variables (`fsm_actor::Family::vary`, Q16.16).
+        vary: [i32; 2],
     },
     /// Source object with no FSM and no Rigidbody2D: `playAutomatically` loops
     /// the default clip where it stands, so the nail is the only interaction.

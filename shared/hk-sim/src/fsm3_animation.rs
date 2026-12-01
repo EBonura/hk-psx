@@ -10,16 +10,20 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         start(c, id);
         r_stateless(c.flags)
     } else if op == animation::TK2D_PLAY_ANIMATION_WITH_EVENTS {
-        // Tk2dPlayAnimationWithEvents [gameObject, clip, triggerEvent, completeEvent]: starts the clip, then stays active
-        // and raises the complete event once it is over. The light tier has no frame triggers.
+        // Tk2dPlayAnimationWithEvents [gameObject, clip, triggerEvent, completeEvent]: starts the clip, then stays active,
+        // raising the trigger event on the step the clip's trigger frame comes up (as the adapter says, `Env::trigger_frame`)
+        // and the complete event once it is over.
         let b = c.skip();
         if c.phase == PH_ENTER {
             let id = c.int(b) as u32;
             start(c, id);
             return R_CONT;
         }
-        let complete = c.event(b + 2);
-        if c.env().anim_left == 0 && complete != NONE8 {
+        let (trigger, complete) = (c.event(b + 1), c.event(b + 2));
+        let e = c.env();
+        if e.trigger_frame && trigger != NONE8 {
+            r_with(false, trigger)
+        } else if e.anim_left == 0 && complete != NONE8 {
             r_with(false, complete)
         } else {
             R_CONT

@@ -27,6 +27,25 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             c.env().dirty |= crate::fsm3::DIRTY_DETACH_CHILDREN;
         }
         crate::fsm3::R_FIN
+    } else if op == object::CREATE_OBJECT {
+        // CreateObject [gameObject, spawnPoint, position, rotation, storeObject, networkInstantiate, networkGroup]: a request
+        // (`Env::spawn`) the adapter turns into the prefab's object at the spawn point after the pass; `storeObject` takes
+        // `ENT_SPAWNED`, which the actions after it in the step (FireAtTarget) name. The cook admits no position or rotation
+        // override (cook3.rs). It always finishes.
+        let (prefab, point) = (c.obj(0), c.obj(1));
+        let s = &mut c.env().spawn;
+        *s = crate::fsm3::Spawn { count: 1, prefab, point, ..crate::fsm3::Spawn::NONE };
+        c.set_obj(4, crate::fsm3::ENT_SPAWNED);
+        crate::fsm3::R_FIN
+    } else if op == object::ACTIVATE_GAME_OBJECT {
+        // ActivateGameObject [gameObject, activate, recursive, resetOnExit]: switching one of the actor's children on is a
+        // request (`FX_CHILD_ON`, an effect sprite the adapter presents); the tier keeps no other objects. Finished unless
+        // every frame.
+        let t = c.obj(0);
+        if t != ENT_SELF && c.env().point(t).is_some() && c.bit(1) {
+            c.env().fx |= crate::fsm3::FX_CHILD_ON;
+        }
+        r_stateless(c.flags)
     } else if op == object::GET_HERO {
         // GetHero [storeResult]: HeroController.instance's GameObject. It always finishes.
         c.set_obj(0, hk_format::fsm3::ENT_HERO);
