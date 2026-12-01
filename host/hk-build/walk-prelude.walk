@@ -17,13 +17,12 @@ def roller_y i32(blocker_roller::ROLLER + 8)
 def row (i < 32 ? HK_ACT + 8 * i : blocker_roller::ROLLER + 4)
 def live (i < 32 || $roller)
 # A live bodied foe in that side's swing box, the overhead box, a jump's reach, or close enough to keep a Focus from starting.
-# A melee foe's guard (HK_ACT_GUARD: 1 attacking, 2 shield up, 3 open, 0 a foe that reports none): a player swings only at
-# an open foe (a shield bounces the nail, an attack trades blows), backs out of an attack, and heals between rounds while a
-# duelling foe stands off. `open` holds for every foe that reports no guard, so walks without such foes are unchanged.
+# A melee foe's guard (HK_ACT_GUARD: 1 attacking, 2 shield up, 3 open, 0 a foe that reports none): a player casts at a
+# shield and heals while a duelling foe stands off. (Swinging only at an open Moss Knight, and stepping out of its attacks,
+# were tried on 12-01 and lost all three Moss Knight walks: its shield is up nearly whenever he is in reach.)
 def guard (i < 32 ? u8(HK_ACT_GUARD + i) : 0)
-def open ($guard == 0 || $guard == 3)
-def foe_left any(i in 0..33: let ax = i32($row), dx = ax - i32(HK_PLAYER_X), dy = i32($row + 4) - i32(HK_PLAYER_Y) in $live && ax != 2147483647 && $open && (dy >= -(2 * 65536 + 26214) && dy <= 65536 + 39321 && abs(dx) <= 3 * 65536 + 13107 && dx < 0))
-def foe_right any(i in 0..33: let ax = i32($row), dx = ax - i32(HK_PLAYER_X), dy = i32($row + 4) - i32(HK_PLAYER_Y) in $live && ax != 2147483647 && $open && (dy >= -(2 * 65536 + 26214) && dy <= 65536 + 39321 && abs(dx) <= 3 * 65536 + 13107 && dx >= 0))
+def foe_left any(i in 0..33: let ax = i32($row), dx = ax - i32(HK_PLAYER_X), dy = i32($row + 4) - i32(HK_PLAYER_Y) in $live && ax != 2147483647 && (dy >= -(2 * 65536 + 26214) && dy <= 65536 + 39321 && abs(dx) <= 3 * 65536 + 13107 && dx < 0))
+def foe_right any(i in 0..33: let ax = i32($row), dx = ax - i32(HK_PLAYER_X), dy = i32($row + 4) - i32(HK_PLAYER_Y) in $live && ax != 2147483647 && (dy >= -(2 * 65536 + 26214) && dy <= 65536 + 39321 && abs(dx) <= 3 * 65536 + 13107 && dx >= 0))
 def foe_up any(i in 0..33: let ax = i32($row), dx = ax - i32(HK_PLAYER_X), dy = i32($row + 4) - i32(HK_PLAYER_Y) in $live && ax != 2147483647 && (abs(dx) <= 65536 + 26214 && dy >= 19660 && dy <= 2 * 65536 + 52428))
 def foe_jump any(i in 0..33: let ax = i32($row), dx = ax - i32(HK_PLAYER_X), dy = i32($row + 4) - i32(HK_PLAYER_Y) in $live && ax != 2147483647 && (abs(dx) <= 3 * 65536 && dy > 65536 + 39321 && dy <= 5 * 65536))
 def foe_near any(i in 0..33: let ax = i32($row), dx = ax - i32(HK_PLAYER_X), dy = i32($row + 4) - i32(HK_PLAYER_Y) in $live && ax != 2147483647 && (abs(dx) <= 10 * 65536 && abs(dy) <= 5 * 65536))
@@ -58,11 +57,15 @@ def volley_near any(i in 0..32: let v = u8(HK_ACT_VOLLEY + i) in v != 0 && v <= 
 # helps where the floor reaches 5.6 past it (walk.rs `dodge`); on a floor it shares, the fight goes on as before.
 def gas_x let k = min(i in 0..32: let dy = i32($arow + 4) - i32(HK_PLAYER_Y) in u8(HK_ACT_GAS + i) != 0 && i32($arow) != 2147483647 && abs(i32($arow) - i32(HK_PLAYER_X)) < 367002 && dy > -327680 && dy < 131072 ? i : 32) in k < 32 ? i32(HK_ACT + 8 * k) : 2147483647
 def shot_near any(j in 0..8: i32($vrow) != 2147483647 && abs(i32($vrow) - i32(HK_PLAYER_X)) < 786432 && abs(i32($vrow + 4) - i32(HK_PLAYER_Y)) < 786432)
-# A duelling foe's attack within 4.5 units at his height on that side (something to back out of), and a Focus in a duel:
-# every foe within 10 units reports a guard, is open and stands at least 6 units off.
-def melee_left any(i in 0..32: let ax = i32($arow), dx = ax - i32(HK_PLAYER_X), dy = i32($arow + 4) - i32(HK_PLAYER_Y) in ax != 2147483647 && u8(HK_ACT_GUARD + i) == 1 && dx < 0 && dx >= -294912 && abs(dy) <= 3 * 65536)
-def melee_right any(i in 0..32: let ax = i32($arow), dx = ax - i32(HK_PLAYER_X), dy = i32($arow + 4) - i32(HK_PLAYER_Y) in ax != 2147483647 && u8(HK_ACT_GUARD + i) == 1 && dx >= 0 && dx <= 294912 && abs(dy) <= 3 * 65536)
+# A Focus in a duel: every foe within 10 units reports a guard, is open and stands at least 6 units off.
 def duel_calm $foe_near && !any(i in 0..33: let ax = i32($row), dx = ax - i32(HK_PLAYER_X), dy = i32($row + 4) - i32(HK_PLAYER_Y) in $live && ax != 2147483647 && abs(dx) <= 10 * 65536 && abs(dy) <= 5 * 65536 && ($guard != 3 || abs(dx) < 6 * 65536))
+# A shield is up on a foe ahead at his height within 10 units: a Moss Knight's shield stops the nail but not Vengeful Spirit
+# (`Wake` tags him Spell Vulnerable), so a player casts at it while SOUL pays and he has masks to spare (below that SOUL heals).
+def shield_left any(i in 0..32: let dx = i32($arow) - i32(HK_PLAYER_X), dy = i32($arow + 4) - i32(HK_PLAYER_Y) in i32($arow) != 2147483647 && u8(HK_ACT_GUARD + i) == 2 && dx < 0 && dx >= -(10 * 65536) && abs(dy) <= 98304)
+def shield_right any(i in 0..32: let dx = i32($arow) - i32(HK_PLAYER_X), dy = i32($arow + 4) - i32(HK_PLAYER_Y) in i32($arow) != 2147483647 && u8(HK_ACT_GUARD + i) == 2 && dx >= 0 && dx <= 10 * 65536 && abs(dy) <= 98304)
+def cast_ok $ready && u32(HK_SOUL) >= 33 && u32(HK_HEALTH) > 2 && u32(HK_WALK_READY) == 1
+def cast_left $cast_ok && $shield_left
+def cast_right $cast_ok && $shield_right
 def focus u32(HK_HEALTH) < u32(HK_HEALTH_MAX) && (u32(HK_SOUL) >= 33 || u32(HK_FOCUS_LOCKED) == 1) && (u32(HK_WALK_READY) == 1 || u32(HK_FOCUS_LOCKED) == 1) && (!$foe_near || $duel_calm)
 # A live foe ahead on that side within 5 units at the Knight's height (something to get away from), and few masks left.
 def chaser_left any(i in 0..33: let ax = i32($row), dx = ax - i32(HK_PLAYER_X), dy = i32($row + 4) - i32(HK_PLAYER_Y) in $live && ax != 2147483647 && dx < 0 && dx >= -(5 * 65536) && abs(dy) <= 3 * 65536)

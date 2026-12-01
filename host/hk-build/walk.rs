@@ -589,6 +589,15 @@ fn units(value: f64) -> String {
 /// Swing at a foe on `side` if one is inside the swing's box and the nail is ready, then wait for the
 /// nail. Both steps take no time when there is nothing to strike: the `strike_*` expression (walk-prelude.walk)
 /// is false once the swing has started or there is no foe.
+/// Cast Vengeful Spirit at a shielded foe on `side` (`cast_*`, walk-prelude.walk): face it, then a tap of at most 8 polls
+/// (a longer hold is a Focus). No time at all when there is none or SOUL does not pay.
+fn cast_one(out: &mut String, label: &str, side: &str) {
+    let toward = if side == "right" { "i32(HK_PLAYER_FACING) < 0" } else { "i32(HK_PLAYER_FACING) > 0" };
+    let _ = writeln!(out, "hold {side} until expr !($cast_{side} && {toward}) timeout 10 # {label}: face the shield {side}");
+    let _ = writeln!(out, "hold circle until expr !$cast_{side} || (u32(HK_INPUT_POLLS) & 7) == 0 timeout 30 # {label}: cast {side}");
+    let _ = writeln!(out, "wait until HK_NAIL_BUSY == 0 timeout 90");
+}
+
 fn strike_one(out: &mut String, label: &str, side: &str) {
     // A tick of the pad turns him to face the foe, and none at all when he already does (a ledge a unit
     // wide has no room for a step); the swing is then the button alone, so the wait for the nail to
@@ -645,9 +654,6 @@ fn dodge(out: &mut String, label: &str, floor: Option<(f64, f64)>) {
     let hi = ((hi - DODGE_BAND) * ONE as f64).round() as i64;
     let _ = writeln!(out, "hold right until expr !($fire_dir > 0 && i32(HK_PLAYER_X) < {hi}) timeout 120 # {label}: off a volley's line, right");
     let _ = writeln!(out, "hold left until expr !($fire_dir < 0 && i32(HK_PLAYER_X) > {lo}) timeout 120 # {label}: off a volley's line, left");
-    // Out of a duelling foe's attack (`melee_*`, HK_ACT_GUARD 1): step away while it swings, as far as the floor allows.
-    let _ = writeln!(out, "hold left until expr !($melee_right && i32(HK_PLAYER_X) > {lo}) timeout 60 # {label}: back out of an attack, left");
-    let _ = writeln!(out, "hold right until expr !($melee_left && i32(HK_PLAYER_X) < {hi}) timeout 60 # {label}: back out of an attack, right");
     // Away from a gassing Shaker that is off this floor (one the fight cannot reach), only where the floor reaches past
     // its cloud (5.6 units from it). A Shaker on the floor is fought as before (walk-shaker-fight): stepping away from
     // it whenever it winds up would never let the nail reach it.
@@ -1087,9 +1093,11 @@ pub fn macros(text: &str) -> Result<String> {
                 for round in 1..=rounds {
                     let _ = writeln!(out, "hold right until expr $gap_right == 0{stop_right}{fire} timeout 300 # {label}: round {round}, close on the right");
                     dodge(&mut out, label, bounds);
+                    cast_one(&mut out, label, "right");
                     strike_one(&mut out, label, "right");
                     let _ = writeln!(out, "hold left until expr $gap_left == 0{stop_left}{fire} timeout 300 # {label}: round {round}, close on the left");
                     dodge(&mut out, label, bounds);
+                    cast_one(&mut out, label, "left");
                     strike_one(&mut out, label, "left");
                     if heals {
                         heal(&mut out, label, bounds);
