@@ -56,6 +56,11 @@ class Packets(int):
         value.on_screen = min(grid, on_screen)
         return value
 
+    def __reduce__(self):
+        # Pickling (pack_scenes' scene workers return entries holding these) must call __new__
+        # with both counts; the int default passes only the grid.
+        return (Packets, (int(self), self.on_screen))
+
 
 def cells_in_window(span_q8: int, texels: int, steps: list[int], window: int) -> int | None:
     """Most grid cells along one axis that a `window`-pixel stretch can touch.

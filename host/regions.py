@@ -731,11 +731,15 @@ def precook_parallel(pending,fingerprints,out):
     print(f'Precooking {sum(len(v) for v in misses.values())} regions across {len(misses)} scenes '
           f'as {len(first)+len(queue)} items with {workers} workers',flush=True)
     started=time.monotonic()
-    logs=ROOT/'.hkpsx'/'precook-logs';logs.mkdir(parents=True,exist_ok=True)
+    logs=ROOT/'.hkpsx'/'precook-logs'
+    if logs.is_dir():shutil.rmtree(logs)  # this cook's logs only
+    logs.mkdir(parents=True,exist_ok=True)
     def spawn(item):
         scene,lo,hi=item
-        handle=(logs/f'scene-{scene}-{lo}.log').open('w')
-        proc=subprocess.Popen([sys.executable,str(Path(__file__).resolve()),'--precook',str(scene),'--chunks',f'{lo}:{hi}'],
+        # Appended, so a retried item keeps the crashed attempt's log; -X faulthandler writes the
+        # Python stack of a worker killed by a signal into it (the 11-30 crashes left no report).
+        handle=(logs/f'scene-{scene}-{lo}.log').open('a')
+        proc=subprocess.Popen([sys.executable,'-X','faulthandler',str(Path(__file__).resolve()),'--precook',str(scene),'--chunks',f'{lo}:{hi}'],
                               cwd=ROOT,stdout=handle,stderr=subprocess.STDOUT)
         proc.log_path=logs/f'scene-{scene}-{lo}.log';proc.log_handle=handle;proc.item=item;return proc
     def finish(proc):
@@ -767,7 +771,7 @@ def prime_typetrees():
     if it keeps crashing the cook goes on and workers ask for what they need as before."""
     import time
     for attempt in range(8):
-        result=subprocess.run([sys.executable,str(Path(__file__).resolve()),'--prime-typetrees'],cwd=ROOT)
+        result=subprocess.run([sys.executable,'-X','faulthandler',str(Path(__file__).resolve()),'--prime-typetrees'],cwd=ROOT)
         if result.returncode==0:return
         # 11-30 m2: three crashes in a row at the start of a cook under load; a start takes a second.
         print(f'Type tree priming failed with status {result.returncode} (attempt {attempt+1} of 8)',flush=True)
