@@ -718,3 +718,31 @@ fn set_fsm_bool_writes_another_fsm_of_the_tree() {
     assert!(!run.tree().bit_value(1, 0));
     assert!(!run.tree().bit_value(0, 0));
 }
+
+#[test]
+fn add_force2d_random_int_circle_collider_and_sprite_scale() {
+    use hk_sim::fsm3 as k;
+    // AddForce2d (owner, every fixed step) [Force, atPosition None, vector None, x 50, y None, vector3 None]: 50 * 0.02 = 1
+    // a fixed step; RandomInt [3, 3, cell0, inclusive]; SetCircleCollider (owner) [false]; Tk2dSpriteSetScale (owner)
+    // [(-1, 1, 1), everyframe false].
+    let mut f = fsm(vec![state(
+        &[],
+        vec![
+            act(4, ops::transform::ADD_FORCE2D, f3::F_OWNER | f3::F_FIXED, vec![lit(0), none(), none(), lit(50), none(), none()]),
+            act(1, ops::math::RANDOM_INT, 0, vec![lit(3), lit(3), cell(0), lit(1)]),
+            act(11, ops::collider::SET_CIRCLE_COLLIDER, f3::F_OWNER, vec![lit(0)]),
+            act(7, ops::animation::TK2D_SPRITE_SET_SCALE, f3::F_OWNER, vec![op(T_CONST, 0), lit(0)]),
+        ],
+    )]);
+    f.pool = vec![-65536, 65536, 65536];
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    // On entry: one push of 50 * 1311 >> 16.
+    let push = psx_math::int32::mul_shr_i32(50 << 16, 1311, 16);
+    assert_eq!(run.env.vel, [push, 0]);
+    assert_eq!(run.tree().cell(0, 0), 3);
+    assert_eq!(run.env.collider, k::COLLIDER_CIRCLE);
+    assert_eq!(run.env.sprite_scale, [-65536, 65536]);
+    run.tree().step(k::PH_FIXED);
+    assert_eq!(run.env.vel, [2 * push, 0], "every fixed step");
+}

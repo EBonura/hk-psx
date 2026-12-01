@@ -44,6 +44,9 @@ const ACTIVE: &[&str] = &[
 /// Action types that write a string variable: a tree holding one cannot treat its string variables as constants.
 const STRING_WRITERS: &[&str] = &["SetStringValue", "BuildString", "ConvertIntToString", "ConvertFloatToString", "ConvertBoolToString", "GetPlayerDataString", "GetFsmString", "GetNextChild", "GetName"];
 
+/// Types whose `everyFrame` runs in `OnFixedUpdate`, not `OnUpdate`, on every tree (read from the original's methods).
+const FIXED_EVERY: &[&str] = &["AddForce2d"];
+
 /// Action types whose callbacks run in the fixed-step pass whatever their parameters say.
 const FIXED_ALWAYS: &[&str] = &["IdleBuzz", "ChaseObject", "Decelerate"];
 
@@ -854,7 +857,7 @@ impl<'a> Enc<'a> {
         // pass; the stay-active types run in the update pass always.
         let (every, fixed, late) = (flags & F_UPDATE != 0, flags & F_FIXED != 0, flags & F_LATE != 0);
         flags = flags & F_OWNER;
-        let boss_fixed = self.tree.boss && every && !fixed && !late && BOSS_FIXED_EVERY.contains(&short);
+        let boss_fixed = every && !fixed && !late && (FIXED_EVERY.contains(&short) || (self.tree.boss && BOSS_FIXED_EVERY.contains(&short)));
         if boss_fixed {
             flags |= F_FIXED;
         } else if (every && !fixed && !late) || ACTIVE.contains(&short) {

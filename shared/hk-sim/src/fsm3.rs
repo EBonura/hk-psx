@@ -175,6 +175,10 @@ pub struct Env {
     pub hp: i32,
     /// The clip SetAudioClip put on the actor's AudioSource (a cooked string id), with `SOUND_CLIP`.
     pub audio_clip: u32,
+    /// SetCircleCollider switched the actor's circle collider (`COLLIDER_*`).
+    pub collider: u8,
+    /// Tk2dSpriteSetScale's sprite scale (x, y; Q16.16), with `DIRTY_SPRITE_SCALE`.
+    pub sprite_scale: [i32; 2],
     /// The clip playing reached its trigger frame this step (tk2d's frame event, which Tk2dWatchAnimationEvents raises).
     pub trigger_frame: bool,
     /// The FlingObjectsFromGlobalPool request of this step (fling.rs; `count` 0: none).
@@ -216,6 +220,10 @@ pub const DIRTY_FACING: u8 = 2;
 pub const DIRTY_VEL_X: u8 = 4;
 pub const DIRTY_VEL_Y: u8 = 8;
 pub const DIRTY_SCALE: u8 = 16;
+pub const DIRTY_SPRITE_SCALE: u8 = 32;
+/// `Env::collider`: SetCircleCollider wrote the collider's `enabled` (its value in the next bit).
+pub const COLLIDER_CIRCLE: u8 = 1;
+pub const COLLIDER_CIRCLE_ON: u8 = 2;
 /// The actor's own looping AudioSource was told to play or stop this step (`SOUND_LOOP`); `SOUND_LOOP_ON` says the last
 /// order was play. `SOUND_RANDOM`: AudioPlayRandom played a one-shot (`Env::sound_pick`, at `Env::pitch`).
 pub const SOUND_LOOP: u8 = 4;
@@ -268,6 +276,8 @@ impl Env {
             sound_pick: 0,
             health: 0,
             hp: 0,
+            collider: 0,
+            sprite_scale: [crate::ONE; 2],
             trigger_frame: false,
             fling: crate::fling::Fling { object: 0, count: 0, origin: [0; 2], speed: [0; 2], angle: [0; 2], variation: [0; 2], seed: 0 },
             audio_clip: 0,
@@ -803,7 +813,7 @@ pub fn refuse(_c: &mut Ctx<'_, '_>, _op: u8) -> u16 {
 fn dispatch(c: &mut Ctx<'_, '_>, family: u8, op: u8) -> u16 {
     use crate::{
         fsm3_ai, fsm3_animation, fsm3_audio, fsm3_events, fsm3_flow, fsm3_fx, fsm3_math, fsm3_object,
-        fsm3_combat, fsm3_playerdata, fsm3_raycast, fsm3_timers, fsm3_transform,
+        fsm3_collider, fsm3_combat, fsm3_playerdata, fsm3_raycast, fsm3_timers, fsm3_transform,
     };
     // A boss tree runs the boss tier's handlers, which act on its scene objects (fsm3_world.rs).
     #[cfg(feature = "boss")]
@@ -822,6 +832,7 @@ fn dispatch(c: &mut Ctx<'_, '_>, family: u8, op: u8) -> u16 {
         8 => fsm3_object::entry(c, op),
         9 => fsm3_audio::entry(c, op),
         10 => fsm3_fx::entry(c, op),
+        11 => fsm3_collider::entry(c, op),
         12 => fsm3_combat::entry(c, op),
         13 => fsm3_playerdata::entry(c, op),
         _ => refuse(c, op),

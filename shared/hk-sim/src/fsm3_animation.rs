@@ -24,6 +24,17 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         } else {
             R_CONT
         }
+    } else if op == animation::TK2D_SPRITE_SET_SCALE {
+        // Tk2dSpriteSetScale [gameObject, scale, everyframe]: the tk2dSprite's scale (x and y; the sprite is flat). The action's
+        // own `everyframe` field is spelled so the cooker keeps it as an operand: the tier sets the scale on entry only.
+        let b = c.skip();
+        if c.target() == hk_format::fsm3::ENT_SELF {
+            let s = [c.comp(b, 0), c.comp(b, 1)];
+            let e = c.env();
+            e.sprite_scale = s;
+            e.dirty |= crate::fsm3::DIRTY_SPRITE_SCALE;
+        }
+        crate::fsm3::R_FIN
     } else if op == animation::TK2D_PLAY_FRAME {
         // Tk2dPlayFrame [gameObject, frame]: the clip runs at 12 fps, five 60 Hz ticks a frame.
         let frame = c.int(c.skip());
