@@ -408,7 +408,6 @@ pub fn render(
             (0, sim_clock)
         };
         let talks = npc.source_id != grubfather::GRUBFATHER_SOURCE;
-        crate::scene_sfx::myla_sing(slot != 0 && talks);
         let frame = clip_frame(room, npc.clip_base as usize + slot, age);
         // Myla's pickaxe: the strike frame of her Idle clip (scene_sfx::myla_strike).
         if slot == 0 && talks {

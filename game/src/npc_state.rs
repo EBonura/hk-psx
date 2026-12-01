@@ -9,6 +9,11 @@
 pub struct NpcConversation {
     pub pages: &'static [&'static [&'static str]],
     pub advance_page: usize,
+    /// The voice its states play as the box comes up (scene_sfx events, one at random; Elderbug's `Normal` plays
+    /// `Elderbug_03`, his other states one of five).
+    pub voice: &'static [u8],
+    /// It ends at the counter's shelf: one of its states sends `DO SHOP OPEN` (Iselda's `To Shop`).
+    pub shop: bool,
 }
 /// One talkable NPC: where its prompt sits, and every conversation the cook
 /// could decide, in the order a player hears them.
@@ -123,6 +128,9 @@ pub struct Event {
     pub opened: bool,
     pub advanced: bool,
     pub closed: bool,
+    /// The box closed on a conversation that ends at the shelf (`NpcConversation::shop`), however it was closed: the
+    /// source runs `To Shop` once the last line is through, and the port's O closes early.
+    pub shop: bool,
 }
 
 /// An open NPC conversation. The tablet's `State` owns a list of world
@@ -219,18 +227,18 @@ impl Convo {
         }
         let mut event = Event::default();
         if let Some(id) = self.active {
-            let pages = lines[id].conversations[self.entry].pages.len();
-            if lines[id].scene != scene || pressed & CIRCLE != 0 {
+            let conversation = &lines[id].conversations[self.entry];
+            let pages = conversation.pages.len();
+            if lines[id].scene != scene {
                 self.cancel();
                 event.closed = true;
+            } else if pressed & CIRCLE != 0 || (pressed & CROSS != 0 && self.page + 1 >= pages) {
+                self.cancel();
+                event.closed = true;
+                event.shop = conversation.shop;
             } else if pressed & CROSS != 0 {
-                if self.page + 1 < pages {
-                    self.page += 1;
-                    event.advanced = true;
-                } else {
-                    self.cancel();
-                    event.closed = true;
-                }
+                self.page += 1;
+                event.advanced = true;
             }
         } else {
             self.prompt = if eligible && !self.release {
@@ -315,15 +323,15 @@ mod tests {
             conversations: &[
                 NpcConversation {
                     pages: &[&["intro a"], &["intro b"]],
-                    advance_page: 1,
+                    advance_page: 1, voice: &[], shop: false,
                 },
                 NpcConversation {
                     pages: &[&["history"]],
-                    advance_page: 0,
+                    advance_page: 0, voice: &[], shop: false,
                 },
                 NpcConversation {
                     pages: &[&["generic"]],
-                    advance_page: 1,
+                    advance_page: 1, voice: &[], shop: false,
                 },
             ],
             choices: &[],
@@ -337,11 +345,11 @@ mod tests {
             conversations: &[
                 NpcConversation {
                     pages: &[&["meet"]],
-                    advance_page: 0,
+                    advance_page: 0, voice: &[], shop: false,
                 },
                 NpcConversation {
                     pages: &[&["repeat"]],
-                    advance_page: 1,
+                    advance_page: 1, voice: &[], shop: false,
                 },
             ],
             choices: &[],
@@ -536,12 +544,12 @@ mod tests {
         marker: [0, 0],
         slot: 0,
         conversations: &[
-            NpcConversation { pages: &[&["intro"], &["main"]], advance_page: 2 },
-            NpcConversation { pages: &[&["history"]], advance_page: 1 },
-            NpcConversation { pages: &[&["generic"]], advance_page: 1 },
-            NpcConversation { pages: &[&["crossroads intro"], &["main"]], advance_page: 2 },
-            NpcConversation { pages: &[&["sly"]], advance_page: 1 },
-            NpcConversation { pages: &[&["greenpath"]], advance_page: 1 },
+            NpcConversation { pages: &[&["intro"], &["main"]], advance_page: 2, voice: &[], shop: false },
+            NpcConversation { pages: &[&["history"]], advance_page: 1, voice: &[], shop: false },
+            NpcConversation { pages: &[&["generic"]], advance_page: 1, voice: &[], shop: false },
+            NpcConversation { pages: &[&["crossroads intro"], &["main"]], advance_page: 2, voice: &[], shop: false },
+            NpcConversation { pages: &[&["sly"]], advance_page: 1, voice: &[], shop: false },
+            NpcConversation { pages: &[&["greenpath"]], advance_page: 1, voice: &[], shop: false },
         ],
         choices: &[
             NpcChoice {
@@ -639,5 +647,58 @@ mod tests {
         convo.step(&ELDERBUG, &mut cursors, &mut pd, 1, Some(1001), true, CROSS);
         assert_eq!(cursors.get(0), 1);
         assert_eq!(convo.entry, 0, "the pages in front of the player stay");
+    }
+
+    // Iselda's cooked shape: `Meet` writes metIselda and the cursor on its first page and ends at her shelf (`To
+    // Shop`); `Convo 1` and `Repeat` end with the box.
+    static ISELDA: [NpcLines; 1] = [NpcLines {
+        scene: 67,
+        source_id: 8,
+        label: "Listen",
+        marker: [0, 0],
+        slot: 0,
+        conversations: &[
+            NpcConversation { pages: &[&["meet a"], &["meet b"]], advance_page: 0, voice: &[1], shop: true },
+            NpcConversation { pages: &[&["greet"]], advance_page: 0, voice: &[2], shop: false },
+        ],
+        choices: &[
+            NpcChoice { tests: &[Test { pred: Pred::Cursor(1), expect: true }], conversation: 1, advance_page: 0,
+                        effects: &[Effect::Cursor(2)] },
+            NpcChoice { tests: &[], conversation: 0, advance_page: 0, effects: &[Effect::Cursor(1), Effect::Field(0, 1)] },
+        ],
+    }];
+
+    #[test]
+    fn a_meeting_that_ends_at_the_shelf_says_so_however_it_closes() {
+        for close in [CROSS, CIRCLE] {
+            let (mut convo, mut cursors, mut pd) = (Convo::new(), Cursors::new(), Plain::default());
+            convo.step(&ISELDA, &mut cursors, &mut pd, 67, Some(8), true, 0);
+            assert!(convo.step(&ISELDA, &mut cursors, &mut pd, 67, Some(8), true, UP).opened);
+            assert_eq!((cursors.get(0), pd.fields[0]), (1, 1), "Meet writes as it is entered");
+            convo.step(&ISELDA, &mut cursors, &mut pd, 67, Some(8), true, 0);
+            let e = convo.step(&ISELDA, &mut cursors, &mut pd, 67, Some(8), true, close);
+            if close == CROSS {
+                assert!(e.advanced && !e.closed && !e.shop, "the first page is not the last");
+                convo.step(&ISELDA, &mut cursors, &mut pd, 67, Some(8), true, 0);
+                let e = convo.step(&ISELDA, &mut cursors, &mut pd, 67, Some(8), true, CROSS);
+                assert!(e.closed && e.shop);
+            } else {
+                assert!(e.closed && e.shop);
+            }
+        }
+        // Met: `Convo 1` closes with the box.
+        let (mut convo, mut cursors, mut pd) = (Convo::new(), Cursors::from_bits(1), Plain::default());
+        convo.step(&ISELDA, &mut cursors, &mut pd, 67, Some(8), true, 0);
+        convo.step(&ISELDA, &mut cursors, &mut pd, 67, Some(8), true, UP);
+        assert_eq!(convo.entry, 1);
+        convo.step(&ISELDA, &mut cursors, &mut pd, 67, Some(8), true, 0);
+        let e = convo.step(&ISELDA, &mut cursors, &mut pd, 67, Some(8), true, CROSS);
+        assert!(e.closed && !e.shop);
+        // A scene change closes without the shelf.
+        let (mut convo, mut cursors) = (Convo::new(), Cursors::new());
+        convo.step(&ISELDA, &mut cursors, &mut pd, 67, Some(8), true, 0);
+        convo.step(&ISELDA, &mut cursors, &mut pd, 67, Some(8), true, UP);
+        let e = convo.step(&ISELDA, &mut cursors, &mut pd, 1, None, true, 0);
+        assert!(e.closed && !e.shop);
     }
 }

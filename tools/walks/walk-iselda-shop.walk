@@ -1,5 +1,5 @@
 name walk-iselda-shop
-title Iselda's shop: from the Dirtmouth bench to door_mapper, UP into Room_mapper, the shelf at her counter, the Quill for 120 and the Bench Pin for 100, her meeting line, out by left1 to the door
+title Iselda's shop: from the Dirtmouth bench to door_mapper, UP into Room_mapper, the shelf at her counter, the Quill for 120 and the Bench Pin for 100, her meeting, which writes metIselda and ends at her shelf, out by left1 to the door
 max_ticks 9000
 sync poll
 # A seeded card (tools/seed_card.py hks6 from town-shop.mcd: the Dirtmouth bench and its 1,000 Geo, new-game PlayerData
@@ -8,7 +8,8 @@ sync poll
 # need (host/regions.py RUNTIME_GATES): a `Door Control` door, UP with the body on its strip (x 153.9 to 155.8).
 # Room_mapper's `Shop Region` is the strip x 15.9 to 18.9; on a fresh save her shelf lists Wayward Compass, the Quill,
 # then the pins, so DOWN once is the Quill and, once it has gone, DOWN once is the Bench Pin. Her talk trigger is
-# x 20.4 to 22.2: her chain's first conversation is `Meet` (ISELDA_MEET), with one of her voice clips.
+# x 20.4 to 22.2: her chain's first conversation is `Meet` (ISELDA_MEET, three pages, `Iselda_Shop_talk_01`), which writes
+# metIselda (HK_WORLD_PLAYER bit 23) as it is entered and ends in `To Shop`: `DO SHOP OPEN` brings her shelf up again.
 card town-mapper.mcd
 include title-continue.walk
 check start HK_GEO_WALLET == 1000 ; HK_REGION_ID == 100 ; HK_SHOP_OPENED == 0 ; HK_DEATHS == 0 ; expr (u32(HK_WORLD_PLAYER) & 0xC0000) == 0
@@ -34,10 +35,14 @@ check closed HK_SHOP_OPEN == 0 ; HK_SHOP_CLOSED == 1
 walk 21.3
 wait 10
 press up rest 20
-check meet HK_NPC_SOURCE == 8 ; HK_NPC_PAGE == 0
+check meet HK_NPC_SOURCE == 8 ; HK_NPC_PAGE == 0 ; HK_NPC_CONVERSATION == 1 ; expr (u32(HK_WORLD_PLAYER) & 0x800000) != 0
 loop meeting until HK_NPC_SOURCE == 0 max 8 timeout 1600
 press cross rest 30
 end
+wait 10
+check to-shop HK_SHOP_OPEN == 1 ; HK_SHOP_OPENED == 2 ; HK_SHOP_COUNTER == 2
+press circle rest 30
+check shelf-closed HK_SHOP_OPEN == 0
 hold left until HK_REGION_ID == 100 timeout 900
 wait until HK_GAME_MODE == 1 timeout 1800
 wait until HK_WALK_READY == 1 timeout 300
