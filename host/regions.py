@@ -5,6 +5,33 @@ layer intersecting its camera range at the existing quality settings. A region
 that exceeds a fixed budget is split spatially, never silently truncated.
 """
 import sys
+import os as _os
+
+
+def _install_read_trace():
+    """Record every file this process reads from the checkout's source folders (host, tools,
+    shared, game), from the first import on: a region's reuse depends on those (data tables,
+    Rust constants a cooker parses) as much as on the modules it imports."""
+    root=_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+    reads=set();sys.modules[__name__].__dict__['_READS']=reads
+    tracked=tuple(_os.path.join(root,d)+_os.sep for d in ('host','tools','shared','game'))
+    def hook(event,args):
+        if event!='open':return
+        try:
+            path,mode,flags=args
+            if not isinstance(path,(str,bytes,_os.PathLike)):return
+            if isinstance(mode,str):
+                if any(c in mode for c in 'wax+'):return
+            elif flags & (_os.O_WRONLY|_os.O_RDWR|_os.O_CREAT|_os.O_APPEND):return
+            full=_os.path.abspath(_os.fsdecode(path))
+            if full.startswith(tracked) and '__pycache__' not in full:reads.add(full)
+        except Exception:
+            pass
+    sys.addaudithook(hook)
+
+
+_install_read_trace()
+
 import argparse
 import copy
 import hashlib
@@ -486,15 +513,19 @@ def cook_fingerprints(source):
     from quality import SCENERY_MAX_AXIS, STATIC_PAGE_BUDGET, TEXTURE_BUDGET, ROOM_BYTE_BUDGET, SCENERY_TEXEL_CAP, SCENERY_SCENE_CAPS
     def sha(path):
         with Path(path).open('rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
-    code=hashlib.sha256()
+    code=hashlib.sha256(b'region-key-2\n')
     # host/cook_inputs.txt is the shared list. Its postpass section is the whole
     # difference between the two caches this feeds: the build hashes the file
     # entire, so a postpass change re-runs the cook, while a base region's key
     # stops at the divider so that same change reuses all 693 cooked packs.
+    # Its Python modules are not hashed here: each region's receipt records the modules its cook
+    # imported and the source files it read (region_code_modules), so an edit to one enemy's
+    # cooker recooks the regions that loaded it, not every region. The other listed files (the
+    # lock, the JSON tables, the Rust helper) stay in this key for every region.
     for line in (ROOT/'host/cook_inputs.txt').read_text().splitlines():
         if line.strip()=='# --- postpass only ---':break
         line=line.strip()
-        if not line or line.startswith('#'):continue
+        if not line or line.startswith('#') or line.endswith('.py'):continue
         code.update(f'{line}:{sha(ROOT/line)}\n'.encode())
     code.update(json.dumps([SCENERY_MAX_AXIS,STATIC_PAGE_BUDGET,TEXTURE_BUDGET,ROOM_BYTE_BUDGET,SCENERY_TEXEL_CAP,sorted(SCENERY_SCENE_CAPS.items())]).encode())
     inputs={};interim=ROOT/'.hkpsx/regions-source-inputs.json'
@@ -561,11 +592,30 @@ def loaded_repo_modules():
     return found
 
 
+def read_repo_files():
+    """Every file of host/, tools/, shared/ and game/ this process has read, with its sha256
+    (_install_read_trace at the top of this file)."""
+    found={}
+    for full in sorted(_READS):
+        path=Path(full)
+        if path.is_relative_to(ROOT) and path.is_file():
+            rel=str(path.relative_to(ROOT));found[rel]=_module_sha(rel)
+    return found
+
+
 def region_code_modules():
-    """The imported modules a region's reuse depends on: all of them except the files the
-    list names as postpass-only (their changes never reach a region's bytes by design)."""
-    skip=postpass_only_inputs()
-    return {rel:sha for rel,sha in sorted(loaded_repo_modules().items()) if rel not in skip}
+    """What a region's reuse depends on besides its spec and the retail source: every module of
+    this checkout its process imported and every source file it read, except the files the list
+    names as postpass-only (their changes never reach a region's bytes by design).
+
+    A module's code can only change a region if it ran in the process that cooked it, and it can
+    only run there if it was imported, so a cooker an enemy family alone uses (mawlek.py: 6 of
+    1,078 regions on 11-30) recooks only the regions whose cook loaded it. Processes are reused
+    across a run of regions, so the set is a superset (everything loaded up to that region)."""
+    # The list itself is read to build these keys, not by a cook; what it says is in the key already.
+    skip=postpass_only_inputs()|{'host/cook_inputs.txt'}
+    found=dict(loaded_repo_modules());found.update(read_repo_files())
+    return {rel:sha for rel,sha in sorted(found.items()) if rel not in skip}
 
 
 def record_imported_modules():
@@ -577,7 +627,7 @@ def record_imported_modules():
         fcntl.flock(lock,fcntl.LOCK_EX)
         try:data=json.loads(path.read_text())
         except (OSError,ValueError):data={}
-        data.update(loaded_repo_modules())
+        data.update(loaded_repo_modules());data.update(read_repo_files())
         temp=path.with_suffix(f'.{os.getpid()}.tmp')
         temp.write_text(json.dumps(data,sort_keys=True,indent=1));temp.replace(path)
 
@@ -723,12 +773,13 @@ def precook_parallel(pending,fingerprints,out):
     the parent loop that follows reuses every worker result through the per-region cache.
     """
     import time
-    misses={}
+    misses={};hits={}
     for index,region in enumerate(pending):
         destination=out/f'region-{index+1:03}'
-        if cached_cook(destination,cook_cache_key(region,fingerprints)) is None:
-            misses.setdefault(region['scene_id'],[]).append(index+1)
-    if not misses:return
+        cooked=cached_cook(destination,cook_cache_key(region,fingerprints))
+        if cooked is None:misses.setdefault(region['scene_id'],[]).append(index+1)
+        else:hits[index+1]=cooked
+    if not misses:return hits
     workers=cook_jobs()
     first,queue=precook_items(misses,workers)
     print(f'Precooking {sum(len(v) for v in misses.values())} regions across {len(misses)} scenes '
@@ -766,6 +817,9 @@ def precook_parallel(pending,fingerprints,out):
     drain(first,1)
     drain(queue,workers)
     print(f'Precook finished in {time.monotonic()-started:.1f}s',flush=True)
+    # The hits were verified above and no worker touched them: the parent loop need not ask again
+    # (each check is a helper process; asking twice cost about 40 s a build).
+    return hits
 
 
 def prime_typetrees():
@@ -1211,7 +1265,8 @@ def main():
     pending=fixed_regions();regions=[]
     lap('start')
     prime_typetrees();lap('type tree priming')
-    if not args.serial:precook_parallel(pending,fingerprints,out);lap('precook')
+    hits={}
+    if not args.serial:hits=precook_parallel(pending,fingerprints,out);lap('precook')
     report={'format':'HKREGIONS01','complete':False,'initial_chunk_id':1,'scenes':[],
             'regions':regions,'quality':{'scenery_max_axis':SCENERY_MAX_AXIS,'static_page_budget':STATIC_PAGE_BUDGET,'texture_budget':TEXTURE_BUDGET,'room_byte_budget':ROOM_BYTE_BUDGET,'layout':'fixed106','animation_sampling':'unchanged'},'limitations':[
                 'Tutorial and Town regions cover supported scenery and collision across their development envelopes; Town NPCs, shops, benches and progression scripts remain unsupported',
@@ -1230,7 +1285,8 @@ def main():
         # basis for the number is written beside world.MAX_REGIONS.
         if chunk_id>MAX_REGIONS:raise ValueError(f'Region chunk table exceeds {MAX_REGIONS} slots')
         destination=out/f'region-{chunk_id:03}'
-        key=cook_cache_key(region,fingerprints);cooked=cached_cook(destination,key);cached=cooked is not None
+        key=cook_cache_key(region,fingerprints)
+        cooked=hits[chunk_id] if chunk_id in hits else cached_cook(destination,key);cached=cooked is not None
         if cached:
             print(f'REGION {chunk_id}: {region["scene_name"]} {region["activation_bounds"]} (cached)',flush=True)
         else:
