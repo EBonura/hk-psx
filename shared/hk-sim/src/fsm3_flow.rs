@@ -36,6 +36,18 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         r_with(r_stateless(c.flags) & R_FIN != 0, e)
     } else if op == flow::SEND_RANDOM_EVENT {
         send_random_event(c)
+    } else if op == flow::SEND_EVENT_BY_SCALE {
+        send_event_by_scale(c)
+    } else if op == flow::STRING_COMPARE {
+        // StringCompare [stringVariable, compareTo, equalEvent, notEqualEvent, storeResult]: the cook admits constants only
+        // (a string variable no action writes is folded to its text), and the cook's strings are interned, so two equal
+        // texts are one id. An unset side does nothing. Finished unless every frame.
+        if c.is_none(0) || c.is_none(1) {
+            return r_stateless(c.flags);
+        }
+        let same = c.int(0) == c.int(1);
+        c.set_bit(4, same);
+        r_with(r_stateless(c.flags) & R_FIN != 0, if same { c.event(2) } else { c.event(3) })
     } else if op == flow::NEXT_FRAME_EVENT {
         // NextFrameEvent [event]: finishes on its first update, not on enter, raising the event then.
         if c.phase == PH_UPDATE {
@@ -166,4 +178,15 @@ fn bool_test_multi(c: &mut Ctx<'_, '_>) -> u16 {
     }
     c.set_bit(4, all);
     r_with(r_stateless(c.flags) & R_FIN != 0, if all { c.event(2) } else { c.event(3) })
+}
+
+/// SendEventByScale [gameObject, eventTarget (3 operands), xScale, positiveEvent, negativeEvent, space]: the event for the
+/// sign of the object's scale on x (or y), raised on the FSM itself (the cook admits the Self event target). The tier keeps
+/// the actor's x scale and reads every other scale as 1 (as GetScale does); the actor is a root, so `space` makes no
+/// difference. A scale of 0 takes the negative event, as the original's `<= 0` test does. It always finishes.
+#[inline(never)]
+fn send_event_by_scale(c: &mut Ctx<'_, '_>) -> u16 {
+    let b = c.skip();
+    let scale = if c.bit(b + 3) && c.target() == hk_format::fsm3::ENT_SELF { c.env().scale_x } else { crate::ONE };
+    r_with(true, if scale > 0 { c.event(b + 4) } else { c.event(b + 5) })
 }

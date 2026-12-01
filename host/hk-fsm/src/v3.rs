@@ -36,7 +36,7 @@ const ACTIVE: &[&str] = &[
     "Wait", "WaitRandom", "RandomWait", "WalkLeftRight", "NextFrameEvent", "Tk2dPlayAnimationWithEvents", "Tk2dWatchAnimationEvents",
     "iTweenMoveTo", "iTweenMoveBy", "iTweenScaleTo", "iTweenScaleBy", "iTweenRotateTo", "iTweenRotateBy", "EaseFloat", "EaseColor",
     "SpawnObjectFromGlobalPoolOverTime", "SpawnObjectFromGlobalPoolOverTimeV2", "FlingObjectsFromGlobalPoolTime", "FadeAudio",
-    "WaitForHeroInPosition", "AnimatorPlayStateWait", "Trigger2dEvent", "Trigger2dEventLayer",
+    "WaitForHeroInPosition", "AnimatorPlayStateWait", "Trigger2dEvent", "Trigger2dEventLayer", "SendTrigger2DEventByName",
     // OnUpdate counts `repeatInterval` frames down and casts again; it finishes on entry only when the interval is 0.
     "RayCast2d", "RayCast2dV2",
     // OnUpdate clamps the position to the last one and never finishes.

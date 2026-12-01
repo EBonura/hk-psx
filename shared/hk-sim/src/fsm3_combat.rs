@@ -1,6 +1,6 @@
 //! HKFSM03 family 12: the actor's HealthManager. The tier keeps no health of its own: an action writes a request
 //! (`Env::health`, `Env::hp`) the actor's adapter applies to its health after the pass.
-use crate::fsm3::{Ctx, HEALTH_DEATH_RESET, HEALTH_DEATH_RESET_ON, HEALTH_HP, HEALTH_IS_DEAD, HEALTH_IS_DEAD_ON, RECOIL_FREEZE, RECOIL_FREEZE_ON, R_CONT, R_FIN};
+use crate::fsm3::{Ctx, HEALTH_DIE, HEALTH_DEATH_RESET, HEALTH_DEATH_RESET_ON, HEALTH_HP, HEALTH_IS_DEAD, HEALTH_IS_DEAD_ON, RECOIL_FREEZE, RECOIL_FREEZE_ON, R_CONT, R_FIN};
 use hk_format::fsm3::{ops::combat, ENT_SELF};
 
 #[inline(never)]
@@ -11,7 +11,9 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         let writes = op == combat::SET_HP
             || op == combat::SET_HEALTH_MANAGER_RESET
             || op == combat::SET_IS_DEAD
-            || op == combat::SET_RECOIL_FREEZE;
+            || op == combat::SET_RECOIL_FREEZE
+            || op == combat::INSTA_DEATH
+            || op == combat::SET_GEO_DROP;
         return if writes || op == combat::SET_INVINCIBLE {
             R_FIN
         } else {
@@ -49,6 +51,24 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         let on = c.bit(b);
         let e = c.env();
         e.health = (e.health | HEALTH_IS_DEAD) & !HEALTH_IS_DEAD_ON | if on { HEALTH_IS_DEAD_ON } else { 0 };
+        R_FIN
+    } else if op == combat::INSTA_DEATH {
+        // InstaDeath [target, direction]: `HealthManager.Die(Mathf.Sign(direction), Generic, false)` unless the target is
+        // already dead (the adapter's to test: it holds `isDead`). A request; it always finishes.
+        let sign = if c.fixed(b) < 0 { -1 } else { 1 };
+        let e = c.env();
+        e.die_dir = sign;
+        e.health |= HEALTH_DIE;
+        R_FIN
+    } else if op == combat::SET_GEO_DROP {
+        // SetGeoDrop [target, smallGeo, mediumGeo, largeGeo]: `HealthManager.SetGeoSmall`, `SetGeoMedium` and `SetGeoLarge`
+        // for each count that is not None. It always finishes.
+        for k in 0..3u8 {
+            if !c.is_none(b + k) {
+                let v = c.int(b + k).clamp(0, i16::MAX as i32) as i16;
+                c.env().geo[k as usize] = v;
+            }
+        }
         R_FIN
     } else if op == combat::SET_RECOIL_FREEZE {
         // SetRecoilFreeze [target, freeze]: the target's `Recoil.freezeInPlace`.

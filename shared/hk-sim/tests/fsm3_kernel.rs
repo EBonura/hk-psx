@@ -1203,3 +1203,248 @@ fn get_velocity_as_angle_wraps_below_zero() {
     run.tree().step(PH_UPDATE);
     assert!((run.tree().cell(0, 0) - 270 * 65536).abs() < 65536 / 8, "{}", run.tree().cell(0, 0));
 }
+
+#[test]
+fn get_child_count_and_get_random_child_read_the_children_the_tree_names() {
+    // GetChildCount (owner) [cell0]; GetRandomChild (owner) [obj0]; both on an actor with three named children (handles 5, 6,
+    // 7). The random child is Random.Range(0, 3) from the tree's generator, as RandomInt draws it.
+    static CHILDREN: [(u8, [i32; 2]); 3] = [(5, [0, 0]), (6, [65536, 0]), (7, [0, 65536])];
+    let build = || Fsm {
+        objs: 1,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(8, ops::object::GET_CHILD_COUNT, f3::F_OWNER, vec![cell(0)]),
+                act(8, ops::object::GET_RANDOM_CHILD, f3::F_OWNER, vec![op(f3::T_OBJ, 0)]),
+            ],
+        )])
+    };
+    let mut run = Run::new(&[build()], 1, 0);
+    run.env.points = CHILDREN.as_ptr();
+    run.env.point_count = 3;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 0), 3);
+    let draw = (psx_fx::NrLcg::step(1) >> 8) as i32;
+    let want = CHILDREN[psx_math::int32::mul_shr_i32(draw, 3, 24) as usize].0;
+    assert_eq!(run.tree().obj(0, 0), want);
+    // With no children: a count of 0, nothing stored and no draw.
+    let mut run = Run::new(&[build()], 1, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 0), 0);
+    assert_eq!(run.tree().obj(0, 0), NONE8);
+    assert_eq!(run.tree().rng(), 1);
+}
+
+#[test]
+fn get_collision2d_info_stores_the_normal_of_the_first_side_touched() {
+    // GetCollision2dInfo [None x4, normal cell0..2, None, None] in the enter pass.
+    let build = || Fsm {
+        cells: 3,
+        ..fsm(vec![state(
+            &[],
+            vec![act(2, ops::events::GET_COLLISION2D_INFO, 0, vec![none(), none(), none(), none(), cell(0), none(), none()])],
+        )])
+    };
+    // The ground under the body (bit 2) pushes it up; the right wall (bit 1) sorts before it and pushes left.
+    let mut run = Run::new(&[build()], 1, 0);
+    run.env.contacts = 4;
+    run.tree().step(PH_UPDATE);
+    assert_eq!([run.tree().cell(0, 0), run.tree().cell(0, 1), run.tree().cell(0, 2)], [0, 65536, 0]);
+    let mut run = Run::new(&[build()], 1, 0);
+    run.env.contacts = 2 | 4;
+    run.tree().step(PH_UPDATE);
+    assert_eq!([run.tree().cell(0, 0), run.tree().cell(0, 1)], [-65536, 0]);
+    // No contact, no collision info: the variable is left alone.
+    let mut run = Run::new(&[build()], 1, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!([run.tree().cell(0, 0), run.tree().cell(0, 1)], [0, 0]);
+}
+
+#[test]
+fn insta_death_set_geo_drop_and_set_audio_volume_write_their_requests() {
+    use hk_sim::fsm3 as k;
+    // InstaDeath (owner) [direction -3]; SetGeoDrop (owner) [5, None, 9]; SetAudioVolume (owner) [0.5 (pool)].
+    let mut f = fsm(vec![state(
+        &[],
+        vec![
+            act(12, ops::combat::INSTA_DEATH, f3::F_OWNER, vec![lit(-3)]),
+            act(12, ops::combat::SET_GEO_DROP, f3::F_OWNER, vec![lit(5), none(), lit(9)]),
+            act(9, ops::audio::SET_AUDIO_VOLUME, f3::F_OWNER, vec![op(T_CONST, 0)]),
+        ],
+    )]);
+    f.pool = vec![32768];
+    let mut run = Run::new(&[f], 1, 0);
+    assert_eq!((run.env.geo, run.env.volume), ([-1; 3], -1));
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.env.health & k::HEALTH_DIE, k::HEALTH_DIE);
+    assert_eq!(run.env.die_dir, -1);
+    assert_eq!(run.env.geo, [5, -1, 9], "None leaves the count alone");
+    assert_eq!(run.env.volume, 32768);
+    // A zero or positive direction reads as +1 (Mathf.Sign(0) is 1).
+    let g = fsm(vec![state(&[], vec![act(12, ops::combat::INSTA_DEATH, f3::F_OWNER, vec![lit(0)])])]);
+    let mut run = Run::new(&[g], 1, 0);
+    run.env.die_dir = -1;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.env.die_dir, 1);
+}
+
+#[test]
+fn send_event_by_scale_picks_the_event_by_the_sign_of_the_scale() {
+    // SendEventByScale (owner) [target 0 (self), None, None, xScale true, E1 (+), E2 (-), space 0]; E1 -> S1, E2 -> S2.
+    let build = || {
+        fsm(vec![
+            state(
+                &[(1, 1), (2, 2)],
+                vec![act(0, ops::flow::SEND_EVENT_BY_SCALE, f3::F_OWNER, vec![lit(0), none(), none(), lit(1), ev(1), ev(2), lit(0)])],
+            ),
+            state(&[], vec![]),
+            state(&[], vec![]),
+        ])
+    };
+    let mut run = Run::new(&[build()], 3, 0);
+    run.env.scale_x = 65536;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1);
+    let mut run = Run::new(&[build()], 3, 0);
+    run.env.scale_x = -65536;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 2);
+    // A scale of 0 is not above zero: the negative event.
+    let mut run = Run::new(&[build()], 3, 0);
+    run.env.scale_x = 0;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 2);
+}
+
+#[test]
+fn string_compare_takes_equal_or_not_equal_by_the_interned_ids() {
+    // StringCompare [pool0, pool1, E1 (equal), E2 (not equal), bit0]: ids 4 and 4, then 4 and 5.
+    let build = |b: i32| {
+        let mut f = fsm(vec![
+            state(
+                &[(1, 1), (2, 2)],
+                vec![act(0, ops::flow::STRING_COMPARE, 0, vec![op(T_CONST, 0), op(T_CONST, 1), ev(1), ev(2), bit(0)])],
+            ),
+            state(&[], vec![]),
+            state(&[], vec![]),
+        ]);
+        f.pool = vec![4, b];
+        f
+    };
+    let mut run = Run::new(&[build(4)], 3, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1);
+    assert!(run.tree().bit_value(0, 0));
+    let mut run = Run::new(&[build(5)], 3, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 2);
+    assert!(!run.tree().bit_value(0, 0));
+}
+
+#[test]
+fn send_trigger2d_event_by_name_tells_the_tree_when_the_hero_enters_and_leaves() {
+    use hk_sim::fsm3 as k;
+    // Detector FSM 0 (the child's): SendTrigger2DEventByName [GameObject target (1, obj0), None, trigger 0 (enter), tag None,
+    // layer None, ALERT (E1), None] and the same for leaving (2) with event E2 ("" is None: nothing). FSM 1 (the actor's)
+    // takes E1 into S1. Entering the volume raises it through the queue.
+    let det = Fsm {
+        objs: 1,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(2, ops::events::SEND_TRIGGER2_DEVENT_BY_NAME, F_UPDATE, vec![lit(1), op(f3::T_OBJ, 0), none(), lit(0), none(), none(), ev(1), none()]),
+                act(2, ops::events::SEND_TRIGGER2_DEVENT_BY_NAME, F_UPDATE, vec![lit(1), op(f3::T_OBJ, 0), none(), lit(2), none(), none(), none(), none()]),
+            ],
+        )])
+    };
+    let actor = fsm(vec![state(&[(1, 1)], vec![]), state(&[], vec![])]);
+    let mut run = Run::new(&[det, actor], 2, 4);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(1), 0);
+    run.env.trigger = 2;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(1), 0, "inside is not entering");
+    run.env.trigger = 1;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(1), 1, "entering reached the actor's FSM");
+    // Leaving raises no event (the name is empty) and the sender stays active.
+    run.env.trigger = 4;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 0);
+    assert_eq!(k::PH_UPDATE, 1);
+}
+
+#[test]
+fn get_fsm_float_reads_a_float_of_another_fsm_of_the_tree() {
+    // FSM 0: GetFsmFloat (owner) [FSM 1, cell 1, store cell0]; a pair outside the tree (255) stores nothing; FSM 1's cell 1 holds 6.
+    let a = Fsm {
+        cells: 2,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(2, ops::events::GET_FSM_FLOAT, f3::F_OWNER, vec![lit(255), lit(0), cell(1)]),
+                act(2, ops::events::GET_FSM_FLOAT, f3::F_OWNER, vec![lit(1), lit(1), cell(0)]),
+            ],
+        )])
+    };
+    let b = Fsm { cells: 2, ..fsm(vec![state(&[], vec![])]) };
+    let mut run = Run::new(&[a, b], 1, 0);
+    run.tree().set_cell(1, 1, 6 * 65536);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 0), 6 * 65536);
+    assert_eq!(run.tree().cell(0, 1), 0);
+}
+
+#[test]
+fn fling_objects_from_global_pool_vel_draws_its_velocity_per_axis() {
+    // FlingObjectsFromGlobalPoolVel [obj0, None, None, 2, 2, x 1..4 (pool), y 15..20, variation 0, 0]: the same count draw and
+    // four draws an object as the heading form, the velocity as drawn.
+    let mut f = Fsm {
+        objs: 1,
+        ..fsm(vec![state(
+            &[],
+            vec![act(
+                8,
+                ops::object::FLING_OBJECTS_FROM_GLOBAL_POOL_VEL,
+                0,
+                vec![op(f3::T_OBJ, 0), none(), none(), lit(2), lit(2), op(T_CONST, 0), lit(4), lit(15), lit(20), lit(0), lit(0)],
+            )],
+        )])
+    };
+    f.pool = vec![65536];
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    let fl = run.env.fling;
+    assert!(fl.cartesian);
+    assert_eq!((fl.object, fl.count), (0, 2));
+    assert_eq!((fl.speed, fl.angle), ([65536, 4 * 65536], [15 * 65536, 20 * 65536]));
+    let o = fl.object(1);
+    assert!((65536..=4 * 65536).contains(&o.vel[0]) && (15 * 65536..=20 * 65536).contains(&o.vel[1]), "{o:?}");
+    // The tree's generator moved past the two objects' draws: the count draw plus eight.
+    let mut rng = 1;
+    for _ in 0..1 + 2 * 4 {
+        rng = psx_fx::NrLcg::step(rng);
+    }
+    assert_eq!(run.tree().rng(), rng);
+}
+
+#[test]
+fn the_round_five_action_types_have_arities() {
+    use hk_format::fsm3::ops::{arity, known};
+    for (family, op, n) in [
+        (0u8, ops::flow::SEND_EVENT_BY_SCALE, 8usize),
+        (0, ops::flow::STRING_COMPARE, 5),
+        (2, ops::events::GET_COLLISION2D_INFO, 7),
+        (2, ops::events::GET_FSM_FLOAT, 4),
+        (2, ops::events::SEND_TRIGGER2_DEVENT_BY_NAME, 8),
+        (8, ops::object::FLING_OBJECTS_FROM_GLOBAL_POOL_VEL, 11),
+        (8, ops::object::GET_CHILD_COUNT, 2),
+        (8, ops::object::GET_RANDOM_CHILD, 2),
+        (9, ops::audio::SET_AUDIO_VOLUME, 2),
+        (12, ops::combat::INSTA_DEATH, 2),
+        (12, ops::combat::SET_GEO_DROP, 4),
+    ] {
+        assert!(known(family, op), "family {family} op {op}");
+        assert_eq!(arity(family, op, 0), n);
+    }
+}

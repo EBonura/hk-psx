@@ -68,6 +68,33 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             return r_event(c.event(2));
         }
         R_CONT
+    } else if op == events::GET_COLLISION2D_INFO {
+        // GetCollision2dInfo [gameObjectHit, relativeVelocity, relativeSpeed, contactPoint, contactNormal, shapeCount,
+        // physics2dMaterialName]: the cook admits the contact normal alone. A contact of the body this step gives the normal
+        // of the first side touched (up, right, down, left, the order CheckCollisionSide reads): it points out of the surface
+        // into the body, so the ground under it reads (0, 1). With no contact there is no collision info and nothing is
+        // stored. It always finishes.
+        let bits = c.env().contacts;
+        if let Some(side) = (0..4u8).find(|s| bits & (1 << s) != 0) {
+            const NORMAL: [[i32; 2]; 4] = [[0, -crate::ONE], [-crate::ONE, 0], [0, crate::ONE], [crate::ONE, 0]];
+            c.set_comp(4, 0, NORMAL[side as usize][0]);
+            c.set_comp(4, 1, NORMAL[side as usize][1]);
+            c.set_comp(4, 2, 0);
+        }
+        crate::fsm3::R_FIN
+    } else if op == events::GET_FSM_FLOAT {
+        // GetFsmFloat [gameObject?, FSM index, variable slot, storeValue] (the cooker resolved the names in the tree): the
+        // float of another FSM of the tree, stored unless storeValue is None. A pair outside the tree (index 255) reads
+        // nothing. Finished unless every frame.
+        let b = c.skip();
+        let (f, slot) = (c.int(b), c.int(b + 1));
+        if c.target() == hk_format::fsm3::ENT_SELF && f >= 0 && (f as u8) < c.t.bank.fsm_count() {
+            let v = c.t.cell(f as u8, slot as usize);
+            c.set(b + 2, v);
+        }
+        r_stateless(c.flags)
+    } else if op == events::SEND_TRIGGER2_DEVENT_BY_NAME {
+        send_trigger2d_event_by_name(c)
     } else if op == events::GET_COMPONENT {
         // GetComponent [gameObject, storeComponent]: the component of the object variable's type. The tier's objects are the
         // actor's own components, which the cook checked are there (the family's required components), so the variable takes a
@@ -93,4 +120,34 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     } else {
         R_CONT
     }
+}
+
+/// SendTrigger2DEventByName [eventTarget (3 operands), trigger, collideTag, collideLayer, sendEvent, storeCollider]: the
+/// hero or the nail (by the cooker's tag code, as Trigger2dEventLayer reads it: None any, 1 the hero's body, 2 the nail's
+/// slash, 3 nothing this tier has) entering (0), inside (1) or leaving (2) the owner's trigger volume raises the event the
+/// name gives (the cooker wrote it as an event operand; "" is none) on the event target: the FSM itself (target 0) or, for
+/// a GameObject target (1), the FSMs of the actor's tree through the queue. The cook admits no layer filter and no
+/// stored collider. It stays active; a state entered in this pass missed this frame's callbacks.
+#[inline(never)]
+fn send_trigger2d_event_by_name(c: &mut Ctx<'_, '_>) -> u16 {
+    let kind = c.int(3) as u8 & 3;
+    let (f, entering) = (c.f, c.phase == PH_ENTER);
+    let (none, tag) = (c.is_none(4), c.int(4));
+    let e = c.env();
+    let mine = f >= 8 || (e.trigger_fsms >> f) & 1 != 0;
+    let bits = match (none, tag) {
+        (true, _) => (e.trigger | e.nail) & if mine { 0xff } else { 0 } | if e.terrain_fsm == f { e.terrain_touch } else { 0 },
+        (false, 1) if mine => e.trigger,
+        (false, 2) if mine => e.nail,
+        _ => 0,
+    };
+    if entering || bits & (1 << kind) == 0 {
+        return R_CONT;
+    }
+    let ev = c.event(6);
+    if c.int(0) == 0 {
+        return crate::fsm3::r_with(false, ev);
+    }
+    c.send(ev, NONE8, 0);
+    R_CONT
 }

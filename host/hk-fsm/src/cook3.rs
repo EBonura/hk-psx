@@ -39,7 +39,7 @@ impl Cooked {
 }
 
 /// Action types that queue an event for later or for another FSM; each site may have one pending.
-const SENDERS: &[&str] = &["SendEventByName", "SendEvent", "SendRandomEvent"];
+const SENDERS: &[&str] = &["SendEventByName", "SendEvent", "SendRandomEvent", "SendTrigger2DEventByName"];
 
 /// Lower and serialize the FSMs of one actor tree. `owners` gives each FSM's GameObject path id (the
 /// first entity is the actor itself).
@@ -102,6 +102,8 @@ pub fn cook_tree_zeroed(fsms: &[(i64, &Value)], fields: Option<&[String]>, zeroe
     let nail = ctx.strings.get("Nail Attack").copied();
     let layer_event = op_of("Trigger2dEventLayer");
     let collision = op_of("Collision2dEvent");
+    let by_name = op_of("SendTrigger2DEventByName");
+    let texts: std::collections::HashMap<u32, String> = ctx.strings.iter().map(|(s, i)| (*i, s.clone())).collect();
     let find = op_of("FindGameObject");
     for ir in &mut irs {
         let pool = ir.pool.clone();
@@ -130,6 +132,29 @@ pub fn cook_tree_zeroed(fsms: &[(i64, &Value)], fields: Option<&[String]>, zeroe
                     } else {
                         opd(T_INLINE, 3)?
                     };
+                }
+                // SendTrigger2DEventByName [eventTarget x3, trigger, collideTag, collideLayer, sendEvent, storeCollider]: the
+                // collideTag by the same code, and the event the name gives as an event operand ("" is none: an event nobody
+                // handles).
+                if Some((a.family, a.op)) == by_name && a.operands.len() == 8 {
+                    let word = a.operands[4];
+                    if word >> 13 == T_CONST {
+                        let id = pool.get((word & 0x1fff) as usize).copied();
+                        a.operands[4] = if id.is_some() && id == empty {
+                            opd(T_NONE, 0)?
+                        } else if id.is_some() && id == player {
+                            opd(T_INLINE, 1)?
+                        } else if id.is_some() && id == nail {
+                            opd(T_INLINE, 2)?
+                        } else {
+                            opd(T_INLINE, 3)?
+                        };
+                    }
+                    let word = a.operands[6];
+                    if word >> 13 == T_CONST {
+                        let text = pool.get((word & 0x1fff) as usize).and_then(|id| texts.get(id)).cloned().unwrap_or_default();
+                        a.operands[6] = if text.is_empty() { opd(T_NONE, 0)? } else { opd(T_EVENT, ctx.event(&text) as u32)? };
+                    }
                 }
             }
         }
@@ -239,6 +264,42 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                     // [trigger, collideTag, collideLayer, sendEvent, storeCollider]: the tier knows its colliders by tag, and
                     // by layer only Terrain (8, the layer the Walker's Sweep masks with 256).
                     return Err("Trigger2dEventLayer with a collideLayer other than Terrain".into());
+                }
+                if key == op_of("StringCompare") {
+                    // [stringVariable, compareTo, equalEvent, notEqualEvent, storeResult]: texts folded to constants (the cook
+                    // refuses a written string variable beside folded ones), so the handler compares interned ids.
+                    if a.operands[..2].iter().any(|o| o >> 13 != T_CONST && o >> 13 != T_NONE) {
+                        return Err("StringCompare of a string that is not a constant".into());
+                    }
+                }
+                if key == op_of("SendEventByScale") {
+                    // [gameObject?, eventTarget x3, xScale, positiveEvent, negativeEvent, space]: raised on the FSM itself.
+                    let b = (a.flags & F_OWNER == 0) as usize;
+                    if a.operands[b] != opd(T_INLINE, 0)? {
+                        return Err("SendEventByScale to an event target other than the FSM itself".into());
+                    }
+                }
+                if key == op_of("SendTrigger2DEventByName") {
+                    // [eventTarget x3, trigger, collideTag, collideLayer, sendEvent, storeCollider]: the FSM itself (0) or a
+                    // GameObject (1, which this tier reads as the actor's tree); no layer filter, no stored collider.
+                    let none = opd(T_NONE, 0)?;
+                    let target = a.operands[0];
+                    if (target != opd(T_INLINE, 0)? && target != opd(T_INLINE, 1)?)
+                        || a.operands[3] >> 13 != T_INLINE
+                        || a.operands[5] != none
+                        || a.operands[7] != none
+                    {
+                        return Err("SendTrigger2DEventByName with an event target, layer filter or stored collider the light tier lacks".into());
+                    }
+                }
+                if key == op_of("GetCollision2dInfo") {
+                    // [gameObjectHit, relativeVelocity, relativeSpeed, contactPoint, contactNormal, shapeCount, material]: the
+                    // normal alone (the tier keeps contact sides, not the other body, its velocity or its material).
+                    let none = opd(T_NONE, 0)?;
+                    let others = [0usize, 1, 2, 3, 5, 6];
+                    if others.iter().any(|k| a.operands[*k] != none) || (a.operands[4] >> 13 != T_CELL && a.operands[4] != none) {
+                        return Err("GetCollision2dInfo of more than the contact normal".into());
+                    }
                 }
                 if key == op_of("FindGameObject") {
                     // [objectName, withTag, store]: the camera query, or the hero (tag rewritten to INLINE 1 by `cook_tree`).

@@ -25,6 +25,9 @@ pub struct Fling {
     pub variation: [i32; 2],
     /// The generator after the count draw.
     pub seed: u32,
+    /// FlingObjectsFromGlobalPoolVel: `speed` is the x velocity's range and `angle` the y velocity's, and the body takes
+    /// the two draws as its velocity (no heading).
+    pub cartesian: bool,
 }
 
 /// Where a flung object starts and how fast it goes.
@@ -52,6 +55,9 @@ impl Fling {
         let y = self.origin[1] + range(&mut rng, -self.variation[1], self.variation[1]);
         let speed = range(&mut rng, self.speed[0], self.speed[1]);
         let angle = range(&mut rng, self.angle[0], self.angle[1]);
+        if self.cartesian {
+            return Flung { pos: [x, y], vel: [speed, angle] };
+        }
         // Degrees (Q16.16) to a Q0.12 turn: 360 << 16 is 4096 << 12 times 5760.
         let q12 = (angle.rem_euclid(360 << 16) / 5760) as u16;
         let vel = [
@@ -69,7 +75,7 @@ mod tests {
 
     #[test]
     fn objects_replay_their_own_draws_in_order() {
-        let f = Fling { object: 2, count: 3, origin: [10 * ONE, 4 * ONE], speed: [5 * ONE, 10 * ONE], angle: [0, 360 * ONE], variation: [ONE / 4, ONE / 4], seed: 99 };
+        let f = Fling { object: 2, count: 3, origin: [10 * ONE, 4 * ONE], speed: [5 * ONE, 10 * ONE], angle: [0, 360 * ONE], variation: [ONE / 4, ONE / 4], seed: 99, cartesian: false };
         for i in 0..3 {
             let o = f.object(i);
             assert!((o.pos[0] - 10 * ONE).abs() <= ONE / 4 && (o.pos[1] - 4 * ONE).abs() <= ONE / 4, "{o:?}");
@@ -85,8 +91,22 @@ mod tests {
     }
 
     #[test]
+    fn a_cartesian_fling_reads_its_velocity_as_drawn() {
+        // FlingObjectsFromGlobalPoolVel: the x range, then the y range, after the two origin draws.
+        let f = Fling { object: 0, count: 1, origin: [ONE, 2 * ONE], speed: [3 * ONE; 2], angle: [-ONE, ONE], variation: [0, 0], seed: 5, cartesian: true };
+        let o = f.object(0);
+        assert_eq!(o.pos, [ONE, 2 * ONE]);
+        assert_eq!(o.vel[0], 3 * ONE);
+        let mut rng = f.seed;
+        for _ in 0..4 {
+            rng = psx_fx::NrLcg::step(rng);
+        }
+        assert_eq!(o.vel[1], -ONE + mul_shr_i32((rng >> 8) as i32, 2 * ONE, 24));
+    }
+
+    #[test]
     fn a_fixed_angle_and_speed_give_that_velocity() {
-        let f = Fling { object: 0, count: 1, origin: [0, 0], speed: [5 * ONE; 2], angle: [90 * ONE; 2], variation: [0, 0], seed: 1 };
+        let f = Fling { object: 0, count: 1, origin: [0, 0], speed: [5 * ONE; 2], angle: [90 * ONE; 2], variation: [0, 0], seed: 1, cartesian: false };
         let o = f.object(0);
         assert_eq!(o.pos, [0, 0]);
         assert!(o.vel[0].abs() < 64 && (o.vel[1] - 5 * ONE).abs() < 64, "{o:?}");

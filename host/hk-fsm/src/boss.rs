@@ -720,6 +720,7 @@ pub(crate) fn resolve_fsm_vars(irs: &mut [FsmIr], ctx: &TreeCtx) -> Result<()> {
         ("SetFsmString", T_CELL),
         ("SetFsmGameObject", T_OBJ),
         ("GetFsmInt", T_CELL),
+        ("GetFsmFloat", T_CELL),
         ("GetFsmGameObject", T_OBJ),
     ];
     let table: Vec<(String, Vec<(String, u16, u16)>)> = irs.iter().map(|ir| (ir.name.clone(), ir.vars.clone())).collect();
