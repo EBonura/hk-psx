@@ -7,7 +7,7 @@ while the resident image is still over the retail budget, before the RAM is won 
 
 What changes, and nothing else:
 
-* The link. A few large zero-initialised buffers (`HIGH_BUFFERS`) are not defined by the guest at all in
+* The link. A few large zero-initialised buffers (`high_buffers()`) are not defined by the guest at all in
   this mode: it declares them `extern`, and the layered linker script gives each an absolute address from
   0x80200000 up, above the retail RAM. No section is allocated there, so the shared module publisher (SDK
   psoxide-hazard `overlay_pack`, which refuses any allocated section above 2 MiB or outside its
@@ -40,16 +40,39 @@ VOLUME = 'HKDEV8'
 # The RAM a dev kit has past the retail 2 MiB, as KSEG0 addresses.
 HIGH_BASE = 0x80200000
 HIGH_END = 0x80800000
-# Buffers moved above 2 MiB, by their `#[no_mangle]` name and size in bytes (the guest declares each one `extern`
-# under `dev-ram-8m`). Zero-initialised buffers only, each one the game writes before it reads (the music FIFO:
-# the CD fills a sector before the ring uploads it; its size is audio_stream.rs FIFO_BYTES, which
-# tests/test_dev_ram.py checks). Another buffer joins the list only when the overrun outgrows these.
-HIGH_BUFFERS = (('HK_MUSIC_FIFO', 90_112),)
+# Buffers moved above 2 MiB, by their `#[no_mangle]` / `link_name` symbol and size in bytes (the guest declares each one
+# `extern` under `dev-ram-8m`). Zero-initialised buffers only, each one the game writes before it reads, and none a
+# DMA channel reads or writes (the dev-kit gate masks DMA addresses to 2 MiB):
+# * the music FIFO: the CD fills a sector before the ring uploads it; its size is audio_stream.rs FIFO_BYTES, which
+#   tests/test_dev_ram.py checks;
+# * the scene coverage arena (disc.rs COVERAGE_BUFFER): a validated chunk is copied in by the CPU before anything
+#   reads it; its size is the cook's COVERAGE_ARENA_BYTES (data/scene_coverage_manifest.rs), read at link time.
+# Another buffer joins the list only when the overrun outgrows these.
+FIXED_BUFFERS = (('HK_MUSIC_FIFO', 90_112),)
+COVERAGE_SYMBOL = 'HK_COVERAGE_BUFFER'
 
 
-def high_bytes():
+def coverage_bytes(root=None):
+    """The cooked coverage arena size (0 before the cook has written its manifest)."""
+    import re
+    from pathlib import Path
+    path = Path(root or Path(__file__).resolve().parents[1]) / 'data' / 'scene_coverage_manifest.rs'
+    if not path.exists():
+        return 0
+    m = re.search(r'pub const COVERAGE_ARENA_BYTES:\s*usize\s*=\s*(\d+);', path.read_text())
+    if not m:
+        raise ValueError(f'{path}: no COVERAGE_ARENA_BYTES')
+    return int(m[1])
+
+
+def high_buffers(root=None):
+    """(symbol, bytes) of every buffer linked above 2 MiB, in address order."""
+    return FIXED_BUFFERS + ((COVERAGE_SYMBOL, coverage_bytes(root)),)
+
+
+def high_bytes(root=None):
     """The bytes the moved buffers take above 2 MiB (each 4-aligned)."""
-    return sum((size + 3) & ~3 for _, size in HIGH_BUFFERS)
+    return sum((size + 3) & ~3 for _, size in high_buffers(root))
 
 
 def layer(script):
@@ -62,7 +85,7 @@ def layer(script):
     at = HIGH_BASE
     rows = ['    /* hk-psx HK_DEV_RAM=8 (host/dev_ram.py): buffers above the retail 2 MiB. A dev kit only. */',
             f'    __hk_dev_high_start = {at:#x};']
-    for name, size in HIGH_BUFFERS:
+    for name, size in high_buffers():
         rows.append(f'    {name} = {at:#x};')
         at += (size + 3) & ~3
     if at > HIGH_END:

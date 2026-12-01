@@ -61,7 +61,7 @@ class DevRam(unittest.TestCase):
         src = (ROOT / 'game/src/audio_stream.rs').read_text()
         sectors = int(re.search(r'const FIFO_SECTORS: usize = (\d+);', src)[1])
         sector = int(re.search(r'const SECTOR: usize = (\d+);', src)[1])
-        self.assertEqual(dict(dev_ram.HIGH_BUFFERS)['HK_MUSIC_FIFO'], sectors * sector)
+        self.assertEqual(dict(dev_ram.high_buffers())['HK_MUSIC_FIFO'], sectors * sector)
 
     def test_other_values_are_refused(self):
         with self.assertRaises(ValueError):

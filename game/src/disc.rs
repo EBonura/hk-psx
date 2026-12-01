@@ -551,9 +551,16 @@ enum Stage {
 struct CoverageBuffer {
     words: [u32; COVERAGE_ARENA_BYTES / 4],
 }
+#[cfg(not(feature = "dev-ram-8m"))]
 static mut COVERAGE_BUFFER: CoverageBuffer = CoverageBuffer {
     words: [0; COVERAGE_ARENA_BYTES / 4],
 };
+// A dev 8 MiB build (host/dev_ram.py high_buffers) links the arena at an absolute address above 2 MiB.
+#[cfg(feature = "dev-ram-8m")]
+unsafe extern "C" {
+    #[link_name = "HK_COVERAGE_BUFFER"]
+    static mut COVERAGE_BUFFER: CoverageBuffer;
+}
 #[no_mangle]
 pub static mut HK_COVERAGE_LOADS: u32 = 0;
 #[no_mangle]

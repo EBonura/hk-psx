@@ -47,7 +47,11 @@ def memory_budget(link_map,exe,arena_bytes,coverage_bytes=0):
     arena_start,arena_total=int(arenas[1],16),int(arenas[2],16)
     if arena_bytes<=0 or not arena_total or arena_total%arena_bytes or not bss<=arena_start<arena_start+arena_total<=static_end:
         raise ValueError('Invalid linked room arena allocation')
-    if coverage_bytes:
+    high_coverage=re.search(r'\bHK_COVERAGE_BUFFER = (0x[0-9a-fA-F]+)',text)
+    if coverage_bytes and high_coverage:
+        # A dev 8 MiB link (host/dev_ram.py) gives the arena an absolute address above the retail 2 MiB.
+        if int(high_coverage[1],16)<0x80200000:raise ValueError('Invalid dev-high coverage arena address')
+    elif coverage_bytes:
         proof_start,proof_size=section('hk_psx::disc::COVERAGE_BUFFER')
         if proof_size!=coverage_bytes or not bss<=proof_start<proof_start+proof_size<=static_end:
             raise ValueError('Invalid linked coverage arena allocation')
@@ -131,7 +135,7 @@ def main():
     import dev_ram
     if dev_ram.ON or report['memory']['dev_high_bytes']:
         report['dev_ram']={'ram_mib':8,'ships':False,'disc':dev_ram.disc_name('Hollow Knight (hk-psx)'),
-                           'high_buffers':[name for name,_ in dev_ram.HIGH_BUFFERS],'high_bytes':report['memory']['dev_high_bytes'],
+                           'high_buffers':[name for name,_ in dev_ram.high_buffers()],'high_bytes':report['memory']['dev_high_bytes'],
                            'retail_free_below_pool_bytes':report['memory']['retail_free_below_pool_bytes'],
                            'note':'Needs a dev kit (8 MiB). Never install, burn or release this disc.'}
     report['ambience']=json.load(open(ROOT/'.hkpsx/ambience.json'))
