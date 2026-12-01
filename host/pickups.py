@@ -237,6 +237,16 @@ def collect(sc, ui):
                 position = [body[2] + 0.75, body[1] + 0.6]
                 reach = [body[2], body[1], body[2] + 1.5, body[3]]
                 fling_from = [(body[0] + body[2]) / 2, body[3]]
+            elif _variables(fsm).get('Fling On Start') and waits == 'hunter':
+                # The Journal the Hunter spits: `Fling On Start` throws it up (`Fling L`/`Fling R`, 20 to 25 at 80 to
+                # 100 degrees) and `In Air` lets it fall until it stops, with its `Inspect Region` child. Here it comes
+                # down where it started, on the terrain under it, along the same arc a chest's shiny takes.
+                body = _box_world(sc, gid, _one(records, 'BoxCollider2D')[1])
+                floor = _floor_under(sc, position[0], body[1])
+                drop = floor - body[1]
+                fling_from = list(position)
+                position = [position[0], position[1] + drop]
+                reach = [reach[0], reach[1] + drop, reach[2], reach[3] + drop]
             pickups.append({'source': sc.sid(gid), 'position': position, 'z': sc.point(gid)[2], 'touch': False,
                             'reach': reach, 'grant': grant, 'chest': chest, 'after_false_knight': key_giver,
                             'after_hornet': waits == 'hornet', 'after_hunter': waits == 'hunter',
@@ -271,6 +281,41 @@ def collect(sc, ui):
     if sum(p.get('after_arena', False) for p in pickups) > 1:
         raise ValueError('Battle Control hides one Heart Piece by tag; this scene has more')
     return chests, pickups, refused
+
+
+def _floor_under(sc, x, top):
+    """The highest terrain surface (layer 8, solid, enabled) at `x` no higher than `top`, in world units."""
+    best = None
+    for _cid, (kind, tree) in sc.objects.items():
+        if kind not in ('BoxCollider2D', 'PolygonCollider2D', 'EdgeCollider2D'):
+            continue
+        gid = tree['m_GameObject']['m_PathID']
+        if tree.get('m_IsTrigger') or not tree.get('m_Enabled') or gid not in sc.gos or sc.gos[gid]['m_Layer'] != 8 \
+                or not sc.active(gid):
+            continue
+        o = tree['m_Offset']
+        if kind == 'BoxCollider2D':
+            w, h = tree['m_Size']['x'] / 2, tree['m_Size']['y'] / 2
+            paths = [[(o['x'] - w, o['y'] - h), (o['x'] + w, o['y'] - h), (o['x'] + w, o['y'] + h), (o['x'] - w, o['y'] + h)]]
+            closed = True
+        elif kind == 'PolygonCollider2D':
+            paths = [[(q['x'] + o['x'], q['y'] + o['y']) for q in path] for path in tree['m_Points']['m_Paths']]
+            closed = True
+        else:
+            paths = [[(q['x'] + o['x'], q['y'] + o['y']) for q in tree['m_Points']]]
+            closed = False
+        for path in paths:
+            points = [sc.point(gid, px, py)[:2] for px, py in path]
+            pairs = list(zip(points, points[1:] + points[:1])) if closed else list(zip(points, points[1:]))
+            for (x0, y0), (x1, y1) in pairs:
+                if x0 == x1 or not min(x0, x1) <= x <= max(x0, x1):
+                    continue
+                y = y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+                if y <= top + 1e-6 and (best is None or y > best):
+                    best = y
+    if best is None:
+        raise ValueError(f'no terrain under x {x:.2f} below y {top:.2f}')
+    return best
 
 
 def _arena_hides_piece(sc):
