@@ -175,6 +175,8 @@ pub struct Env {
     pub hp: i32,
     /// The clip SetAudioClip put on the actor's AudioSource (a cooked string id), with `SOUND_CLIP`.
     pub audio_clip: u32,
+    /// The clip AudioPlay played as a one-shot (a cooked string id), with `SOUND_ONE_SHOT`.
+    pub one_shot: u32,
     /// SetCircleCollider switched the actor's circle collider (`COLLIDER_*`).
     pub collider: u8,
     /// Tk2dSpriteSetScale's sprite scale (x, y; Q16.16), with `DIRTY_SPRITE_SCALE`.
@@ -221,6 +223,8 @@ pub const DIRTY_VEL_X: u8 = 4;
 pub const DIRTY_VEL_Y: u8 = 8;
 pub const DIRTY_SCALE: u8 = 16;
 pub const DIRTY_SPRITE_SCALE: u8 = 32;
+/// DetachChildren unparented the actor's children.
+pub const DIRTY_DETACH_CHILDREN: u8 = 64;
 /// `Env::collider`: SetCircleCollider wrote the collider's `enabled` (its value in the next bit).
 pub const COLLIDER_CIRCLE: u8 = 1;
 pub const COLLIDER_CIRCLE_ON: u8 = 2;
@@ -231,6 +235,10 @@ pub const SOUND_LOOP_ON: u8 = 8;
 pub const SOUND_RANDOM: u8 = 16;
 /// SetAudioClip changed the clip of the actor's AudioSource (`Env::audio_clip`).
 pub const SOUND_CLIP: u8 = 32;
+/// AudioPlay started the actor's AudioSource on its own clip (`SOUND_PLAY`) or played `Env::one_shot` on it (`SOUND_ONE_SHOT`);
+/// the action's volume is not kept.
+pub const SOUND_PLAY: u8 = 64;
+pub const SOUND_ONE_SHOT: u8 = 128;
 /// `Env::health`: SetHP wrote `hp`; SetHealthManagerReset wrote `deathReset` (its value in the next bit); SetIsDead wrote
 /// `isDead` (its value in the next bit).
 pub const HEALTH_HP: u8 = 1;
@@ -276,6 +284,7 @@ impl Env {
             sound_pick: 0,
             health: 0,
             hp: 0,
+            one_shot: 0,
             collider: 0,
             sprite_scale: [crate::ONE; 2],
             trigger_frame: false,

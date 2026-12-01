@@ -746,3 +746,23 @@ fn add_force2d_random_int_circle_collider_and_sprite_scale() {
     run.tree().step(k::PH_FIXED);
     assert_eq!(run.env.vel, [2 * push, 0], "every fixed step");
 }
+
+#[test]
+fn float_add_audio_play_and_detach_children() {
+    use hk_sim::fsm3 as k;
+    let f = fsm(vec![state(
+        &[],
+        vec![
+            act(1, ops::math::FLOAT_ADD, 0, vec![cell(0), lit(2), lit(0)]),
+            act(9, ops::audio::AUDIO_PLAY, f3::F_OWNER, vec![lit(1), none(), none()]),
+            act(9, ops::audio::AUDIO_PLAY, f3::F_OWNER, vec![lit(1), lit(9), none()]),
+            act(8, ops::object::DETACH_CHILDREN, f3::F_OWNER, vec![]),
+        ],
+    )]);
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 0), 2 * 65536);
+    assert_eq!(run.env.sound & (k::SOUND_PLAY | k::SOUND_ONE_SHOT), k::SOUND_PLAY | k::SOUND_ONE_SHOT);
+    assert_eq!(run.env.one_shot, 9);
+    assert_ne!(run.env.dirty & k::DIRTY_DETACH_CHILDREN, 0);
+}

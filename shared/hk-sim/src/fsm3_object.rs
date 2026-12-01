@@ -10,6 +10,13 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         r_stateless(c.flags)
     } else if op == object::FLING_OBJECTS_FROM_GLOBAL_POOL {
         fling(c)
+    } else if op == object::DETACH_CHILDREN {
+        // DetachChildren [gameObject]: the actor's children leave it (a request; the tier keeps no hierarchy). It always
+        // finishes.
+        if c.target() == ENT_SELF {
+            c.env().dirty |= crate::fsm3::DIRTY_DETACH_CHILDREN;
+        }
+        crate::fsm3::R_FIN
     } else if op == object::GET_HERO {
         // GetHero [storeResult]: HeroController.instance's GameObject. It always finishes.
         c.set_obj(0, hk_format::fsm3::ENT_HERO);
