@@ -2594,12 +2594,11 @@ impl Actor {
                     run_loop: false,
                 }),
                 // `Init` plays `Closed` and raises the shell; `Direction` then
-                // branches on the FSM's own `Facing Right`, not on the
-                // transform, so nothing of the placement's mirror reaches the
-                // controller. The placement's `initial_direction` still carries
-                // it, for the sprite.
+                // branches on the FSM's own `Facing Right`, which the cook
+                // writes as the placement's `initial_direction` after proving
+                // the transform mirror agrees (host/blocker.py `_launch`).
                 ActorController::Blocker { sleeps, .. } => Runtime::Blocker(BlockerRuntime {
-                    controller: hk_sim::blocker::Blocker::new(sleeps),
+                    controller: hk_sim::blocker::Blocker::new(sleeps, placement.initial_direction > 0),
                     rng: seed,
                     animation_tick: 0,
                 }),
@@ -5489,10 +5488,9 @@ impl Actor {
     /// `CheckAlertRangeByName` reads an `AlertRange` child, and `AlertRange`
     /// is driven by `PlayMakerTriggerStay` on the child's own trigger box, so
     /// the sense is the hero's collider against that box. All three boxes are
-    /// `crate::blocker` constants in the actor's own frame; they are never
-    /// mirrored by facing, because the placement's transform mirror does not
-    /// reach this FSM at all and `host/blocker.py` proves the authored boxes
-    /// against those constants before a placement is admitted.
+    /// `hk_sim::blocker` constants in the actor's own frame, reflected for an
+    /// unmirrored (left-facing) placement; `host/blocker.py` proves the
+    /// authored boxes against them before a placement is admitted.
     // Its own function so the family can stream as a code module.
     #[inline(never)]
     fn advance_blocker(
@@ -5511,10 +5509,11 @@ impl Actor {
                 context.hero_body,
             )
         };
+        let [alert, attack, unalert] = blocker.controller.boxes();
         let senses = hk_sim::blocker::Senses {
-            in_alert_range: at(hk_sim::blocker::ALERT),
-            in_attack_range: at(hk_sim::blocker::ATTACK),
-            in_unalert_range: at(hk_sim::blocker::UNALERT),
+            in_alert_range: at(alert),
+            in_attack_range: at(attack),
+            in_unalert_range: at(unalert),
             completed: blocker.completed(spec, room),
             can_roller: crate::blocker_roller::can_spawn(),
         };

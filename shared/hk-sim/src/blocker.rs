@@ -19,10 +19,12 @@
 //!   everything, including a pogo, and there is no direction table here of the
 //!   kind the Zombie Shield needs.
 //! - `Init` is the only place facing is decided. `Direction` branches on the
-//!   `Facing Right` FSM variable, not on the transform, and the `Right` branch
-//!   writes a world-space `Shot Origin` and a positive `X Speed` pair. So the
+//!   `Facing Right` FSM variable, not on the transform: `Right` writes a
+//!   world-space `Shot Origin` (2.76, 0.78) and `X Speed` 3..15, `Left` writes
+//!   (-2.76, 0.78) and `X Speed` -1..-15 (Fungus1_28 `Blocker 2`). So the
 //!   placement's transform mirror drives the drawn sprite and nothing else;
-//!   the shot always leaves towards the side `Facing Right` names.
+//!   the shot always leaves towards the side `Facing Right` names, and the
+//!   left launch is not the right one mirrored (its slowest shot is 1, not 3).
 //! - `Attack Choose` is a 50/50 `SendRandomEvent` between GOOP and ROLLER, and
 //!   ROLLER falls through `Can Roller?` to GOOP whenever `fireballLevel` is 0
 //!   or a spat roller is still alive. The caller answers `Can Roller?`
@@ -34,13 +36,15 @@ use crate::ONE;
 /// `Alert Range New`, `Attack Range` and `Unalert Range` as world boxes
 /// relative to the actor origin, Q16.
 ///
-/// These are prefab geometry, not placement geometry: both admitted Blockers
-/// carry byte-identical child transforms and colliders, and both are mirrored
-/// placements, so one set of constants covers them the way `crate::aspid`'s
-/// alert radii cover every Aspid. `host/blocker.py` recomputes all three from
-/// the placement's own world matrix and refuses anything that differs, so a
-/// Blocker with its own geometry becomes an unadmitted record rather than one
-/// that runs against somebody else's boxes.
+/// These are prefab geometry, not placement geometry: every admitted Blocker
+/// carries byte-identical child transforms and colliders, so one set of
+/// constants covers them the way `crate::aspid`'s alert radii cover every
+/// Aspid. They are measured on a mirrored (right-facing) placement; an
+/// unmirrored one (left-facing, Fungus1_28 `Blocker 2`) has the same boxes
+/// reflected about the actor's x, which `mirror_box` gives. `host/blocker.py`
+/// recomputes all three from the placement's own world matrix and refuses
+/// anything that differs, so a Blocker with its own geometry becomes an
+/// unadmitted record rather than one that runs against somebody else's boxes.
 pub const ALERT: [i32; 4] = [-37122, -226637, 957772, 512589];
 /// `Attack Range`: the hero under the Blocker, which is what shuts it.
 pub const ATTACK: [i32; 4] = [-162202, -229293, 427134, 733486];
@@ -53,13 +57,21 @@ pub const UNALERT: [i32; 4] = [-785266, -652750, 1873773, 771067];
 pub const SHOT_ORIGIN: [i32; 2] = [180879, 51118];
 /// `Shot Y Speed`, the one component of the launch that is not randomised.
 pub const SHOT_VY: i32 = 20 * ONE;
-/// `X Speed Min` and `X Speed Max`, as the `Right` branch writes them. The
-/// `Left` branch writes -1 and -15, which is a wider spread and the opposite
-/// sign; no admitted placement takes it, so the recognizer refuses one that
-/// would rather than guessing at the sampler's behaviour with a reversed range.
+/// `X Speed Min` and `X Speed Max`, as the `Right` branch writes them.
 pub const SHOT_VX: [i32; 2] = [3 * ONE, 15 * ONE];
+/// `Left`'s `Shot Origin`: the right one's x negated, the same height.
+pub const SHOT_ORIGIN_LEFT: [i32; 2] = [-SHOT_ORIGIN[0], SHOT_ORIGIN[1]];
+/// `Left`'s `X Speed Min` -1 and `X Speed Max` -15, as an inclusive [lo, hi].
+/// `RandomFloat` is `Random.Range(min, max)`, which interpolates between the
+/// two whichever is larger, so the draw spans -15..-1: a wider spread than the
+/// right branch's and not its mirror.
+pub const SHOT_VX_LEFT: [i32; 2] = [-15 * ONE, -ONE];
 /// `Idle`'s `WaitRandom(0.8, 1.2)` in ticks, inclusive, as [lo, hi].
 pub const IDLE_TICKS: [i32; 2] = [48, 72];
+/// A sense box reflected about the actor's x: the unmirrored placement's box.
+pub const fn mirror_box(b: [i32; 4]) -> [i32; 4] {
+    [-b[2], b[1], -b[0], b[3]]
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Clip {
@@ -210,13 +222,16 @@ pub struct Blocker {
     serial: u32,
     /// `Rollering`, which `Roller` sets and `Goop` clears.
     rollering: bool,
+    /// `Facing Right`, which `Direction` reads once: the launch branch and,
+    /// through the placement's mirror, the sense boxes.
+    facing_right: bool,
 }
 impl Blocker {
     /// `Pause` -> `Init` -> `Direction` -> `Right`/`Left` -> `Dormant`, which
     /// the source walks through on its first two frames. `Init`'s own work is
     /// the invincibility, the `Closed` clip and the four `FindChild` lookups,
     /// all of which are the state below rather than anything to run.
-    pub const fn new(sleeps: bool) -> Self {
+    pub const fn new(sleeps: bool, facing_right: bool) -> Self {
         Self {
             phase: Phase::Dormant,
             sleeps,
@@ -224,6 +239,27 @@ impl Blocker {
             animation: None,
             serial: 0,
             rollering: false,
+            facing_right,
+        }
+    }
+    pub fn facing_right(&self) -> bool {
+        self.facing_right
+    }
+    /// `Alert Range New`, `Attack Range` and `Unalert Range` in the actor's
+    /// frame for this facing.
+    pub const fn boxes(&self) -> [[i32; 4]; 3] {
+        if self.facing_right {
+            [ALERT, ATTACK, UNALERT]
+        } else {
+            [mirror_box(ALERT), mirror_box(ATTACK), mirror_box(UNALERT)]
+        }
+    }
+    /// The branch `Direction` took: (`Shot Origin`, [`X Speed` lo, hi]).
+    pub const fn launch(&self) -> ([i32; 2], [i32; 2]) {
+        if self.facing_right {
+            (SHOT_ORIGIN, SHOT_VX)
+        } else {
+            (SHOT_ORIGIN_LEFT, SHOT_VX_LEFT)
         }
     }
     pub fn phase(&self) -> Phase {
@@ -389,20 +425,21 @@ impl Blocker {
     }
     /// `Fire`: the shot, then `Shoot CD`, then straight on to `Shot Anim End`.
     fn fire(&mut self, sample: &mut impl FnMut([i32; 2]) -> i32, out: &mut Actions) {
-        let vx = sample(SHOT_VX);
+        let (offset, range) = self.launch();
+        let vx = sample(range);
         assert!(
-            vx >= SHOT_VX[0] && vx <= SHOT_VX[1],
+            vx >= range[0] && vx <= range[1],
             "Blocker shot speed outside RandomFloat(X Speed Min, X Speed Max)"
         );
         self.phase = Phase::Cooldown;
         out.push(if self.rollering {
             Action::Roller {
-                offset: SHOT_ORIGIN,
+                offset,
                 velocity: [vx, SHOT_VY],
             }
         } else {
             Action::Fire {
-                offset: SHOT_ORIGIN,
+                offset,
                 velocity: [vx, SHOT_VY],
             }
         });
@@ -433,7 +470,7 @@ mod tests {
 
     #[test]
     fn dormant_is_invincible_until_the_alert_range_opens_it() {
-        let mut blocker = Blocker::new(true);
+        let mut blocker = Blocker::new(true, true);
         assert!(blocker.invincible());
         assert_eq!(blocker.clip(), Clip::Closed);
         // Nothing in range: it stays shut and hands out no work at all.
@@ -452,7 +489,7 @@ mod tests {
 
     #[test]
     fn a_full_shot_cycle_waits_anticipates_and_fires_once() {
-        let mut blocker = Blocker::new(true);
+        let mut blocker = Blocker::new(true, true);
         let senses = Senses {
             in_alert_range: true,
             ..Senses::default()
@@ -507,7 +544,7 @@ mod tests {
 
     #[test]
     fn the_hero_underneath_shuts_it_and_leaving_opens_it_again() {
-        let mut blocker = Blocker::new(true);
+        let mut blocker = Blocker::new(true, true);
         let mut senses = Senses {
             in_alert_range: true,
             in_attack_range: true,
@@ -544,7 +581,7 @@ mod tests {
     #[test]
     fn only_a_placement_with_the_trigger_child_ever_sleeps() {
         for sleeps in [true, false] {
-            let mut blocker = Blocker::new(sleeps);
+            let mut blocker = Blocker::new(sleeps, true);
             let mut senses = Senses {
                 in_alert_range: true,
                 in_unalert_range: false,
@@ -570,7 +607,7 @@ mod tests {
 
     #[test]
     fn took_damage_interrupts_the_attack_and_restarts_the_wait() {
-        let mut blocker = Blocker::new(true);
+        let mut blocker = Blocker::new(true, true);
         let senses = Senses {
             in_alert_range: true,
             ..Senses::default()
@@ -617,7 +654,7 @@ mod tests {
 
     #[test]
     fn death_stops_every_clip_and_every_later_tick() {
-        let mut blocker = Blocker::new(true);
+        let mut blocker = Blocker::new(true, true);
         let senses = Senses {
             in_alert_range: true,
             ..Senses::default()
@@ -657,7 +694,7 @@ mod tests {
     #[test]
     fn the_roller_branch_needs_can_roller_and_keeps_the_goop_launch() {
         for (can_roller, pick, rolls) in [(false, 1, false), (true, 0, false), (true, 1, true)] {
-            let mut blocker = Blocker::new(true);
+            let mut blocker = Blocker::new(true, true);
             let awake = Senses {
                 in_alert_range: true,
                 can_roller,
@@ -681,5 +718,47 @@ mod tests {
             assert_eq!(rolled, rolls, "can_roller {can_roller} pick {pick}");
             assert_eq!(velocity, [mid(SHOT_VX), SHOT_VY]);
         }
+    }
+
+    /// Fungus1_28 `Blocker 2`: `Facing Right` false takes `Left`, whose shot
+    /// leaves from (-2.76, 0.78) at an `X Speed` drawn from -15..-1, and whose
+    /// boxes are the right-facing ones reflected about the actor's x (the
+    /// placement's own world boxes, read from the install).
+    #[test]
+    fn a_left_facing_blocker_takes_the_left_launch_branch() {
+        let mut blocker = Blocker::new(true, false);
+        assert_eq!(
+            blocker.boxes(),
+            [
+                [-957772, -226637, 37122, 512589],
+                [-427134, -229293, 162202, 733486],
+                [-1873773, -652750, 785266, 771067],
+            ]
+        );
+        assert_eq!(SHOT_ORIGIN_LEFT, [-180879, 51118]);
+        let awake = Senses {
+            in_alert_range: true,
+            ..Senses::default()
+        };
+        let mut asked = [0; 2];
+        let mut sample = |r: [i32; 2]| {
+            if r != IDLE_TICKS {
+                asked = r;
+            }
+            r[0]
+        };
+        blocker.tick(awake, &mut sample);
+        let mut fired = None;
+        for _ in 0..400 {
+            let mut senses = awake;
+            senses.completed = blocker.animation();
+            for action in blocker.tick(senses, &mut sample).iter() {
+                if let Action::Fire { offset, velocity } = action {
+                    fired = fired.or(Some((offset, velocity)));
+                }
+            }
+        }
+        assert_eq!(fired, Some((SHOT_ORIGIN_LEFT, [-15 * ONE, SHOT_VY])));
+        assert_eq!(asked, SHOT_VX_LEFT);
     }
 }
