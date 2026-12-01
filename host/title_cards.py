@@ -156,6 +156,12 @@ def check_card_font(lines, boss_lines):
                          'host/hk-cook/src/font_strip.rs and cook again')
 
 
+# The title list as it stood when the port's `port.areaTitle` (a title index into this list, plus one) was retired
+# for `currentArea`: old saves still carry that index, so its migration reads this frozen order, never the live one
+# (admitting Fungus1_26 put ACID_LAKE first and shifted every live index).
+LEGACY_EVENTS = ('CROSSROADS', 'DIRTMOUTH', 'GREENPATH', 'KINGSPASS', 'SHAMANTEMPLE', 'FALSE_KNIGHT', 'MAWLEK', 'BIGFLY')
+
+
 def rust(areas, events, lines, area_ids=None):
     """`area_ids`: each event's AreaTitleController `areaID` (0 for a boss title), the encoding of PlayerData
     `currentArea` the guest's title card reads and writes."""
@@ -169,6 +175,9 @@ def rust(areas, events, lines, area_ids=None):
     ids = [(area_ids or {}).get(key, 0) for key in events]
     out.append('/// Each title\'s AreaTitleController `areaID`, the value PlayerData `currentArea` holds; 0 for a boss.')
     out.append(f'pub const AREA_IDS:[u8;{len(events)}]=[{",".join(map(str, ids))}];')
+    legacy = [(area_ids or {}).get(key, 0) for key in LEGACY_EVENTS]
+    out.append('/// AREA_IDS in the frozen order of the retired `port.areaTitle` (host/title_cards.py LEGACY_EVENTS).')
+    out.append(f'pub const LEGACY_AREA_IDS:[u8;{len(LEGACY_EVENTS)}]=[{",".join(map(str, legacy))}];')
     out.append(f'pub static AREAS:[Area;{len(areas)}]=[')
     for a in areas:
         trig = 'None' if a['trigger'] is None else 'Some([' + ','.join(str(round(v * ONE)) for v in a['trigger']) + '])'

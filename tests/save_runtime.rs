@@ -321,11 +321,11 @@ fn shop_flag_names() -> Vec<String> {
 const FALSE_KNIGHT_SCENE: usize = 11;
 const STARTING_MASKS: u8 = 5;
 const SOUL_PER_VESSEL: u16 = 33;
-/// `title_card::AREA_IDS` out of the generated table (host/title_cards.py).
+/// `title_card::LEGACY_AREA_IDS` out of the generated table (host/title_cards.py): what the retired title index maps to.
 fn area_ids() -> Vec<u8> {
     let root = std::path::Path::new(file!()).parent().unwrap().parent().unwrap().to_path_buf();
     let text = std::fs::read_to_string(root.join("data/title_cards.rs")).expect("data/title_cards.rs");
-    let ids = text.split("pub const AREA_IDS:").nth(1).expect("AREA_IDS: run host/title_cards.py")
+    let ids = text.split("pub const LEGACY_AREA_IDS:").nth(1).expect("LEGACY_AREA_IDS: run host/title_cards.py")
         .split("=[").nth(1).unwrap().split(']').next().unwrap();
     ids.split(',').map(|n| n.parse().unwrap()).collect()
 }

@@ -379,7 +379,8 @@ pub fn load(save: &crate::save::Save, profile: usize) -> bool {
         false_knight_scene: crate::world::false_knight_scene(),
         starting_masks: crate::shop::STARTING_MASKS,
         soul_per_vessel: crate::shop::SOUL_PER_VESSEL,
-        area_ids: &crate::title_card::AREA_IDS,
+        // The retired `port.areaTitle` indexes the frozen title order (host/title_cards.py LEGACY_EVENTS).
+        area_ids: &crate::title_card::LEGACY_AREA_IDS,
     };
     let restored = crate::title::load_player(
         profile,
