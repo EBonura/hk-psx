@@ -672,6 +672,9 @@ pub static mut HK_MW_HITS: u32 = 0;
 /// Spit globs that reached the hero.
 #[no_mangle]
 pub static mut HK_MW_SHOT_HITS: u32 = 0;
+/// Wall and roof Moss Walkers that have shaken out of their tuft (walk telemetry).
+#[no_mangle]
+pub static mut HK_MW_SURFACE_WAKES: u32 = 0;
 /// `Roar Lock`: the Knight takes no input while a boss roars at it.
 static mut ROAR_LOCK: bool = false;
 /// `Battle Control`'s `Kill Zombies` (the arena's `KillMinions`) was sent for scene `n - 1`: the next tick removes the
@@ -3716,6 +3719,9 @@ impl Actor {
             use crate::scene_sfx as sfx;
             // `Shake`: its emerge and one of three looks; `Walk Start` keys the footstep loop until `Hide`.
             if step.sound == Some(mw::Sound::Emerge) {
+                if m.controller.surface() != mw::Surface::Floor {
+                    unsafe { HK_MW_SURFACE_WAKES = HK_MW_SURFACE_WAKES.wrapping_add(1) }
+                }
                 sfx::play_at(sfx::MOSS_FLYER_WALKER_EMERGE, pos);
                 sfx::play_any_at(&[sfx::CEILING_DROPPER_LOOK_2, sfx::CEILING_DROPPER_LOOK_4, sfx::CEILING_DROPPER_LOOK_5], pos);
             }

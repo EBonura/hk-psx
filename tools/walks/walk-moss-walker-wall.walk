@@ -1,0 +1,18 @@
+name walk-moss-walker-wall
+title Fungus1_31's wall Moss Walker (level158:9604, rotation 90, y scale -1: Check Type WALL, LEFT DOWN) wakes as the Knight climbs past it and slides down its wall, and the mirrored floor walker (level158:9602) walks right; the climb to Fungus1_32 still ends with no death and no cheat
+max_ticks 60000
+sync poll
+# walk-fungus1-31's route (fungus1-31-entry.mcd, Vengeful Spirit, 60 Geo): the climb passes both walkers this lane admitted.
+# HK_MW_SURFACE_WAKES counts wall and roof walkers that shook out of their tuft (game/src/enemies.rs).
+card fungus1-31-entry.mcd
+wait 300
+press cross
+wait 40
+press cross
+wait until HK_GAME_MODE == 1 timeout 1200
+check start HK_MW_SURFACE_WAKES == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+include fungus1-31a-chain.walk
+include fungus1-31-toll-chain.walk
+include continue-reload.walk
+include fungus1-31b-chain.walk
+check woke-and-climbed HK_MW_SURFACE_WAKES >= 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HEALTH >= 1
