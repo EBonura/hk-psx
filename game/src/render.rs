@@ -151,7 +151,17 @@ impl Draw {
 }
 static mut DRAW_BOUNDS: [u8; MAX_DRAWS] = [0; MAX_DRAWS];
 const MAX_TEXTURES: usize = crate::disc::SCENE_TEXTURE_CAPACITY;
+#[cfg(not(feature = "dev-ram-8m"))]
 static mut TEMPLATES: [QuadTextured; MAX_TEXTURES] = [const { ZERO }; MAX_TEXTURES];
+// A dev 8 MiB build (host/dev_ram.py high_buffers) links the texture templates at an absolute address above 2 MiB:
+// a CPU-only table, all zero at power-on as ZERO is, and rewritten for every texture at each scene load.
+#[cfg(feature = "dev-ram-8m")]
+unsafe extern "C" {
+    #[link_name = "HK_RENDER_TEMPLATES"]
+    static mut TEMPLATES: [QuadTextured; MAX_TEXTURES];
+}
+// host/dev_ram.py sizes the dev-high templates as SCENE_TEXTURE_CAPACITY x 40.
+const _: () = assert!(core::mem::size_of::<QuadTextured>() == 40);
 static mut PACKETS: [Packet; CAP] = [const { Packet::ZERO }; CAP];
 static mut OT: OrderingTable<1> = OrderingTable::new();
 /// Packets are kicked progressively as their own DMA lists whenever the

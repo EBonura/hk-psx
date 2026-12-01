@@ -3,8 +3,8 @@ title Quirrel at the Lake of Unn shrine: from the shrine bench, UP at Quirrel fo
 max_ticks 9000
 sync poll
 # PENDING (saved as .walk.pending so walk-compile skips it; rename to .walk once the card exists). NEEDS ITS CARD from the
-# integration cook with Room_Slug_Shrine (scene 87, lane/hk-f-rooms3-1130) admitted: seed
-#   tools/seed_card.py --from-card fungus1-31-entry.mcd --output tools/cards/quirrel-shrine.mcd --scene 87 \
+# integration cook with Room_Slug_Shrine (scene 86, lane/hk-f-rooms3-1130) admitted: seed
+#   tools/seed_card.py --from-card fungus1-31-entry.mcd --output tools/cards/quirrel-shrine.mcd --scene 86 \
 #     --region <chunk_id of the Room_Slug_Shrine view holding (21.1, 6.40)> --x 21.1 --y <floor y at the bench> --facing 1
 # A seeded card proves the room and his conversation, not the way to them. The RestBench (level36:25) is at x 21.1; the
 # left1 arrival stands the Knight at (12.5, 6.40). Quirrel (`Quirrel Slug Shrine`, level36:92) stands at x 26.47: his
@@ -17,7 +17,7 @@ sync poll
 # first talk: Quirrel drawn, the prompt over him).
 card quirrel-shrine.mcd
 include title-continue.walk
-check start HK_AMBIENCE_SCENE == 87 ; HK_NPC_OPENED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+check start HK_AMBIENCE_SCENE == 86 ; HK_NPC_OPENED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 walk 26.0
 wait 30
 show standing HK_NPC_SOURCE HK_NPC_CONVERSATION HK_NPC_PAGE

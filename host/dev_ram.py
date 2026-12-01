@@ -46,7 +46,9 @@ HIGH_END = 0x80800000
 # * the music FIFO: the CD fills a sector before the ring uploads it; its size is audio_stream.rs FIFO_BYTES, which
 #   tests/test_dev_ram.py checks;
 # * the scene coverage arena (disc.rs COVERAGE_BUFFER): a validated chunk is copied in by the CPU before anything
-#   reads it; its size is the cook's COVERAGE_ARENA_BYTES (data/scene_coverage_manifest.rs), read at link time.
+#   reads it; its size is the cook's COVERAGE_ARENA_BYTES (data/scene_coverage_manifest.rs), read at link time;
+# * the texture templates (render.rs TEMPLATES): a CPU table rewritten for every texture at each scene load, whose
+#   power-on zeros are its ZERO; SCENE_TEXTURE_CAPACITY (data/scene_manifest.rs) quads of 40 bytes.
 # Another buffer joins the list only when the overrun outgrows these.
 FIXED_BUFFERS = (('HK_MUSIC_FIFO', 90_112),)
 COVERAGE_SYMBOL = 'HK_COVERAGE_BUFFER'
@@ -65,9 +67,27 @@ def coverage_bytes(root=None):
     return int(m[1])
 
 
+TEMPLATES_SYMBOL = 'HK_RENDER_TEMPLATES'
+# render.rs asserts size_of::<QuadTextured>() == 40.
+TEMPLATE_BYTES = 40
+
+
+def template_bytes(root=None):
+    """render.rs TEMPLATES: SCENE_TEXTURE_CAPACITY quads (0 before the cook has written its manifest)."""
+    import re
+    from pathlib import Path
+    path = Path(root or Path(__file__).resolve().parents[1]) / 'data' / 'scene_manifest.rs'
+    if not path.exists():
+        return 0
+    m = re.search(r'pub const SCENE_TEXTURE_CAPACITY:\s*usize\s*=\s*(\d+);', path.read_text())
+    if not m:
+        raise ValueError(f'{path}: no SCENE_TEXTURE_CAPACITY')
+    return int(m[1]) * TEMPLATE_BYTES
+
+
 def high_buffers(root=None):
     """(symbol, bytes) of every buffer linked above 2 MiB, in address order."""
-    return FIXED_BUFFERS + ((COVERAGE_SYMBOL, coverage_bytes(root)),)
+    return FIXED_BUFFERS + ((COVERAGE_SYMBOL, coverage_bytes(root)), (TEMPLATES_SYMBOL, template_bytes(root)))
 
 
 def high_bytes(root=None):
