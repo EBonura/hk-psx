@@ -837,11 +837,6 @@ def generated_actor_records(region):
             if colliders:
                 raise ValueError('FsmActor with a serialized body collider: ' + actor['source'])
             colliders = [{'bounds': list(actor['position'][:2]) * 2}]
-        if control.get('union_body') and colliders:
-            # A controller that answers contact with its pieces' union box (host/mega_moss_charger.py).
-            bounds = [b['bounds'] for b in colliders]
-            colliders = [{'bounds': [min(b[0] for b in bounds), min(b[1] for b in bounds),
-                                     max(b[2] for b in bounds), max(b[3] for b in bounds)]}]
         if not colliders or any(collider['bounds'] != colliders[0]['bounds'] for collider in colliders):
             raise ValueError('actor requires unsupported distinct body colliders: ' + actor['source'])
         # A controller may answer the nail differently from its HealthManager,

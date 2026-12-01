@@ -197,7 +197,10 @@ def recognize(sc, actor):
     _pieces(sc, children)
     return {
         'kind': 'MegaMossCharger', 'guest_enabled': True, 'fsm_sha256': CONTROL_SHA256,
-        'initial_direction': 1, 'invincible': False, 'contact_damage': 1, 'no_corpse': True, 'union_body': True,
+        'initial_direction': 1, 'invincible': False, 'contact_damage': 1, 'no_corpse': True,
+        # Its root body polygon loads disabled and the controller hands the guest its pieces' boxes (Mossy Control
+        # switches them per state), so the spec's own box is the empty one at the origin.
+        'no_body_collider': True,
         # The stand-in clip the common spec slots hold; the bank draws it.
         'art_bindings': {'walk': 'Sleep', 'turn': 'Sleep'},
         'limitations': [
