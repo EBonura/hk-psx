@@ -222,8 +222,10 @@ if HORNET:
     # her (enemies/hornet.rs).
     MODULES['hornet'] = (_sim('hornet', 'hornet_fight', 'fsm3b', 'fsm3_world') + ('*7enemies6hornet4tick*', '*7enemies6hornet5saved*', '*7enemies6hornet11place_trees*') +
                          # What the boss tier added to the resident kernel's types, which only its handlers and the adapter call.
+                         # `Ctx::comp` and `Ctx::set_comp` are resident: the light tier's families (fsm3_logic, fsm3_world,
+                         # fsm3_body modules) call them too since the interpreter batches of 11-30.
                          tuple(f'*{len(t)}{t}{len(f)}{f}*' for t, f in (
-                             ('Ctx', 'comp'), ('Ctx', 'set_comp'), ('Ctx', 'pd_read_at'), ('Ctx', 'set_of'),
+                             ('Ctx', 'pd_read_at'), ('Ctx', 'set_of'),
                              ('Block', 'set_active'), ('Block', 'inactive'), ('Block', 'set_bit'), ('Block', 'obj'),
                              ('Block', 'set_obj'), ('Tree', 'set_active'), ('Tree', 'set_bit'), ('Tree', 'obj'),
                              ('Tree', 'set_obj'))))
