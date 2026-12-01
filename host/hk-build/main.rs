@@ -23,6 +23,7 @@ mod repin;
 mod routes;
 mod scene_gate;
 mod scene_specs;
+mod step_cache;
 mod verdicts;
 mod walk;
 
@@ -255,13 +256,26 @@ fn python_step(root: &Path, script: &str, args: &[&str]) -> Result<()> {
 /// time (seen in ability_art.py and cook_audio.py on unchanged inputs); a
 /// rerun rewrites whatever the crashed run left behind.
 fn run_python(root: &Path, args: &[&str]) -> Result<()> {
+    run_python_with(root, args, &[], || Ok(()))
+}
+
+/// `run_python` with extra environment variables, and `before` run ahead of every attempt (the
+/// step cache empties its trace there, so a crashed attempt's records never reach a receipt).
+fn run_python_with(
+    root: &Path,
+    args: &[&str],
+    env: &[(String, String)],
+    before: impl Fn() -> Result<()>,
+) -> Result<()> {
     use std::os::unix::process::ExitStatusExt;
     let program = venv_python(root);
     for attempt in 1..=3 {
+        before()?;
         println!("[t+{:7.1}s] + {} {}", build_clock(), program.display(), args.join(" "));
         let start = std::time::Instant::now();
         let status = Command::new(&program)
             .args(args)
+            .envs(env.iter().map(|(k, v)| (k, v)))
             .current_dir(root)
             .status()?;
         step_done(&step_name(&program, args), start);
@@ -919,10 +933,14 @@ fn assets_cached(root: &Path, force: bool) -> Result<bool> {
     for live in ["data/regions.json", ".hkpsx/selected-regions.json"] {
         std::fs::copy(root.join(REGIONS_BASE), root.join(live))?;
     }
-    for script in ASSET_SCRIPTS {
+    let steps = step_context(root)?;
+    for (index, script) in ASSET_SCRIPTS.iter().enumerate() {
         match script.strip_prefix("rust:") {
             Some(tool) => rust_step(root, tool)?,
-            None => python_step(root, &format!("host/{script}"), &[])?,
+            None => {
+                let path = root.join("host").join(script);
+                cached_python_step(root, &steps, &format!("{index:02}-{script}"), &[path.to_str().unwrap()])?
+            }
         }
     }
     run(
@@ -940,20 +958,24 @@ fn assets_cached(root: &Path, force: bool) -> Result<bool> {
         root,
     )?;
     hk_cook::crossroads22_wave::prepare(root)?;
-    python_step_module(root, "build_guest", "prepass")?;
+    cached_python_step(root, &steps, "prepass", &["-c", &module_call("build_guest", "prepass")])?;
     hk_cook::crossroads22_wave::finish(root)?;
     hk_cook::mossman_scene::bind_generated_specs(root)?;
     hk_cook::crawler_recoil::bind_generated_specs(root)?;
     hk_cook::shaman_runner_scene::bind_generated_specs(root)?;
     // Scene admission and the prepass can change the report these mutable
     // bindings certify, even when their generated Rust bytes are unchanged.
-    python_step(root, "host/geo.py", &[])?;
-    python_step(root, "host/lifeblood.py", &[])?;
+    cached_python_step(root, &steps, "post-geo.py", &[root.join("host/geo.py").to_str().unwrap()])?;
+    cached_python_step(root, &steps, "post-lifeblood.py", &[root.join("host/lifeblood.py").to_str().unwrap()])?;
     // Certificates bind to the final deduplicated bank geometry and palette
     // words, so they follow the pack. Tiles before groups (groups read the
     // tile report), both before the per-scene bundles.
     for tool in ["opaque-tiles", "opaque-groups", "scene-certificates"] {
         rust_step(root, tool)?;
+    }
+    let (files, bytes) = steps.prune()?;
+    if files > 0 {
+        println!("  step cache: {files} kept outputs no receipt names any more ({:.2} GB) removed", bytes as f64 / 1e9);
     }
     let outputs = asset_outputs(root)?;
     std::fs::write(
@@ -961,6 +983,36 @@ fn assets_cached(root: &Path, force: bool) -> Result<bool> {
         serde_json::to_string_pretty(&serde_json::json!({"key": key, "outputs": outputs}))?,
     )?;
     Ok(false)
+}
+
+/// The per-step cache's context for this build (host/hk-build step_cache.rs).
+fn step_context(root: &Path) -> Result<step_cache::Context> {
+    let source = selected_source(root)?;
+    let manifest = sha256_file(&root.join(".hkpsx/regions-source-inputs.json"))?;
+    step_cache::Context::new(root, &source, &manifest, &cook_memo_dir(root))
+}
+
+/// One Python step of the asset stage, through the per-step cache: skipped, its outputs restored,
+/// when everything it read last time is unchanged. `args` go to the venv Python as they are; the
+/// receipt is named `step`.
+fn cached_python_step(root: &Path, steps: &step_cache::Context, step: &str, args: &[&str]) -> Result<()> {
+    let argv: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    let trace = root.join(".hkpsx/step-cache/trace").join(step);
+    steps.step(step, &argv, |env| {
+        run_python_with(root, args, env, || {
+            // A rerun after a crash starts from an empty trace.
+            if !env.is_empty() && trace.exists() {
+                std::fs::remove_dir_all(&trace)?;
+                std::fs::create_dir_all(&trace)?;
+            }
+            Ok(())
+        })
+    })
+}
+
+/// The `-c` program that runs one function of a host module.
+fn module_call(module: &str, function: &str) -> String {
+    format!("import sys;sys.path.insert(0,'host');import {module};{module}.{function}()")
 }
 
 /// Re-record the asset cache's outputs after the steps that write into data/ behind it on every
@@ -1170,9 +1222,7 @@ fn rust_step(root: &Path, tool: &str) -> Result<()> {
 
 /// Run one function of a host module in the project venv.
 fn python_step_module(root: &Path, module: &str, function: &str) -> Result<()> {
-    let code =
-        format!("import sys;sys.path.insert(0,'host');import {module};{module}.{function}()");
-    run_python(root, &["-c", &code])
+    run_python(root, &["-c", &module_call(module, function)])
 }
 
 fn prepare_cook(root: &Path, options: &Options) -> Result<()> {
@@ -1216,6 +1266,86 @@ impl BuildMode {
     fn runs_guest(self) -> bool {
         self != Self::CookOnly
     }
+}
+
+/// The Python host suite, one process per test module, HK_COOK_JOBS (default 6) at a time,
+/// longest first by the last run's times (`.hkpsx/host-tests/times.json`).
+///
+/// The modules share no scratch paths: every test writes into its own temporary directory, the
+/// few fixed `.hkpsx/<name>` build directories belong to one module each, and the shared cargo
+/// target directories (shared/hk-sim, `.hkpsx/psx-fx-target`, game/) are locked by cargo, so two
+/// modules wanting one wait for each other. Each module runs as `unittest discover -s tests -p
+/// <file>`, which imports it exactly as the whole-suite discovery did. A module's output is kept
+/// in `.hkpsx/host-tests/<module>.log` and printed only when it fails.
+fn python_suite(root: &Path) -> Result<()> {
+    use std::process::Stdio;
+    let start = std::time::Instant::now();
+    let dir = root.join(".hkpsx/host-tests");
+    std::fs::create_dir_all(&dir)?;
+    let times_path = dir.join("times.json");
+    let times: BTreeMap<String, f64> = std::fs::read(&times_path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    let mut modules: Vec<String> = std::fs::read_dir(root.join("tests"))?
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|n| n.starts_with("test_") && n.ends_with(".py"))
+        .collect();
+    modules.sort();
+    // Unknown modules first (they may be slow), then the slowest.
+    modules.sort_by(|a, b| {
+        let t = |m: &String| times.get(m).copied().unwrap_or(f64::INFINITY);
+        t(b).partial_cmp(&t(a)).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let jobs: usize = std::env::var("HK_COOK_JOBS").ok().and_then(|v| v.parse().ok()).unwrap_or(6).max(1);
+    println!("[t+{:7.1}s] + python unittest: {} modules, {jobs} at a time", build_clock(), modules.len());
+    let mut pending = modules.into_iter();
+    let mut running: Vec<(String, std::process::Child, std::time::Instant)> = Vec::new();
+    let mut new_times = BTreeMap::new();
+    let mut failed = Vec::new();
+    loop {
+        while running.len() < jobs {
+            let Some(module) = pending.next() else { break };
+            let log = std::fs::File::create(dir.join(format!("{module}.log")))?;
+            let child = Command::new(venv_python(root))
+                .args(["-m", "unittest", "discover", "-s", "tests", "-p", &module, "-q"])
+                .env("HK_PRE_BUILD", "1")
+                .current_dir(root)
+                .stdin(Stdio::null())
+                .stdout(log.try_clone()?)
+                .stderr(log)
+                .spawn()?;
+            running.push((module, child, std::time::Instant::now()));
+        }
+        if running.is_empty() {
+            break;
+        }
+        let mut index = 0;
+        while index < running.len() {
+            if let Some(status) = running[index].1.try_wait()? {
+                let (module, _, began) = running.swap_remove(index);
+                new_times.insert(module.clone(), began.elapsed().as_secs_f64());
+                // 5: the module holds no tests (unittest's "NO TESTS RAN").
+                if !status.success() && status.code() != Some(5) {
+                    failed.push((module, status));
+                }
+            } else {
+                index += 1;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    std::fs::write(&times_path, serde_json::to_vec_pretty(&new_times)?)?;
+    step_done("python unittest", start);
+    for (module, status) in &failed {
+        println!("--- {module} failed with {status}:");
+        print!("{}", std::fs::read_to_string(dir.join(format!("{module}.log"))).unwrap_or_default());
+    }
+    if !failed.is_empty() {
+        return Err(format!("the host test suite failed: {} module(s)", failed.len()).into());
+    }
+    Ok(())
 }
 
 /// `pgo` is `build` with a profile-guided guest in place of the ordinary one.
@@ -1267,14 +1397,7 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     // still runs before anything slow. HK_PRE_BUILD skips what can only be
     // checked against this build's own report (docs/BUDGET.md), which runs
     // after build_report below.
-    let status = Command::new(venv_python(root))
-        .args(["-m", "unittest", "discover", "-s", "tests", "-q"])
-        .env("HK_PRE_BUILD", "1")
-        .current_dir(root)
-        .status()?;
-    if !status.success() {
-        return Err(format!("the host test suite failed with {status}").into());
-    }
+    python_suite(root)?;
     // And the simulation's own suite, for the same reason: the charm board
     // landed with four hk-sim test targets failing to compile, and nothing here
     // ran them, so it shipped. These path-include the guest modules (and so
