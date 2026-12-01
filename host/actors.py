@@ -481,6 +481,17 @@ def actor_sources(sc, bounds=None, summons=True):
                 actor['limitations'] = list(control['limitations'])
             except (ValueError, KeyError, StopIteration) as error:
                 actor['movement_error'] = str(error)
+        # The Massive Moss Charger (Fungus1_29's boss) has its own `Mossy Control`; the exact
+        # name is the gate (host/mega_moss_charger.py).
+        if not actor['movement_supported'] and sc.gos[gid]['m_Name'] == 'Mega Moss Charger':
+            from mega_moss_charger import recognize as recognize_mega
+            try:
+                control = recognize_mega(sc, actor)
+                actor['movement_control'] = control
+                actor['movement_supported'] = True
+                actor['limitations'] = list(control['limitations'])
+            except (ValueError, KeyError, StopIteration) as error:
+                actor['movement_error'] = str(error)
         # The Moss Charger has no Walker and no collider of its own; the name and its
         # NonBouncer are the gate (host/moss_charger.py).
         if not actor['movement_supported'] and sc.gos[gid]['m_Name'].startswith('Moss Charger') \
@@ -985,6 +996,12 @@ def generated_actor_records(region):
                 raise ValueError(f'Moss Knight is missing its corpse: {actor["source"]}')
             alert = '[' + ','.join(map(str, control['alert_q16'])) + ']'
             controller = 'hk_sim::ActorController::MossKnight {' + f'flags:{control["flags"]},alert:{alert}' + '}'
+            speed, turn_ticks, turn_cooldown_ticks = 0, 0, 0
+            initial_direction, random_start_direction = control['initial_direction'], False
+        elif control['kind'] == 'MegaMossCharger':
+            # The bank draws it (host/mega_moss_charger.py): `turn_clip` is the bank's anchor. The controller
+            # owns every velocity and the facing; it has no corpse of the generic kind.
+            controller = 'hk_sim::ActorController::MegaMossCharger'
             speed, turn_ticks, turn_cooldown_ticks = 0, 0, 0
             initial_direction, random_start_direction = control['initial_direction'], False
         elif control['kind'] == 'VengeflyKing':

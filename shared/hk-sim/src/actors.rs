@@ -197,6 +197,10 @@ pub enum ActorController {
         /// whose bool is authored true with nothing to lower it.
         sleeps: bool,
     },
+    /// Fungus1_29's Massive Moss Charger, driven by `crate::mega_moss_charger`. Drawn from the
+    /// scene's boss bank (host/mega_moss_charger.py): `turn_clip` is the bank's anchor. Its
+    /// geometry is prefab constants there, proved against the one placement by the recognizer.
+    MegaMossCharger,
     /// Greenpath Pigeon, driven by `crate::pigeon::Pigeon`. A critter rather
     /// than an enemy: one hit point, no contact damage, no Geo, no corpse, and
     /// a trigger-only collider on the `Interactive Object` layer, so it never

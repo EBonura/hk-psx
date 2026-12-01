@@ -90,6 +90,7 @@ fn controllers() -> Vec<C> {
         C::Vengefly { startle_clip: 23, chase_clip: 24, turn_fly_clip: 25, reserve: false },
         C::Vengefly { startle_clip: 23, chase_clip: 24, turn_fly_clip: 25, reserve: true },
         C::VengeflyKing,
+        C::MegaMossCharger,
         C::Gruzzer,
         C::GruzzerReserve { origin: [1 << 20, -(1 << 18)] },
         C::AcidFlyer { amount: -5, speed: 6, lead: [7, -8], shell: [9, 10, 11, -12] },

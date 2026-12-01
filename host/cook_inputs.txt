@@ -36,6 +36,8 @@ host/hornet_encounter.py
 host/zombie_shield.py
 # Imported by actors.py: it admits the Vengefly King and seats its twenty summons.
 host/vengefly_king.py
+# Imported by actors.py and regions.py: it admits the Massive Moss Charger and cooks its bank.
+host/mega_moss_charger.py
 host/benches.py
 host/shade.py
 host/particles.py

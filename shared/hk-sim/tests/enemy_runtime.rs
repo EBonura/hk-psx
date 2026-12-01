@@ -182,6 +182,10 @@ mod vengefly_king_art {
 }
 /// Gruz Mother's cooked geometry, as data/gruz_art.rs carries it for
 /// Crossroads_04 (host/false_knight_art.py's Gruz Mother section); no art.
+/// The Massive Moss Charger's bank, as data/mega_moss_charger_art.rs carries it (no cooked data here).
+mod mega_moss_charger_art {
+    pub const BANK: crate::boss_art::Bank = crate::boss_art::Bank { mawlek: true };
+}
 mod gruz_art {
     pub const BANK: crate::boss_art::Bank = crate::boss_art::Bank { mawlek: true };
     pub const GZ_DAMAGER_BOX: [i32; 4] = [-75520, -61440, 90880, 61440];

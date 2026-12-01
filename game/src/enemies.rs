@@ -11,6 +11,8 @@ pub(crate) mod hornet;
 mod moss_knight;
 #[path = "enemies/vengefly_king.rs"]
 mod vengefly_king;
+#[path = "enemies/mega_moss_charger.rs"]
+mod mega_moss_charger;
 #[path = "enemies/hornet_encounter.rs"]
 mod hornet_encounter;
 /// `HERO CAST SPELL`, which the Knight's `Spell Control` broadcasts to every FSM: set by the frame where the
@@ -1932,6 +1934,7 @@ enum Runtime {
     ZombieShield(ZombieShieldRuntime),
     MossKnight(moss_knight::Knight),
     VengeflyKing(vengefly_king::King),
+    MegaMossCharger(mega_moss_charger::Mega),
     HuskGuard(HuskGuardRuntime),
     Blocker(BlockerRuntime),
     Pigeon(PigeonRuntime),
@@ -2079,6 +2082,14 @@ impl Actor {
             _ => None,
         }
     }
+    /// The Massive Moss Charger, while its module (`moss_charger`) is in.
+    #[inline(never)]
+    fn mega_moss_charger(&self) -> Option<&mega_moss_charger::Mega> {
+        match &self.runtime {
+            Runtime::MegaMossCharger(m) if crate::modules::require(crate::modules::MOSS_CHARGER) => Some(m),
+            _ => None,
+        }
+    }
     /// The Vengefly King, while its module (`gruz_mother`) is in.
     #[inline(never)]
     fn vengefly_king(&self) -> Option<&vengefly_king::King> {
@@ -2129,6 +2140,11 @@ impl Actor {
             },
             _ if matches!(self.runtime, Runtime::MossCharger(_)) => hk_sim::EnemyParams {
                 invincible: self.moss_charger().is_some_and(|m| m.controller.invincible()),
+                ..spec.health
+            },
+            // `SetInvincible` from `Submerge CD` until `Emerge`/`Leap Start`.
+            _ if matches!(self.runtime, Runtime::MegaMossCharger(_)) => hk_sim::EnemyParams {
+                invincible: self.mega_moss_charger().is_none_or(|m| m.invincible()),
                 ..spec.health
             },
             _ => spec.health,
@@ -2450,6 +2466,9 @@ impl Actor {
                     descend: 0,
                 }),
                 ActorController::VengeflyKing => Runtime::VengeflyKing(vengefly_king::seat(seed)),
+                ActorController::MegaMossCharger => {
+                    Runtime::MegaMossCharger(mega_moss_charger::seat([placement.x, placement.y], seed))
+                }
                 ActorController::FsmActor { family, .. } => Self::spawn_fsm_actor(family, seed, placement.state),
                 ActorController::Gruzzer => Runtime::Gruzzer(GruzzerRuntime {
                     controller: hk_sim::gruzzer::Gruzzer::new(seed),
@@ -2746,6 +2765,9 @@ impl Actor {
         }
         if let Some(k) = self.vengefly_king() {
             return vengefly_king::frame_box(k, spec);
+        }
+        if let Some(m) = self.mega_moss_charger() {
+            return mega_moss_charger::frame_box(m);
         }
         if let Some(m) = self.moss_charger() {
             return m.controller.collider_or(NO_FRAME_BOX);
@@ -3143,6 +3165,11 @@ impl Actor {
         }
         if self.vengefly_king().is_some() {
             vengefly_king::advance(self, spec, count, &edge, context, emit);
+            return;
+        }
+        if self.mega_moss_charger().is_some() {
+            self.spawn_state = SpawnState::Ready;
+            mega_moss_charger::advance(self, count, &edge, context);
             return;
         }
         if let Some(mut boss) = self.gruz() {
@@ -6783,6 +6810,7 @@ impl EnemyWorld {
                 Runtime::MossKnight(_) => 23,
                 Runtime::VengeflyKing(_) => 24,
                 Runtime::HornetEncounter(_) => 25,
+                Runtime::MegaMossCharger(_) => 26,
             };
             let flags =
                 a.grounded as u32 | (a.health.dead as u32) << 1 | ((a.health.flash > 0) as u32) << 2;
@@ -7753,7 +7781,7 @@ impl EnemyWorld {
                                 Runtime::HatcherBaby(_) => {}
                                 Runtime::ZombieShield(z) => z.controller.die(),
                                 Runtime::MossKnight(k) => k.controller.die(),
-                                Runtime::VengeflyKing(_) => {}
+                                Runtime::VengeflyKing(_) | Runtime::MegaMossCharger(_) => {}
                                 Runtime::HuskGuard(g) => {
                                     g.controller.die();
                                     g.run_loop = false;
@@ -7780,6 +7808,9 @@ impl EnemyWorld {
                             }
                             if actor.vengefly_king().is_some() {
                                 vengefly_king::died(actor);
+                            }
+                            if actor.mega_moss_charger().is_some() {
+                                mega_moss_charger::died(actor);
                             }
                             state.enemy_death_particles(
                                 region,
@@ -7822,6 +7853,10 @@ impl EnemyWorld {
                             // `Hanging` waits for TAKE DAMAGE alone.
                             if actor.vengefly_king().is_some() {
                                 vengefly_king::took_damage(actor);
+                            }
+                            // Recoil's HIT RIGHT / HIT LEFT (speed 0), which only `Charge` answers.
+                            if actor.mega_moss_charger().is_some() {
+                                mega_moss_charger::struck(actor, cardinal);
                             }
                             // `Fatty Fly Attack`'s global TAKE DAMAGE: the wind-up, from anywhere.
                             if let (Runtime::FatFly(f), true) =
@@ -8233,6 +8268,10 @@ impl EnemyWorld {
             }
             if let Some(king) = actor.vengefly_king() {
                 vengefly_king::draw(&mut draws, room, actor, king, spec, camera);
+                continue;
+            }
+            if let Some(m) = actor.mega_moss_charger() {
+                mega_moss_charger::draw(&mut draws, room, actor, m, spec, camera);
                 continue;
             }
             // A summon's spawner draws as it descends, its colour from black (`shade`); a parked reserve does not.

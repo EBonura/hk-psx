@@ -57,6 +57,7 @@ pub mod mosquito;
 pub mod fat_fly;
 pub mod moss_charger;
 pub mod moss_knight;
+pub mod mega_moss_charger;
 pub mod moss_walker;
 pub mod pigeon;
 pub mod pigeon_fsm;
