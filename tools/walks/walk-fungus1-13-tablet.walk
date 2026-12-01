@@ -1,0 +1,19 @@
+name walk-fungus1-13-tablet
+title Fungus1_13's lore tablet GREEN_TABLET_07 read from a seeded card inside its trigger: Inspect prompt, UP opens the original text, Cross closes it
+max_ticks 6000
+sync poll
+# f13-tablet.mcd: tools/seed_card.py --from-card fungus1-31-entry.mcd --scene 74 --region 1146 --x 55.4 --y 10.400625 --facing 1, on the floor
+# (entry_ground_y) inside the tablet's trigger (x 53.42 to 57.42; inspect_region level142:10595, Lore Tablets GREEN_TABLET_07, one page).
+# It proves the tablet, not the way to it (Fungus1_13 is reached through Fungus1_12 and Fungus1_29). Region 1146: Fungus1_13's views
+# follow Fungus1_12's 1134..1143, ten columns from x -2, four rows from y -5.
+def in_f13 u32(HK_AMBIENCE_SCENE) == 74
+card f13-tablet.mcd
+include title-continue.walk
+check start expr $in_f13 ; HK_READ_OPENED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+press up
+wait 45
+check opened HK_READ_OPENED == 1 ; HK_READ_SOURCE == 10595 ; HK_READ_PAGE == 0
+wait 120
+press cross
+wait 30
+check closed HK_READ_CLOSED == 1 ; HK_READ_SOURCE == 0

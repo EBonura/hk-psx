@@ -1,0 +1,22 @@
+name walk-fungus1-26-right
+title Fungus1_26's right1 both ways: from Fungus1_25's left1 (f26-from-25.mcd) left into Fungus1_26 (the Lake of Unn card) and straight back out
+max_ticks 12000
+sync poll
+# f26-from-25.mcd: tools/seed_card.py --from-card fungus1-31-entry.mcd --scene 75 --region 1184 --x 2.0 --y 10.400625 --facing -1
+# (Fungus1_25 on the floor by its left1, trigger x -1 to 0, y 9 to 20). Region 1184 is Fungus1_25's first view once scenes 73 and 74
+# (Fungus1_12, 10 views; Fungus1_13, 40) follow Room_Town_Stag_Station's last region 1133. Fungus1_26 right1 lands at (109.5, 15.40),
+# Fungus1_25 left1 at (0.5, 10.40). Fungus1_26's Area Title Controller announces ACID_LAKE on entry (no trigger, 120 ticks).
+def in_f25 u32(HK_AMBIENCE_SCENE) == 75
+def in_f26 u32(HK_AMBIENCE_SCENE) == 76
+card f26-from-25.mcd
+include title-continue.walk
+check start expr $in_f25 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold left until expr $in_f26 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check in-26-from-25 x between 108 110 ; y between 15.2 15.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+probe gate-25-26 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+show lake-title HK_AMBIENCE_SCENE HK_GAME_MODE
+hold right until expr $in_f25 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check back-in-25 x between 0 2 ; y between 10.2 10.6 ; HK_DEATHS == 0
+probe gate-26-25 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
