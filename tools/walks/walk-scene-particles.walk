@@ -1,17 +1,14 @@
 name walk-scene-particles
-title Scene particles outside King's Pass: Dirtmouth's and Crossroads_01's looping scenery systems are raised while the camera is near them (break_effects/scenery.rs, Pool::raise_ambient)
-max_ticks 6000
+title Scene particles outside King's Pass: Crossroads_04's `Charm Shop Smoke` (a looping scenery system under _Effects) is raised while the camera is near it (break_effects/scenery.rs, Pool::raise_ambient)
+max_ticks 3000
 sync poll
-# Which systems a scene cooks, and with what period, is in the break-effects report (`scenery 0xe0nn` rows, and the
-# refusals under other_parts). HK_AMBIENT_RAISED counts raises; HK_PARTICLES_SPAWNED the pool's spawns. Still points:
-# tick of check town-loops (Dirtmouth street) and of check well-floor-loops (Crossroads_01's floor, where the well
-# lands), for frames to compare against the original at the same places.
-card town-continue.mcd
+# The salubra-c04 card stands the Knight at x 141.5, y 11.4 in Crossroads_04, beside Salubra's chimney: `Charm Shop
+# Smoke` (level40:1199) is cooked at (144.12, 10.05) as owner 0xE000 of scene 6, raised every 62 ticks with its count
+# thinned to 78% (the break-effects report, `scenery 0xe000`). On the f-cheap cook only scenes 6, 10 and 54 kept a
+# looping system (the rest are refused by feature, see the report). HK_AMBIENT_RAISED counts raises. Still point: the
+# tick of check smoke, for a frame against the original at the same place.
+card salubra-c04.mcd
 include title-continue.walk
-wait 300
-check town-loops HK_AMBIENT_RAISED ge 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
-hold right until HK_SCENE_GATE_LOADS ge 1 timeout 1500        # along the street and down the well
-wait until HK_GAME_MODE == 1 timeout 1800
-wait until HK_WALK_READY == 1 timeout 600
-wait 300
-check well-floor-loops HK_AMBIENT_RAISED ge 2 ; HK_PARTICLES_DROPPED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+check start HK_REGION_ID == 172 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+wait 200
+check smoke HK_AMBIENT_RAISED ge 2 ; HK_PARTICLES_DROPPED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
