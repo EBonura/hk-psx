@@ -57,6 +57,12 @@ pub mod persist {
         0
     }
 }
+/// Fungus1_28's Blocker lock: the stub world has a live Elder Baldur, so a flagged lock stands.
+pub mod enemies {
+    pub fn blockers_gone_ticks() -> u32 {
+        0
+    }
+}
 #[path = "../game/src/camera.rs"]
 mod camera;
 use camera::{Camera, Hero, LookInput, Shake};

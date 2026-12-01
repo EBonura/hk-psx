@@ -719,6 +719,13 @@ const CAMERA_DISTANCE: i32 = 2496922;
 // each of them is how one of them ends up stale.
 /// The hero crossed `Battle Scene`'s trigger and the arena armed.
 #[no_mangle]
+static mut BLOCKERS_GONE_TICKS: u32 = u32::MAX;
+static mut BLOCKERS_SCENE: usize = usize::MAX;
+/// Ticks since the current scene last had a live Elder Baldur (`u32::MAX` when it had none since it loaded).
+pub fn blockers_gone_ticks() -> u32 {
+    // SAFETY: single-threaded guest; written only by `EnemyWorld::tick`.
+    unsafe { BLOCKERS_GONE_TICKS }
+}
 pub static mut HK_FK_TRIGGERED: u32 = 0;
 /// `Start Fall` separated the body from the ceiling slab it hangs in.
 #[no_mangle]
@@ -7146,6 +7153,22 @@ impl EnemyWorld {
         resident: impl Fn(usize, i32, i32, &mut crate::disc::Located) -> Option<(Region, Room<'a>)>,
     ) -> Events {
         self.sync_region(region);
+        // Fungus1_28's `Check for Blockers` lock (camera.rs LOCK_UNTIL_BLOCKERS): how long this scene has had no
+        // live Elder Baldur.
+        let blockers_live = self
+            .actors
+            .iter()
+            .flatten()
+            .any(|a| a.scene == region.scene && matches!(a.runtime, Runtime::Blocker(_)) && !a.health.dead);
+        // SAFETY: the guest is single-threaded; only this tick writes these and camera.rs reads them after it.
+        unsafe {
+            if blockers_live || BLOCKERS_SCENE != region.scene {
+                BLOCKERS_GONE_TICKS = if blockers_live { 0 } else { u32::MAX };
+                BLOCKERS_SCENE = region.scene;
+            } else {
+                BLOCKERS_GONE_TICKS = BLOCKERS_GONE_TICKS.saturating_add(1);
+            }
+        }
         self.arena_step(
             region,
             [

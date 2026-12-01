@@ -219,7 +219,7 @@ def camera_lock_rows(sc, file):
         boxes=[[min(b[0] for b in unique),min(b[1] for b in unique),max(b[2] for b in unique),max(b[3] for b in unique)]] if unique else []
         points=[p for poly in polygons for p in poly]
         bounds=boxes[0] if boxes else [min(p[0] for p in points),min(p[1] for p in points),max(p[0] for p in points),max(p[1] for p in points)]
-        expires=None
+        expires=None;until_blockers=False
         for _,(k,fsm) in sc.objects.items():
             if k!='PlayMakerFSM' or fsm['m_GameObject']['m_PathID']!=gid:continue
             states={st['name']:st for st in fsm['fsm']['states']}
@@ -244,9 +244,20 @@ def camera_lock_rows(sc, file):
                 if not check or names(check)!=['PlayerDataBoolTest'] or variables.get('playerData bool')!='hasHuntersMark':
                     raise ValueError('unmodelled PlayerData test on camera lock '+sc.sid(sid))
                 continue
+            if fsm['fsm']['name']=='Check for Blockers' and start and names(start)==['FindGameObject','FindGameObject','GameObjectIsNull','GameObjectIsNull','BoolAllTrue']:
+                # Fungus1_28's lock: `Check` finds `Blocker 1` and `Blocker 2` by name and, once both are gone (every
+                # frame, BoolAllTrue -> DESTROY), `Pause` waits 1 s and `Destroy` removes the lock. The port keeps
+                # the lock while any Elder Baldur of the scene lives, then 60 ticks (camera.rs LOCK_UNTIL_BLOCKERS).
+                targets={action_fields(start['actionData'],i)['objectName']['value'] for i in (0,1)}
+                pause=states.get('Pause')
+                if (targets!={'Blocker 1','Blocker 2'} or not pause or names(pause)!=['Wait']
+                        or float(action_fields(pause['actionData'],0)['time']['value'])!=1.0):
+                    raise ValueError('unmodelled Check for Blockers on camera lock '+sc.sid(sid))
+                until_blockers=True
+                continue
             raise ValueError(f'unmodelled FSM {fsm["fsm"]["name"]} on camera lock {sc.sid(sid)}')
         rows.append({'source':f'{file}:{sid}','name':sc.gos[gid]['m_Name'],'enabled':True,'trigger_bounds':bounds,
-                     'trigger_polygons':polygons,'expires_ticks':expires,'battle':gid in battle,
+                     'trigger_polygons':polygons,'expires_ticks':expires,'battle':gid in battle,'until_blockers':until_blockers,
                      'serialized_limits':{k:tree[k] for k in ('cameraXMin','cameraYMin','cameraXMax','cameraYMax','preventLookUp','preventLookDown','maxPriority')}})
     return rows
 
@@ -351,6 +362,7 @@ def postpack_camera_locks(report, source=None, scenes=None):
             locks.append({'source':lock['source'],'name':lock['name'],'bounds':t,'owner_state_id':owners.get(lock['source']),
                           'limit_points':shape,'expires_ticks':lock.get('expires_ticks'),'battle':bool(lock.get('battle')),
                           'hornet_gp1':(scene['scene_id'],lock['name']) in hornet_removes,
+                          'until_blockers':bool(lock.get('until_blockers')),
                           'max_priority':bool(lim.get('maxPriority')),
                           'prevent_look_down':bool(lim.get('preventLookDown')),'prevent_look_up':bool(lim.get('preventLookUp'))})
         if len(locks)>32:raise ValueError('more camera locks than the guest lists: '+scene['scene_name'])

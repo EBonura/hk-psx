@@ -475,7 +475,8 @@ def encode_scene(scene, rows):
             # polygons the trigger's own shape when it is not that one box; flag
             # 1 preventLookDown, flag 2 preventLookUp, flag 4 maxPriority, flag 8
             # a Battle Control's lock (live while the scene's arena is closed), flag 16
-            # the lock Hornet's GP1 `Remove Cam` destroys on load once `hornetGreenpath` > 0;
+            # the lock Hornet's GP1 `Remove Cam` destroys on load once `hornetGreenpath` > 0, flag 32 the lock
+            # Fungus1_28's `Check for Blockers` removes a second after its Elder Baldurs are gone;
             # payload word 0 the ticks after the scene loads that a lifetime FSM
             # disables the lock (0: never).
             shape = record["limit_points"]
@@ -485,7 +486,7 @@ def encode_scene(scene, rows):
             add_object("camera_lock", record, 0xFFFFFFFF if owner is None else int(owner),
                        (1 if record["prevent_look_down"] else 0) | (2 if record["prevent_look_up"] else 0)
                        | (4 if record.get("max_priority") else 0) | (8 if record.get("battle") else 0)
-                       | (16 if record.get("hornet_gp1") else 0),
+                       | (16 if record.get("hornet_gp1") else 0) | (32 if record.get("until_blockers") else 0),
                        record["bounds"], "limit_points",
                        (bounded(record.get("expires_ticks") or 0, 65536, "camera lock lifetime"), 0, 0))
         statics = row.get("statics")

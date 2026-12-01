@@ -219,6 +219,9 @@ pub const LOCK_BATTLE: u16 = 8;
 /// `CameraLockArea H` of Fungus1_02: `Hornet Encounter GP1`'s `Init` destroys it (`Remove Cam`)
 /// when the scene loads with `hornetGreenpath` above GP1's gate, so it is not listed then.
 pub const LOCK_HORNET_GP1: u16 = 16;
+/// Fungus1_28's lock: `Check for Blockers` destroys it a second (`Pause`, 1 s) after no Elder Baldur is left.
+pub const LOCK_UNTIL_BLOCKERS: u16 = 32;
+const BLOCKERS_GONE_HOLD: u32 = 60;
 /// A scene's lock list (Crossroads_ShamanTemple has the most, 23).
 const MAX_SCENE_LOCKS: usize = 24;
 /// CameraTarget `superDashLookAhead`.
@@ -648,6 +651,8 @@ impl Camera {
             // trigger exit.
             if (lock.expires != 0 && scene_ticks >= lock.expires as u32)
                 || (lock.flags & LOCK_BATTLE != 0 && !crate::battle_gates::fighting(region.scene))
+                || (lock.flags & LOCK_UNTIL_BLOCKERS != 0
+                    && crate::enemies::blockers_gone_ticks() >= BLOCKERS_GONE_HOLD)
             {
                 if let Some(slot) = known {
                     self.areas[slot].inside = false;
