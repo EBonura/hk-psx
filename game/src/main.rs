@@ -116,6 +116,7 @@ mod hurt_fx;
 mod hero_light;
 mod impact;
 mod lifeblood;
+mod lift;
 mod look_pose;
 mod mapper;
 mod grubfather;
@@ -1419,10 +1420,12 @@ fn main() {
         geo_render::apply(game.geo, &mut game.state, game.region_id, game.view);
         lifeblood::apply(game.life, &mut game.state, game.region_id, game.view);
         props::apply(game.view);
+        lift::hide(game.view);
         pickups::apply(game.view);
         great_door::apply(&game.door, &mut game.state, game.region_id);
         battle_gates::apply(&mut game.state, game.region_id, game.view);
         blocker_terrain::apply(&mut game.state, game.region_id);
+        lift::apply(&mut game.state, game.region_id);
         if load_published_pending {
             load_published_pending = false;
             if input::lock_requested() {
@@ -1451,6 +1454,10 @@ fn main() {
                 mp: byte(player_data::SHADE_MP),
             }
         });
+        // `Lift Control`'s `Pause` waits for the Knight to be placed; `Init` then reads his y.
+        if scene_ticks_scene_changed {
+            lift::enter_scene(r.scene, game.player.y);
+        }
         game.props.enter_scene(r.scene, |local| {
             persist::get(persist::Kind::Grub, r.scene, local).is_some()
         });
@@ -1697,10 +1704,12 @@ fn main() {
                     // view with a prop or pickup otherwise snapshots a different
                     // set of hidden draws here and its prefix can never match.
                     props::apply(game.view);
+                    lift::hide(game.view);
                     pickups::apply(game.view);
                     great_door::apply(&game.door, &mut game.state, game.region_id);
                     battle_gates::apply(&mut game.state, game.region_id, game.view);
                     blocker_terrain::apply(&mut game.state, game.region_id);
+                    lift::apply(&mut game.state, game.region_id);
                     let next_camera = game.camera.position();
                     // begin_deferred_swap already selected the future draw side.
                     // No draw-target writes, uploads or GPU kicks occur here.

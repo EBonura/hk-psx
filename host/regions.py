@@ -385,7 +385,10 @@ def door_destination(sc, gid):
 # Sly's rescue (game/src/sly.rs) sets it.
 # Dirtmouth's door_mapper, under Mappers_house/open, likewise waits for openedMapperShop (Cornifer's `Open map Shop`,
 # the False Knight's `Open Map Shop and Journal`; game/src/mapper.rs, game/src/enemies.rs).
-RUNTIME_GATES={('Town','door_sly'):'slyRescued',('Town','door_mapper'):'openedMapperShop'}
+# Dirtmouth's door_station, under Stag_station/open, waits for openedTownBuilding (Room_Town_Stag_Station's Gate Switch
+# and Station Door; host/world.py SWITCH_FIELDS, game/src/world.rs `hit_object`).
+RUNTIME_GATES={('Town','door_sly'):'slyRescued',('Town','door_mapper'):'openedMapperShop',
+               ('Town','door_station'):'openedTownBuilding'}
 
 
 def runtime_gate(sc, info, gid):

@@ -4,7 +4,8 @@ max_ticks 12000
 sync poll
 # A seeded card (tools/seed_card.py from secret-c04.mcd: Fungus1_22 region slot 969 at x 3, y 103.4, 300 Geo, facing
 # left). It proves the station, not the climb to Fungus1_22's left1. The bell box takes STAGWAY_GREENPATH, 140 Geo, and
-# sets openedGreenpath; the menu then lists Greenpath only (the Crossroads station is shut on this card).
+# sets openedGreenpath; the menu then lists Dirtmouth (no gate) and Greenpath (the Crossroads station is shut on this
+# card).
 card stag-f22.mcd
 include title-continue.walk
 check start HK_GEO_WALLET == 300 ; HK_REGION_ID == 970 ; HK_DEATHS == 0
@@ -28,5 +29,6 @@ check meet HK_STAG_PANEL == 1
 loop meeting until HK_STAG_PANEL == 2 max 8 timeout 1600
 press cross rest 30
 end
+press down rest 20
 press cross rest 30
-check only-greenpath-cancels HK_STAG_PANEL == 0 ; HK_STAG_RIDES == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+check greenpath-cancels HK_STAG_PANEL == 0 ; HK_STAG_RIDES == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0

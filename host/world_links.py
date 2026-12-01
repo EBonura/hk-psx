@@ -202,12 +202,87 @@ def _box(polygons):
             max(p[0] for p in points), max(p[1] for p in points)]
 
 
+def _object_actions(fsm, name):
+    """(action, fields) of one state's enabled actions, FsmGameObject fields decoded (FindChild's storeResult)."""
+    from focus import action_fields
+    states = [state for state in fsm['states'] if state['name'] == name]
+    if len(states) != 1:
+        return []
+    data = states[0]['actionData']
+    return [(raw.rsplit('.', 1)[-1], action_fields(data, index, True))
+            for index, raw in enumerate(data['actionNames']) if data['actionEnabled'][index]]
+
+
+def _scalar(field):
+    return field.get('value') if isinstance(field, dict) and not field.get('useVariable') else None
+
+
+def child_collider_gate(sc, gid, fsm, live_events, sets_playerdata):
+    """A target whose own FSM opens it by deactivating a child that holds its solid collider, or None.
+
+    Room_Town_Stag_Station's `Station Door` (FSM `Control`): `Init` binds its `Roof Collider` child with FindChild and
+    tests PlayerData openedTownBuilding, going to `Opened` (which turns that child off) when it is set; `Idle` answers
+    ACTIVATE with `Activate Pause` (a wait) and `Activate`, which turns it off. It is such a gate exactly when the bool
+    its `Init` reads is the one its switch sets (`SetPlayerData`), so a reload opens it the way the switch's bit does.
+    """
+    children = {}
+    for action, fields in _object_actions(fsm, 'Init'):
+        if action == 'FindChild':
+            stored = fields.get('storeResult')
+            if isinstance(stored, dict) and stored.get('useVariable'):
+                children[stored['name']] = _scalar(fields.get('childName'))
+    kids = {}
+    for ref in sc.transforms[sc.go_transform[gid]]['m_Children']:
+        kid = sc.transforms[ref['m_PathID']]['m_GameObject']['m_PathID']
+        kids.setdefault(sc.gos[kid]['m_Name'], kid)
+
+    def turned_off(name):
+        """The solid colliders of the bound child a state deactivates, or []."""
+        found = []
+        for action, fields in _object_actions(fsm, name):
+            owner = fields.get('gameObject', {}).get('gameObject', {}) if action == 'ActivateGameObject' else {}
+            if isinstance(owner, dict) and owner.get('useVariable') and _scalar(fields.get('activate')) is False:
+                child = kids.get(children.get(owner['name']))
+                if child is not None:
+                    found.extend(source for source, _, _ in _colliders(sc, child, solid=True))
+        return found
+    seconds = delay_to(fsm, live_events, lambda name: bool(turned_off(name)))
+    if seconds is None or not sets_playerdata:
+        return None
+    tests = [(fields, turned_off(fields.get('isTrue') and _transition(fsm, 'Init', fields['isTrue'])))
+             for action, fields in _object_actions(fsm, 'Init') if action == 'PlayerDataBoolTest']
+    reload = [colliders for fields, colliders in tests
+              if _scalar(fields.get('boolName')) == sets_playerdata and colliders]
+    live = sorted({c for name in {s['name'] for s in fsm['states']} for c in turned_off(name)})
+    if len(reload) != 1 or sorted(set(reload[0])) != live:
+        return None
+    return {'game_object': f'{_file(sc)}:{gid}', 'name': sc.gos[gid]['m_Name'],
+            'family': f'{fsm["name"]} (child collider)', 'collider_sources': live,
+            'renderer_sources': [], 'delay_ticks': round(seconds * TICKS_PER_SECOND)}
+
+
+def _transition(fsm, state, event):
+    if isinstance(event, dict):
+        event = _scalar(event)
+    for s in fsm['states']:
+        if s['name'] == state:
+            for t in s['transitions']:
+                if t['fsmEvent']['name'] == event:
+                    return t['toState']
+    return None
+
+
 def gate_target(sc, gid, live_events, reload_events, sets_playerdata):
     """One switch target as a gate: its solid colliders, renderers and opening delay.
 
     Raises Refused with the family name when the object is not a collider gate.
     """
     gate_fsms = [(index, fsm) for index, fsm in _fsms(sc, gid) if fsm['name'] in GATE_FAMILIES]
+    if not gate_fsms:
+        found = [g for g in (child_collider_gate(sc, gid, fsm, live_events, sets_playerdata)
+                             for _, fsm in _fsms(sc, gid)) if g]
+        if len(found) == 1:
+            return found[0]
     if len(gate_fsms) != 1:
         names = sorted({fsm['name'] for _, fsm in _fsms(sc, gid)}) or ['(no FSM)']
         raise Refused('family:' + '+'.join(names))

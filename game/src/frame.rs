@@ -307,6 +307,7 @@ pub fn render(
     geo_render::apply(game.geo, &mut game.state, game.region_id, game.view);
     lifeblood::apply(game.life, &mut game.state, game.region_id, game.view);
     props::apply(game.view);
+    lift::hide(game.view);
     pickups::apply(game.view);
     decor::apply(game.view, game.scene_ticks);
     great_door::apply(&game.door, &mut game.state, game.region_id);
@@ -316,6 +317,7 @@ pub fn render(
     // two seconds after the boss dies with nothing standing in the doorway.
     battle_gates::apply(&mut game.state, game.region_id, game.view);
     blocker_terrain::apply(&mut game.state, game.region_id);
+    lift::apply(&mut game.state, game.region_id);
     // Build and start kicking the back pass now, before the actors, the
     // working set and its uploads below, so the GPU starts drawing while the
     // CPU does that work. Only where nothing bound below can change one of its
@@ -378,6 +380,7 @@ pub fn render(
         if !veiled {
             prims += unsafe { spstack::sim(|| render::scenery(camera, false)) };
             prims += game.state.draw_secrets(view, camera, false);
+            prims += lift::draw(game.view, camera, false);
         }
         unsafe {
             render::HK_EARLY_BACK_FRAMES = render::HK_EARLY_BACK_FRAMES.wrapping_add(1);
@@ -559,6 +562,7 @@ pub fn render(
         if !veiled {
             prims += unsafe { spstack::sim(|| render::scenery(camera, false)) };
             prims += game.state.draw_secrets(view, camera, false);
+            prims += lift::draw(game.view, camera, false);
         }
     }
     prims += enemy_draws.draw();
@@ -678,6 +682,7 @@ pub fn render(
     if !veiled {
         prims += unsafe { spstack::sim(|| render::scenery(camera, true)) };
         prims += game.state.draw_secrets(view, camera, true);
+        prims += lift::draw(game.view, camera, true);
     }
     // The spell's blast and impact cross the floor in the original: over the front scenery.
     if fx {
@@ -1797,6 +1802,11 @@ pub fn simulate(
             && jump
             && game.vitals.can_control()
             && game.nail_response.bounce_left == 0;
+        // `Lift Control` runs before the Knight moves: a lift that carries him (`HeroPlatformStick`) moves him by
+        // its own step, and its box is in the terrain his step meets (game/src/lift.rs).
+        lift::step(&mut game.player, PARAMS);
+        let mut lift_edges = [[0; 4]; lift::EDGES];
+        let lift_count = lift::edges(&mut lift_edges);
         if game.door.drop_starts() {
             game.player.vy = -12 * ONE;
         }
@@ -1827,13 +1837,8 @@ pub fn simulate(
             p.gravity = 0;
             game.player.vy = vy;
             game.player.jumping = false;
-            game.player.step(
-                p,
-                vx.signum(),
-                false,
-                room.counts[5],
-                &game.state.edge_reader(r, room),
-            );
+            let (count, edge) = game.state.knight_reader(r, room, &lift_edges[..lift_count]);
+            game.player.step(p, vx.signum(), false, count, &edge);
             game.player.facing = -game.vitals.recoil_direction;
         } else {
             if could_jump {
@@ -1853,14 +1858,15 @@ pub fn simulate(
             // The terrain sweep spills heavily; its frames go on the scratchpad.
             unsafe {
                 spstack::sim(|| {
+                    let (count, edge) = game.state.knight_reader(r, room, &lift_edges[..lift_count]);
                     game.nail_response.step(
                         hero.nail_response,
                         params,
                         &mut game.player,
                         dir,
                         jump,
-                        room.counts[5],
-                        &game.state.edge_reader(r, room),
+                        count,
+                        &edge,
                     )
                 })
             };
@@ -2203,6 +2209,7 @@ pub fn simulate(
             great_door::apply(&game.door, &mut game.state, game.region_id);
             battle_gates::apply(&mut game.state, game.region_id, game.view);
             blocker_terrain::apply(&mut game.state, game.region_id);
+            lift::apply(&mut game.state, game.region_id);
         }
         let door_hit = strike_great_door(&mut game.door, r.scene, &attacks);
         if door_hit.hit {
@@ -2496,6 +2503,7 @@ pub fn simulate(
             great_door::apply(&game.door, &mut game.state, game.region_id);
             battle_gates::apply(&mut game.state, game.region_id, game.view);
             blocker_terrain::apply(&mut game.state, game.region_id);
+            lift::apply(&mut game.state, game.region_id);
             game.state.refresh_edges(r, room);
         }
         // The wall stop comes after the enemies have seen the ball: in the

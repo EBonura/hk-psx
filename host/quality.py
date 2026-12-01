@@ -348,6 +348,15 @@ SCENE_TABLE = (
     # tools/cook_scene_pack.py's `envelope` (2026-11-30, scene id 71); its pack stage was not run.
     {'scene_id': 71, 'scene_name': 'Fungus1_16_alt', 'file': 'level145',
      'runtime_bounds': [-1, -5, 49, 20], 'camera_global_bounds': [0, 0, 47, 19]},
+    # Dirtmouth's stag station, behind Town's door_station (its left1 pairs with that door; host/regions.py RUNTIME_GATES
+    # hides the door until openedTownBuilding). A first-part player reaches it by riding from Crossroads_47 (the menu's
+    # Dirtmouth row has no gate) to its door_stagExit on the lower floor; its `Stag Lift` (host/lift.py, game/src/lift.rs)
+    # carries the Knight to the upper floor, where the `Gate Switch` opens the `Station Door` and sets
+    # openedTownBuilding (host/world_links.py `child_collider_gate`, host/world.py SWITCH_FIELDS). Its Stag stands
+    # mirrored (host/npc_sources.py DRAWN). Envelope and camera are tools/cook_scene_pack.py's `envelope` (2026-12-01,
+    # scene id 72): the plain grid is nine views; the pack stage was not run.
+    {'scene_id': 72, 'scene_name': 'Room_Town_Stag_Station', 'file': 'level9',
+     'runtime_bounds': [-1, -5, 71, 36], 'camera_global_bounds': [0, 0, 70, 35]},
 )
 SCENE_COUNT = len(SCENE_TABLE)
 SCENE_FILES = tuple(scene['file'] for scene in SCENE_TABLE)

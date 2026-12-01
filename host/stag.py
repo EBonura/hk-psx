@@ -204,11 +204,9 @@ def cook(regions=None):
     by_name = {s['scene_name']: s for s in regions['scenes']}
     stations, left_out = [], []
     for row in station_scenes(catalog):
+        # Dirtmouth's Stag stands mirrored: his boxes and markers are world points either way, and his art is cooked
+        # mirrored (host/npc_sources.py `append_npc_art`).
         s = station(source, catalog, prices, row['scene_name'])
-        if s['mirrored']:
-            left_out.append({'scene': row['scene_name'], 'reason': 'the Stag is mirrored here; the NPC art '
-                             'cook refuses mirrored art (npc_sources.append_npc_art)'})
-            continue
         gates = [g for g in by_name[row['scene_name']]['gates'] if g['name'] == ARRIVAL_GATE]
         if len(gates) != 1:
             raise ValueError(f'{row["scene_name"]} has {len(gates)} {ARRIVAL_GATE} gates')
@@ -356,9 +354,7 @@ def cook(regions=None):
                                   'The Stag\'s Arrive clip and Arrival Dust are not drawn: he appears when it ends',
                                   'Cinematic_Stag_travel is a fade, not the cinematic',
                                   'Of his own conversation only Meet, the station line and Exhausted are cooked: '
-                                  'Remember, Hope, Tiso, Tram and Flower need what the first part cannot reach',
-                                  'Dirtmouth (Room_Town_Stag_Station) is not admitted: its lift, Gate Switch, '
-                                  'Station Door and mirrored Stag are not built']})
+                                  'Remember, Hope, Tiso, Tram and Flower need what the first part cannot reach']})
     print(f'Stag: {len(stations)} stations, {len(menu_rows)} menu rows, {len(left_out)} left out', flush=True)
 
 

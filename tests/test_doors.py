@@ -189,8 +189,12 @@ class InstalledDoorTests(unittest.TestCase):
         self.assertEqual((rows['door_sly']['target_scene'], rows['door_sly']['entry_point']),
                          ('Room_shop', 'left1'))
         self.assertEqual(rows['door_sly']['needs'], 'slyRescued')
-        # Its siblings under the other buildings stay out: no field the port sets opens them.
-        self.assertNotIn('door_station', rows)
+        # door_station, under Stag_station/open, likewise cooks with openedTownBuilding, which Room_Town_Stag_Station's
+        # Gate Switch sets (host/world.py SWITCH_FIELDS).
+        self.assertEqual((rows['door_station']['target_scene'], rows['door_station']['entry_point']),
+                         ('Room_Town_Stag_Station', 'left1'))
+        self.assertEqual(rows['door_station']['needs'], 'openedTownBuilding')
+        # door_bretta stays out: no field the port sets opens it.
         self.assertNotIn('door_bretta', rows)
         # door_jiji already had the pair and the FSM agrees, so it is untouched.
         self.assertEqual((rows['door_jiji']['target_scene'], rows['door_jiji']['entry_point']),

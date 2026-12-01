@@ -916,8 +916,11 @@ pub const EDGE_CACHE: usize = 144;
 /// is ten edges in the arena's right-hand views, and on a won arena slot 236
 /// lifts those beside two gates' seven, seventeen at once.
 pub const SCRIPT_EDGE_SLOTS: usize = 20;
+/// Moving terrain only the Knight meets, after the room's edges: the lifts' boxes (game/src/lift.rs).
+pub const KNIGHT_EXTRA_EDGES: usize = crate::lift::EDGES;
 pub struct State {
-    edge_cache: [[i32; 4]; EDGE_CACHE],
+    /// The room's edges, then up to `KNIGHT_EXTRA_EDGES` moving ones for the Knight's step (`knight_reader`).
+    edge_cache: [[i32; 4]; EDGE_CACHE + KNIGHT_EXTRA_EDGES],
     edge_cache_count: usize,
     edge_cache_generation: u32,
     edge_cache_region_id: usize,
@@ -1059,7 +1062,7 @@ pub fn terrain(table: &[[i32; 4]]) -> impl Fn(usize) -> [i32; 4] + '_ {
 impl State {
     pub const fn new() -> Self {
         Self {
-            edge_cache: [[0; 4]; EDGE_CACHE],
+            edge_cache: [[0; 4]; EDGE_CACHE + KNIGHT_EXTRA_EDGES],
             edge_cache_count: 0,
             edge_cache_generation: 0,
             edge_cache_region_id: 0,
@@ -1564,7 +1567,11 @@ impl State {
         if flags & 16 == 0 || wait == 0 {
             return self.break_object(id, wait);
         }
-        self.queue_lever(id, wait)
+        let queued = self.queue_lever(id, wait);
+        if queued {
+            switch_sets_field(id);
+        }
+        queued
     }
     /// A switch's bit `id` will be set in `wait` ticks. False when it is already waiting or both slots are taken.
     #[inline(never)]
@@ -1868,6 +1875,21 @@ impl State {
     ) -> impl Fn(usize) -> [i32; 4] + 'a {
         self.refresh_edges(region, room);
         terrain(&self.edge_cache[..self.edge_cache_count])
+    }
+    /// The Knight's terrain: `edge_reader`'s table with `extra` (the lifts' moving boxes) after the room's edges, and
+    /// the count to sweep. The same reader type, so his solver is still one copy.
+    #[inline(always)]
+    pub fn knight_reader<'a>(
+        &'a mut self,
+        region: &Region,
+        room: &Room,
+        extra: &[[i32; 4]],
+    ) -> (usize, impl Fn(usize) -> [i32; 4] + 'a) {
+        self.refresh_edges(region, room);
+        let count = self.edge_cache_count;
+        let total = count + extra.len();
+        self.edge_cache[count..total].copy_from_slice(extra);
+        (total, terrain(&self.edge_cache[..total]))
     }
     // The cached read must stay in the caller: returning this four-word value
     // through an outlined MIPS call costs more than decoding the original edge.
@@ -2227,6 +2249,25 @@ impl State {
         )?))
     }
 }
+/// `Switch Control`'s `Player Data?`: a switch with `SetPlayerData` on sets its bool as the hit lands, before `Hit`
+/// waits (host/world.py `SWITCH_FIELDS`: Room_Town_Stag_Station's Gate Switch and openedTownBuilding).
+#[cfg(not(test))]
+fn switch_sets_field(id: usize) {
+    for &(state, name) in SWITCH_FIELDS {
+        if state as usize == id {
+            crate::player_data::store().put(crate::player_data::find(name), true);
+            unsafe {
+                HK_SWITCH_FIELDS_SET = HK_SWITCH_FIELDS_SET.wrapping_add(1);
+            }
+        }
+    }
+}
+/// PlayerData bools switches have set (`switch_sets_field`), for routes.
+#[cfg(not(test))]
+#[no_mangle]
+pub static mut HK_SWITCH_FIELDS_SET: u32 = 0;
+#[cfg(test)]
+fn switch_sets_field(_: usize) {}
 fn overlap(a: [i32; 4], b: [i32; 4]) -> bool {
     a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
 }

@@ -44,6 +44,8 @@ host/breakables.py
 # Hidden walls and cracked floors: which art, colliders and masks a secret
 # takes with it, and the tk2d wall draw cook.py adds for it.
 host/secret_breaks.py
+# Which lift renderers every view of a scene draws (cook.py forces them in).
+host/lift.py
 host/combat.py
 host/scene.py
 # Imported by scene.py: its load-time gate answers decide which objects a

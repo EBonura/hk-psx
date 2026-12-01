@@ -13,8 +13,9 @@
 //! module, which every station room carries for its bell box (host/code_modules.py).
 //!
 //! Not reproduced: the box's disappearance, the grate and the bell's rise (art), the Stag's `Arrive` clip and dust
-//! (he appears when it would end), Cinematic_Stag_travel (a fade), his own conversation (`Conversation Control`),
-//! and Dirtmouth's station (host/stag.py `left_out`).
+//! (he appears when it would end), Cinematic_Stag_travel (a fade) and the rest of his own conversation
+//! (`Conversation Control`). Dirtmouth's station has no gate on its menu row; its lift, Gate Switch and Station Door
+//! are game/src/lift.rs and the shared switches (host/world_links.py).
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/stag.rs"));
 
 const UP: u16 = 0x10;

@@ -1,0 +1,63 @@
+name walk-stag-dirtmouth-open
+title Dirtmouth's stag station opened from inside: a ride from Crossroads_47, the Stag Lift up, the Gate Switch, the Station Door, out into Dirtmouth by door_station, back in, the lift down and the ride back
+max_ticks 20000
+sync poll
+# A seeded card (tools/seed_card.py from secret-c04.mcd: Crossroads_47 region slot 533 at x 18, y 6.4, 300 Geo; then
+# `seed_card.py hks6 --player-field openedCrossroads=1 --player-field stagPosition=1 --player-field metStag=1
+# --player-field stationsOpened=1`): the Crossroads station is open and the Stag, met, stands there. It proves the
+# Dirtmouth station, not the bell (walk-stag-dirtmouth-ring rings it). Menu rows (`Check Result`'s order): Forgotten
+# Crossroads (he is here), Dirtmouth (no gate). The ride ends at Room_Town_Stag_Station's door_stagExit (x 55.6) on the
+# lower floor, inside the Dirtmouth Stag's Travel Range. The `Stag Lift` (x 33.1 to 36.8, top 4.99 down, 18.99 up)
+# rests down for a Knight who arrives below y 12 (`Init`); stepping on it bobs it 0.5 s, carries him up at 5 units a
+# second (168 ticks) and settles 0.4 s. The `Gate Switch` (x 38.9 to 40.9, y 18.9 to 20.6) sets openedTownBuilding as
+# it is hit and opens the `Station Door` 0.75 s + 0.5 s later (its `Roof Collider` wall goes); left1 (x 23) leads to
+# Town's door_station, which needs openedTownBuilding. Coming back through door_station (above y 12) the lift is up.
+card lift-c47.mcd
+include title-continue.walk
+check start HK_REGION_ID == 534 ; HK_STAG_PHASE == 3 ; HK_SWITCH_FIELDS_SET == 0 ; HK_DEATHS == 0
+walk 16.3
+wait 10
+press up rest 20
+check menu HK_STAG_PANEL == 2
+press down rest 20
+press cross rest 30
+check ride-to-dirtmouth HK_STAG_RIDES == 1
+wait until HK_AMBIENCE_SCENE == 72 timeout 900
+wait until HK_GAME_MODE == 1 timeout 1800
+wait until HK_WALK_READY == 1 timeout 300
+# still: the station's lower floor, the Stag beside the Knight (mirrored, facing left), the lift down at the left.
+check at-the-station HK_STAG_PHASE == 3 ; HK_LIFT_PHASE == 0 ; HK_DEATHS == 0 ; x between 54 57
+walk 35.0
+wait until HK_LIFT_PHASE == 3 timeout 120
+# still: half way up the shaft, the Knight standing on the platform.
+check rising HK_LIFT_MOVES == 1
+wait until HK_LIFT_PHASE == 1 timeout 400
+check lift-up HK_LIFT_RIDES == 1 ; HK_DEATHS == 0 ; y between 18.5 20.5
+walk 38.2
+wait 10
+press square rest 20
+check switch HK_SWITCH_FIELDS_SET == 1
+wait 90
+# still: the upper floor, the switch struck, the way left to left1 open.
+hold left until HK_AMBIENCE_SCENE == 1 timeout 900
+wait until HK_GAME_MODE == 1 timeout 1800
+wait until HK_WALK_READY == 1 timeout 300
+check in-dirtmouth HK_DEATHS == 0 ; x between 140 145
+press up
+wait until HK_AMBIENCE_SCENE == 72 timeout 900
+wait until HK_GAME_MODE == 1 timeout 1800
+wait until HK_WALK_READY == 1 timeout 300
+check back-inside HK_LIFT_PHASE == 1 ; HK_DEATHS == 0
+walk 35.0
+wait until HK_LIFT_PHASE == 0 timeout 400
+check lift-down HK_LIFT_RIDES == 2 ; y between 4.5 6.5
+walk 55.7
+wait 10
+press up rest 20
+check menu-dirtmouth HK_STAG_PANEL == 2
+press cross rest 30
+check ride-back HK_STAG_RIDES == 2
+wait until HK_AMBIENCE_SCENE == 38 timeout 900
+wait until HK_GAME_MODE == 1 timeout 1800
+wait until HK_WALK_READY == 1 timeout 300
+check back-at-crossroads HK_STAG_PHASE == 3 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; x between 15 18
