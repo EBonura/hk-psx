@@ -125,8 +125,23 @@ def generated_vital_params(values):
 
 
 def _component_records(sc, gid):
-    return [(i, typ, tree) for i, (typ, tree) in sc.objects.items()
-            if tree.get('m_GameObject', {}).get('m_PathID') == gid]
+    """The (id, type, tree) of every object whose m_GameObject is `gid`, in sc.objects order.
+
+    Callers ask once per GameObject, and scanning every object of the scene each time made it
+    the largest cost of the actor bank postpass (11-30 profile); the index is built once per
+    objects table and rebuilt if that table is replaced or changes size."""
+    objects = sc.objects
+    index = getattr(sc, '_records_by_gid', None)
+    if index is None or index[0] is not objects or index[1] != len(objects):
+        table = {}
+        for i, (typ, tree) in objects.items():
+            table.setdefault(tree.get('m_GameObject', {}).get('m_PathID'), []).append((i, typ, tree))
+        index = (objects, len(objects), table)
+        try:
+            sc._records_by_gid = index
+        except AttributeError:
+            pass  # an object that takes no attributes: no cache, same answer
+    return list(index[2].get(gid, ()))
 
 
 def action_fields(data, action_index):

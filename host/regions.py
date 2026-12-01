@@ -711,12 +711,13 @@ def precook_parallel(pending,fingerprints,out):
     the parent loop that follows reuses every worker result through the per-region cache.
     """
     import time
-    misses={}
+    misses={};hits={}
     for index,region in enumerate(pending):
         destination=out/f'region-{index+1:03}'
-        if cached_cook(destination,cook_cache_key(region,fingerprints)) is None:
-            misses.setdefault(region['scene_id'],[]).append(index+1)
-    if not misses:return
+        cooked=cached_cook(destination,cook_cache_key(region,fingerprints))
+        if cooked is None:misses.setdefault(region['scene_id'],[]).append(index+1)
+        else:hits[index+1]=cooked
+    if not misses:return hits
     workers=cook_jobs()
     first,queue=precook_items(misses,workers)
     print(f'Precooking {sum(len(v) for v in misses.values())} regions across {len(misses)} scenes '
@@ -754,6 +755,9 @@ def precook_parallel(pending,fingerprints,out):
     drain(first,1)
     drain(queue,workers)
     print(f'Precook finished in {time.monotonic()-started:.1f}s',flush=True)
+    # The hits were verified above and no worker touched them: the parent loop need not ask again
+    # (each check is a helper process; asking twice cost about 40 s a build).
+    return hits
 
 
 def prime_typetrees():
@@ -1180,7 +1184,8 @@ def main():
     pending=fixed_regions();regions=[]
     lap('start')
     prime_typetrees();lap('type tree priming')
-    if not args.serial:precook_parallel(pending,fingerprints,out);lap('precook')
+    hits={}
+    if not args.serial:hits=precook_parallel(pending,fingerprints,out);lap('precook')
     report={'format':'HKREGIONS01','complete':False,'initial_chunk_id':1,'scenes':[],
             'regions':regions,'quality':{'scenery_max_axis':SCENERY_MAX_AXIS,'static_page_budget':STATIC_PAGE_BUDGET,'texture_budget':TEXTURE_BUDGET,'room_byte_budget':ROOM_BYTE_BUDGET,'layout':'fixed106','animation_sampling':'unchanged'},'limitations':[
                 'Tutorial and Town regions cover supported scenery and collision across their development envelopes; Town NPCs, shops, benches and progression scripts remain unsupported',
@@ -1199,7 +1204,8 @@ def main():
         # basis for the number is written beside world.MAX_REGIONS.
         if chunk_id>MAX_REGIONS:raise ValueError(f'Region chunk table exceeds {MAX_REGIONS} slots')
         destination=out/f'region-{chunk_id:03}'
-        key=cook_cache_key(region,fingerprints);cooked=cached_cook(destination,key);cached=cooked is not None
+        key=cook_cache_key(region,fingerprints)
+        cooked=hits[chunk_id] if chunk_id in hits else cached_cook(destination,key);cached=cooked is not None
         if cached:
             print(f'REGION {chunk_id}: {region["scene_name"]} {region["activation_bounds"]} (cached)',flush=True)
         else:
