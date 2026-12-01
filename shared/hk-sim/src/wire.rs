@@ -340,11 +340,12 @@ fn encode_controller(c: &ActorController, w: &mut Writer) {
             w.u8(sighting);
             w.u16s(&clips);
         }
-        C::FsmActor { family, clips, trigger } => {
+        C::FsmActor { family, clips, trigger, vary } => {
             w.u8(19);
             w.u8(family);
             w.u16s(&clips);
             w.i32s(&trigger);
+            w.i32s(&vary);
         }
         C::Static { idle_clip } => {
             w.u8(20);
@@ -407,7 +408,7 @@ const SHAPES: [&[u8]; 27] = [
     &[2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2],
     &[2, 2, 2, 2, 2, 2, 2, 2, 5],
     &[2, 2],
-    &[1, 2, 2, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4],
+    &[1, 2, 2, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4, 4, 4],
     &[2],
     &[2, 2, 2, 2, 4, 4, 4, 4, 2, 4],
     &[2, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4, 4],
@@ -475,7 +476,7 @@ fn decode_controller(r: &mut Reader) -> Option<ActorController> {
             sleeps: a[8] != 0,
         },
         18 => C::Pigeon { clips: clips(&a, 0) },
-        19 => C::FsmActor { family: a[0] as u8, clips: clips(&a, 1), trigger: coords(&a, 9) },
+        19 => C::FsmActor { family: a[0] as u8, clips: clips(&a, 1), trigger: coords(&a, 9), vary: coords(&a, 13) },
         20 => C::Static { idle_clip: a[0] as u16 },
         22 => C::MossCharger { clips: clips(&a, 0), range: coords(&a, 7), scale_y: a[11] },
         24 => C::MossKnight { flags: a[0] as u8, alert: coords(&a, 1) },

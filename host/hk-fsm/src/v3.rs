@@ -72,6 +72,8 @@ const SCRATCH: &[(&str, u8, bool)] = &[
     ("iTweenMoveTo", 24, false),
     ("iTweenScaleTo", 24, false),
     ("iTweenMoveBy", 24, false),
+    // Light trees: the elapsed ticks, the start and the end angle.
+    ("iTweenRotateTo", 12, false),
 ];
 /// A temporary slot operand before the final base is known: marker bit 12 plus the offset.
 const TEMP_SLOT: u32 = 0x1000;

@@ -8,7 +8,8 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     // Each writes the HealthManager of its target (the owner, or a named object: on this tier only the actor has one) and
     // always finishes.
     if c.target() != ENT_SELF {
-        return if op == combat::SET_HP || op == combat::SET_HEALTH_MANAGER_RESET || op == combat::SET_IS_DEAD {
+        let writes = op == combat::SET_HP || op == combat::SET_HEALTH_MANAGER_RESET || op == combat::SET_IS_DEAD;
+        return if writes || op == combat::SET_INVINCIBLE {
             R_FIN
         } else {
             R_CONT
@@ -29,6 +30,16 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         let on = c.bit(b);
         let e = c.env();
         e.health = (e.health | HEALTH_DEATH_RESET) & !HEALTH_DEATH_RESET_ON | if on { HEALTH_DEATH_RESET_ON } else { 0 };
+        R_FIN
+    } else if op == combat::SET_INVINCIBLE {
+        // SetInvincible [target, Invincible, InvincibleFromDirection]: `HealthManager.IsInvincible` unless None. The
+        // direction is not kept on this tier (the Plant Turret writes 0, no direction).
+        if !c.is_none(b) {
+            let on = c.bit(b);
+            let e = c.env();
+            e.health = (e.health | crate::fsm3::HEALTH_INVINCIBLE) & !crate::fsm3::HEALTH_INVINCIBLE_ON
+                | if on { crate::fsm3::HEALTH_INVINCIBLE_ON } else { 0 };
+        }
         R_FIN
     } else if op == combat::SET_IS_DEAD {
         // SetIsDead [target, setValue]: `HealthManager.SetIsDead`, which sets `isDead`.

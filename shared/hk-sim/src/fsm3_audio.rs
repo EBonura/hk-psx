@@ -11,7 +11,13 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         c.env().sound |= SOUND_STARTLE;
         r_stateless(c.flags)
     } else if op == audio::AUDIO_PLAY_SIMPLE {
-        // AudioPlaySimple [gameObject, volume, oneShotClip]: a one-shot on the actor's own source.
+        // AudioPlaySimple [gameObject, volume, oneShotClip]: a one-shot on the actor's own source; a named clip (a cooked
+        // string id) rides in `Env::one_shot`, which the adapter reads with `SOUND_SIMPLE`.
+        let b = c.skip();
+        if !c.is_none(b + 1) {
+            let id = c.int(b + 1) as u32;
+            c.env().one_shot = id;
+        }
         c.env().sound |= SOUND_SIMPLE;
         r_stateless(c.flags)
     } else if op == audio::AUDIO_PLAY_RANDOM {

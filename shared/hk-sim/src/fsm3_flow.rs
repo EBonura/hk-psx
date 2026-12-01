@@ -18,6 +18,16 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         r_with(r_stateless(c.flags) & R_FIN != 0, e)
     } else if op == flow::BOOL_ALL_TRUE {
         bool_all_true(c)
+    } else if op == flow::FLOAT_TEST_TO_BOOL {
+        // FloatTestToBool [float1, float2, tolerance, equalBool, lessThanBool, greaterThanBool]: each bool that is set takes
+        // its comparison (a None one is skipped by the store).
+        let (x, y, tolerance) = (c.fixed(0), c.fixed(1), c.fixed(2));
+        c.set_bit(3, x.abs_diff(y) <= tolerance as u32);
+        c.set_bit(4, x < y);
+        c.set_bit(5, x > y);
+        r_stateless(c.flags)
+    } else if op == flow::BOOL_TEST_MULTI {
+        bool_test_multi(c)
     } else if op == flow::GAME_OBJECT_IS_NULL {
         // GameObjectIsNull [gameObject, isNull, isNotNull, storeResult]
         let null = c.obj(0) == NONE8;
@@ -136,4 +146,24 @@ fn send_random_event(c: &mut Ctx<'_, '_>) -> u16 {
         c.send(ev, f, ((delay * 60 + 32768) >> 16) as u16);
         R_FIN
     }
+}
+
+/// BoolTestMulti [boolVariables[], boolStates[], trueEvent, falseEvent, storeResult]: whether every variable equals its
+/// state; two lists of different lengths, or an empty one, do nothing.
+#[inline(never)]
+fn bool_test_multi(c: &mut Ctx<'_, '_>) -> u16 {
+    let (n, vars) = c.array(0);
+    let (m, states) = c.array(1);
+    if n == 0 || n != m {
+        return r_stateless(c.flags);
+    }
+    let mut all = true;
+    for i in 0..n {
+        if c.bit_of(c.array_word(vars, i)) != c.bit_of(c.array_word(states, i)) {
+            all = false;
+            break;
+        }
+    }
+    c.set_bit(4, all);
+    r_with(r_stateless(c.flags) & R_FIN != 0, if all { c.event(2) } else { c.event(3) })
 }

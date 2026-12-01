@@ -22,8 +22,9 @@ def _near(a, b, tolerance=1e-6):
 
 
 def row_for(name):
-    """The manifest row whose name prefix starts `name`, or None."""
-    return next((row for row in MANIFEST if any(name.startswith(p) for p in row['name_prefixes'])), None)
+    """The manifest row whose name prefix starts `name` (and no `exclude_prefixes` entry does), or None."""
+    return next((row for row in MANIFEST if any(name.startswith(p) for p in row['name_prefixes'])
+                 and not any(name.startswith(p) for p in row.get('exclude_prefixes', []))), None)
 
 
 def _children(sc, gid):
@@ -35,15 +36,22 @@ def _children(sc, gid):
     return result
 
 
-def _quarter(sc, gid):
-    """The quarter turn of the actor's world basis: a proper rotation of unit scale, or a refusal."""
+def _rotation_q16(sc, gid, any_angle):
+    """The rotation of the actor's world basis in Q16 degrees: a quarter turn of unit scale, or (for a family whose tree
+    turns its object) any proper rotation of unit scale; anything else is refused."""
     matrix = sc.world(sc.go_transform[gid])
-    quarter = round(math.degrees(math.atan2(matrix[1][0], matrix[0][0])) / 90) % 4
-    cos, sin = [(1, 0), (0, 1), (-1, 0), (0, -1)][quarter]
+    degrees = math.degrees(math.atan2(matrix[1][0], matrix[0][0]))
+    if any_angle:
+        cos, sin = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+        rotation = round(degrees % 360 * 65536) % (360 * 65536)
+    else:
+        quarter = round(degrees / 90) % 4
+        cos, sin = [(1, 0), (0, 1), (-1, 0), (0, -1)][quarter]
+        rotation = quarter * 90 * 65536
     if any(abs(matrix[i][j] - value) > BASIS_TOLERANCE
            for i, row in enumerate([[cos, -sin], [sin, cos]]) for j, value in enumerate(row)):
         raise ValueError('unsupported enemy family rotation or scale')
-    return quarter
+    return rotation
 
 
 def recognize(sc, actor):
@@ -73,25 +81,42 @@ def recognize(sc, actor):
                 found[(on, data['fsm']['name'])] = data
     if set(found) != set(wanted):
         raise ValueError(f'{row["name"]}: unexpected PlayMaker FSM set {sorted(found)}')
+    # A row with `activator`: the placement's FSMs are authored off and its FSMActivator switches them on (FSMActivator.Activate,
+    # Assembly-CSharp.dll), so the guest seats them running, as the Fat Fly's.
+    activator = row.get('activator', False)
+    if activator and not any(kind == 'FSMActivator' and data['m_Enabled'] for _, kind, data in records):
+        raise ValueError(f'{row["name"]}: no enabled FSMActivator to switch its trees on')
+    # Variables whose initial value differs between placements: `vary` ones are the placement's (the guest writes them
+    # after the tree starts), `unread_initials` ones the tree writes before it reads; the digest leaves both out.
+    vary, unread = list(row.get('vary', [])), list(row.get('unread_initials', []))
     for key, data in found.items():
-        if not data['m_Enabled'] or fsm_digest(data['fsm']) != wanted[key]['digest']:
+        if (not data['m_Enabled'] and not activator) or fsm_digest(data['fsm'], ignore=tuple(vary + unread)) != wanted[key]['digest']:
             raise ValueError(f'{row["name"]}: FSM {key[1]} differs from the pinned original')
-    trigger = row['trigger_child']
-    kid, tid = children[trigger]
-    local = sc.transforms[tid]
-    if not sc.active(kid) or local['m_LocalPosition'] != {'x': 0., 'y': 0., 'z': 0.} \
-            or local['m_LocalScale'] != {'x': 1., 'y': 1., 'z': 1.} \
-            or local['m_LocalRotation'] != {'x': 0., 'y': 0., 'z': 0., 'w': 1.}:
-        raise ValueError(f'{row["name"]}: the {trigger} child is not seated on the actor')
-    boxes = [d for _, k, d in _component_records(sc, kid) if k == 'BoxCollider2D']
-    if len(boxes) != 1 or not boxes[0]['m_Enabled'] or not boxes[0]['m_IsTrigger']:
-        raise ValueError(f'{row["name"]}: unsupported {trigger} trigger')
-    box = boxes[0]
-    offset, size = box['m_Offset'], box['m_Size']
-    # The trigger's box in the actor's own frame (the guest turns it with the placement), Q16.
-    trigger_q16 = [round((offset['x'] - size['x'] / 2) * 65536), round((offset['y'] - size['y'] / 2) * 65536),
-                   round((offset['x'] + size['x'] / 2) * 65536), round((offset['y'] + size['y'] / 2) * 65536)]
-    quarter = _quarter(sc, gid)
+    vary_q16 = []
+    for name in vary:
+        values = [v['value'] for data in found.values() for v in data['fsm']['variables']['floatVariables'] if v['name'] == name]
+        if len(values) != 1:
+            raise ValueError(f'{row["name"]}: expected one float variable {name}')
+        vary_q16.append(round(values[0] * 65536))
+    trigger = row.get('trigger_child')
+    # A tree that listens on no trigger box gets a box at the origin it never reads.
+    trigger_q16 = [0, 0, 0, 0]
+    if trigger is not None:
+        kid, tid = children[trigger]
+        local = sc.transforms[tid]
+        if not sc.active(kid) or local['m_LocalPosition'] != {'x': 0., 'y': 0., 'z': 0.} \
+                or local['m_LocalScale'] != {'x': 1., 'y': 1., 'z': 1.} \
+                or local['m_LocalRotation'] != {'x': 0., 'y': 0., 'z': 0., 'w': 1.}:
+            raise ValueError(f'{row["name"]}: the {trigger} child is not seated on the actor')
+        boxes = [d for _, k, d in _component_records(sc, kid) if k == 'BoxCollider2D']
+        if len(boxes) != 1 or not boxes[0]['m_Enabled'] or not boxes[0]['m_IsTrigger']:
+            raise ValueError(f'{row["name"]}: unsupported {trigger} trigger')
+        box = boxes[0]
+        offset, size = box['m_Offset'], box['m_Size']
+        # The trigger's box in the actor's own frame (the guest turns it with the placement), Q16.
+        trigger_q16 = [round((offset['x'] - size['x'] / 2) * 65536), round((offset['y'] - size['y'] / 2) * 65536),
+                       round((offset['x'] + size['x'] / 2) * 65536), round((offset['y'] + size['y'] / 2) * 65536)]
+    rotation_q16 = _rotation_q16(sc, gid, row.get('turns', False))
     animator = actor.get('tk2dSpriteAnimator')
     sprite = actor.get('tk2dSprite')
     if animator is None or sprite is None or sprite['_scale'] != {'x': 1., 'y': 1., 'z': 1.}:
@@ -100,13 +125,19 @@ def recognize(sc, actor):
     have = {c['name'] for c in library['clips'] if c['name']}
     if any(clip not in have for clip in row['clips']):
         raise ValueError(f'{row["name"]}: animation library lacks a clip')
-    # The prefab's sprite is the last frame of the rest clip, which the tree never plays at rest: the guest shows that frame
-    # until the first trigger.
-    rest = next(c for c in library['clips'] if c['name'] == row['rest'])
-    if rest['frames'][-1]['spriteId'] != sprite['_spriteId']:
-        raise ValueError(f'{row["name"]}: the authored sprite is not the last frame of {row["rest"]}')
+    if activator:
+        # FSMActivator.Activate plays the animator's default clip: that is what the object shows until its tree plays one.
+        clip_names = [c['name'] for c in library['clips']]
+        if not 0 <= animator['defaultClipId'] < len(clip_names) or clip_names[animator['defaultClipId']] != row['rest']:
+            raise ValueError(f'{row["name"]}: the default clip FSMActivator plays is not {row["rest"]}')
+    else:
+        # The prefab's sprite is the last frame of the rest clip, which the tree never plays at rest: the guest shows that
+        # frame until the first trigger.
+        rest = next(c for c in library['clips'] if c['name'] == row['rest'])
+        if rest['frames'][-1]['spriteId'] != sprite['_spriteId']:
+            raise ValueError(f'{row["name"]}: the authored sprite is not the last frame of {row["rest"]}')
     bindings = {'walk': row['rest'], 'turn': row['rest']}
     bindings.update({f'f{i}': clip for i, clip in enumerate(row['clips'])})
     return {'kind': 'FsmActor', 'guest_enabled': True, 'family': row['name'], 'family_id': row['id'],
-            'rotation_q16': quarter * 90 * 65536, 'trigger_q16': trigger_q16, 'no_corpse': True, 'art_axes': 'basis',
+            'rotation_q16': rotation_q16, 'vary_q16': vary_q16, 'trigger_q16': trigger_q16, 'no_corpse': True, 'art_axes': 'basis',
             'art_bindings': bindings, 'limitations': list(row['limitations'])}

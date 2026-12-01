@@ -458,6 +458,19 @@ class _ClipCooker:
             self.cooked[key]=len(self.clips)
             self.clips.append({'name':f'{library_sid}/{clip["name"]}','start':start,'count':len(clip['frames']),'fps':clip['fps'],'wrap':guest_wrap(clip),'loopStart':clip.get('loopStart',0)})
         return self.cooked[key]
+    def sprite_clip(self,sprite_o,scale):
+        """A SpriteRenderer's Unity Sprite as a one-frame looping clip at `scale` (a pooled shot drawn from a prefab)."""
+        from cook import native_sprite,FOCAL,CAM_Z
+        sid=self.source.sid(sprite_o);key=('sprite',sid,scale,scale)
+        if key not in self.cooked:
+            image,box=native_sprite(sprite_o)
+            box=(box[0]*scale,box[1]*scale,box[2]*scale,box[3]*scale)
+            texture=self.atlas.add(image,(box[2]-box[0])*FOCAL/-CAM_Z,(box[3]-box[1])*FOCAL/-CAM_Z,streamed=True)
+            start=len(self.frames)
+            self.frames.append({'texture':texture,'box':box,'sprite':sid,'event':{'source':'SpriteRenderer'}})
+            self.cooked[key]=len(self.clips)
+            self.clips.append({'name':f'{sid}/sprite','start':start,'count':1,'fps':1,'wrap':0,'loopStart':0})
+        return self.cooked[key]
 
 def _aspid_corpse_source(source,scene,actor):
     """`Corpse Spitter`: gravity .7, no collider (falls out of the scene). The
@@ -556,6 +569,18 @@ def append_corpse_art(source,scene,actors,atlas,frames,clips):
         actor['corpse']=record
     append_shot_art(source,actors,cooker)
     append_guard_art(source,actors,cooker)
+    append_family_shot_art(source,scene,actors,cooker)
+
+def append_family_shot_art(source,scene,actors,cooker):
+    """The shot of an enemy family whose host/enemy_families.json row names a shot module (`"shot"`): that module checks the
+    prefab and cooks its art (host/plant_turret.py)."""
+    import importlib
+    from enemy_family import MANIFEST
+    for actor in actors:
+        control=actor.get('movement_control',{})
+        if not actor['movement_supported'] or control.get('kind')!='FsmActor':continue
+        row=next(r for r in MANIFEST if r['name']==control['family'])
+        if 'shot' in row:importlib.import_module(row['shot']).append_shot_art(source,scene,actor,cooker)
 
 def append_shot_art(source,actors,cooker):
     """Pooled-projectile Idle/Impact clips at the prefab scale times the

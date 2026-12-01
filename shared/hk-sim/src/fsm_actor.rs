@@ -2,10 +2,11 @@
 //! own (host/enemy_families.json; docs/ENEMY-FAMILIES.md).
 //!
 //! The caller owns the placement (position and quarter turn), the hero's body, the health and the hit flash. This
-//! module owns what the tree decides: which clip plays when, and what box the sprite's frame puts on the object
-//! (tk2d writes a Box sprite's collider into the object each time the frame changes). `tick` is one nominal 60 Hz
-//! frame; the tree's waits count simulation ticks.
-use crate::fsm3::{Block, Env, Tree, PH_ENTER, PH_UPDATE};
+//! module owns what the tree decides: which clip plays when, what box the sprite's frame puts on the object (tk2d
+//! writes a Box sprite's collider into the object each time the frame changes), the object's z rotation when its tree
+//! turns it, and the objects it asks to be made. `tick` is one nominal 60 Hz frame; the tree's waits count simulation
+//! ticks.
+use crate::fsm3::{Block, Env, Spawn, Tree, PH_ENTER, PH_UPDATE};
 use hk_format::fsm3::Bank;
 
 /// A clip as the animation draw reads it: frames, rate (a whole number of frames a second), wrap (0 loop, 1 loop
@@ -16,6 +17,8 @@ pub struct ClipInfo {
     pub fps: u8,
     pub wrap: u8,
     pub loop_start: u8,
+    /// The frame tk2d raises the clip's trigger event on (255: none).
+    pub trigger: u8,
 }
 
 /// What the cooker (host/hk-fsm `enemy_family.rs`) knows of one family.
@@ -26,6 +29,9 @@ pub struct Family {
     pub clips: &'static [ClipInfo],
     /// `(clip, frame, box)`: the hurt box a frame puts on the object, in the actor's own frame, Q16.
     pub boxes: &'static [(u8, u8, [i32; 4])],
+    /// The box of the object's own collider when no frame puts one on it (a CircleCollider2D as its 2r square), in the
+    /// actor's own frame, Q16; None: only the frames' boxes.
+    pub body: Option<[i32; 4]>,
     /// `(string id of a clip name in the bank, clip)`.
     pub slots: &'static [(u32, u8)],
     /// `(string id, length in 60 Hz ticks)` of the finite clips the animation actions wait for.
@@ -35,6 +41,14 @@ pub struct Family {
     pub rest_slot: u8,
     /// Bytes of tree memory one placement needs (the bank's runtime block, a whole number of words).
     pub runtime: u16,
+    /// The children the tree names, `(entity handle, local offset)` in the actor's unturned frame, Q16 (Env::points).
+    pub points: &'static [(u8, [i32; 2])],
+    /// The tree turns the object (its rotation starts at the placement's and is the tree's from then on).
+    pub turns: bool,
+    /// `(fsm, cell)` of each float variable whose initial value is the placement's (the actor spec carries the values).
+    pub vary: &'static [(u8, u16)],
+    /// The spec clip slot of the object the tree makes (CreateObject), 255: it makes none.
+    pub shot_slot: u8,
 }
 include!("../../../data/enemy_families.rs");
 
@@ -49,6 +63,45 @@ fn bank(id: u8) -> Bank<'static> {
 /// The clip the tree played this step, and the tick it starts at.
 pub type Play = Option<(u8, u32)>;
 
+/// What the caller knows of the world this step.
+#[derive(Clone, Copy)]
+pub struct Senses {
+    /// The hero's body overlaps the trigger box now.
+    pub inside: bool,
+    /// The object's and the hero's positions, Q16.
+    pub pos: [i32; 3],
+    pub hero: [i32; 3],
+    /// The room's terrain edges RayCast2d casts against (null with none).
+    pub terrain: *const [i32; 4],
+    pub terrain_count: u16,
+    /// The playing clip's trigger frame came up this step (`triggered`).
+    pub trigger_frame: bool,
+}
+impl Senses {
+    /// A tree that only listens on its trigger box (the Plant Trap).
+    pub const fn trigger(inside: bool) -> Self {
+        Self { inside, pos: [0; 3], hero: [0; 3], terrain: core::ptr::null(), terrain_count: 0, trigger_frame: false }
+    }
+}
+
+/// What the tree asked for this step besides its clip.
+#[derive(Clone, Copy)]
+pub struct Out {
+    pub play: Play,
+    /// CreateObject and FireAtTarget (`count` 0: nothing made).
+    pub spawn: Spawn,
+    /// `Env::sound` and the one-shot clip AudioPlaySimple named (a cooked string id).
+    pub sound: u8,
+    pub one_shot: u32,
+    /// `Env::fx`.
+    pub fx: u8,
+}
+
+/// `FsmActor::flags`.
+const INSIDE: u8 = 1;
+const INVINCIBLE_SET: u8 = 2;
+const INVINCIBLE_ON: u8 = 4;
+
 /// One placement's trees.
 #[derive(Clone, Copy)]
 pub struct FsmActor {
@@ -56,60 +109,112 @@ pub struct FsmActor {
     /// offset the cook gave the placement. Null only in a value that was never built by `new`.
     /// The address as two words, so the actor stays 4-aligned on a 64-bit host (the guest's high word is zero).
     mem: [u32; 2],
+    /// The z rotation, Q16.16 degrees in [0, 360) (`Env::rotation`).
+    rotation: i32,
     anim_left: u16,
     family: u8,
-    /// The hero was inside the trigger box last tick.
-    inside: bool,
+    /// `INSIDE`: the hero was inside the trigger box last tick; `INVINCIBLE_*`: what the tree's SetInvincible last wrote.
+    flags: u8,
 }
 const _: () = assert!(core::mem::size_of::<FsmActor>() <= 16, "an FsmActor must stay a handle: its tree memory is the room's state block");
 
 impl FsmActor {
-    /// The tree spawned already running: its start states entered where the object stands. The first clip the
-    /// tree plays, if it plays one on entry, is returned.
+    /// The tree spawned already running: its start states entered where the object stands, turned `rotation` (Q16.16
+    /// degrees), with the placement's initial values of the family's varying variables (`Family::vary`, in order). What
+    /// the tree asks for on entry is returned.
     #[inline(never)]
     ///
     /// # Safety
     /// `mem` is `Family::runtime` bytes of writable, 4-aligned memory that nothing else uses while the actor lives.
-    pub unsafe fn new(family: u8, seed: u32, mem: *mut u32) -> (Self, Play) {
-        let mut me = Self { mem: split(mem), anim_left: 0xffff, family, inside: false };
-        let mut env = me.env(0);
-        // SAFETY: the caller gave `mem` the bank's runtime size, 4-aligned.
-        let mut tree = unsafe { Tree::init(bank(family), me.block(), &mut env, seed) };
+    pub unsafe fn new(family: u8, seed: u32, mem: *mut u32, rotation: i32, senses: Senses, vary: &[i32]) -> (Self, Out) {
+        // SAFETY: the caller's contract is `seat`'s and `start`'s.
+        let mut me = unsafe { Self::seat(family, mem, rotation) };
+        let out = unsafe { me.start(seed, rotation, senses, vary) };
+        (me, out)
+    }
+    /// The object seated at `rotation` with its trees not started yet (`start` starts them).
+    ///
+    /// # Safety
+    /// As `new`.
+    #[inline(never)]
+    pub unsafe fn seat(family: u8, mem: *mut u32, rotation: i32) -> Self {
+        Self { mem: split(mem), rotation: crate::fsm3::euler(rotation), anim_left: 0xffff, family, flags: 0 }
+    }
+    /// Start the trees of a seated object (`new`'s second half).
+    ///
+    /// # Safety
+    /// The object was made by `seat` and not started.
+    #[inline(never)]
+    pub unsafe fn start(&mut self, seed: u32, rotation: i32, senses: Senses, vary: &[i32]) -> Out {
+        self.rotation = crate::fsm3::euler(rotation);
+        let mut env = self.env(0, &senses);
+        // SAFETY: `seat`'s caller gave `mem` the bank's runtime size, 4-aligned.
+        let mut tree = unsafe { Tree::init(bank(self.family), self.block(), &mut env, seed) };
+        for (&(f, cell), &v) in family(self.family).vary.iter().zip(vary) {
+            tree.set_cell(f, cell as usize, v);
+        }
         tree.step(PH_ENTER);
-        let play = me.harvest(&env);
-        (me, play)
+        self.harvest(&env)
     }
     fn block(&self) -> *mut u8 {
         join(self.mem)
     }
-    fn env(&self, trigger: u8) -> Env {
+    fn env(&self, trigger: u8, senses: &Senses) -> Env {
+        let f = family(self.family);
         let mut env = Env::new();
         env.anim_left = self.anim_left;
-        env.clips = family(self.family).env_clips;
+        env.clips = f.env_clips;
         env.trigger = trigger;
+        env.pos = senses.pos;
+        env.hero = senses.hero;
+        env.terrain = senses.terrain;
+        env.terrain_count = senses.terrain_count;
+        env.trigger_frame = senses.trigger_frame;
+        env.rotation = self.rotation;
+        env.points = f.points.as_ptr();
+        env.point_count = f.points.len() as u8;
         env
     }
-    /// Fold what the actions did back into the actor, and say which clip they started.
-    fn harvest(&mut self, env: &Env) -> Play {
+    /// Fold what the actions did back into the actor, and say what they asked for.
+    fn harvest(&mut self, env: &Env) -> Out {
         self.anim_left = env.anim_left;
-        let (id, from) = *env.plays[..env.play_count as usize].last()?;
-        let slot = family(self.family).slots.iter().find(|s| s.0 == id)?.1;
-        Some((slot, u32::from(from)))
+        if family(self.family).turns {
+            self.rotation = env.rotation;
+        }
+        if env.health & crate::fsm3::HEALTH_INVINCIBLE != 0 {
+            let on = env.health & crate::fsm3::HEALTH_INVINCIBLE_ON != 0;
+            self.flags = self.flags & !INVINCIBLE_ON | INVINCIBLE_SET | if on { INVINCIBLE_ON } else { 0 };
+        }
+        let play = env.plays[..env.play_count as usize].last().and_then(|(id, from)| {
+            let slot = family(self.family).slots.iter().find(|s| s.0 == *id)?.1;
+            Some((slot, u32::from(*from)))
+        });
+        Out { play, spawn: env.spawn, sound: env.sound, one_shot: env.one_shot, fx: env.fx }
     }
-    /// One nominal 60 Hz frame. `inside`: the hero's body overlaps the trigger box now.
+    /// One nominal 60 Hz frame.
     #[inline(never)]
-    pub fn tick(&mut self, inside: bool) -> Play {
-        let entered = inside && !self.inside;
-        let left = !inside && self.inside;
-        self.inside = inside;
+    pub fn tick(&mut self, senses: Senses) -> Out {
+        let was = self.flags & INSIDE != 0;
+        let (entered, left) = (senses.inside && !was, !senses.inside && was);
+        self.flags = self.flags & !INSIDE | if senses.inside { INSIDE } else { 0 };
         if self.anim_left != 0 && self.anim_left != 0xffff {
             self.anim_left -= 1;
         }
-        let mut env = self.env(u8::from(entered) | u8::from(inside) << 1 | u8::from(left) << 2);
+        let mut env = self.env(u8::from(entered) | u8::from(senses.inside) << 1 | u8::from(left) << 2, &senses);
         // SAFETY: `mem` was laid out for this bank by `new`.
         let mut tree = unsafe { Tree::attach(bank(self.family), self.block(), &mut env) };
         tree.step(PH_UPDATE);
         self.harvest(&env)
+    }
+    /// The z rotation, Q16.16 degrees in [0, 360).
+    #[inline(never)]
+    pub fn rotation(&self) -> i32 {
+        self.rotation
+    }
+    /// What the tree's SetInvincible last wrote, if it has written it.
+    #[inline(never)]
+    pub fn invincible(&self) -> Option<bool> {
+        (self.flags & INVINCIBLE_SET != 0).then_some(self.flags & INVINCIBLE_ON != 0)
     }
     /// The object is destroyed: its trees stop for good.
     #[inline(never)]
@@ -119,6 +224,19 @@ impl FsmActor {
         for f in 0..bank(self.family).fsm_count() {
             block.kill(f);
         }
+    }
+}
+
+/// The world point of child `handle` of a family's object standing at `pos` turned `rotation`, or the object's own
+/// position when the family does not name the child.
+#[inline(never)]
+pub fn point_at(id: u8, handle: u8, pos: [i32; 2], rotation: i32) -> [i32; 2] {
+    match family(id).points.iter().find(|p| p.0 == handle) {
+        Some(p) => {
+            let t = crate::fsm3::turn(p.1, rotation);
+            [pos[0] + t[0], pos[1] + t[1]]
+        }
+        None => pos,
     }
 }
 
@@ -152,6 +270,14 @@ pub fn frame_at(id: u8, clip: u8, tick: u32) -> u8 {
     frame as u8
 }
 
+/// Whether the frame of `clip` playing at `tick` is the clip's trigger frame and the one at the tick before was not (tk2d
+/// raises the event when the frame comes up).
+#[inline(never)]
+pub fn triggered(id: u8, clip: u8, tick: u32) -> bool {
+    let t = family(id).clips[clip as usize].trigger;
+    t != 255 && frame_at(id, clip, tick) == t && (tick == 0 || frame_at(id, clip, tick - 1) != t)
+}
+
 /// Whether a once-clip has played out.
 #[inline(never)]
 pub fn finished(id: u8, clip: u8, tick: u32) -> bool {
@@ -159,11 +285,25 @@ pub fn finished(id: u8, clip: u8, tick: u32) -> bool {
     c.wrap == 2 && crate::fixed::mul_div_floor(tick, u32::from(c.fps), 60) >= u32::from(c.frames)
 }
 
-/// The box the frame playing at `tick` puts on the object, in the actor's own frame (None: no collider).
+/// The box the frame playing at `tick` puts on the object, else the object's own collider, in the actor's own frame
+/// (None: no collider).
 #[inline(never)]
 pub fn hurt_box(id: u8, clip: u8, tick: u32) -> Option<[i32; 4]> {
     let frame = frame_at(id, clip, tick);
-    family(id).boxes.iter().find(|b| b.0 == clip && b.1 == frame).map(|b| b.2)
+    let f = family(id);
+    f.boxes.iter().find(|b| b.0 == clip && b.1 == frame).map(|b| b.2).or(f.body)
+}
+
+/// The spec clip slot of the object the family's tree makes (255: none).
+#[inline(never)]
+pub fn shot_slot(id: u8) -> u8 {
+    family(id).shot_slot
+}
+
+/// Whether the family's tree turns its object.
+#[inline(never)]
+pub fn turns(id: u8) -> bool {
+    family(id).turns
 }
 
 /// A box of the actor's frame turned by `quarter` quarter turns about the origin.

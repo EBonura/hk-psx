@@ -93,3 +93,43 @@ spell is `HERO CAST SPELL`, AddForce2d runs at 50 fixed steps a second, and the 
 Tk2dSpriteSetScale together. The game's Pigeon arm runs it in a dev build when the row is on; the tree lives in the dev tree
 table beside the Walker trees. Walk `walk-pigeon-tree` (`HK_CRITTER_TREE_FLIGHTS`). Not carried: the children's own positions
 (the raycast starts at the bird), ActivateAllChildren, the Waker's flock cascade, FaceAngle's rotation, `Set Size`'s scale.
+
+## Plant Turret (Gulka), 12-01
+
+Row `plant_turret` (11 placements: Fungus1_11 x3, Fungus1_12 x5, Fungus1_29 x3; Fungus1_12's `Plant Turret Right` is a
+different tree and is left out by `exclude_prefixes`). The placement's `Plant Turret` tree runs as authored on the compact tier; what
+the row needed that the Plant Trap did not:
+
+* `activator`: the tree is authored off and the object's `FSMActivator` switches it on (FSMActivator.Activate, which also plays the
+  animator's default clip, `Sleep`: that is the rest clip, not the authored sprite).
+* `turns`: the tree turns the object (iTweenRotateTo back to its rest angle in Check and Hide, LookAt2dGameObjectSmooth toward the
+  hero in Shot Pause, Shoot Antic and Fire). Any rotation of unit scale is admitted and the actor keeps its z angle (`FsmActor`
+  rotation, drawn as the Climber's); the hurt box still turns by the placement's quarter.
+* `body: circle`: no frame carries a collider; the object's CircleCollider2D is its box (`Family::body`).
+* `points`: `Shot Spawn` and `Spit Effect`, the children the tree names, as entity handles and local offsets (`Env::points`):
+  CreateObject's spawn point is `Shot Spawn` turned by the object's angle.
+* `vary` / `unread_initials`: placements differ in `Distance Max` (12, or 18 for Fungus1_12's (4) and (5)), which the control record
+  carries (`vary_q16`) and the adapter writes after the tree starts, and in `Angle To Hero`'s initial value, which the tree writes
+  (GetAngleToTarget2D) before any action reads it, so the bank holds zero. The digest leaves both out.
+* `shot`: host/plant_turret.py checks the `Spike Ball` prefab (0.4 circle trigger, gravity 0.05, DamageHero 1) and cooks its sprite;
+  the guest's shot pool flies it (`ShotKind::SpikeBall`): aimed from the spawn point at the hero at 12 units/s (FireAtTarget,
+  spread 0), it breaks on terrain and on the hero.
+* The adapter starts a turning family's trees on its first step, where the hero is known (the tree reads the hero on entry).
+
+Actions added to the light tier from the IL (Assembly-CSharp.dll): GetRotation, iTweenRotateTo (iTween's clerp and the easeOutCirc
+/ easeInOutCirc / linear eases; the cook admits only those, a vector target, no delay, speed or loop), LookAt2dGameObjectSmooth (3
+degrees a frame, the goal not wrapped, as DoLookAt has it), RotateTo, GetAngleToTarget2D, FloatAddV2, FloatTestToBool,
+BoolTestMulti, WaitRandom, SetInvincible (a request; `HealthManager.invincible` starts as authored, true), CreateObject and
+FireAtTarget (a request the adapter turns into a pooled shot), ActivateGameObject of a child (a request), AudioPlaySimple's clip
+(`Env::one_shot`); Tk2dPlayAnimationWithEvents now raises its trigger event on the clip's trigger frame (`ClipInfo::trigger`,
+`fsm_actor::triggered`). Tests: shared/hk-sim tests/fsm3_kernel.rs (3), tests/fsm_actor.rs (3 turret scenarios on the cooked bank:
+asleep out of range or out of the cone, wake-idle-shoot-idle with a spit on Shoot's trigger frame, hide when the hero comes within
+5 units and no wake behind a floor).
+
+Walk `walk-plant-turret-kill` (card f11-from-19.mcd): the hk-walkplan route to under the turret at (22.4, 53.2) in Fungus1_11, then
+jumps timed off the Shoot clip (`HK_FSM_ACTOR_PLAY`), two hits; `HK_FSM_ACTOR_SHOTS` counts its spits. Not run yet.
+
+Not presented: the Cover and Under sprites (leaves in front, the dark hole behind; the tree detaches them at Initialise), the Spit
+Effect flash, Burst Grass, the wake and spit sounds, the Spike Ball's break and its return off the nail (`Nail Hit`), the corpse
+(the Death clip plays in place; the original flings `Corpse Plant Turret`). iTween starts on the state's entry frame; its own Start
+may begin a frame later.

@@ -1,5 +1,6 @@
 //! HKFSM03 family 4: transform and movement actions.
-use crate::fsm3::{r_stateless, Ctx, PH_FIXED, R_CONT};
+use crate::fsm3::{euler, r_stateless, r_with, Ctx, PH_ENTER, PH_FIXED, PH_UPDATE, R_CONT};
+use psx_math::int32::mul_shr_i32;
 use hk_format::fsm3::{ops::transform, ENT_SELF};
 
 #[inline(never)]
@@ -101,6 +102,26 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             e.dirty |= crate::fsm3::DIRTY_SCALE;
         }
         r_stateless(c.flags)
+    } else if op == transform::GET_ROTATION {
+        // GetRotation [gameObject, quaternion, vector, xAngle, yAngle, zAngle, space]: the actor's euler angles (it turns about z
+        // only; a root's local angles are its world angles). The quaternion is not kept.
+        let b = c.skip();
+        if c.target() == ENT_SELF {
+            let z = c.env().rotation;
+            c.set_comp(b + 1, 0, 0);
+            c.set_comp(b + 1, 1, 0);
+            c.set_comp(b + 1, 2, z);
+            c.set(b + 2, 0);
+            c.set(b + 3, 0);
+            c.set(b + 4, z);
+        }
+        r_stateless(c.flags)
+    } else if op == transform::I_TWEEN_ROTATE_TO {
+        i_tween_rotate_to(c)
+    } else if op == transform::LOOK_AT2D_GAME_OBJECT_SMOOTH {
+        look_at_smooth(c)
+    } else if op == transform::ROTATE_TO {
+        rotate_to(c)
     } else if op == transform::SET_ROTATION {
         // SetRotation [gameObject, quaternion, x, y, z, space...]: the sprite body is not rotated in the port.
         r_stateless(c.flags)
@@ -207,4 +228,148 @@ fn add_force2d(c: &mut Ctx<'_, '_>) -> u16 {
     } else {
         R_CONT
     }
+}
+
+/// iTween's ease functions the cook admits (`iTween.EaseType`: 19 easeOutCirc, 20 easeInOutCirc, 21 linear), from
+/// Assembly-CSharp.dll: `start + (end - start) * f(p)` with p in [0, 1], Q16.16.
+#[inline(never)]
+pub fn ease(kind: i32, start: i32, end: i32, p: i32) -> i32 {
+    // sqrt(x) of a Q16.16 x in [0, 1].
+    let root = |x: i32| -> i32 {
+        if x >= 1 << 16 {
+            1 << 16
+        } else {
+            psx_math::int32::isqrt_u32((x.max(0) as u32) << 16) as i32
+        }
+    };
+    let span = end - start;
+    match kind {
+        // easeOutCirc: value -= 1; end * sqrt(1 - value * value) + start.
+        19 => {
+            let v = p - (1 << 16);
+            start + mul_shr_i32(span, root((1 << 16) - mul_shr_i32(v, v, 16)), 16)
+        }
+        // easeInOutCirc: value /= .5; below 1, -end / 2 * (sqrt(1 - v * v) - 1) + start; else v -= 2, end / 2 * (sqrt(1 - v * v)
+        // + 1) + start.
+        20 => {
+            let v = p * 2;
+            if v < 1 << 16 {
+                start - mul_shr_i32(span / 2, root((1 << 16) - mul_shr_i32(v, v, 16)) - (1 << 16), 16)
+            } else {
+                let v = v - (2 << 16);
+                start + mul_shr_i32(span / 2, root((1 << 16) - mul_shr_i32(v, v, 16)) + (1 << 16), 16)
+            }
+        }
+        _ => start + mul_shr_i32(span, p, 16),
+    }
+}
+
+/// iTween.clerp(start, end, 1): `end` moved by a whole turn when that makes the way from `start` shorter than half a turn.
+#[inline(always)]
+fn clerp_end(start: i32, end: i32) -> i32 {
+    let d = end - start;
+    if d < -(180 << 16) {
+        end + (360 << 16)
+    } else if d > 180 << 16 {
+        end - (360 << 16)
+    } else {
+        end
+    }
+}
+
+/// iTweenRotateTo of the owner [id, transformRotation, vectorRotation, time, delay, speed, easeType, loopType, space,
+/// startEvent, finishEvent, realTime, stopOnExit, loopDontFinish, scratch]: from the rotation on entry to `vectorRotation`'s
+/// z (iTween's GenerateRotateToTargets and clerp: the short way round), eased over `time` (ApplyRotateToTargets); when the
+/// time is up the object stands at the end and the action finishes with `finishEvent`. The cook admits only a vector
+/// target, no delay, no speed and no loop (cook3.rs). The scratch keeps the elapsed ticks, the start and the end.
+#[inline(never)]
+fn i_tween_rotate_to(c: &mut Ctx<'_, '_>) -> u16 {
+    let b = c.skip();
+    let slot = c.int(b + 14) as u8;
+    let total = c.fixed(b + 3).max(0) * 60;
+    if c.phase == PH_ENTER {
+        let start = c.env().rotation;
+        let end = clerp_end(start, if c.is_none(b + 2) { 0 } else { c.comp(b + 2, 2) });
+        c.set_scratch32(slot, 0);
+        c.set_scratch32(slot + 4, start);
+        c.set_scratch32(slot + 8, end);
+        return R_CONT;
+    }
+    if c.phase != PH_UPDATE {
+        return R_CONT;
+    }
+    let (start, end) = (c.scratch32(slot + 4), c.scratch32(slot + 8));
+    let elapsed = c.scratch32(slot);
+    if elapsed >= total {
+        c.env().rotation = euler(end);
+        return r_with(true, c.event(b + 10));
+    }
+    let p = psx_math::int32::mul_div_i32(elapsed, 1 << 16, total.max(1));
+    let kind = c.int(b + 6);
+    c.env().rotation = euler(ease(kind, start, end, p));
+    let dt = if c.bit(b + 11) { c.env().dt_real } else { c.env().dt_scaled };
+    c.set_scratch32(slot, elapsed.saturating_add(dt));
+    R_CONT
+}
+
+/// LookAt2dGameObjectSmooth of the owner [targetObject, rotationOffset, speed, debug, debugLineColor], on entry and every
+/// update (Assembly-CSharp.dll `DoLookAt`): the angle to the target is brought into [0, 360), the goal is that less
+/// `rotationOffset`, and the z angle steps `speed` degrees a frame toward it, landing on it when a step passes it. The goal
+/// is not wrapped, so a goal below zero keeps the object turning, as in the original. It never finishes.
+#[inline(never)]
+fn look_at_smooth(c: &mut Ctx<'_, '_>) -> u16 {
+    let b = c.skip();
+    let you = c.obj(b);
+    if you == hk_format::fsm3::NONE8 {
+        return R_CONT;
+    }
+    let (offset, speed) = (c.fixed(b + 1), c.fixed(b + 2));
+    let e = c.env();
+    let (a, t) = (e.pos, e.position_of(you));
+    let mut angle = crate::fsm3::atan2_deg(t[1] - a[1], t[0] - a[0]);
+    while angle < 0 {
+        angle += 360 << 16;
+    }
+    let goal = angle - offset;
+    if e.rotation < goal {
+        e.rotation = euler(e.rotation + speed);
+        if e.rotation > goal {
+            e.rotation = euler(goal);
+        }
+    }
+    if e.rotation > goal {
+        e.rotation = euler(e.rotation - speed);
+        if e.rotation < goal {
+            e.rotation = euler(goal);
+        }
+    }
+    R_CONT
+}
+
+/// RotateTo of the owner [targetAngle, speed], every update only (Assembly-CSharp.dll `DoRotateTo`): the z angle turns
+/// `speed` degrees a second the short way toward `targetAngle` (counter-clockwise when the difference is in [-360, -180) or
+/// [0, 180]) and lands on it when a step passes it. It never finishes.
+#[inline(never)]
+fn rotate_to(c: &mut Ctx<'_, '_>) -> u16 {
+    if c.phase != PH_UPDATE {
+        return R_CONT;
+    }
+    let b = c.skip();
+    let (target, speed) = (c.fixed(b), c.fixed(b + 1));
+    let e = c.env();
+    let step = psx_math::int32::mul_div_i32(speed, e.dt_scaled, 60 << 16);
+    let d = target - e.rotation;
+    let ccw = if d < 0 { d < -(180 << 16) } else { d <= 180 << 16 };
+    if ccw {
+        e.rotation = euler(e.rotation + step);
+        if e.rotation > target {
+            e.rotation = euler(target);
+        }
+    } else {
+        e.rotation = euler(e.rotation - step);
+        if e.rotation < target {
+            e.rotation = euler(target);
+        }
+    }
+    R_CONT
 }

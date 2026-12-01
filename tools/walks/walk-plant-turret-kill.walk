@@ -1,0 +1,92 @@
+name walk-plant-turret-kill
+title the Plant Turret (Gulka) on Fungus1_11's lower ceiling (22.4, 53.2) wakes, aims and spits at the Knight below and dies to his nail
+max_ticks 9000
+sync poll
+# The turret runs its original `Plant Turret` tree on the compact tier (host/enemy_families.json row plant_turret). Its cone is 40 to
+# 140 degrees off its rest angle (it hangs at 180), its range 12 units and its Hide Distance 5: closer than 5 in Check, Shot Pause or
+# Return Pause it hides (invincible); Wake, Idle Anim, Shoot Antic and Fire never test the distance, so a jump at it is timed off the
+# Shoot clip (HK_FSM_ACTOR_PLAY == 1 << 8 | 3), after the Idle clip (| 2) of the round before. 10 HP: two nail hits.
+# Route: f11-from-19.mcd drops the Knight in at Fungus1_11's top1 (walk-fungus1-11-gate); the hops are hk-walkplan's
+# (`hk-walkplan Fungus1_11 41 72.5 22.4 44.39 --tol 0.3` on the feat3 build9 packs). The ceiling turret at (13.0, 66.4) sees him on
+# the 57.4 ledge and may spit; nothing is planned around it.
+card f11-from-19.mcd
+include title-continue.walk
+wait until HK_AMBIENCE_SCENE == 69 timeout 1200
+wait until HK_WALK_READY == 1 timeout 900
+check in-11 HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ENEMY_KILLS == 0
+at 41.00 64.65
+walk 40.17
+walk 40.60   # run-up
+walk 40.17   # take-off
+hold left+cross for 5
+hold left for 32
+wait until y between 59.24 59.54 timeout 240   # land at x 35.05 jump -1 5 37 from 40.170 64.648 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 33.67
+walk 34.10   # run-up
+walk 33.67   # take-off
+hold left+cross for 5
+hold left for 8
+wait until y between 59.24 59.54 timeout 240   # land at x 31.87 jump -1 5 13 from 33.669 59.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 31.04
+walk 31.47   # run-up
+walk 31.04   # take-off
+hold left+cross for 5
+hold left for 8
+wait until y between 59.24 59.54 timeout 240   # land at x 29.24 jump -1 5 13 from 31.041 59.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 29.67   # run-up
+walk 29.24   # take-off
+hold left+cross for 5
+hold left for 8
+wait until y between 59.24 59.54 timeout 240   # land at x 27.44 jump -1 5 13 from 29.243 59.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 27.87   # run-up
+walk 27.44   # take-off
+hold left+cross for 5
+hold left for 8
+wait until y between 59.24 59.54 timeout 240   # land at x 25.65 jump -1 5 13 from 27.445 59.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 24.82
+walk 25.25   # run-up
+walk 24.82   # take-off
+hold left+cross for 5
+hold left for 8
+wait until y between 59.24 59.54 timeout 240   # land at x 23.02 jump -1 5 13 from 24.816 59.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 23.45   # run-up
+walk 23.02   # take-off
+hold left+cross for 5
+hold left for 22
+wait until y between 57.24 57.54 timeout 240   # land at x 19.28 jump -1 5 27 from 23.018 59.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 19.71   # run-up
+walk 19.28   # take-off
+hold left+cross for 34
+hold left for 27
+wait until y between 57.24 57.54 timeout 240   # land at x 10.85 jump -1 34 61 from 19.284 57.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 10.02
+drop 9.39 47.39
+walk 9.31   # run-up
+walk 9.74   # take-off
+hold right+cross for 12
+hold right for 22
+wait until y between 47.24 47.54 timeout 240   # land at x 14.44 jump 1 12 34 from 9.739 47.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 14.01   # run-up
+walk 14.44   # take-off
+hold right+cross for 20
+hold right for 36
+wait until y between 44.24 44.54 timeout 240   # land at x 22.19 jump 1 20 56 from 14.442 47.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+check under-turret x between 21.6 23.0 ; y between 44.2 44.6 ; HK_DEATHS == 0
+loop turret-round until HK_ENEMY_KILLS ge 1 max 8 timeout 4000
+  wait until HK_FSM_ACTOR_PLAY == 258 timeout 600
+  wait until HK_FSM_ACTOR_PLAY == 259 timeout 600
+  snipe
+end
+wait 60
+check turret-dead HK_ENEMY_KILLS ge 1 ; HK_ENEMY_HITS ge 2 ; HK_FSM_ACTOR_SHOTS ge 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HEALTH >= 1
+show turret HK_FSM_ACTOR_PLAY HK_FSM_ACTOR_SHOTS HK_ENEMY_HITS HK_HEALTH

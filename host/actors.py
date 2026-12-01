@@ -1113,14 +1113,18 @@ def generated_actor_records(region):
         elif control['kind'] == 'FsmActor':
             from enemy_family import MANIFEST as FAMILIES
             row = next(r for r in FAMILIES if r['name'] == control['family'])
-            family_clips = tuple(f'f{i}_clip' for i in range(len(row['clips'])))
+            # A row that makes a shot binds its art after the clips (host/plant_turret.py: `shot_clip`).
+            family_clips = tuple(f'f{i}_clip' for i in range(len(row['clips']))) + (('shot_clip',) if 'shot' in row else ())
             if any(key not in actor for key in family_clips):
                 raise ValueError(f'{control["family"]} is missing cooked clips: {actor["source"]}')
             if len(family_clips) > 8:
                 raise ValueError('an FsmActor family binds at most eight clips')
             clips = '[' + ','.join([str(actor[key]) for key in family_clips] + ['0'] * (8 - len(family_clips))) + ']'
             trigger = '[' + ','.join(map(str, control['trigger_q16'])) + ']'
-            controller = ('hk_sim::ActorController::FsmActor {' + f'family:{control["family_id"]},clips:{clips},trigger:{trigger}' + '}')
+            if len(control['vary_q16']) > 2:
+                raise ValueError('an FsmActor family varies at most two initial values per placement')
+            vary = '[' + ','.join(map(str, list(control['vary_q16']) + [0] * (2 - len(control['vary_q16'])))) + ']'
+            controller = ('hk_sim::ActorController::FsmActor {' + f'family:{control["family_id"]},clips:{clips},trigger:{trigger},vary:{vary}' + '}')
             # The tree owns the clip and the box; nothing walks.
             speed, turn_ticks, turn_cooldown_ticks = 0, 0, 0
             initial_direction, random_start_direction = -1, False
