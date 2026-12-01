@@ -265,6 +265,7 @@ pub fn recognize_moss_walker(
     if !roams.is_some_and(|v| v.int().is_some_and(|i| i == 0 || i == 1)) {
         return err("unsupported Moss Walker Roams");
     }
+    let tid = *sc.go_transform.get(&gid).ok_or("actor has no transform")?;
     let (quarter, scale_x, scale_y) = moss_walker_pose(sc, gid)?;
     // `Check Type`'s compares in their authored order (hk_sim::moss_walker::Surface::check_type).
     let surface = if quarter == 1 {
