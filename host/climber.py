@@ -94,12 +94,17 @@ def recognize(sc, actor):
 
 # --- Moss Walker (Mosscreep, Greenpath) --------------------------------------
 #
-# The controller is shared/hk-sim/src/moss_walker.rs. All 13 placements carry
+# The controller is shared/hk-sim/src/moss_walker.rs. Every placement carries
 # one `Moss Walker` FSM (pinned by digest, its `Roams` bool aside) and one
-# `Wake Range` FSM. Only floor placements are admitted: the three wall
-# placements read, from the IL, as walkers whose rays point away from their
-# wall and never turn, which has to be watched on the original before it is
-# reproduced.
+# `Wake Range` FSM. `Check Type` reads the transform (`GetRotation` world
+# eulerAngles.z, `GetScale` world y) and picks `Floor`, `Roof` or `Wall`
+# (hk_sim::moss_walker::Surface); `Check Dir` reads the x scale. The first part
+# holds floor walkers (some mirrored, x scale -1: Fungus1_21, Fungus1_31), one
+# roof walker (Fungus1_11, y scale -1) and wall walkers (rotation 90: Fungus1_01,
+# Fungus1_05 x2, Fungus1_13 x2, Fungus1_31). From `RayCast2dV2`'s IL (origin the
+# child's world position, direction `TransformDirection`: rotation only) a wall
+# or roof walker's `Edge Range` and `Ground Range` point away from its surface,
+# so it never turns and slides at its velocity until terrain stops it.
 MOSS_WALKER_FSM_SHA256 = '9f9a1cd537e40cf2e0e8e3a0a0012a456ceb87ff51760ca16871dca16049d2b4'
 MOSS_WAKE_FSM_SHA256 = '155198314430555fbfb03504d4a5075efc0578491226ff08583e2c7d6c285e29'
 MOSS_WALKER_CLIPS = {'Walk': (4, 12, 0), 'Turn': (3, 12, 2), 'Rest': (1, 30, 6), 'Shake': (3, 12, 0),
@@ -112,8 +117,38 @@ MOSS_WALKER_CHILDREN = {'Edge Range': (-0.91, -0.65), 'Wall Range': (-0.4, -0.38
 MOSS_WAKE_RADIUS = 8.27
 
 
+def moss_walker_pose(sc, gid):
+    """(quarter, x scale sign, y scale sign) as `Check Type` and `Check Dir` read them.
+
+    `GetRotation` (space World) stores the world `eulerAngles.z`, and `GetScale`
+    (space World) the lossy scale. Both are read off the authored local
+    transform, which is exact only under ancestors with no rotation and unit
+    scale, so anything else is refused, as is an angle more than `Check Type`'s
+    1 degree tolerance off 0 or 90 (no placement has one).
+    """
+    tid = sc.go_transform[gid]
+    transform = sc.transforms[tid]
+    parent = transform['m_Father']['m_PathID']
+    while parent:
+        up = sc.transforms[parent]
+        q, k = up['m_LocalRotation'], up['m_LocalScale']
+        if any(abs(q[a]) > 1e-6 for a in 'xyz') or any(not _near(k[a], 1.0) for a in 'xyz'):
+            raise ValueError('Moss Walker under a rotated or scaled parent')
+        parent = up['m_Father']['m_PathID']
+    q, k = transform['m_LocalRotation'], transform['m_LocalScale']
+    if abs(q['x']) > 1e-6 or abs(q['y']) > 1e-6:
+        raise ValueError('Moss Walker rotated out of the play plane')
+    angle = math.degrees(2 * math.atan2(q['z'], q['w'])) % 360
+    quarter = round(angle / 90) % 4
+    if quarter not in (0, 1) or abs((angle - quarter * 90 + 180) % 360 - 180) > 1:
+        raise ValueError(f'unsupported Moss Walker rotation {angle:.3f}')
+    if not all(_near(abs(k[a]), 1.0) for a in 'xy') or not _near(k['z'], 1.0):
+        raise ValueError('unsupported Moss Walker scale')
+    return quarter, (1 if k['x'] > 0 else -1), (1 if k['y'] > 0 else -1)
+
+
 def recognize_moss_walker(sc, actor):
-    """Admit a placed floor Moss Walker, or refuse with the reason."""
+    """Admit a placed Moss Walker on any `Check Type` surface, or refuse with the reason."""
     from actors import _component_records
     from false_knight import fsm_digest
     from focus import fsm_variables
@@ -132,9 +167,9 @@ def recognize_moss_walker(sc, actor):
     roams = fsm_variables(fsm).get('Roams')
     if roams not in (0, 1, False, True):
         raise ValueError('unsupported Moss Walker Roams')
-    matrix = sc.world(sc.go_transform[gid])
-    if any(abs(matrix[i][j] - (1 if i == j else 0)) > 1e-6 for i in range(2) for j in range(2)):
-        raise ValueError('wall or roof Moss Walker: its IL ray directions await verification on the original')
+    quarter, scale_x, scale_y = moss_walker_pose(sc, gid)
+    # `Check Type`'s compares in their authored order (hk_sim::moss_walker::Surface::check_type).
+    surface = 'Wall' if quarter == 1 else 'Roof' if scale_y < 0 else 'Floor'
     health = actor['health_manager']
     if health['hp'] != 10 or not health['invincible'] or health['invincibleFromDirection'] or not health['preventInvincibleEffect'] \
             or health['hasSpecialDeath'] or health['hasAlternateHitAnimation'] or health['damageOverride']:
@@ -178,11 +213,16 @@ def recognize_moss_walker(sc, actor):
         clip = by_name.get(name)
         if clip is None or (len(clip['frames']), clip['fps'], clip['wrapMode']) != (frames, fps, wrap):
             raise ValueError('unsupported Moss Walker animation: ' + name)
-    limitations = ['Floor placements only; the wall placements are refused until their rays are watched on the original.',
-                   'The footstep loop, the emerge and look sounds and the grass particles are not presented.']
+    limitations = ['The grass particles (`Shake Grass`, `Hide Grass`) are not presented.']
+    if surface != 'Floor':
+        limitations.append('A wall or roof walker never turns (its rays point off its surface); if it ever did, its'
+                           ' body box would mirror in local x like a floor walker rather than about its own axis.')
     if not fsms[0]['m_Enabled']:
         limitations.append('Authored with its FSM disabled for FSMActivator; seated active like the others.')
     return {'kind': 'MossWalker', 'guest_enabled': True, 'roams': bool(roams),
+            'surface': surface, 'rotation_q16': quarter * 90 * 65536, 'flip_y': scale_y < 0,
+            # `Check Dir`: an x scale below 0 is `UP RIGHT`, the art's facing +1.
+            'initial_direction': -scale_x,
             # Hidden and harmless until it wakes; the controller switches both.
             'invincible': False, 'contact_damage': 1,
             'art_bindings': dict({'walk': 'Walk', 'turn': 'Turn'}, **dict(MOSS_WALKER_SLOTS)),

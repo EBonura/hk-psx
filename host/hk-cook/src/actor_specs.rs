@@ -518,8 +518,9 @@ pub(crate) fn generated_actor_records_with_bounds(
                     ));
                 }
                 controller = format!(
-                    "hk_sim::ActorController::MossWalker {{clips:[{}]}}",
-                    join_clips(&keys)?
+                    "hk_sim::ActorController::MossWalker {{clips:[{}],flip_y:{}}}",
+                    join_clips(&keys)?,
+                    lower(truthy(need(control, "flip_y")?))
                 );
                 extra_clips = keys;
                 (
@@ -528,7 +529,9 @@ pub(crate) fn generated_actor_records_with_bounds(
                     turn_cooldown_ticks,
                     initial_direction,
                     random_start_direction,
-                ) = (0.0, 0, 0, -1, false);
+                ) = (0.0, 0, 0, int(control, "initial_direction")?, false);
+                // `Check Type` reads the world rotation, which the placement's quarter carries.
+                rotation_q16 = int(control, "rotation_q16")?;
                 // `Roams` rides the placement's start-alert word: a roamer starts awake.
                 start_alert = truthy(need(control, "roams")?);
             }

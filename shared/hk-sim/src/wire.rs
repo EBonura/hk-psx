@@ -297,9 +297,10 @@ fn encode_controller(c: &ActorController, w: &mut Writer) {
             w.u16s(&clips);
             w.i32s(&tile);
         }
-        C::MossWalker { clips } => {
+        C::MossWalker { clips, flip_y } => {
             w.u8(10);
             w.u16s(&clips);
+            w.bool(flip_y);
         }
         C::Baldur { start_clip, roll_clip, stop_clip } => {
             w.u8(11);
@@ -398,7 +399,7 @@ const SHAPES: [&[u8]; 27] = [
     &[4, 4],
     &[4, 4, 4, 4, 4, 4, 4, 4],
     &[2, 2, 2, 2, 4, 4, 4, 4],
-    &[2, 2, 2, 2],
+    &[2, 2, 2, 2, 5],
     &[2, 2, 2],
     &[2, 2, 2],
     &[2, 1],
@@ -461,7 +462,7 @@ fn decode_controller(r: &mut Reader) -> Option<ActorController> {
         7 => C::GruzzerReserve { origin: coords(&a, 0) },
         8 => C::AcidFlyer { amount: a[0], speed: a[1], lead: coords(&a, 2), shell: coords(&a, 4) },
         9 => C::Mosquito { clips: clips(&a, 0), tile: coords(&a, 4) },
-        10 => C::MossWalker { clips: clips(&a, 0) },
+        10 => C::MossWalker { clips: clips(&a, 0), flip_y: a[4] != 0 },
         11 => C::Baldur { start_clip: a[0] as u16, roll_clip: a[1] as u16, stop_clip: a[2] as u16 },
         12 => C::Aspid { fire_clip: a[0] as u16, shot_clip: a[1] as u16, impact_clip: a[2] as u16 },
         13 => C::Hatcher { fire_clip: a[0] as u16, max_hatched: a[1] as u8 },

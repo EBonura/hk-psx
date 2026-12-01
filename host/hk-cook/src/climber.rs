@@ -192,8 +192,43 @@ const MOSS_WALKER_CHILDREN: [(&str, f64, f64); 3] = [
 ];
 const MOSS_WAKE_RADIUS: f64 = 8.27;
 
-/// Admit a placed floor Moss Walker, or refuse with the reason. `health` is the
-/// actor's HealthManager tree.
+/// (quarter, x scale sign, y scale sign) as `Check Type` and `Check Dir` read them
+/// (host/climber.py `moss_walker_pose`): the authored local transform under
+/// ancestors with no rotation and unit scale, an angle within 1 degree of 0 or 90.
+fn moss_walker_pose(sc: &Scene, gid: i64) -> Result<(i64, i64, i64)> {
+    let f = |v: &Value, key: &str| v.get(key).and_then(Value::float).unwrap_or(f64::NAN);
+    let tid = *sc.go_transform.get(&gid).ok_or("actor has no transform")?;
+    let transform = sc.transform(tid).ok_or("transform missing")?;
+    let mut parent = get(get(transform, "m_Father")?, "m_PathID")?.int().unwrap_or(0);
+    while parent != 0 {
+        let up = sc.transform(parent).ok_or("transform missing")?;
+        let (q, k) = (get(up, "m_LocalRotation")?, get(up, "m_LocalScale")?);
+        if ["x", "y", "z"].iter().any(|a| f(q, a).abs() > 1e-6 || !near(k.get(a), 1.0)) {
+            return err("Moss Walker under a rotated or scaled parent");
+        }
+        parent = get(get(up, "m_Father")?, "m_PathID")?.int().unwrap_or(0);
+    }
+    let (q, k) = (get(transform, "m_LocalRotation")?, get(transform, "m_LocalScale")?);
+    if f(q, "x").abs() > 1e-6 || f(q, "y").abs() > 1e-6 {
+        return err("Moss Walker rotated out of the play plane");
+    }
+    let angle = (2.0 * f(q, "z").atan2(f(q, "w"))).to_degrees().rem_euclid(360.0);
+    let quarter = crate::common::py_round(angle / 90.0).rem_euclid(4);
+    if !(quarter == 0 || quarter == 1)
+        || ((angle - quarter as f64 * 90.0 + 180.0).rem_euclid(360.0) - 180.0).abs() > 1.0
+    {
+        return err(format!("unsupported Moss Walker rotation {angle:.3}"));
+    }
+    let (sx, sy) = (f(k, "x"), f(k, "y"));
+    if (sx.abs() - 1.0).abs() > 1e-6 || (sy.abs() - 1.0).abs() > 1e-6 || !near(k.get("z"), 1.0)
+    {
+        return err("unsupported Moss Walker scale");
+    }
+    Ok((quarter, if sx > 0.0 { 1 } else { -1 }, if sy > 0.0 { 1 } else { -1 }))
+}
+
+/// Admit a placed Moss Walker on any `Check Type` surface, or refuse with the
+/// reason. `health` is the actor's HealthManager tree.
 pub fn recognize_moss_walker(
     sc: &Scene,
     source: &Source,
@@ -230,14 +265,15 @@ pub fn recognize_moss_walker(
     if !roams.is_some_and(|v| v.int().is_some_and(|i| i == 0 || i == 1)) {
         return err("unsupported Moss Walker Roams");
     }
-    let tid = *sc.go_transform.get(&gid).ok_or("actor has no transform")?;
-    let matrix = u(sc.world(tid))?;
-    if (0..2).any(|i| (0..2).any(|j| (matrix[i][j] - if i == j { 1.0 } else { 0.0 }).abs() > 1e-6))
-    {
-        return err(
-            "wall or roof Moss Walker: its IL ray directions await verification on the original",
-        );
-    }
+    let (quarter, scale_x, scale_y) = moss_walker_pose(sc, gid)?;
+    // `Check Type`'s compares in their authored order (hk_sim::moss_walker::Surface::check_type).
+    let surface = if quarter == 1 {
+        "Wall"
+    } else if scale_y < 0 {
+        "Roof"
+    } else {
+        "Floor"
+    };
     let hp_ok = get(health, "hp")?.int() == Some(10);
     if !hp_ok
         || !get(health, "invincible")?.truthy()
@@ -350,10 +386,15 @@ pub fn recognize_moss_walker(
             return err(format!("unsupported Moss Walker animation: {name}"));
         }
     }
-    let mut limitations = vec![
-        "Floor placements only; the wall placements are refused until their rays are watched on the original.".to_string(),
-        "The footstep loop, the emerge and look sounds and the grass particles are not presented.".to_string(),
-    ];
+    let mut limitations =
+        vec!["The grass particles (`Shake Grass`, `Hide Grass`) are not presented.".to_string()];
+    if surface != "Floor" {
+        limitations.push(
+            "A wall or roof walker never turns (its rays point off its surface); if it ever did, its \
+             body box would mirror in local x like a floor walker rather than about its own axis."
+                .into(),
+        );
+    }
     if !get(fsms[0], "m_Enabled")?.truthy() {
         limitations.push(
             "Authored with its FSM disabled for FSMActivator; seated active like the others."
@@ -373,6 +414,11 @@ pub fn recognize_moss_walker(
         ("kind", js("MossWalker")),
         ("guest_enabled", Json::Bool(true)),
         ("roams", Json::Bool(roams.is_some_and(Value::truthy))),
+        ("surface", js(surface)),
+        ("rotation_q16", Json::Int(quarter * 90 * 65536)),
+        ("flip_y", Json::Bool(scale_y < 0)),
+        // `Check Dir`: an x scale below 0 is `UP RIGHT`, the art's facing +1.
+        ("initial_direction", Json::Int(-scale_x)),
         // Hidden and harmless until it wakes; the controller switches both.
         ("invincible", Json::Bool(false)),
         ("contact_damage", Json::Int(1)),

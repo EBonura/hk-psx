@@ -948,9 +948,12 @@ def generated_actor_records(region):
             if any(key not in actor for key in moss_clips) or not actor.get('corpse'):
                 raise ValueError(f'Moss Walker is missing cooked clips or corpse: {actor["source"]}')
             clips = '[' + ','.join(str(actor[key]) for key in moss_clips) + ']'
-            controller = 'hk_sim::ActorController::MossWalker {' + f'clips:{clips}' + '}'
+            controller = ('hk_sim::ActorController::MossWalker {' + f'clips:{clips},'
+                          + f'flip_y:{str(bool(control["flip_y"])).lower()}' + '}')
             speed, turn_ticks, turn_cooldown_ticks = 0, 0, 0
-            initial_direction, random_start_direction = -1, False
+            initial_direction, random_start_direction = control['initial_direction'], False
+            # `Check Type` reads the world rotation, which the placement's quarter carries.
+            rotation_q16 = control['rotation_q16']
             # `Roams` rides the placement's start-alert word: a roamer starts awake.
             start_alert = control['roams']
         elif control['kind'] == 'FatFly':

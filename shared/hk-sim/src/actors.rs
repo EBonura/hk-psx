@@ -81,12 +81,15 @@ pub enum ActorController {
         clips: [u16; 4],
         tile: [i32; 4],
     },
-    /// Moss Walker (Mosscreep), a floor placement, driven by
-    /// `crate::moss_walker::MossWalker`. `walk_clip`/`turn_clip` are Walk and
-    /// Turn; `clips` are Rest, Shake, Appear and Bury. The `Roams` bool rides
-    /// `ActorPlacement::start_alert`.
+    /// Moss Walker (Mosscreep), driven by `crate::moss_walker::MossWalker`.
+    /// `walk_clip`/`turn_clip` are Walk and Turn; `clips` are Rest, Shake,
+    /// Appear and Bury. The `Roams` bool rides `ActorPlacement::start_alert`,
+    /// the facing (minus the x scale's sign) `initial_direction`, and the
+    /// world rotation's quarter turn `rotation_quarter`; `flip_y` is a y scale
+    /// of -1. The last two are `Check Type`'s inputs (`moss_walker::Surface`).
     MossWalker {
         clips: [u16; 4],
+        flip_y: bool,
     },
     /// Fat Fly (Obble), driven by `crate::fat_fly::FatFly`. `walk_clip` and `turn_clip` are Fly;
     /// `attack_clip` is Attack, and the two shot clips belong to the pooled `Spitter Shot R` the

@@ -994,9 +994,25 @@ struct MossWalkerRuntime {
     animation_tick: u32,
 }
 impl MossWalkerRuntime {
+    /// Whether the placement's y scale is -1 (`ActorController::MossWalker::flip_y`).
+    fn flip_y(spec: &ActorSpec) -> bool {
+        matches!(spec.controller, ActorController::MossWalker { flip_y: true, .. })
+    }
+    /// The draw's facing and rotation (Q16 degrees, the draw's convention: the
+    /// sprite lands as R(-rotation) * mirror(-facing)). The source transform is
+    /// R(quarter) * diag(sx, sy) with the facing -sx; a y scale of -1 is the
+    /// same matrix as R(quarter + 180) * diag(-sx, 1).
+    fn draw_pose(&self, spec: &ActorSpec, quarter: i8) -> (i32, i32) {
+        let facing = self.controller.facing();
+        if Self::flip_y(spec) {
+            (-facing, -(quarter as i32 * 90 + 180) * ONE)
+        } else {
+            (facing, -(quarter as i32) * 90 * ONE)
+        }
+    }
     fn clip(&self, spec: &ActorSpec) -> u16 {
         use hk_sim::moss_walker::Clip;
-        let ActorController::MossWalker { clips } = spec.controller else {
+        let ActorController::MossWalker { clips, .. } = spec.controller else {
             panic!("Moss Walker runtime with other metadata")
         };
         match self.controller.clip() {
@@ -2489,11 +2505,17 @@ impl Actor {
                     origin_y: placement.y,
                     animation_tick: 0,
                 }),
-                ActorController::MossWalker { .. } => Runtime::MossWalker(MossWalkerRuntime {
+                // `Check Type` on the placement's world rotation and y scale;
+                // `Check Dir` on its x scale, which the cook writes as the facing.
+                ActorController::MossWalker { flip_y, .. } => Runtime::MossWalker(MossWalkerRuntime {
                     controller: hk_sim::moss_walker::MossWalker::new(
-                        -1,
+                        if placement.initial_direction > 0 { 1 } else { -1 },
                         placement.start_alert,
                         seed,
+                        hk_sim::moss_walker::Surface::check_type(
+                            ((placement.rotation_q16 + 45 * ONE).div_euclid(90 * ONE)).rem_euclid(4) as u8,
+                            flip_y,
+                        ),
                     ),
                     animation_tick: 0,
                 }),
@@ -3632,14 +3654,20 @@ impl Actor {
                 Err(_) => panic!("Moss Walker sight outside validated coordinates"),
             };
         }
-        // The art faces left at scale +1, so the scale sign is minus the facing.
+        // The art faces left at scale +1, so the scale sign is minus the facing. A wall or roof
+        // placement's rays are the floor ones under its transform: the origin takes the rotation
+        // and both scales, the direction the rotation alone (`RayCast2dV2` `TransformDirection`).
+        let ActorController::MossWalker { flip_y, .. } = spec.controller else {
+            return;
+        };
+        let rotation_degrees_q16 = self.spawn_quarter as i32 * 90 * ONE;
         let ray = |origin: [i32; 2], direction: [i32; 2], length: i32| {
             climber_ray_hit(
                 hk_sim::climber::Ray {
                     position: pos,
-                    rotation_degrees_q16: 0,
+                    rotation_degrees_q16,
                     scale_x_sign: -m.controller.facing() as i8,
-                    local_origin: origin,
+                    local_origin: [origin[0], if flip_y { -origin[1] } else { origin[1] }],
                     local_direction: direction,
                     length,
                     layer_mask: 256,
@@ -3676,10 +3704,13 @@ impl Actor {
         self.walk.direction = m.controller.facing();
         let b = self.local_bounds(spec);
         let offset = b[0] + (b[2] - b[0]) / 2;
-        let vx = m.controller.vx();
+        let [vx, vy] = m.controller.velocity();
+        // `SetGravity2dScale` 1 on a floor, 0 on a wall or roof, which then keep
+        // whatever velocity was last set until terrain stops it.
+        let gravity = m.controller.gravity();
         let mut p = Params {
             speed: vx.abs(),
-            gravity: 60 * ONE,
+            gravity: if gravity { 60 * ONE } else { 0 },
             fall: 100 * ONE,
             half_width: (b[2] - b[0]) / 2,
             bottom: b[1],
@@ -3687,7 +3718,7 @@ impl Actor {
             ..Params::ZERO
         };
         let mut body = Player::spawn(self.x + offset, self.y);
-        body.vy = self.vy;
+        body.vy = if gravity { self.vy } else { vy };
         body.grounded = self.grounded;
         if self.spawn_state != SpawnState::Ready {
             if !hk_sim::resolve_actor_spawn(&mut body, p, count, edge) {
@@ -3696,13 +3727,16 @@ impl Actor {
             }
             self.spawn_state = SpawnState::Ready;
         }
-        let before = body.x;
+        let before = [body.x, body.y];
         body.step(p, vx.signum(), false, count, edge);
-        // A frictionless body against a wall: Box2D zeroes the normal velocity.
-        if vx != 0 && body.x - before != vx / 60 {
+        // A frictionless body against terrain: Box2D zeroes the normal velocity.
+        if (vx != 0 && body.x - before[0] != vx / 60) || (vy != 0 && body.y - before[1] != vy / 60) {
             m.controller.stopped();
         }
-        recoil_step!(self, body, p, count, edge, horizontal);
+        // A wall or roof walker's `Recoil` is frozen at speed 0 (`stopped` on the hit).
+        if m.controller.recoils() {
+            recoil_step!(self, body, p, count, edge, horizontal);
+        }
         self.x = body.x - offset;
         self.y = body.y;
         self.vy = body.vy;
@@ -7925,6 +7959,14 @@ impl EnemyWorld {
                                 3 => [0, -recoil_speed],
                                 _ => [hit.facing * recoil_speed, 0],
                             };
+                            // A wall or roof Moss Walker's `Recoil` is frozen (`Wall`/`Roof`
+                            // SetRecoilFreeze): `Recoil::Freeze` zeroes its velocity instead.
+                            if let Runtime::MossWalker(ref mut m) = actor.runtime {
+                                if !m.controller.recoils() {
+                                    m.controller.stopped();
+                                    actor.recoil_left = 0;
+                                }
+                            }
                         }
                     }
                     // `HealthManager::Invincible` sends BLOCKED HIT, which only
@@ -8250,7 +8292,7 @@ impl EnemyWorld {
                     m.clip(spec),
                     m.animation_tick,
                     (actor.x, actor.y),
-                    m.controller.facing(),
+                    m.draw_pose(spec, actor.spawn_quarter).0,
                 )
             } else if let Some(f) = actor.fat_fly() {
                 let clip = match f.controller.clip() {
@@ -8419,6 +8461,13 @@ impl EnemyWorld {
                 .map(|c| -c.controller.rotation())
                 // A compact-tier object keeps its placement's quarter turn.
                 .or_else(|| actor.fsm_ready().then(|| -(actor.spawn_quarter as i32) * 90 * ONE))
+                // A wall or roof Moss Walker is drawn under its transform.
+                .or_else(|| {
+                    actor
+                        .moss_walker()
+                        .map(|m| m.draw_pose(spec, actor.spawn_quarter).1)
+                        .filter(|r| *r != 0)
+                })
                 // The lunge's FaceAngle, by the same M * R * F reading: the
                 // transform's z angle, negated (Q12 turns to Q16 degrees).
                 .or_else(|| {
