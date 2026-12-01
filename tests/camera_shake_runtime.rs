@@ -47,6 +47,16 @@ pub mod battle_gates {
         unsafe { FIGHTING }
     }
 }
+/// `enter_scene` reads `hornetGreenpath` to drop the Fungus1_02 lock once Hornet
+/// has been seen; the stub world never sets it, so every lock stays.
+pub mod player_data {
+    pub const HORNET_GREENPATH: usize = 0;
+}
+pub mod persist {
+    pub fn int(_field: usize) -> i32 {
+        0
+    }
+}
 #[path = "../game/src/camera.rs"]
 mod camera;
 use camera::{Camera, Hero, LookInput, Shake};
