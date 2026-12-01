@@ -33,7 +33,7 @@ press cross rest 30
 end
 hold select until HK_PAUSED == 1 timeout 60    # the inventory: the charm board
 press r1 rest 10
-check journal-pane HK_JOURNAL_OPEN == 1 ; HK_JOURNAL_LISTED == 0 ; HK_JOURNAL_PAGE == 0 ; HK_PAUSED == 1
+check journal-pane HK_JOURNAL_OPEN == 1 ; HK_JOURNAL_LISTED == 2 ; HK_JOURNAL_PAGE == 1 ; HK_PAUSED == 1
 wait 20
 press r1 rest 10
 check charm-board-again HK_JOURNAL_OPEN == 0 ; HK_PAUSED == 1

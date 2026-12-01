@@ -146,23 +146,22 @@ pub const SHADE_MP: Field = 115;
 pub const SHADE_FIREBALL_LEVEL: Field = 116;
 /// Elderbug's once-only news row after a stag station opens (his `Station Opened` state writes it).
 pub const ELDERBUG_SPEECH_STATION: Field = 117;
-/// The Hunter and his Journal (game/src/hunter.rs, game/src/journal.rs). Ids 118 to 129 are held for the lanes that
-/// took ids beside this one; the lead renumbers at the merge (they are `port.reserved*` until then).
+/// The Hunter and his Journal (game/src/hunter.rs, game/src/journal.rs), ids 118 to 136.
 /// `metHunter` (Fungus1_08 `Hunter Eyes` `Meet`), `hasJournal` (the Journal shiny's `Journal` state) and
 /// `lastJournalItem` (the page's `Get Details`, where the cursor returns when no entry is new).
-pub const MET_HUNTER: Field = 130;
-pub const HAS_JOURNAL: Field = 131;
-pub const LAST_JOURNAL_ITEM: Field = 132;
+pub const MET_HUNTER: Field = 118;
+pub const HAS_JOURNAL: Field = 119;
+pub const LAST_JOURNAL_ITEM: Field = 120;
 /// `killed<Name>` and `newData<Name>` for each of the journal's name slots (data/journal.rs `NAMES`), a bit a name in
 /// two words each; then `kills<Name>` as the kills taken off it (the source counts down from its new-save value,
 /// `Name::target`, which a record then leaves out at zero), a byte a name, four to a word.
-pub const PORT_JOURNAL_KILLED: Field = 133;
-pub const PORT_JOURNAL_NEW: Field = 135;
-pub const PORT_JOURNAL_KILLS: Field = 137;
+pub const PORT_JOURNAL_KILLED: Field = 121;
+pub const PORT_JOURNAL_NEW: Field = 123;
+pub const PORT_JOURNAL_KILLS: Field = 125;
 pub const JOURNAL_NAMES: usize = 48;
 pub const JOURNAL_KILL_WORDS: usize = JOURNAL_NAMES / 4;
 
-pub const COUNT: usize = 149;
+pub const COUNT: usize = 137;
 pub const NAMES: [&str; COUNT] = [
     "falseKnightDefeated",
     "falseKnightFirstPlop",
@@ -282,18 +281,6 @@ pub const NAMES: [&str; COUNT] = [
     "shadeMP",
     "shadeFireballLevel",
     "elderbugSpeechStation",
-    "port.reserved118",
-    "port.reserved119",
-    "port.reserved120",
-    "port.reserved121",
-    "port.reserved122",
-    "port.reserved123",
-    "port.reserved124",
-    "port.reserved125",
-    "port.reserved126",
-    "port.reserved127",
-    "port.reserved128",
-    "port.reserved129",
     "metHunter",
     "hasJournal",
     "lastJournalItem",

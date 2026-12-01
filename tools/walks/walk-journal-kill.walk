@@ -4,7 +4,7 @@ max_ticks 14000
 sync poll
 # tools/cards/journal-c07.mcd: tiktik-c07-floor.mcd (a seeded record in Crossroads_07, region 138, on the floor right of
 # the platform Climber 7 circles; walk-tiktik-ceiling) as HKS6 with hasJournal set (tools/seed_card.py hks6
-# --player-field hasJournal=1; id 131 until the lead renumbers it, then the card is seeded again). No cheats: the
+# --player-field hasJournal=1, id 119). No cheats: the
 # Tiktik takes more than one swing and may touch the Knight.
 card journal-c07.mcd
 include title-continue.walk
@@ -26,11 +26,11 @@ check killed expr $dead ; HK_JOURNAL_KILLS == 1 ; HK_JOURNAL_LAST != 0 ; HK_DEAT
 wait until HK_WALK_READY == 1 timeout 300
 hold select until HK_PAUSED == 1 timeout 60    # the inventory: the charm board
 press r1 rest 10
-check journal-page HK_JOURNAL_OPEN == 1 ; HK_JOURNAL_LISTED == 1 ; HK_JOURNAL_PAGE == 1 ; HK_JOURNAL_ENTRY != 0
+check journal-page HK_JOURNAL_OPEN == 1 ; HK_JOURNAL_LISTED == 3 ; HK_JOURNAL_PAGE == 2 ; HK_JOURNAL_ENTRY != 0
 wait 40                                        # the portrait's slot and palette are in
-check journal-page-drawn HK_JOURNAL_OPEN == 1 ; HK_JOURNAL_PAGE == 1
+check journal-page-drawn HK_JOURNAL_OPEN == 1 ; HK_JOURNAL_PAGE == 2
 press down rest 5                              # `Check Down` at the list's end: no move
-check list-end HK_JOURNAL_PAGE == 1
+check list-end HK_JOURNAL_PAGE == 3
 press left rest 5                              # `Arrow L`
 press left rest 5                              # `Move Pane L`
 check charm-board-again HK_JOURNAL_OPEN == 0 ; HK_PAUSED == 1
