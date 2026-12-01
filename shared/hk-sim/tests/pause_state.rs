@@ -76,6 +76,47 @@ mod hero_params {
 #[path = "../../../game/src/cheats.rs"]
 mod cheats;
 #[allow(clippy::all, unexpected_cfgs)] // game source, linted with the game
+// The journal pane, stubbed down to what `pause` drives: it opens, steps and closes; the Knight has no journal
+// here, so the board's pane buttons stay on the board. game/src/journal.rs is exercised for real in
+// tests/journal_runtime.rs.
+mod journal {
+    pub const UP: u16 = 0x10;
+    pub const RIGHT: u16 = 0x20;
+    pub const DOWN: u16 = 0x40;
+    pub const LEFT: u16 = 0x80;
+    pub const CIRCLE: u16 = 0x2000;
+    pub const CROSS: u16 = 0x4000;
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum Step {
+        Stay,
+        Close,
+        Pane,
+    }
+    pub struct Pane {
+        pub open: bool,
+    }
+    impl Pane {
+        pub const fn new() -> Self {
+            Self { open: false }
+        }
+        pub fn enter_live(&mut self) {
+            self.open = true;
+        }
+        pub fn close(&mut self) {
+            self.open = false;
+        }
+        pub fn step_live(&mut self, press: u16) -> Step {
+            if press & CIRCLE != 0 {
+                self.open = false;
+                return Step::Close;
+            }
+            Step::Stay
+        }
+    }
+    pub fn owned() -> bool {
+        false
+    }
+}
 #[path = "../../../game/src/pause.rs"]
 mod pause;
 fn step(p: &mut pause::State, c: &mut cheats::Settings, b: u16) -> bool {

@@ -63,7 +63,15 @@ ADMITTED = {
     # Start`, `Anim End` `Talk End` or `Shop End`) is game/src/salubra.rs, which does not play those clips, so all
     # three slots hold `Idle`, her default clip; the four others (66 frames) are not cooked.
     ('Room_Charm_Shop', 'Charm Slug'): ('Idle', 'Idle', 'Idle'),
+    # The Hunter in Fungus1_08: only his eyes show in the dark, on the `Eyes` child (ART_CHILD). `Hunter Control`
+    # plays `Eyes Open` once the Knight is in its `Appear Region` and `Eyes Idle` after; the port shows `Eyes Idle`
+    # from the start. His conversation is game/src/hunter.rs (host/journal.py), so he is SCRIPTED.
+    ('Fungus1_08', 'Hunter Eyes'): ('Eyes Idle', 'Eyes Idle', 'Eyes Idle'),
 }
+# NPCs whose art is a child's: (scene, object) -> the child that carries the tk2dSprite and its animator. The talk
+# trigger and the conversation stay the object's own. The child's animator does not start itself (the NPC's own
+# FSM plays its clips), so its default clip is not checked.
+ART_CHILD = {('Fungus1_08', 'Hunter Eyes'): 'Eyes'}
 # NPCs whose conversation is not a chain npc_dialogue.py can cook. Their art and trigger cook here as usual.
 # Cornifer's ends in a yes/no purchase: host/cornifer.py and game/src/mapper.rs.
 # Sly's rescue is not a chain either: his conversation is one choice on slyRescued that writes the field the
@@ -71,7 +79,7 @@ ADMITTED = {
 # Salubra's first conversation ends by opening her shelf (`To Shop`) and her later ones choose on `charmsOwned`, which
 # is not a chain either: host/salubra.py and game/src/salubra.rs.
 SCRIPTED = {('Crossroads_33', 'Cornifer'), ('Fungus1_06', 'Cornifer'), ('Room_ruinhouse', 'Sly Dazed'), ('Room_shop', 'Sly Shop'),
-            ('Room_Charm_Shop', 'Charm Slug')}
+            ('Room_Charm_Shop', 'Charm Slug'), ('Fungus1_08', 'Hunter Eyes')}
 # NPCs that talk to no one: no npc_control, no talk trigger, no prompt. They stand in the view that holds them
 # playing the clips their own FSM chooses, so the binding is those clips in the order the guest's owner names
 # them as slots. The Grubfather (Crossroads_38 `Grub King`, FSM `King Control`): `Cry` by default and in `Alone`,
@@ -214,9 +222,10 @@ def npc_sources(scene_name, sc, bounds):
         if not (trigger[0] <= bounds[2] and trigger[2] >= bounds[0]
                 and trigger[1] <= bounds[3] and trigger[3] >= bounds[1]):
             continue
-        position = sc.point(gid)
+        art = _child(sc, gid, ART_CHILD[(scene_name, go['m_Name'])]) if (scene_name, go['m_Name']) in ART_CHILD else gid
+        position = sc.point(art)
         marker = sc.point(_child(sc, gid, 'Prompt Marker'))
-        animator = _component(sc, gid, 'tk2dSpriteAnimator')
+        animator = _component(sc, art, 'tk2dSpriteAnimator')
         gates = _gates(sc, gid)
         limitations = [f'{" / ".join(dict.fromkeys(binding))} only: the other clips, the '
                        'prompt marker art, the hero alignment walk and the name plate '
@@ -229,6 +238,7 @@ def npc_sources(scene_name, sc, bounds):
                                + ', '.join(gates))
         result.append({
             'source': f'{scene_file}:{gid}', 'game_object': gid, 'name': go['m_Name'],
+            'art_object': art,
             'scripted': (scene_name, go['m_Name']) in SCRIPTED,
             'position': [position[0], position[1]], 'bounds': trigger,
             'marker': [marker[0], marker[1]],
@@ -250,7 +260,7 @@ def append_npc_art(source, sc, npcs, atlas, frames, clips):
     textures, collections, cache = {}, {}, {}
     scale = FOCAL / -CAM_Z
     for npc in npcs:
-        gid = npc['game_object']
+        gid = npc.get('art_object', npc['game_object'])
         animator = _component(sc, gid, 'tk2dSpriteAnimator')
         sprite = _component(sc, gid, 'tk2dSprite')
         library_o = source.ref(sc.file, animator['library'])
@@ -258,7 +268,8 @@ def append_npc_art(source, sc, npcs, atlas, frames, clips):
         # The guest stands the NPC in its default clip with no FSM behind it,
         # which is only what the scene shows if the animator starts it itself.
         default = library['clips'][animator['defaultClipId']]['name']
-        if default != npc['default_clip'] or not animator['playAutomatically']:
+        own_art = gid == npc['game_object']
+        if own_art and (default != npc['default_clip'] or not animator['playAutomatically']):
             raise ValueError(f'{npc["name"]} no longer idles on {npc["default_clip"]!r}')
         matrix = sc.world(sc.go_transform[gid])
         sx = abs(matrix[0][0] * sprite['_scale']['x'])
@@ -272,7 +283,13 @@ def append_npc_art(source, sc, npcs, atlas, frames, clips):
         npc['clip_base'] = len(clips)
         npc['visual_scale'] = [sx, sy]
         npc['library'] = source.sid(library_o)
+        cooked = {}
         for name in npc['clips']:
+            # A child's art (ART_CHILD) binds one long clip to every slot (the Hunter's `Eyes Idle` is 280 frames):
+            # the slots share its frame records rather than repeating them.
+            if not own_art and name in cooked:
+                clips.append(dict(cooked[name]))
+                continue
             clip = next((c for c in library['clips'] if c['name'] == name), None)
             if clip is None:
                 raise ValueError(f'{npc["name"]}\'s library has no {name!r} clip')
@@ -299,4 +316,5 @@ def append_npc_art(source, sc, npcs, atlas, frames, clips):
             clips.append({'name': f'{source.sid(library_o)}/{name}', 'start': start,
                           'count': len(clip['frames']), 'fps': clip['fps'],
                           'wrap': guest_wrap(clip), 'loopStart': clip.get('loopStart', 0)})
+            cooked[name] = clips[-1]
     return npcs

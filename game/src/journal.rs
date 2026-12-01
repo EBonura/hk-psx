@@ -1,0 +1,491 @@
+//! The Hunter's Journal: the kills it records and its page in the inventory (host/journal.py reads both out of
+//! the install and documents the source).
+//!
+//! A kill is `EnemyDeathEffects.RecordKillForJournal`: the first sets `killed<Name>` and `newData<Name>`, every
+//! kill takes one off `kills<Name>` while it is above zero, and the one that reaches zero sets `newData<Name>`
+//! again. The port keeps those as bits and bytes per name slot in PlayerData (`player_data::PORT_JOURNAL_*`), the
+//! kills as the count taken off the new-save value so that an untouched name costs a save record nothing.
+//! `CountJournalEntries`' entries and notes are derived (`counts`), as the source recounts them before reading.
+//!
+//! The page is `Enemy List`'s `Item List Control`, an immediate pane beside the charm board (pause.rs switches
+//! panes): the killed entries in list order, the cursor on the first new one or on `lastJournalItem`, and the
+//! chosen entry's portrait, name, description, then its notes once its kills are done or `KILL_COUNT_1 <n>
+//! KILL_COUNT_2` until then. Choosing an entry clears its `newData` (`JournalEntryStats.Update`).
+//!
+//! The portraits are linked 4bpp images (data/journal.rs `PORTRAIT_ART`, at most 48 texels square) that reach VRAM
+//! through one animation slot, only the chosen one, as the charm icons do. Their palette borrows the charm icons'
+//! first CLUT row while the page is up: the board is not drawn then, and `give_back_clut` restores its palettes
+//! before the board draws again (`charms::panel`).
+//!
+//! Not reproduced: the journal update message (`ShowJournalUpdateMsg`), the list's new dot and completed frame as
+//! the source draws them (a lit notch circle and the Hunter's mark colour stand in), the page's own backdrop (the
+//! charm board's is used), `lastNewJournalDataField` across a save.
+use crate::player_data::{
+    self as pd, PlayerData, HAS_JOURNAL, JOURNAL_NAMES, LAST_JOURNAL_ITEM, PORT_JOURNAL_KILLED,
+    PORT_JOURNAL_KILLS, PORT_JOURNAL_NEW,
+};
+
+/// One name slot: the playerDataName's index among the source list's distinct names (the bank's byte,
+/// `ActorPlacement::journal`), and `kills<Name>` and `killed<Name>` on a new save (`SetupNewPlayerData` starts
+/// the Crawlid killed with no kills to go).
+pub struct Name {
+    pub original: u8,
+    pub target: u8,
+    pub killed: bool,
+}
+/// One entry of the page, in list order.
+pub struct Entry {
+    /// Its name slot: two entries may share one (the Hollow Shade's is the Crawlid's).
+    pub name: u8,
+    pub title: &'static str,
+    /// `DESC_` and `NOTE_`, wrapped to the page's right-hand column.
+    pub desc: &'static [&'static str],
+    pub notes: &'static [&'static str],
+    /// Offset into `PORTRAIT_ART`, width and height.
+    pub portrait: (u32, u8, u8),
+}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/journal.rs"));
+const _: () = assert!(NAME_COUNT <= JOURNAL_NAMES && ENTRY_COUNT < 255);
+const _: () = assert!(PORTRAIT_PALETTES.len() == ENTRY_COUNT * 32);
+#[cfg(not(test))]
+const _: () = assert!(PAGE_GLYPHS <= crate::dialogue::CAP, "the page's busiest frame outgrows the panel packets");
+
+fn bit(pd: &PlayerData, base: usize, slot: usize) -> bool {
+    pd.get(base + slot / 32) as u32 & (1 << (slot % 32)) != 0
+}
+fn put_bit(pd: &mut PlayerData, base: usize, slot: usize, on: bool) {
+    let word = pd.get(base + slot / 32) as u32;
+    let mask = 1u32 << (slot % 32);
+    pd.set(base + slot / 32, (if on { word | mask } else { word & !mask }) as i32);
+}
+fn taken(pd: &PlayerData, slot: usize) -> u8 {
+    (pd.get(PORT_JOURNAL_KILLS + slot / 4) as u32 >> (slot % 4 * 8)) as u8
+}
+/// `killed<Name>`. The bit holds where it differs from the new-save value, so a record leaves an untouched name out.
+pub fn killed(pd: &PlayerData, slot: usize) -> bool {
+    bit(pd, PORT_JOURNAL_KILLED, slot) != NAMES[slot].killed
+}
+/// `newData<Name>`.
+pub fn new_data(pd: &PlayerData, slot: usize) -> bool {
+    bit(pd, PORT_JOURNAL_NEW, slot)
+}
+/// `kills<Name>`: what is left to kill before the notes.
+pub fn kills_left(pd: &PlayerData, slot: usize) -> u8 {
+    NAMES[slot].target.saturating_sub(taken(pd, slot))
+}
+/// The name slot of a bank journal byte, if the port keeps that name.
+pub fn slot_of(original: u8) -> Option<usize> {
+    NAMES.iter().position(|n| n.original == original)
+}
+/// The name `RecordKillForJournal` last set new (`lastNewJournalDataField`), for the page's first cursor. Session only.
+static mut LAST_NEW: u8 = u8::MAX;
+/// Kills recorded, for routes.
+#[no_mangle]
+pub static mut HK_JOURNAL_KILLS: u32 = 0;
+/// The name slot of the last kill recorded, plus one; 0 none.
+#[no_mangle]
+pub static mut HK_JOURNAL_LAST: u32 = 0;
+/// The page: the chosen row plus one while it is up (0 closed, and 0 with nothing listed), the entries listed, and
+/// the chosen entry's index in the cooked table plus one.
+#[no_mangle]
+pub static mut HK_JOURNAL_PAGE: u32 = 0;
+#[no_mangle]
+pub static mut HK_JOURNAL_LISTED: u32 = 0;
+#[no_mangle]
+pub static mut HK_JOURNAL_ENTRY: u32 = 0;
+/// 1 while the page is up.
+#[no_mangle]
+pub static mut HK_JOURNAL_OPEN: u32 = 0;
+
+/// `RecordKillForJournal` for a slot.
+pub fn record(pd: &mut PlayerData, slot: usize) {
+    if !killed(pd, slot) {
+        put_bit(pd, PORT_JOURNAL_KILLED, slot, !NAMES[slot].killed);
+        put_bit(pd, PORT_JOURNAL_NEW, slot, true);
+        unsafe { LAST_NEW = slot as u8 };
+    }
+    if kills_left(pd, slot) > 0 {
+        let word = pd.get(PORT_JOURNAL_KILLS + slot / 4) as u32 + (1 << (slot % 4 * 8));
+        pd.set(PORT_JOURNAL_KILLS + slot / 4, word as i32);
+        if kills_left(pd, slot) == 0 {
+            put_bit(pd, PORT_JOURNAL_NEW, slot, true);
+            unsafe { LAST_NEW = slot as u8 };
+        }
+    }
+}
+/// A death the bank or a fight names by its journal byte (`EnemyWorld::take_journal_deaths`, Hornet's fight).
+#[inline(never)]
+#[cfg(not(test))]
+pub fn record_kill(original: u8) {
+    if let Some(slot) = slot_of(original) {
+        record(pd::store(), slot);
+        unsafe {
+            HK_JOURNAL_KILLS = HK_JOURNAL_KILLS.wrapping_add(1);
+            HK_JOURNAL_LAST = slot as u32 + 1;
+        }
+    }
+}
+/// Greenpath's Hornet, whose fight records her own death.
+#[cfg(not(test))]
+pub fn record_hornet() {
+    if (HORNET as usize) < NAME_COUNT {
+        record_kill(NAMES[HORNET as usize].original);
+    }
+}
+/// `CountJournalEntries` over the port's entries: (entries completed, notes completed). It weighs a name once per
+/// entry that carries it, as the source's does (`killedCrawler` counts twice).
+pub fn counts(pd: &PlayerData) -> (i32, i32) {
+    let (mut entries, mut notes) = (0, 0);
+    for e in ENTRIES.iter() {
+        let slot = e.name as usize;
+        entries += i32::from(killed(pd, slot));
+        notes += i32::from(killed(pd, slot) && kills_left(pd, slot) == 0);
+    }
+    (entries, notes)
+}
+
+pub const UP: u16 = 0x10;
+pub const RIGHT: u16 = 0x20;
+pub const DOWN: u16 = 0x40;
+pub const LEFT: u16 = 0x80;
+pub const CIRCLE: u16 = 0x2000;
+pub const CROSS: u16 = 0x4000;
+/// What a step asks of the pause screen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Step {
+    Stay,
+    /// Circle: the inventory closes.
+    Close,
+    /// `Move Pane L` / `Move Pane R`.
+    Pane,
+}
+/// The page's state: the listed entries (killed ones, list order), the cursor and whether it rests on an arrow.
+pub struct Pane {
+    pub open: bool,
+    list: [u8; ENTRY_COUNT],
+    count: u8,
+    pub cursor: u8,
+    /// `Arrow L` / `Arrow R`: Left or Right from the list moves onto the pane arrow, and the same press again (or
+    /// X) changes pane; the other way returns to the list (`Back to Mid`).
+    pub arrow: i8,
+}
+impl Pane {
+    pub const fn new() -> Self {
+        Self { open: false, list: [0; ENTRY_COUNT], count: 0, cursor: 0, arrow: 0 }
+    }
+    /// `UpdateEnemyList` and `New Item?`: list the killed entries; the cursor goes to the first new one (the last
+    /// name set new first), else to `lastJournalItem`.
+    pub fn enter(&mut self, pd: &mut PlayerData) {
+        self.open = true;
+        self.arrow = 0;
+        self.count = 0;
+        let mut first_new = None;
+        let last = unsafe { LAST_NEW };
+        for (i, e) in ENTRIES.iter().enumerate() {
+            if !killed(pd, e.name as usize) {
+                continue;
+            }
+            let at = self.count;
+            self.list[usize::from(at)] = i as u8;
+            self.count += 1;
+            if new_data(pd, e.name as usize) && (first_new.is_none() || e.name == last) {
+                first_new = Some(at);
+            }
+        }
+        self.cursor = match first_new {
+            Some(at) => at,
+            None => (pd.get(LAST_JOURNAL_ITEM).max(0) as u8).min(self.count.saturating_sub(1)),
+        };
+        self.details(pd);
+        self.publish();
+    }
+    fn publish(&self) {
+        let chosen = if self.open { self.chosen_index() } else { None };
+        unsafe {
+            HK_JOURNAL_PAGE = chosen.map_or(0, |_| u32::from(self.cursor) + 1);
+            HK_JOURNAL_LISTED = u32::from(self.count);
+            HK_JOURNAL_ENTRY = chosen.map_or(0, |i| i as u32 + 1);
+            HK_JOURNAL_OPEN = u32::from(self.open);
+        }
+    }
+    /// The pane goes (a pane button, or the pause screen leaving it).
+    pub fn close(&mut self) {
+        self.open = false;
+        self.publish();
+    }
+    /// The listed entries.
+    pub fn listed(&self) -> &[u8] {
+        &self.list[..usize::from(self.count)]
+    }
+    /// The chosen entry, if any is listed.
+    pub fn chosen(&self) -> Option<&'static Entry> {
+        self.listed().get(usize::from(self.cursor)).map(|&i| &ENTRIES[usize::from(i)])
+    }
+    fn chosen_index(&self) -> Option<usize> {
+        self.listed().get(usize::from(self.cursor)).map(|&i| usize::from(i))
+    }
+    /// `Get Details`: `lastJournalItem`, and the chosen entry's new mark goes.
+    fn details(&self, pd: &mut PlayerData) {
+        if let Some(e) = self.chosen() {
+            pd.set(LAST_JOURNAL_ITEM, i32::from(self.cursor));
+            put_bit(pd, PORT_JOURNAL_NEW, e.name as usize, false);
+        }
+    }
+    /// One edge-triggered step. `Check Up`/`Check Down` stop at the ends of the list.
+    pub fn step(&mut self, press: u16, pd: &mut PlayerData) -> Step {
+        let step = self.press(press, pd);
+        self.publish();
+        step
+    }
+    fn press(&mut self, press: u16, pd: &mut PlayerData) -> Step {
+        if press & CIRCLE != 0 {
+            self.open = false;
+            return Step::Close;
+        }
+        let side = i8::from(press & RIGHT != 0) - i8::from(press & LEFT != 0);
+        if self.arrow != 0 {
+            if side == self.arrow || press & CROSS != 0 {
+                self.open = false;
+                return Step::Pane;
+            }
+            if side == -self.arrow {
+                self.arrow = 0;
+            }
+            return Step::Stay;
+        }
+        if side != 0 {
+            self.arrow = side;
+            return Step::Stay;
+        }
+        let before = self.cursor;
+        if press & UP != 0 && self.cursor > 0 {
+            self.cursor -= 1;
+        }
+        if press & DOWN != 0 && self.cursor + 1 < self.count {
+            self.cursor += 1;
+        }
+        if self.cursor != before {
+            self.details(pd);
+        }
+        Step::Stay
+    }
+}
+#[cfg(not(test))]
+impl Pane {
+    /// `enter` and `step` on the one PlayerData store, for the pause screen.
+    pub fn enter_live(&mut self) {
+        self.enter(pd::store());
+    }
+    pub fn step_live(&mut self, press: u16) -> Step {
+        self.step(press, pd::store())
+    }
+}
+#[cfg(not(test))]
+const _: () = assert!(crate::pause::PANE_BUTTONS == psx_pad::button::L1 | psx_pad::button::R1);
+/// Whether the Knight has the journal (the inventory offers its pane).
+#[cfg(not(test))]
+pub fn owned() -> bool {
+    pd::store().flag(HAS_JOURNAL)
+}
+
+#[cfg(not(test))]
+mod presentation {
+    use super::*;
+    use crate::dialogue::{panel_number, panel_text, panel_text_gain, panel_width};
+    use crate::dialogue_art::DIALOGUE_BOARD_NOTCH_LIT;
+    use psx_vram::{upload_bytes, Clut, VramRect};
+    /// Animation-cache keys above the charm icons' and below the props'. One portrait a key; the page asks for
+    /// the chosen one only.
+    pub const KEY_BASE: u16 = crate::charms::KEY_BASE + crate::charms::KEYS as u16;
+    pub const KEYS: usize = ENTRY_COUNT;
+    const _: () = assert!(KEY_BASE as usize + KEYS <= hk_cache::MAX_KEYS);
+    /// The entry whose palette is in the borrowed CLUT row, or none.
+    static mut CLUT_FOR: u8 = u8::MAX;
+    /// Whether `append_needed` declared the portrait this frame.
+    static mut PREPARED: bool = false;
+    /// The charm icons' first resident row, borrowed while the page is up.
+    fn clut_rect() -> VramRect {
+        let (x, y, w, h) = crate::charms::ICON_CLUT_RECT;
+        VramRect::new(x, y, w, h)
+    }
+    /// Texels of portrait `index`, for the animation cache's upload closure.
+    pub fn texels(index: usize) -> Option<(&'static [u8], u16, u16)> {
+        let (offset, w, h) = ENTRIES.get(index)?.portrait;
+        let len = (usize::from(w) + 3) / 4 * 2 * usize::from(h);
+        let start = offset as usize;
+        PORTRAIT_ART.get(start..start + len).map(|t| (t, u16::from(w), u16::from(h)))
+    }
+    /// The chosen portrait's key, for the frame's working set; nothing unless the page is up.
+    #[inline(never)]
+    pub fn append_needed(paused: bool, pane: &Pane, needed: &mut [u16], len: &mut usize) {
+        unsafe { PREPARED = false };
+        let Some(index) = pane.chosen_index().filter(|_| paused && pane.open) else {
+            return;
+        };
+        if *len >= needed.len() {
+            return;
+        }
+        needed[*len] = KEY_BASE + index as u16;
+        *len += 1;
+        unsafe { PREPARED = true };
+    }
+    /// The charm icons' palettes back in their row, if the page borrowed it.
+    pub fn give_back_clut() {
+        unsafe {
+            if CLUT_FOR != u8::MAX {
+                CLUT_FOR = u8::MAX;
+                crate::render::wait_dma_idle();
+                crate::charms::upload();
+            }
+        }
+    }
+    fn portrait(index: usize, x: i16, y: i16) {
+        let (_, w, h) = ENTRIES[index].portrait;
+        unsafe {
+            if CLUT_FOR != index as u8 {
+                crate::render::wait_dma_idle();
+                upload_bytes(clut_rect(), &PORTRAIT_PALETTES[index * 32..index * 32 + 32]);
+                CLUT_FOR = index as u8;
+            }
+        }
+        let key = KEY_BASE + index as u16;
+        let (u, v) = crate::render::animation_uv(key);
+        let (cx, cy, _, _) = crate::charms::ICON_CLUT_RECT;
+        let clut = Clut::new(cx, cy).uv_word() as u32;
+        crate::dialogue::raw_rect(
+            x + (PORTRAIT_BOX - i16::from(w)) / 2,
+            y + (PORTRAIT_BOX - i16::from(h)) / 2,
+            crate::render::animation_tpage_word(key),
+            psx_hw::gpu::packet::TEXTURED_RECT | 0x0080_8080,
+            u32::from(u) | (u32::from(v) << 8) | (clut << 16),
+            u32::from(w) | (u32::from(h) << 16),
+        );
+    }
+    /// The page's layout on 320x240: the list on the left, the chosen entry on the right.
+    const LIST_X: i16 = 24;
+    const LIST_TOP: i16 = 26;
+    const LIST_PITCH: i16 = 15;
+    const COL_X: i16 = 124;
+    const PORTRAIT_BOX: i16 = 48;
+    const PORTRAIT_Y: i16 = 8;
+    const NAME_Y: i16 = 60;
+    const TEXT_TOP: i16 = 78;
+    const PITCH: i16 = 13;
+    /// The page, as `Item List Control` lays it out: the list (a window that follows the cursor, a lit notch circle
+    /// on a new entry), the pane arrows, and the chosen entry's portrait, name, description and notes or kill count.
+    pub fn panel(pane: &Pane) {
+        let pd = pd::store();
+        let rows = pane.listed();
+        let first = usize::from(pane.cursor).saturating_sub(LIST_ROWS / 2).min(rows.len().saturating_sub(LIST_ROWS));
+        let sel_y = LIST_TOP + (usize::from(pane.cursor) - first) as i16 * LIST_PITCH;
+        crate::dialogue::board_backdrop(LIST_X - 8, COL_X - 12, sel_y - 1, LIST_PITCH);
+        crate::dialogue::caps_text(LIST_X, 8, HEADING, 0x80);
+        let art = crate::dialogue_art::board_prepared();
+        for (row, &i) in rows.iter().enumerate().skip(first).take(LIST_ROWS) {
+            let e = &ENTRIES[usize::from(i)];
+            let y = LIST_TOP + (row - first) as i16 * LIST_PITCH;
+            let slot = e.name as usize;
+            // The completed frame: the notes are readable.
+            let gain = if row == usize::from(pane.cursor) && pane.arrow == 0 { 0x80 } else { 0x60 };
+            panel_text_gain(LIST_X, y, e.title, gain);
+            if art && new_data(pd, slot) {
+                crate::dialogue::board_art_rgb(DIALOGUE_BOARD_NOTCH_LIT, LIST_X - 12, y + 3, (0xd8, 0x90, 0x40));
+            }
+        }
+        // `Arrow L` / `Arrow R`.
+        panel_text_gain(4, 112, "<", if pane.arrow < 0 { 0x80 } else { 0x40 });
+        panel_text_gain(308, 112, ">", if pane.arrow > 0 { 0x80 } else { 0x40 });
+        let Some(index) = pane.chosen_index() else {
+            return;
+        };
+        let e = &ENTRIES[index];
+        if unsafe { PREPARED } {
+            portrait(index, COL_X + (TEXT_W - PORTRAIT_BOX) / 2, PORTRAIT_Y);
+        }
+        let centre = COL_X + TEXT_W / 2;
+        crate::dialogue::caps_text(centre - crate::dialogue::caps_width(e.title) / 2, NAME_Y, e.title, 0x80);
+        let mut y = TEXT_TOP;
+        for line in e.desc {
+            panel_text(COL_X, y, line);
+            y += PITCH;
+        }
+        y += PITCH / 2;
+        let slot = e.name as usize;
+        let left = kills_left(pd, slot);
+        if left == 0 {
+            for line in e.notes {
+                panel_text_gain(COL_X, y, line, 0x70);
+                y += PITCH;
+            }
+        } else {
+            // `Display Kills`: KILL_COUNT_1, the count, KILL_COUNT_2, joined by spaces.
+            let (before, after) = KILL_COUNT;
+            panel_text(COL_X, y, before);
+            let x = COL_X + panel_width(before) + panel_width(" ");
+            panel_number(x, y, u32::from(left));
+            let mut digits = [0u8; psx_math::fmt::U32_DEC_MAX];
+            let n = psx_math::fmt::u32_dec(&mut digits, u32::from(left));
+            let mut x = x + panel_width(n) + panel_width(" ");
+            // KILL_COUNT_2 word by word, wrapped to the column.
+            for word in after.split(' ') {
+                let w = panel_width(word);
+                if x + w > COL_X + TEXT_W {
+                    x = COL_X;
+                    y += PITCH;
+                }
+                panel_text(x, y, word);
+                x += w + panel_width(" ");
+            }
+        }
+    }
+    /// The right-hand column's width: host/journal.py TEXT_WIDTH.
+    const TEXT_W: i16 = 188;
+}
+#[cfg(not(test))]
+pub use presentation::{append_needed, give_back_clut, panel, texels, KEYS, KEY_BASE};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_kill_marks_the_name_and_counts_down_to_the_notes() {
+        let mut pd = PlayerData::new();
+        let slot = (0..NAME_COUNT).find(|&s| NAMES[s].target > 0 && !NAMES[s].killed).expect("a name with kills");
+        let target = NAMES[slot].target;
+        assert!(!killed(&pd, slot) && kills_left(&pd, slot) == target);
+        record(&mut pd, slot);
+        assert!(killed(&pd, slot) && new_data(&pd, slot));
+        assert_eq!(kills_left(&pd, slot), target - 1);
+        put_bit(&mut pd, PORT_JOURNAL_NEW, slot, false);
+        for _ in 1..target {
+            record(&mut pd, slot);
+        }
+        assert_eq!(kills_left(&pd, slot), 0);
+        assert!(new_data(&pd, slot), "the kill that completes the notes is new data again");
+        record(&mut pd, slot);
+        assert_eq!(kills_left(&pd, slot), 0);
+    }
+    #[test]
+    fn the_page_lists_killed_entries_and_starts_on_the_new_one() {
+        let mut pd = PlayerData::new();
+        let mut pane = Pane::new();
+        pane.enter(&mut pd);
+        // A new save lists what `SetupNewPlayerData` starts killed (the Crawlid, and the Hollow Shade with it).
+        let at_start = ENTRIES.iter().filter(|e| NAMES[e.name as usize].killed).count();
+        assert_eq!(pane.listed().len(), at_start);
+        let fresh: Vec<usize> = ENTRIES.iter().map(|e| e.name as usize).filter(|&n| !NAMES[n].killed).collect();
+        let (a, b) = (fresh[0], fresh[fresh.len() - 1]);
+        record(&mut pd, a);
+        record(&mut pd, b);
+        put_bit(&mut pd, PORT_JOURNAL_NEW, a, false);
+        pane.enter(&mut pd);
+        assert!(pane.listed().len() >= at_start + 2);
+        assert_eq!(pane.chosen().map(|e| e.name as usize), Some(b));
+        assert!(!new_data(&pd, b), "choosing an entry clears its new mark");
+        assert_eq!(pane.step(UP, &mut pd), Step::Stay);
+        assert_eq!(pane.step(LEFT, &mut pd), Step::Stay);
+        assert_eq!(pane.step(LEFT, &mut pd), Step::Pane);
+        let (entries, _) = counts(&pd);
+        assert!(entries >= 2);
+    }
+}

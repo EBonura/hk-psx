@@ -786,6 +786,8 @@ mod presentation {
     /// vessel is drawn under the labels.
     pub fn panel(screen: &Screen) {
         unsafe { ICON_COUNT = 0 };
+        // The journal page borrows the first icon palette row for its portrait.
+        crate::journal::give_back_clut();
         let s = state();
         let sel = screen.row;
         let (sx, sy) = slot_xy(sel);

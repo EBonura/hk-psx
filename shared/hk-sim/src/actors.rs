@@ -333,7 +333,12 @@ pub struct ActorPlacement {
     pub rotation_q16: i32,
     /// Where a family actor's tree memory starts in the room's state block (`art_fsm_state`), in bytes; 0 for every other actor.
     pub state: u16,
+    /// The Hunter's Journal name its death records (`EnemyDeathEffects.playerDataName`): its index among the journal
+    /// list's distinct names (host/journal.py), `NO_JOURNAL` for none.
+    pub journal: u8,
 }
+/// `ActorPlacement::journal` for an enemy whose death the journal does not record.
+pub const NO_JOURNAL: u8 = u8::MAX;
 #[derive(Clone, Copy, Debug)]
 pub struct EnemyParams {
     pub health: i16,

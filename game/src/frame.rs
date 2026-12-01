@@ -503,6 +503,8 @@ pub fn render(
         &mut needed,
         &mut needed_len,
     );
+    // The journal page's one portrait, the same way.
+    crate::journal::append_needed(game.paused, &game.pause_menu.journal, &mut needed, &mut needed_len);
     // The text panel's ornaments: like the board, they yield to the view.
     crate::dialogue_art::append_needed(
         if !game.paused {
@@ -513,7 +515,7 @@ pub fn render(
             } else {
                 crate::dialogue_art::Art::None
             }
-        } else if game.pause_menu.charms.open {
+        } else if game.pause_menu.charms.open || game.pause_menu.journal.open {
             crate::dialogue_art::Art::Board
         } else {
             crate::dialogue_art::Art::Pause
@@ -841,6 +843,7 @@ pub fn interact(
     let inspect =
         can_inspect && !dialogue::open() && !game.shop_screen.open && pad.is_held(button::UP);
     game.pickups.hornet_defeated = persist::player(persist::HORNET_1_DEFEATED) && !crate::enemies::cloak_waiting();
+    game.pickups.hunter_met = crate::hunter::spat();
     game.pickups.collect(
         body,
         inspect,
@@ -908,6 +911,7 @@ pub fn interact(
         // The charm board's own cursor and whether it is up: the same select and submit
         // clips the pause list answers with (the inventory's own clips are not cooked).
         let board = (game.pause_menu.charms.open, game.pause_menu.charms.row);
+        let page = (game.pause_menu.journal.open, game.pause_menu.journal.cursor, game.pause_menu.journal.arrow);
         game.pause_menu.charms.at_bench = game.bench.at_bench();
         if game.pause_menu.step(
             pad.bits(),
@@ -923,12 +927,13 @@ pub fn interact(
         // A sub-screen opened or closed is the source's submit/cancel; a row
         // move is its select.
         if game.paused
-            && (screen.1, screen.2, board.0)
+            && ((screen.1, screen.2, board.0)
                 != (
                     game.pause_menu.controls,
                     game.pause_menu.cheats,
                     game.pause_menu.charms.open,
                 )
+                || page.0 != game.pause_menu.journal.open)
         {
             audio::ui_confirm();
         } else if game.paused
@@ -938,7 +943,8 @@ pub fn interact(
                     game.pause_menu.controls,
                     game.pause_menu.cheats,
                 )
-                || board.1 != game.pause_menu.charms.row)
+                || board.1 != game.pause_menu.charms.row
+                || (page.1, page.2) != (game.pause_menu.journal.cursor, game.pause_menu.journal.arrow))
         {
             audio::ui_select();
         } else if game.paused
@@ -2466,6 +2472,8 @@ pub fn simulate(
             game.state.edge_reader(r, room),
         );
         ability_fx::emit(r.scene, &game.player, &game.cast.ball);
+        // Each death the journal records (`EnemyDeathEffects.RecordKillForJournal`), whether or not it pays Geo.
+        game.enemies.take_journal_deaths(r.scene, crate::journal::record_kill);
         game.enemies.take_geo_deaths(r.scene, |source, x, y| {
             let Some(e) = world::geo_enemy(r.scene, source) else {
                 return false;

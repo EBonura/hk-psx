@@ -107,6 +107,10 @@ const ASSET_SCRIPTS: &[&str] = &[
     "sly.py",
     // Salubra's conversation (data/salubra.rs for game/src/salubra.rs): the same, for Room_Charm_Shop.
     "salubra.py",
+    // The Hunter's Journal and the Hunter (data/journal.rs for game/src/journal.rs and game/src/hunter.rs): the
+    // entries the region report's enemies name, their text wrapped against read_points.py's advances, the portraits,
+    // and the Hunter's placement out of data/regions.json.
+    "journal.py",
     // The Grubfather's rewards (data/grubfather.rs for game/src/grubfather.rs): reads the item names
     // the way pickups.py does, from the UI sheet.
     "grubfather.py",

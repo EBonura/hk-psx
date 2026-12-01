@@ -42,8 +42,12 @@ ABILITY_NAMES = {'hasDash': 'INV_NAME_DASH'}
 # Knight, the Cloak Corpse's after Hornet (`Cloak Corpse Control` activates the
 # shiny once `hornet1Defeated`).
 WAITING_PARENTS = {'Key Giver': 'false_knight', 'Cloak Corpse': 'hornet'}
+# Shinies a fresh save loads switched off whose item an NPC brings, by their `PD Bool Name`: the Hunter's Journal in
+# Fungus1_08, which the Hunter's `Spit` activates and `Check Journal Placement` puts back on a later load while
+# metHunter holds and hasJournal does not (host/journal.py asserts both).
+WAITING_FIELDS = {'hasJournal': 'hunter'}
 GRANTS = {'charm': 'Grant::Charm({})', 'trinket': 'Grant::Trinket({})', 'city_key': 'Grant::CityKey',
-          'ability': 'Grant::Ability({})',
+          'ability': 'Grant::Ability({})', 'journal': 'Grant::Journal',
           'mask_shard': 'Grant::MaskShard', 'vessel_fragment': 'Grant::VesselFragment',
           'rancid_egg': 'Grant::RancidEgg'}
 NO_CHEST = 255
@@ -76,6 +80,9 @@ def _grant(fsm):
         fields = [w['field'] for w in grant['writes'] if w['field'] in ABILITY_FIELDS]
         if len(fields) == 1 and state == 'Dash':
             return 'ability', _ability_bit(fields[0])
+        # `Journal`: SetPlayerDataBool hasJournal, then the get-item message for "Journal".
+        if state == 'Journal' and [w['field'] for w in grant['writes']] == ['hasJournal']:
+            return 'journal', 0
     return None
 
 
@@ -99,6 +106,8 @@ def _name(fsm, grant, ui):
         key = f'CHARM_NAME_{value}'
     elif kind == 'ability':
         key = next(ABILITY_NAMES[f] for f, n in ABILITY_FIELDS.items() if _ability_bit(f) == value)
+    elif kind == 'journal':
+        key = 'INV_NAME_JOURNAL'
     else:
         wanted = {'city_key': 'City Key', 'rancid_egg': 'Egg'}.get(kind, f'Trink {value}')
         state = next(s for s in fsm['states'] if s['name'] == wanted)
@@ -200,6 +209,7 @@ def collect(sc, ui):
             parent = sc.transforms[sc.go_transform[gid]]['m_Father']['m_PathID']
             parent_gid = sc.transforms[parent]['m_GameObject']['m_PathID'] if parent else None
             waits = WAITING_PARENTS.get(sc.gos[parent_gid]['m_Name']) if parent_gid is not None else None
+            waits = waits or WAITING_FIELDS.get(_variables(fsm).get('PD Bool Name'))
             key_giver = waits == 'false_knight'
             chest = in_chest.get(gid)
             # A fresh save activates only these: the rest belong to an NPC's
@@ -229,7 +239,7 @@ def collect(sc, ui):
                 fling_from = [(body[0] + body[2]) / 2, body[3]]
             pickups.append({'source': sc.sid(gid), 'position': position, 'z': sc.point(gid)[2], 'touch': False,
                             'reach': reach, 'grant': grant, 'chest': chest, 'after_false_knight': key_giver,
-                            'after_hornet': waits == 'hornet',
+                            'after_hornet': waits == 'hornet', 'after_hunter': waits == 'hunter',
                             'fling_from': fling_from,
                             'name': _name(fsm, grant, ui), 'images': _glint(source, sc, records)[::GLINT_STEP],
                             'fps': 15.0 / GLINT_STEP,
@@ -497,6 +507,7 @@ def rust(metadata):
                          f'chest:{chest},after_false_knight:{str(p["after_false_knight"]).lower()},'
                          f'after_arena:{str(p.get("after_arena", False)).lower()},'
                          f'after_hornet:{str(p.get("after_hornet", False)).lower()},'
+                         f'after_hunter:{str(p.get("after_hunter", False)).lower()},'
                          f'first:{p["frames"][0]},count:{len(p["frames"])},fps:{round(p["fps"] * 256)},scale:{p["scale"]},'
                          f'fling:{"Some(" + b4(p["fling_from"]) + ")" if p.get("fling_from") else "None"},'
                          f'name:{json.dumps(p["name"])}}},')

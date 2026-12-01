@@ -14,6 +14,7 @@ from effects import FRAGMENT_MAX_POINTS, POSE_STEPS
 # And the one definition of the guest actor pool, beside the pass that dedups a
 # scene's ActorSpecs and hands this encoder the index each placement takes.
 from actors import MAX_SCENE_ACTORS, scene_actor_bank
+from journal import name_index
 import json
 import math
 import struct
@@ -412,9 +413,12 @@ def encode_scene(scene, rows):
                          | bounded(place.get("state_offset", 0) // 4, 1024, "family actor state offset") << 10)
                 if any(abs(place[axis]) > MAX_Q16 for axis in "xy"):
                     raise ValueError("actor placement outside Q16 world bounds: " + record["source"])
+                # Word 0's second byte: the journal name its death records (host/journal.py `name_index`,
+                # 255 for none), which game/src/world.rs `actor_placement` reads back.
+                journal = name_index(record.get("journal_name"))
                 add_object("actor", record, bounded(place["source_id"], 1 << 32, "actor source id"),
                            flags, bounds, None,
-                           (bounded(index, MAX_SCENE_ACTORS, "scene actor index"),
+                           (bounded(index, MAX_SCENE_ACTORS, "scene actor index") | bounded(journal, 256, "journal name") << 8,
                             place["x"], place["y"]))
             else:
                 add_object("actor", record, 0xFFFFFFFF, 32, bounds)
