@@ -8,13 +8,24 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         // GetOwner [store]: the actor itself.
         c.set_obj(0, ENT_SELF);
         r_stateless(c.flags)
+    } else if op == object::FLING_OBJECTS_FROM_GLOBAL_POOL {
+        fling(c)
+    } else if op == object::DETACH_CHILDREN {
+        // DetachChildren [gameObject]: the actor's children leave it (a request; the tier keeps no hierarchy). It always
+        // finishes.
+        if c.target() == ENT_SELF {
+            c.env().dirty |= crate::fsm3::DIRTY_DETACH_CHILDREN;
+        }
+        crate::fsm3::R_FIN
     } else if op == object::GET_HERO {
         // GetHero [storeResult]: HeroController.instance's GameObject. It always finishes.
         c.set_obj(0, hk_format::fsm3::ENT_HERO);
         crate::fsm3::R_FIN
     } else if op == object::FIND_GAME_OBJECT {
-        // FindGameObject [objectName, withTag, store]: the cook admits only the camera query.
-        c.set_obj(2, ENT_CAMERA);
+        // FindGameObject [objectName, withTag, store]: the cook admits the camera query and the hero's tag, "Player", which it
+        // writes as INLINE 1.
+        let hero = c.word(1) == hk_format::fsm3::operand(hk_format::fsm3::T_INLINE, 1);
+        c.set_obj(2, if hero { hk_format::fsm3::ENT_HERO } else { ENT_CAMERA });
         r_stateless(c.flags)
     } else if op == object::GET_PARENT {
         // GetParent [gameObject, store]: the parent of every child object this tier runs is the actor.
@@ -27,4 +38,44 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     } else {
         R_CONT
     }
+}
+
+/// FlingObjectsFromGlobalPool [gameObject, spawnPoint, position, spawnMin, spawnMax, speedMin, speedMax, angleMin, angleMax,
+/// originVariationX, originVariationY, FSM, FSMEvent]: a request (crate::fling) with the count drawn; the tree's generator
+/// moves past the objects' own draws. The pooled prefab is the cook's to name by the variable slot, as this tier keeps no
+/// prefab objects (so the original's null test of `gameObject` is the cook's: a family whose slot is empty flings nothing
+/// there). The FSM event sent to each spawned object is the adapter's. It always finishes.
+#[inline(never)]
+fn fling(c: &mut Ctx<'_, '_>) -> u16 {
+    let (tag, slot) = hk_format::fsm3::split(c.word(0));
+    if tag != hk_format::fsm3::T_OBJ {
+        return crate::fsm3::R_FIN;
+    }
+    let point = c.obj(1);
+    let mut origin = [0, 0];
+    if point != hk_format::fsm3::NONE8 {
+        let p = c.env().position_of(point);
+        origin = [p[0], p[1]];
+    }
+    if !c.is_none(2) {
+        origin = [origin[0] + c.comp(2, 0), origin[1] + c.comp(2, 1)];
+    }
+    let (min, max) = (c.int(3), c.int(4));
+    let draw = (c.rand() >> 8) as i32;
+    let count = (min + psx_math::int32::mul_shr_i32(draw, max + 1 - min, 24)).clamp(0, 255);
+    let seed = c.rand_state();
+    for _ in 0..count as usize * crate::fling::DRAWS_PER_OBJECT {
+        c.rand();
+    }
+    let request = crate::fling::Fling {
+        object: slot as u8,
+        count: count as u8,
+        origin,
+        speed: [c.fixed(5), c.fixed(6)],
+        angle: [c.fixed(7), c.fixed(8)],
+        variation: [c.fixed(9), c.fixed(10)],
+        seed,
+    };
+    c.env().fling = request;
+    crate::fsm3::R_FIN
 }

@@ -33,6 +33,22 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             let v = mul_shr_i32(c.comp(0, i), k, 16);
             c.set_comp(0, i, v);
         }
+    } else if op == math::RANDOM_INT {
+        // RandomInt [min, max, storeResult, inclusiveMax]: Random.Range(min, max), or max + 1 with inclusiveMax. It always
+        // finishes.
+        let (lo, hi) = (c.int(0), c.int(1) + c.bit(3) as i32);
+        let draw = (c.rand() >> 8) as i32;
+        let v = if hi > lo { lo + mul_shr_i32(draw, hi - lo, 24) } else { lo };
+        c.set(2, v);
+        return crate::fsm3::R_FIN;
+    } else if op == math::FLOAT_ADD {
+        // FloatAdd [floatVariable, add, perSecond]: with perSecond, `add * Time.deltaTime`.
+        let mut d = c.fixed(1);
+        if c.bit(2) {
+            d = psx_math::int32::mul_div_i32(d, c.env().dt_scaled, 60 << 16);
+        }
+        let v = c.fixed(0) + d;
+        c.set(0, v);
     } else if op == math::FLOAT_SUBTRACT {
         // FloatSubtract [floatVariable, subtract, perSecond]: with perSecond, `subtract * Time.deltaTime`.
         let mut d = c.fixed(1);

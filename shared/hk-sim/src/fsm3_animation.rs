@@ -24,6 +24,17 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         } else {
             R_CONT
         }
+    } else if op == animation::TK2D_SPRITE_SET_SCALE {
+        // Tk2dSpriteSetScale [gameObject, scale, everyframe]: the tk2dSprite's scale (x and y; the sprite is flat). The action's
+        // own `everyframe` field is spelled so the cooker keeps it as an operand: the tier sets the scale on entry only.
+        let b = c.skip();
+        if c.target() == hk_format::fsm3::ENT_SELF {
+            let s = [c.comp(b, 0), c.comp(b, 1)];
+            let e = c.env();
+            e.sprite_scale = s;
+            e.dirty |= crate::fsm3::DIRTY_SPRITE_SCALE;
+        }
+        crate::fsm3::R_FIN
     } else if op == animation::TK2D_PLAY_FRAME {
         // Tk2dPlayFrame [gameObject, frame]: the clip runs at 12 fps, five 60 Hz ticks a frame.
         let frame = c.int(c.skip());
@@ -32,12 +43,15 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         e.plays[last].1 = (frame * 5) as u16;
         r_stateless(c.flags)
     } else if op == animation::TK2D_WATCH_ANIMATION_EVENTS {
-        // Tk2dWatchAnimationEvents [gameObject, triggerEvent, completeEvent]: stays active, raising the
-        // complete event once the clip has finished.
-        let done = c.env().anim_left == 0;
-        let e = c.event(c.skip() + 1);
-        if done && e != NONE8 {
-            r_with(false, e)
+        // Tk2dWatchAnimationEvents [gameObject, triggerEvent, completeEvent]: stays active, raising the trigger event on the
+        // step the clip's trigger frame comes up (as the adapter says), and the complete event once the clip has finished.
+        let b = c.skip();
+        let (trigger, complete) = (c.event(b), c.event(b + 1));
+        let e = c.env();
+        if e.trigger_frame && trigger != NONE8 {
+            r_with(false, trigger)
+        } else if e.anim_left == 0 && complete != NONE8 {
+            r_with(false, complete)
         } else {
             R_CONT
         }

@@ -615,3 +615,154 @@ fn float_subtract_takes_a_step_or_a_rate() {
     run.tree().step(PH_UPDATE);
     assert_eq!((run.tree().cell(0, 0), run.tree().cell(0, 1)), (-2 * 65536, -65536));
 }
+
+#[test]
+fn fling_objects_from_global_pool_draws_its_count_and_leaves_a_replayable_request() {
+    // FlingObjectsFromGlobalPool [obj0, spawnPoint None, position (2, 3) pool, min 3, max 3, speed 5..10, angle 0..360,
+    // variation 0.25 x 0.25, FSM None, event None], then RandomFloat [0, 1, cell2] to see the generator moved past the
+    // objects' twelve draws.
+    let mut f = Fsm {
+        cells: 3,
+        objs: 1,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(
+                    8,
+                    ops::object::FLING_OBJECTS_FROM_GLOBAL_POOL,
+                    0,
+                    vec![
+                        op(f3::T_OBJ, 0),
+                        none(),
+                        op(T_CONST, 0),
+                        lit(3),
+                        lit(3),
+                        lit(5),
+                        lit(10),
+                        lit(0),
+                        lit(360),
+                        op(T_CONST, 3),
+                        op(T_CONST, 3),
+                        none(),
+                        none(),
+                    ],
+                ),
+                act(1, ops::math::RANDOM_FLOAT, 0, vec![lit(0), lit(1), cell(2)]),
+            ],
+        )])
+    };
+    f.pool = vec![2 * 65536, 3 * 65536, 0, 16384];
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    let fl = run.env.fling;
+    assert_eq!((fl.object, fl.count, fl.origin), (0, 3, [2 * 65536, 3 * 65536]));
+    assert_eq!((fl.speed, fl.angle, fl.variation), ([5 * 65536, 10 * 65536], [0, 360 * 65536], [16384, 16384]));
+    // The seed is the generator after the count draw (seed 1 at init, one step).
+    let after_count = psx_fx::NrLcg::step(1);
+    assert_eq!(fl.seed, after_count);
+    let mut rng = after_count;
+    for _ in 0..12 + 1 {
+        rng = psx_fx::NrLcg::step(rng);
+    }
+    let expected = psx_math::int32::mul_shr_i32((rng >> 8) as i32, 65536, 24);
+    assert_eq!(run.tree().cell(0, 2), expected);
+}
+
+#[test]
+fn find_game_object_by_the_player_tag_is_the_hero_and_collision_sides_skip_unset_events() {
+    // FindGameObject [name "", tag INLINE 1 (the cooker's "Player"), obj0]; CheckCollisionSide in the collision-stay phase with
+    // only the bottom event set: a contact on the right (no event) and the bottom raises the bottom's.
+    let f = Fsm {
+        objs: 1,
+        ..fsm(vec![
+            state(
+                &[(1, 1)],
+                vec![
+                    act(8, ops::object::FIND_GAME_OBJECT, 0, vec![op(T_CONST, 0), lit(1), op(f3::T_OBJ, 0)]),
+                    act(
+                        5,
+                        ops::ai::CHECK_COLLISION_SIDE,
+                        0,
+                        vec![none(), none(), none(), none(), none(), none(), ev(1), none(), lit(0), lit(0), lit(0)],
+                    ),
+                ],
+            ),
+            state(&[], vec![]),
+        ])
+    };
+    let mut f = f;
+    f.pool = vec![0];
+    let mut run = Run::new(&[f], 2, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().obj(0, 0), f3::ENT_HERO);
+    assert_eq!(run.tree().state(0), 0);
+    run.env.contacts = 2 | 4;
+    run.tree().step(hk_sim::fsm3::PH_COLLISION_STAY);
+    assert_eq!(run.tree().state(0), 1);
+}
+
+#[test]
+fn set_fsm_bool_writes_another_fsm_of_the_tree() {
+    // FSM 0: SetFsmBool (owner) [fsm 1, slot 1, true]; FSM 1 holds the bit. An index outside the tree (255) writes nothing.
+    let a = fsm(vec![state(
+        &[],
+        vec![
+            act(2, ops::events::SET_FSM_BOOL, f3::F_OWNER, vec![lit(1), lit(1), lit(1)]),
+            act(2, ops::events::SET_FSM_BOOL, f3::F_OWNER, vec![lit(255), lit(0), lit(1)]),
+        ],
+    )]);
+    let b = fsm(vec![state(&[], vec![])]);
+    let mut run = Run::new(&[a, b], 1, 0);
+    run.tree().step(PH_UPDATE);
+    assert!(run.tree().bit_value(1, 1));
+    assert!(!run.tree().bit_value(1, 0));
+    assert!(!run.tree().bit_value(0, 0));
+}
+
+#[test]
+fn add_force2d_random_int_circle_collider_and_sprite_scale() {
+    use hk_sim::fsm3 as k;
+    // AddForce2d (owner, every fixed step) [Force, atPosition None, vector None, x 50, y None, vector3 None]: 50 * 0.02 = 1
+    // a fixed step; RandomInt [3, 3, cell0, inclusive]; SetCircleCollider (owner) [false]; Tk2dSpriteSetScale (owner)
+    // [(-1, 1, 1), everyframe false].
+    let mut f = fsm(vec![state(
+        &[],
+        vec![
+            act(4, ops::transform::ADD_FORCE2D, f3::F_OWNER | f3::F_FIXED, vec![lit(0), none(), none(), lit(50), none(), none()]),
+            act(1, ops::math::RANDOM_INT, 0, vec![lit(3), lit(3), cell(0), lit(1)]),
+            act(11, ops::collider::SET_CIRCLE_COLLIDER, f3::F_OWNER, vec![lit(0)]),
+            act(7, ops::animation::TK2D_SPRITE_SET_SCALE, f3::F_OWNER, vec![op(T_CONST, 0), lit(0)]),
+        ],
+    )]);
+    f.pool = vec![-65536, 65536, 65536];
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    // On entry: one push of 50 * 1311 >> 16.
+    let push = psx_math::int32::mul_shr_i32(50 << 16, 1311, 16);
+    assert_eq!(run.env.vel, [push, 0]);
+    assert_eq!(run.tree().cell(0, 0), 3);
+    assert_eq!(run.env.collider, k::COLLIDER_CIRCLE);
+    assert_eq!(run.env.sprite_scale, [-65536, 65536]);
+    run.tree().step(k::PH_FIXED);
+    assert_eq!(run.env.vel, [2 * push, 0], "every fixed step");
+}
+
+#[test]
+fn float_add_audio_play_and_detach_children() {
+    use hk_sim::fsm3 as k;
+    let f = fsm(vec![state(
+        &[],
+        vec![
+            act(1, ops::math::FLOAT_ADD, 0, vec![cell(0), lit(2), lit(0)]),
+            act(9, ops::audio::AUDIO_PLAY, f3::F_OWNER, vec![lit(1), none(), none()]),
+            act(9, ops::audio::AUDIO_PLAY, f3::F_OWNER, vec![lit(1), lit(9), none()]),
+            act(8, ops::object::DETACH_CHILDREN, f3::F_OWNER, vec![]),
+        ],
+    )]);
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 0), 2 * 65536);
+    assert_eq!(run.env.sound & (k::SOUND_PLAY | k::SOUND_ONE_SHOT), k::SOUND_PLAY | k::SOUND_ONE_SHOT);
+    assert_eq!(run.env.one_shot, 9);
+    assert_ne!(run.env.dirty & k::DIRTY_DETACH_CHILDREN, 0);
+}

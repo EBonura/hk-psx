@@ -713,7 +713,7 @@ fn const_text<'a>(ir: &FsmIr, ctx: &'a TreeCtx, w: u16) -> Option<&'a str> {
 /// `SetFsm*` / `GetFsm*`: the FSM and variable are named by strings; when exactly one FSM of the tree has that name and a
 /// variable of that name, the operands become the FSM's index and the variable's slot. A pair the tree does not have is
 /// left as names (the engine owns it).
-fn resolve_fsm_vars(irs: &mut [FsmIr], ctx: &TreeCtx) -> Result<()> {
+pub(crate) fn resolve_fsm_vars(irs: &mut [FsmIr], ctx: &TreeCtx) -> Result<()> {
     let kinds: Vec<(&str, u16)> = vec![
         ("SetFsmBool", T_BIT),
         ("SetFsmFloat", T_CELL),

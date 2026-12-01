@@ -251,7 +251,7 @@ impl RunnerRuntime {
         if let Some(h) = self.tree {
             let senses = hk_sim::runner::Senses { hero_x, actor_x, ..hk_sim::runner::Senses::default() };
             return match walker_trees::get(h) {
-                Some(t) if crate::modules::require_all(crate::modules::FSM3_ZOMBIE_SWIPE3) => {
+                Some(t) if crate::modules::require_all(crate::modules::FSM3_WALKERS) => {
                     t.took_damage(senses, hk_sim::walker_fsm::Probes::default())
                 }
                 _ => hk_sim::runner::Actions::default(),
@@ -263,7 +263,7 @@ impl RunnerRuntime {
     fn die(&mut self) {
         #[cfg(feature = "dev-ram-8m")]
         if let Some(h) = self.tree {
-            if let Some(t) = walker_trees::get(h).filter(|_| crate::modules::require_all(crate::modules::FSM3_ZOMBIE_SWIPE3)) {
+            if let Some(t) = walker_trees::get(h).filter(|_| crate::modules::require_all(crate::modules::FSM3_WALKERS)) {
                 t.die();
             }
         }
@@ -1710,7 +1710,7 @@ fn fsm3_ready(family: usize, tree: psx_math::Mask64) -> bool {
 #[cfg(feature = "dev-ram-8m")]
 #[no_mangle]
 pub static mut HK_WALKER_TREE_TICKS: u32 = 0;
-/// A Zombie Swipe placement's original tree with the shared Walker, when host/walker_families.json switches the family on
+/// A Walker family placement's original tree with the shared Walker, when host/walker_families.json switches its family on
 /// (dev builds); None leaves the controller in charge. The room carries the tree's action modules whenever the switch is on
 /// (host/code_modules.py WALKER_TREE), so a missing one is counted (HK_MODULE_MISSING) and the controller is left in charge.
 #[cfg(feature = "dev-ram-8m")]
@@ -1722,14 +1722,14 @@ fn walker_tree(
     start_inactive: bool,
     seed: u32,
 ) -> Option<walker_trees::Handle> {
-    if !hk_sim::walker_fsm::INTERPRETER
-        || params.attack != hk_sim::runner::Attack::Swipe
-        || !crate::modules::require_all(crate::modules::FSM3_ZOMBIE_SWIPE3)
+    if !matches!(hk_sim::walker_fsm::family_of(scene, source), Some((_, true)))
+        || !crate::modules::require_all(crate::modules::FSM3_WALKERS)
     {
         return None;
     }
     let walker = hk_sim::walker_fsm::runner_walker(&params, start_inactive);
-    hk_sim::walker_fsm::WalkerFsm::new(scene, source, walker, facing, seed).map(walker_trees::put)
+    let trigger = hk_sim::walker_fsm::trigger_ticks(&params);
+    hk_sim::walker_fsm::WalkerFsm::new(scene, source, walker, facing, trigger, seed).map(walker_trees::put)
 }
 /// The dev build's Walker family trees (hk_sim::walker_fsm::WalkerFsm, about 150 bytes each), outside the actors: a runtime slot
 /// is held to the widest controller's size (the assertion on `Runtime`), so a Runner keeps a handle. One entry per live tree;
@@ -5759,7 +5759,7 @@ impl Actor {
         edge: &impl Fn(usize) -> [i32; 4],
     ) -> hk_sim::runner::Actions {
         if runner.tree.is_some() {
-            if !crate::modules::require_all(crate::modules::FSM3_ZOMBIE_SWIPE3) {
+            if !crate::modules::require_all(crate::modules::FSM3_WALKERS) {
                 return hk_sim::runner::Actions::default();
             }
             let probes = self.walker_probes(spec, count, edge);
@@ -5778,7 +5778,7 @@ impl Actor {
         count: usize,
         edge: &impl Fn(usize) -> [i32; 4],
     ) -> hk_sim::runner::Actions {
-        if !crate::modules::require_all(crate::modules::FSM3_ZOMBIE_SWIPE3) {
+        if !crate::modules::require_all(crate::modules::FSM3_WALKERS) {
             return hk_sim::runner::Actions::default();
         }
         let probes = self.walker_probes(spec, count, edge);

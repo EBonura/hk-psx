@@ -199,7 +199,7 @@ fn face_object(c: &mut Ctx<'_, '_>) -> u16 {
 }
 
 /// CheckCollisionSide and its Enter form [up, right, down, left outputs, up, right, down, left events, ...]:
-/// the first contacted side, in that order, raises its event. They never finish.
+/// the first contacted side, in that order, that has an event raises it. They never finish.
 #[inline(never)]
 fn check_collision_side(c: &mut Ctx<'_, '_>, listening: u8) -> u16 {
     if c.phase == listening {
@@ -207,7 +207,9 @@ fn check_collision_side(c: &mut Ctx<'_, '_>, listening: u8) -> u16 {
         for side in 0..4u8 {
             if bits & (1 << side) != 0 {
                 let e = c.event(4 + side);
-                return if e == NONE8 { R_CONT } else { r_event(e) };
+                if e != NONE8 {
+                    return r_event(e);
+                }
             }
         }
     }

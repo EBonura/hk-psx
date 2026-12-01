@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Walker families on the HKFSM03 kernel (shared/hk-sim walker.rs, walker_fsm.rs; host/hk-fsm cook3.rs cook_walker_families). Each row runs its placements' original FSM with the shared Walker instead of the hand-written controller when `interpreter` is true, in a dev build (feature dev-ram-8m) only; the lead switches a row over once its walk matches the controller's.",
+  "note": "Walker families on the HKFSM03 kernel (shared/hk-sim walker.rs, walker_fsm.rs; host/hk-fsm cook3.rs cook_walker_families). Each row runs its placements' original FSM with the shared Walker instead of the hand-written controller when `interpreter` is true, in a dev build (feature dev-ram-8m) only; the lead switches a row over once its walk matches the controller's. `clips` binds the tree's clip names to the Runner's clip slots (runner::Clip Idle, Anticipate, Lunge, Cooldown); a slot the tree never plays is left out. `collide_state`: the state whose CheckCollisionSide actions listen for contacts (the adapter steps the collision phases only there).",
   "families": [
     {
       "name": "zombie_swipe",
@@ -14,6 +14,19 @@
         "cooldown": "Attack Cooldown"
       },
       "interpreter": true
+    },
+    {
+      "name": "zombie_leap",
+      "kind": "ZombieSwipeWalker",
+      "attack": "Leap",
+      "fsm": "Zombie Leap",
+      "clips": {
+        "idle": "Idle",
+        "anticipate": "Attack",
+        "cooldown": "Land"
+      },
+      "interpreter": false,
+      "collide_state": "Lunge"
     }
   ]
 }

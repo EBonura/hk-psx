@@ -1,0 +1,23 @@
+name walk-zombie-leap-tree
+title Crossroads_21's Zombie Leaper on its original Zombie Leap tree with the shared Walker (dev build, host/walker_families.json zombie_leap switched on): it patrols, leaps on its trigger frame, lands and dies to the nail, closed loop, no cheat
+max_ticks 60000
+# Needs a dev build (HK_DEV_RAM=8) with the zombie_leap row's "interpreter" set true; on any other build the Leaper runs its
+# hand-written controller and the tree-ticks check refuses the walk (run it with the switch off to compare: only that check
+# changes). From the Crossroads_47 bench through Crossroads_03 into Crossroads_21 at the right (walk-husk-hits' route), down
+# to the floor past the step at x 35, then nail rounds on the floor (x 6.5 to 34.5) until the Leaper (level58 5640, x 17.2)
+# is dead. HK_ENEMY_KILLS counts from the continue, and the route before Crossroads_21 has no kill in walk-husk-hits.
+include continue-47.walk
+include crossroads-47b.walk
+include crossroads-03b.walk
+at 99.0 14.4
+guard 3
+walk 88.0
+guard 3
+walk 36.0
+leap 35.25 left 12 34.97 3.39 cross 12
+check c21-floor HK_DEATHS == 0 ; HK_CHEATS == 0
+loop leaper-round until HK_ENEMY_KILLS ge 1 max 8 timeout 6000
+  fight 3 6.5 34.5
+end
+wait 60
+check leaper-dead HK_ENEMY_KILLS ge 1 ; HK_ENEMY_HITS ge 2 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_WALKER_TREE_TICKS ge 60

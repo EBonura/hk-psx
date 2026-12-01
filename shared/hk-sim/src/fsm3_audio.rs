@@ -1,5 +1,7 @@
 //! HKFSM03 family 9: audio.
-use crate::fsm3::{r_stateless, Ctx, R_CONT, R_FIN, SOUND_CLIP, SOUND_RANDOM, SOUND_SIMPLE, SOUND_STARTLE};
+use crate::fsm3::{
+    r_stateless, Ctx, R_CONT, R_FIN, SOUND_CLIP, SOUND_ONE_SHOT, SOUND_PLAY, SOUND_RANDOM, SOUND_SIMPLE, SOUND_STARTLE,
+};
 use hk_format::fsm3::ops::audio;
 
 #[inline(never)]
@@ -28,6 +30,20 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             e.pitch = pitch;
             e.sound |= SOUND_RANDOM;
             e.sound_pick = i as u8;
+        }
+        R_FIN
+    } else if op == audio::AUDIO_PLAY {
+        // AudioPlay [gameObject, volume, oneShotClip, finishedEvent]: no clip, the source plays its own; a clip, a one-shot of
+        // it. It finishes on entry (OnEnter ends in Finish), so the finished event is never raised.
+        let b = c.skip();
+        let none = c.is_none(b + 1);
+        let clip = c.int(b + 1) as u32;
+        let e = c.env();
+        if none {
+            e.sound |= SOUND_PLAY;
+        } else {
+            e.one_shot = clip;
+            e.sound |= SOUND_ONE_SHOT;
         }
         R_FIN
     } else if op == audio::SET_AUDIO_CLIP {

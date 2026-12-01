@@ -87,6 +87,8 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     } else if op == transform::SET_ROTATION {
         // SetRotation [gameObject, quaternion, x, y, z, space...]: the sprite body is not rotated in the port.
         r_stateless(c.flags)
+    } else if op == transform::ADD_FORCE2D {
+        add_force2d(c)
     } else if op == transform::ADD_FORCE2D_V2 {
         add_force(c)
     } else if op == transform::DECELERATE {
@@ -152,4 +154,40 @@ fn add_force(c: &mut Ctx<'_, '_>) -> u16 {
     }
     let _ = (cap, max);
     R_CONT
+}
+
+/// AddForce2d [gameObject, forceMode, atPosition, vector, x, y, vector3]: on entry and, with everyFrame, every fixed step (the
+/// cooker flags it so). The force is `vector` (or zero), then `vector3`'s x and y, then x and y, whichever are set; ForceMode2D
+/// Force (0) changes the unit-mass body's velocity by force times the 0.02 s step, Impulse (1) by the force. `atPosition`
+/// would add a torque the port's bodies do not take; the velocity change is the same. Finished unless every frame.
+#[inline(never)]
+fn add_force2d(c: &mut Ctx<'_, '_>) -> u16 {
+    if c.phase != PH_FIXED && c.phase != crate::fsm3::PH_ENTER {
+        return R_CONT;
+    }
+    let b = c.skip();
+    let mut f = [0, 0];
+    if !c.is_none(b + 2) {
+        f = [c.comp(b + 2, 0), c.comp(b + 2, 1)];
+    }
+    if !c.is_none(b + 5) {
+        f = [c.comp(b + 5, 0), c.comp(b + 5, 1)];
+    }
+    for k in 0..2u8 {
+        if !c.is_none(b + 3 + k) {
+            f[k as usize] = c.fixed(b + 3 + k);
+        }
+    }
+    let impulse = c.int(b) == 1;
+    let e = c.env();
+    for k in 0..2 {
+        // One 50 Hz fixed step is 0.02 s.
+        e.vel[k] += if impulse { f[k] } else { psx_math::int32::mul_shr_i32(f[k], 1311, 16) };
+    }
+    e.dirty |= crate::fsm3::DIRTY_VEL | crate::fsm3::DIRTY_VEL_X | crate::fsm3::DIRTY_VEL_Y;
+    if c.flags & (hk_format::fsm3::F_UPDATE | hk_format::fsm3::F_FIXED) == 0 {
+        crate::fsm3::R_FIN
+    } else {
+        R_CONT
+    }
 }
