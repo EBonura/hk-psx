@@ -6,6 +6,7 @@ startup decode sequence before it can be used for final guest packaging.
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import struct
 import sys
@@ -345,6 +346,67 @@ def atlas_chunks(raw,entry):
     """Bootstrap atlas chunks with their stored bytes; independent of allocation."""
     return [(spec,chunk,compressed(chunk)) for spec,chunk in bootstrap_atlases(raw,entry)]
 
+def scene_bank(scene,meta,blend):
+    """One scene's bank: (raw, entry, stored, resident, resident_stored) with its region cameras,
+    and for the boot scene also the dense (camera-free) layout, else None. A pure function of the
+    scene's cooked rooms and the region report, so scenes build in any order or process."""
+    import scene_grading
+    inputs=[]
+    for r in sorted(meta['regions'],key=lambda r:r['chunk_id']):
+        if r['scene_id']!=scene:continue
+        raw=(ROOT/r['path']).read_bytes()
+        if sha(raw)!=r['sha256']:raise ValueError('Stale source room: '+str(r['chunk_id']))
+        inputs.append((r['chunk_id'],raw))
+    cameras={r['chunk_id']:(tuple(r['camera_x']),tuple(r['camera_y']))for r in meta['regions']if r['scene_id']==scene and 'camera_x' in r and 'camera_y' in r}
+    def bank(cameras):
+        raw,e=build_scene(scene,inputs,page_limit=MAX_PAGES,scenery_cap=48,dedup_mode='blob',share_pixel_planes=True,cameras=cameras)
+        if e['changed_static_textures']:raise ValueError('Lossless bank unexpectedly resampled scenery')
+        raw,additive=scene_grading.additive_palettes(raw,e,meta,blend)
+        e['additive_palettes']={str(p):k for p,k in sorted(additive.items())}
+        e['geometry_packet_bound']=validate_geometry(raw,e,meta)
+        e['black_cores']=black_cores(raw,e)
+        e['opaque_cores']=opaque_cores(raw,e)
+        # Flags and cores ride in the resident bank; nothing per texture links.
+        stored=compressed(raw);resident=with_texture_attributes(compact_resident(raw),texture_flags(raw,e),e['black_cores'],e['opaque_cores']);resident_stored=compressed(resident)
+        return raw,e,stored,resident,resident_stored
+    return bank(cameras),(bank(None) if scene==BOOT_SCENE else None)
+
+
+_WORKER_META=None
+
+
+def _worker_start(snapshot):
+    global _WORKER_META
+    import pickle
+    _WORKER_META=pickle.loads(Path(snapshot).read_bytes())
+
+
+def _worker_bank(scene,blend):
+    return scene,scene_bank(scene,_WORKER_META,blend)
+
+
+def scene_banks(scene_ids,meta,metadata,blend_kinds):
+    """Every scene's bank, built in HK_COOK_JOBS worker processes (default: all cores but two, at
+    most 8; 1 builds them here). The banks are pure per scene, so the result is the same either
+    way; the serial loop was most of the 1,100 s prepass of the 11-30 proof cook. Workers get the
+    report exactly as this process holds it (world.generate() has edited it), pickled."""
+    jobs=int(os.environ.get('HK_COOK_JOBS') or max(1,min((os.cpu_count() or 4)-2,8)))
+    if jobs<=1 or len(scene_ids)<2:
+        return {scene:scene_bank(scene,meta,blend_kinds.get(scene,{})) for scene in scene_ids}
+    import multiprocessing,pickle,tempfile
+    from concurrent.futures import ProcessPoolExecutor
+    with tempfile.NamedTemporaryFile(dir=ROOT/'.hkpsx',suffix='.pack-meta.pickle',delete=False) as handle:
+        handle.write(pickle.dumps(meta,protocol=5));snapshot=handle.name
+    try:
+        context=multiprocessing.get_context('spawn')
+        with ProcessPoolExecutor(max_workers=min(jobs,len(scene_ids)),mp_context=context,
+                                 initializer=_worker_start,initargs=(snapshot,)) as pool:
+            futures=[pool.submit(_worker_bank,scene,blend_kinds.get(scene,{})) for scene in scene_ids]
+            return dict(f.result() for f in futures)
+    finally:
+        Path(snapshot).unlink()
+
+
 def pack_scenes(metadata=ROOT/'data/regions.json',output_dir=ROOT/'data/scenes',report_path=ROOT/'.hkpsx/packed-scenes.json',manifest_path=ROOT/'data/scene_manifest.rs',arena_bytes=None, residency="joint", generate_world=True):
     metadata=Path(metadata);output_dir=Path(output_dir);report_path=Path(report_path);manifest_path=Path(manifest_path)
     source=metadata.read_bytes();meta=json.loads(source)
@@ -356,32 +418,16 @@ def pack_scenes(metadata=ROOT/'data/regions.json',output_dir=ROOT/'data/scenes',
     # certificates and cores below see its texels as see-through (host/scene_grading.py).
     import scene_grading
     blend_kinds={int(k):v.get('blend',{}) for k,v in scene_grading.load(meta)['scenes'].items()}
-    for scene in sorted({r['scene_id']for r in meta['regions']}):
-        inputs=[]
-        for r in sorted(meta['regions'],key=lambda r:r['chunk_id']):
-            if r['scene_id']!=scene:continue
-            raw=(ROOT/r['path']).read_bytes()
-            if sha(raw)!=r['sha256']:raise ValueError('Stale source room: '+str(r['chunk_id']))
-            inputs.append((r['chunk_id'],raw))
-        cameras={r['chunk_id']:(tuple(r['camera_x']),tuple(r['camera_y']))for r in meta['regions']if r['scene_id']==scene and 'camera_x' in r and 'camera_y' in r}
-        def bank(cameras):
-            raw,e=build_scene(scene,inputs,page_limit=MAX_PAGES,scenery_cap=48,dedup_mode='blob',share_pixel_planes=True,cameras=cameras)
-            if e['changed_static_textures']:raise ValueError('Lossless bank unexpectedly resampled scenery')
-            raw,additive=scene_grading.additive_palettes(raw,e,meta,blend_kinds.get(scene,{}))
-            e['additive_palettes']={str(p):k for p,k in sorted(additive.items())}
-            e['geometry_packet_bound']=validate_geometry(raw,e,meta)
-            e['black_cores']=black_cores(raw,e)
-            e['opaque_cores']=opaque_cores(raw,e)
-            # Flags and cores ride in the resident bank; nothing per texture links.
-            stored=compressed(raw);resident=with_texture_attributes(compact_resident(raw),texture_flags(raw,e),e['black_cores'],e['opaque_cores']);resident_stored=compressed(resident)
-            return raw,e,stored,resident,resident_stored
-        raw,e,stored,resident,resident_stored=bank(cameras)
+    scene_ids=sorted({r['scene_id']for r in meta['regions']})
+    banks=scene_banks(scene_ids,meta,metadata,blend_kinds)
+    for scene in scene_ids:
+        raw,e,stored,resident,resident_stored=banks[scene][0]
         if scene==BOOT_SCENE:
             # Tutorial_01 is the scene of every new game and its art chunk follows its banks on the
             # disc, so one more sector there delays the Knight's art (kings-death counted 46 late
             # frames against 44). Keep the draw-order layout only if the scene reads no more sectors.
             sectors=lambda *parts:sum(-(-len(x)//2048)for x in parts)
-            dense=bank(None)
+            dense=banks[scene][1]
             if sectors(stored,resident_stored)>sectors(dense[2],dense[4]):raw,e,stored,resident,resident_stored=dense
         # A scene whose streamed texels dominate it (the False Knight's art) is read in two parts: the head the gate
         # decodes, and the stream, a chunk of its own that the room reads after the gate into the gap the head leaves.
