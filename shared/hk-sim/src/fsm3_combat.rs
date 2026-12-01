@@ -1,6 +1,6 @@
 //! HKFSM03 family 12: the actor's HealthManager. The tier keeps no health of its own: an action writes a request
 //! (`Env::health`, `Env::hp`) the actor's adapter applies to its health after the pass.
-use crate::fsm3::{Ctx, HEALTH_DEATH_RESET, HEALTH_DEATH_RESET_ON, HEALTH_HP, HEALTH_IS_DEAD, HEALTH_IS_DEAD_ON, R_CONT, R_FIN};
+use crate::fsm3::{Ctx, HEALTH_DEATH_RESET, HEALTH_DEATH_RESET_ON, HEALTH_HP, HEALTH_IS_DEAD, HEALTH_IS_DEAD_ON, RECOIL_FREEZE, RECOIL_FREEZE_ON, R_CONT, R_FIN};
 use hk_format::fsm3::{ops::combat, ENT_SELF};
 
 #[inline(never)]
@@ -8,7 +8,10 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     // Each writes the HealthManager of its target (the owner, or a named object: on this tier only the actor has one) and
     // always finishes.
     if c.target() != ENT_SELF {
-        let writes = op == combat::SET_HP || op == combat::SET_HEALTH_MANAGER_RESET || op == combat::SET_IS_DEAD;
+        let writes = op == combat::SET_HP
+            || op == combat::SET_HEALTH_MANAGER_RESET
+            || op == combat::SET_IS_DEAD
+            || op == combat::SET_RECOIL_FREEZE;
         return if writes || op == combat::SET_INVINCIBLE {
             R_FIN
         } else {
@@ -46,6 +49,12 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         let on = c.bit(b);
         let e = c.env();
         e.health = (e.health | HEALTH_IS_DEAD) & !HEALTH_IS_DEAD_ON | if on { HEALTH_IS_DEAD_ON } else { 0 };
+        R_FIN
+    } else if op == combat::SET_RECOIL_FREEZE {
+        // SetRecoilFreeze [target, freeze]: the target's `Recoil.freezeInPlace`.
+        let on = c.bit(b);
+        let e = c.env();
+        e.recoil = RECOIL_FREEZE | if on { RECOIL_FREEZE_ON } else { 0 };
         R_FIN
     } else {
         R_CONT

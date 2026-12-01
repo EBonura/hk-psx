@@ -24,8 +24,8 @@ const TERRAIN_LAYER: u32 = 8;
 
 #[inline(never)]
 pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
-    if op == raycast::RAY_CAST2D {
-        ray_cast2d(c)
+    if op == raycast::RAY_CAST2D || op == raycast::RAY_CAST2D_V2 {
+        ray_cast2d(c, op == raycast::RAY_CAST2D_V2)
     } else {
         R_CONT
     }
@@ -121,23 +121,26 @@ fn normalized(v: [i32; 2]) -> [i32; 2] {
 /// RayCast2d [fromGameObject, fromPosition, direction, space, distance, minDepth, maxDepth, hitEvent, storeDidHit,
 /// storeHitObject, storeHitPoint, storeHitNormal, storeHitDistance, storeHitFraction, repeatInterval, layerMask[],
 /// invertMask, debugColor, debug, scratch slot]. The scratch half-word is `repeat`.
+///
+/// RayCast2dV2 has the same fields with `storeDistance` in the place of `storeHitFraction`, and its IL stores the hit's
+/// fraction in `storeHitDistance` and its distance in `storeDistance` (`v2`); the rest of its methods are RayCast2d's.
 #[inline(never)]
-fn ray_cast2d(c: &mut Ctx<'_, '_>) -> u16 {
+fn ray_cast2d(c: &mut Ctx<'_, '_>, v2: bool) -> u16 {
     let b = c.skip();
     let slot = c.int(b + 18) as u8;
     let interval = c.int(b + 13);
     if c.phase == PH_ENTER {
-        let e = do_raycast(c, b, slot, interval);
+        let e = do_raycast(c, b, slot, interval, v2);
         return r_with(interval == 0, e);
     }
     let repeat = c.scratch16(slot).wrapping_sub(1);
     c.set_scratch16(slot, repeat);
-    let e = if repeat == 0 { do_raycast(c, b, slot, interval) } else { NONE8 };
+    let e = if repeat == 0 { do_raycast(c, b, slot, interval, v2) } else { NONE8 };
     r_with(false, e)
 }
 
 #[inline(never)]
-fn do_raycast(c: &mut Ctx<'_, '_>, b: u8, slot: u8, interval: i32) -> u8 {
+fn do_raycast(c: &mut Ctx<'_, '_>, b: u8, slot: u8, interval: i32, v2: bool) -> u8 {
     c.set_scratch16(slot, interval as i16);
     let distance = c.fixed(b + 3);
     if distance == 0 {
@@ -181,8 +184,9 @@ fn do_raycast(c: &mut Ctx<'_, '_>, b: u8, slot: u8, interval: i32) -> u8 {
         c.set_comp(b + 9, k, h.point[k as usize]);
         c.set_comp(b + 10, k, h.normal[k as usize]);
     }
-    c.set(b + 11, h.distance);
-    c.set(b + 12, h.fraction);
+    let (d, f) = if v2 { (h.fraction, h.distance) } else { (h.distance, h.fraction) };
+    c.set(b + 11, d);
+    c.set(b + 12, f);
     c.event(b + 6)
 }
 

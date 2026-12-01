@@ -14,6 +14,10 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         let on = c.bit(c.skip());
         c.env().fx |= if on { FX_EMISSION_ON } else { FX_EMISSION_OFF };
         crate::fsm3::R_FIN
+    } else if op == fx::SET_PARTICLE_EMISSION_RATE {
+        // SetParticleEmissionRate [gameObject, emissionRate]: the emitter's emissionRate, on entry and with everyFrame each
+        // update. The tier keeps no emitter, so the rate is not presented.
+        r_stateless(c.flags)
     } else if op == fx::STOP_PARTICLE_EMITTER {
         // StopParticleEmitter [gameObject]
         c.env().fx |= FX_PARTICLES_STOP;

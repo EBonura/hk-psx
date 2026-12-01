@@ -21,6 +21,36 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             c.t.set_bit(f as u8, slot as usize, v);
         }
         r_stateless(c.flags)
+    } else if op == events::TRIGGER2D_EVENT_LAYER {
+        // Trigger2dEventLayer [trigger, collideTag, collideLayer, sendEvent, storeCollider]: entering (0), inside (1) or leaving
+        // (2) the owner's trigger volume, by a collider of the tag (the cooker's: None any, 1 the hero's body, 2 the nail's
+        // slash, 3 nothing this tier has) on the layer (None any; Terrain, 8, the room's edges against the volume of
+        // `Env::terrain_fsm`; the cook refuses another). It stays active.
+        let kind = c.int(0) as u8 & 3;
+        let f = c.f;
+        let (none, terrain_layer) = (c.is_none(1), c.int(2) == 8 && !c.is_none(2));
+        let tag = c.int(1);
+        let e = c.env();
+        let mine = f >= 8 || (e.trigger_fsms >> f) & 1 != 0;
+        let bits = if terrain_layer {
+            if none && e.terrain_fsm == f {
+                e.terrain_touch
+            } else {
+                0
+            }
+        } else {
+            let any = (e.trigger | e.nail) & if mine { 0xff } else { 0 };
+            match (none, tag) {
+                (true, _) => any | if e.terrain_fsm == f { e.terrain_touch } else { 0 },
+                (false, 1) if mine => e.trigger,
+                (false, 2) if mine => e.nail,
+                _ => 0,
+            }
+        };
+        if bits & (1 << kind) != 0 {
+            return r_event(c.event(3));
+        }
+        R_CONT
     } else if op == events::COLLISION2D_EVENT {
         // Collision2dEvent [collision, collideTag, sendEvent, storeCollider, storeForce]: in the enter (0) or stay (1)
         // callback, a contact of the body raises the event when the tag is None or empty (the cooker writes "" as None).

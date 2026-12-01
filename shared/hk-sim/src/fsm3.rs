@@ -172,6 +172,8 @@ pub struct Env {
     pub sound_pick: u8,
     /// Writes to the actor's HealthManager this step (`HEALTH_*`) and the hp SetHP set.
     pub health: u8,
+    /// SetRecoilFreeze wrote the actor's `Recoil.freezeInPlace` this step (`RECOIL_*`).
+    pub recoil: u8,
     pub hp: i32,
     /// The clip SetAudioClip put on the actor's AudioSource (a cooked string id), with `SOUND_CLIP`.
     pub audio_clip: u32,
@@ -202,6 +204,13 @@ pub struct Env {
     pub spawn: Spawn,
     /// The hero's contact with this script's trigger volume this tick: bit 0 entered, 1 inside, 2 left.
     pub trigger: u8,
+    /// The nail's slash against the same volume this tick: bit 0 entered, 1 inside, 2 left (Trigger2dEventLayer's
+    /// "Nail Attack").
+    pub nail: u8,
+    /// Terrain against the volume of the FSM `terrain_fsm` names this tick: bit 0 entered, 1 inside, 2 left
+    /// (Trigger2dEventLayer on layer 8).
+    pub terrain_touch: u8,
+    pub terrain_fsm: u8,
     /// The FSMs (bit per FSM index) whose Trigger2dEvent reads `trigger`; the others' volumes have no hero contact. All by
     /// default (a tree with one trigger volume).
     pub trigger_fsms: u8,
@@ -266,6 +275,9 @@ pub const FX_EMISSION_OFF: u8 = 8;
 /// `Env::health`: SetInvincible wrote `invincible` (its value in the next bit).
 pub const HEALTH_INVINCIBLE: u8 = 32;
 pub const HEALTH_INVINCIBLE_ON: u8 = 64;
+/// `Env::recoil`: SetRecoilFreeze wrote `freezeInPlace` (its value in the next bit).
+pub const RECOIL_FREEZE: u8 = 1;
+pub const RECOIL_FREEZE_ON: u8 = 2;
 /// `Env::fx`: ActivateGameObject switched one of the actor's children on (an effect sprite; the adapter presents what it
 /// has).
 pub const FX_CHILD_ON: u8 = 16;
@@ -324,6 +336,7 @@ impl Env {
             scale_x: crate::ONE,
             sound_pick: 0,
             health: 0,
+            recoil: 0,
             hp: 0,
             one_shot: 0,
             collider: 0,
@@ -340,6 +353,9 @@ impl Env {
             point_count: 0,
             spawn: Spawn::NONE,
             trigger: 0,
+            nail: 0,
+            terrain_touch: 0,
+            terrain_fsm: 0xff,
             trigger_fsms: 0xff,
             #[cfg(feature = "boss")]
             world: core::ptr::null_mut(),

@@ -99,6 +99,8 @@ pub fn cook_tree_zeroed(fsms: &[(i64, &Value)], fields: Option<&[String]>, zeroe
     // INLINE 1, which the handlers read as the hero; the main camera query keeps its string.
     let player = ctx.strings.get("Player").copied();
     let empty = ctx.strings.get("").copied();
+    let nail = ctx.strings.get("Nail Attack").copied();
+    let layer_event = op_of("Trigger2dEventLayer");
     let collision = op_of("Collision2dEvent");
     let find = op_of("FindGameObject");
     for ir in &mut irs {
@@ -114,6 +116,20 @@ pub fn cook_tree_zeroed(fsms: &[(i64, &Value)], fields: Option<&[String]>, zeroe
                 let is_empty = tag >> 13 == T_CONST && empty.is_some_and(|id| pool.get((tag & 0x1fff) as usize) == Some(&id));
                 if Some((a.family, a.op)) == collision && is_empty {
                     a.operands[1] = opd(T_NONE, 0)?;
+                }
+                // Trigger2dEventLayer's collideTag as the light tier reads it: None or "" any collider, "Player" the hero's
+                // body (INLINE 1), "Nail Attack" the nail's slash (INLINE 2), any other tag nothing this tier has (INLINE 3).
+                if Some((a.family, a.op)) == layer_event && tag >> 13 == T_CONST {
+                    let id = pool.get((tag & 0x1fff) as usize).copied();
+                    a.operands[1] = if id.is_some() && id == empty {
+                        opd(T_NONE, 0)?
+                    } else if id.is_some() && id == player {
+                        opd(T_INLINE, 1)?
+                    } else if id.is_some() && id == nail {
+                        opd(T_INLINE, 2)?
+                    } else {
+                        opd(T_INLINE, 3)?
+                    };
                 }
             }
         }
@@ -218,6 +234,11 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                     if a.operands[3] >> 13 != T_INLINE {
                         return Err("WalkLeftRight turnDelay must be a literal".into());
                     }
+                }
+                if key == op_of("Trigger2dEventLayer") && a.operands[2] != opd(T_NONE, 0)? && a.operands[2] != opd(T_INLINE, 8)? {
+                    // [trigger, collideTag, collideLayer, sendEvent, storeCollider]: the tier knows its colliders by tag, and
+                    // by layer only Terrain (8, the layer the Walker's Sweep masks with 256).
+                    return Err("Trigger2dEventLayer with a collideLayer other than Terrain".into());
                 }
                 if key == op_of("FindGameObject") {
                     // [objectName, withTag, store]: the camera query, or the hero (tag rewritten to INLINE 1 by `cook_tree`).

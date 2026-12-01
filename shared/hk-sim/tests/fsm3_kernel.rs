@@ -979,3 +979,227 @@ fn bool_test_multi_and_wait_random() {
     }
     assert!((59..=61).contains(&ticks), "one second of ticks ({ticks})");
 }
+
+#[test]
+fn chase_object_draws_a_spread_and_redraws_it_after_the_reset_time() {
+    use hk_sim::fsm3 as k;
+    // ChaseObject (owner, fixed) [hero, speedMax 5, acceleration 1, targetSpread 2, reset 0.04 .. 0.04 s (pool), slot 0]:
+    // the first step draws a spread; with the hero 1 unit right of the body, the x push goes either way by the spread's
+    // side of -1 ... the reset time is two fixed steps, so the third step draws again.
+    let mut f = Fsm {
+        objs: 1,
+        scratch: 16,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(8, ops::object::GET_HERO, 0, vec![op(f3::T_OBJ, 0)]),
+                act(
+                    5,
+                    ops::ai::CHASE_OBJECT,
+                    f3::F_OWNER | f3::F_FIXED,
+                    vec![op(f3::T_OBJ, 0), lit(5), lit(1), lit(2), op(T_CONST, 0), op(T_CONST, 0), lit(0)],
+                ),
+            ],
+        )])
+    };
+    f.pool = vec![2622];
+    let mut run = Run::new(&[f], 1, 0);
+    run.env.hero = [65536, 0, 0];
+    run.tree().step(PH_UPDATE);
+    let spread = [run.tree().scratch_word(0, 0), run.tree().scratch_word(0, 4)];
+    assert!(spread.iter().all(|s| s.abs() <= 2 * 65536) && spread != [0, 0], "{spread:?}");
+    assert_eq!(run.tree().scratch_word(0, 12), 2622, "reset time drawn");
+    // x: the body (0) short of hero x + spread decides the sign of the push.
+    let expect_x = if 0 < 65536 + spread[0] { 65536 } else { -65536 };
+    assert_eq!(run.env.vel[0], expect_x);
+    run.tree().step(k::PH_FIXED);
+    assert_eq!(run.tree().scratch_word(0, 8), 1311, "the timer gains a step");
+    run.tree().step(k::PH_FIXED);
+    run.tree().step(k::PH_FIXED);
+    assert_eq!(run.tree().scratch_word(0, 8), 0, "reached the reset time: drawn again");
+}
+
+#[test]
+fn trigger2d_event_layer_tells_the_nail_from_the_hero() {
+    // Trigger2dEventLayer [enter, tag 2 (the cooker's "Nail Attack"), layer None, E1, None]: the hero walking in does nothing,
+    // the slash entering raises E1.
+    let f = fsm(vec![
+        state(&[(1, 1)], vec![act(2, ops::events::TRIGGER2D_EVENT_LAYER, F_UPDATE, vec![lit(0), lit(2), none(), ev(1), none()])]),
+        state(&[], vec![]),
+    ]);
+    let mut run = Run::new(&[f], 2, 0);
+    run.env.trigger = 3;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 0);
+    run.env.trigger = 0;
+    run.env.nail = 1;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1);
+}
+
+#[test]
+fn trigger2d_event_layer_on_terrain_reads_the_named_volume() {
+    // Wall Range's Detect Terrain: [enter, tag None, layer 8, E1, None] in FSM 0, whose volume is the terrain's.
+    let f = fsm(vec![
+        state(&[(1, 1)], vec![act(2, ops::events::TRIGGER2D_EVENT_LAYER, F_UPDATE, vec![lit(0), none(), lit(8), ev(1), none()])]),
+        state(&[], vec![]),
+    ]);
+    let mut run = Run::new(&[f], 2, 0);
+    run.env.trigger = 1;
+    run.env.terrain_fsm = 0;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 0, "the hero is not terrain");
+    run.env.terrain_touch = 1;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1);
+}
+
+// ---- round 4 greedy: ConstrainMovement, GetVector2XY, RayCast2dV2, SetParticleEmissionRate, SetRecoilFreeze ----
+
+#[test]
+fn ray_cast2d_v2_stores_the_fraction_as_hit_distance_and_the_distance_apart() {
+    // RayCast2dV2 (owner) [None, direction (1, 0), world, distance 10, None, None, None, None, None, None, None,
+    // storeHitDistance cell0, storeDistance cell1, repeatInterval 0, [8], false, None, false, slot 0]: a wall at x 6.
+    let mut f = Fsm {
+        cells: 2,
+        scratch: 2,
+        ..fsm(vec![state(
+            &[],
+            vec![act(
+                6,
+                ops::raycast::RAY_CAST2D_V2,
+                f3::F_OWNER,
+                vec![
+                    none(),
+                    op(T_CONST, 0),
+                    lit(0),
+                    lit(10),
+                    none(),
+                    none(),
+                    none(),
+                    none(),
+                    none(),
+                    none(),
+                    none(),
+                    cell(0),
+                    cell(1),
+                    lit(0),
+                    op(f3::T_ARRAY, 0),
+                    lit(0),
+                    none(),
+                    lit(0),
+                    lit(0),
+                ],
+            )],
+        )])
+    };
+    f.pool = vec![65536, 0];
+    f.arrays = vec![1, lit(8)];
+    let mut run = Run::new(&[f], 1, 0);
+    let wall = Box::leak(Box::new([[6 * 65536, -65536, 6 * 65536, 65536]]));
+    run.env.terrain = wall.as_ptr();
+    run.env.terrain_count = 1;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 0), 6 * 65536 / 10, "the fraction");
+    assert_eq!(run.tree().cell(0, 1), 6 * 65536, "the distance");
+}
+
+#[test]
+fn constrain_movement_clamps_each_step_to_the_last_position() {
+    // ConstrainMovement (owner, update) [xConstrain 1, yConstrain 2, slot 0].
+    let f = Fsm {
+        scratch: 8,
+        ..fsm(vec![state(&[], vec![act(4, ops::transform::CONSTRAIN_MOVEMENT, f3::F_OWNER | F_UPDATE, vec![lit(1), lit(2), lit(0)])])])
+    };
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    run.env.pos = [5 * 65536, -5 * 65536, 0];
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.env.pos, [65536, -2 * 65536, 0]);
+    // Inside the bounds of the new previous position: left as it is.
+    run.env.pos = [0, -65536, 0];
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.env.pos, [0, -65536, 0]);
+    run.env.pos = [-5 * 65536, 0, 0];
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.env.pos, [-65536, 0, 0]);
+}
+
+#[test]
+fn get_vector2_xy_stores_the_components_that_name_a_variable() {
+    // SetVector2XY [cell0..1, None, 3, 4]; GetVector2XY [cell0..1, cell2, None].
+    let f = Fsm {
+        cells: 4,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(1, ops::math::SET_VECTOR2_XY, 0, vec![cell(0), none(), lit(3), lit(4)]),
+                act(1, ops::math::GET_VECTOR2_XY, 0, vec![cell(0), cell(2), none()]),
+            ],
+        )])
+    };
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 2), 3 * 65536);
+    assert_eq!(run.tree().cell(0, 3), 0);
+}
+
+#[test]
+fn set_recoil_freeze_and_set_particle_emission_rate_finish_on_entry() {
+    // SetParticleEmissionRate (owner) [rate 0]; SetRecoilFreeze (owner) [true]; FINISHED -> S1.
+    let f = fsm(vec![
+        state(
+            &[(FINISHED, 1)],
+            vec![
+                act(10, ops::fx::SET_PARTICLE_EMISSION_RATE, f3::F_OWNER, vec![lit(0)]),
+                act(12, ops::combat::SET_RECOIL_FREEZE, f3::F_OWNER, vec![lit(1)]),
+            ],
+        ),
+        state(&[], vec![]),
+    ]);
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1);
+    assert_eq!(run.env.recoil, hk_sim::fsm3::RECOIL_FREEZE | hk_sim::fsm3::RECOIL_FREEZE_ON);
+}
+
+#[test]
+fn get_velocity_as_angle_set_float_value_v2_and_get_vector3_xyz() {
+    // GetVelocityAsAngle (owner) [cell0]; SetFloatValueV2 [cell1, 7, bit0 (false)] and [cell2, 8, None];
+    // SetVector2XY [cell3..5, None, 1, 2] (a vector3's x and y); GetVector3XYZ [cell3..5, cell6, None, cell7].
+    let f = Fsm {
+        cells: 8,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(4, ops::transform::GET_VELOCITY_AS_ANGLE, f3::F_OWNER, vec![cell(0)]),
+                act(1, ops::math::SET_FLOAT_VALUE_V2, 0, vec![cell(1), lit(7), bit(0)]),
+                act(1, ops::math::SET_FLOAT_VALUE_V2, 0, vec![cell(2), lit(8), none()]),
+                act(1, ops::math::SET_VECTOR2_XY, 0, vec![cell(3), none(), lit(1), lit(2)]),
+                act(1, ops::math::GET_VECTOR3_XYZ, 0, vec![cell(3), cell(6), none(), cell(7)]),
+            ],
+        )])
+    };
+    let mut run = Run::new(&[f], 1, 0);
+    // Straight up: Atan2(0, -1) is 180 degrees, less 90.
+    run.env.vel = [0, 65536];
+    run.tree().step(PH_UPDATE);
+    let t = run.tree();
+    assert!((t.cell(0, 0) - 90 * 65536).abs() < 65536 / 8, "{}", t.cell(0, 0));
+    assert_eq!(t.cell(0, 1), 0, "activeBool false: not set");
+    assert_eq!(t.cell(0, 2), 8 * 65536);
+    assert_eq!((t.cell(0, 6), t.cell(0, 7)), (65536, 0));
+}
+
+#[test]
+fn get_velocity_as_angle_wraps_below_zero() {
+    // Moving right: Atan2(1, 0) is 90, less 90 = 0; moving down: Atan2(0, 1) = 0, less 90 = -90 -> 270.
+    let f = Fsm { cells: 1, ..fsm(vec![state(&[], vec![act(4, ops::transform::GET_VELOCITY_AS_ANGLE, f3::F_OWNER | F_UPDATE, vec![cell(0)])])]) };
+    let mut run = Run::new(&[f], 1, 0);
+    run.env.vel = [65536, 0];
+    run.tree().step(PH_UPDATE);
+    assert!(run.tree().cell(0, 0).abs() < 65536 / 8, "{}", run.tree().cell(0, 0));
+    run.env.vel = [0, -65536];
+    run.tree().step(PH_UPDATE);
+    assert!((run.tree().cell(0, 0) - 270 * 65536).abs() < 65536 / 8, "{}", run.tree().cell(0, 0));
+}

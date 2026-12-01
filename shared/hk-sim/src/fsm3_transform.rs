@@ -59,6 +59,16 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             c.set(b + 1 + k, p[k as usize]);
         }
         r_stateless(c.flags)
+    } else if op == transform::GET_SCALE {
+        // GetScale [gameObject, vector, x, y, z, space]: the tier keeps the actor's x scale; y and z read 1.
+        let b = c.skip();
+        let x = if c.target() == ENT_SELF { c.env().scale_x } else { crate::ONE };
+        let v = [x, crate::ONE, crate::ONE];
+        for k in 0..3u8 {
+            c.set_comp(b, k, v[k as usize]);
+            c.set(b + 1 + k, v[k as usize]);
+        }
+        r_stateless(c.flags)
     } else if op == transform::SET_POSITION {
         // SetPosition [gameObject, vector, x, y, z, space]: the vector (or the position), then each set component; every object
         // this tier knows is a root, so local is world.
@@ -153,9 +163,65 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             }
         }
         R_CONT
+    } else if op == transform::GET_VELOCITY_AS_ANGLE {
+        // GetVelocityAsAngle [gameObject, storeAngle]: `Atan2(vx, -vy)` in degrees less 90, wrapped into [0, 360) when
+        // negative. Only the actor has a body on this tier.
+        let b = c.skip();
+        if c.target() == ENT_SELF {
+            let v = c.env().vel;
+            let mut a = crate::fsm3::atan2_deg(v[0], -v[1]) - (90 << 16);
+            if a < 0 {
+                a += 360 << 16;
+            }
+            c.set(b, a);
+        }
+        r_stateless(c.flags)
+    } else if op == transform::CONSTRAIN_MOVEMENT {
+        constrain_movement(c)
     } else {
         R_CONT
     }
+}
+
+/// ConstrainMovement [gameObject, xConstrain, yConstrain, scratch slot]: `OnEnter` keeps the object's position
+/// (xPrev, yPrev, the slot's two words); each `OnUpdate` clamps x into [xPrev - xConstrain, xPrev + xConstrain] and y
+/// likewise, sets the position and keeps it as the new previous one. It never finishes. Only the actor's own position is
+/// written on this tier.
+#[inline(never)]
+fn constrain_movement(c: &mut Ctx<'_, '_>) -> u16 {
+    let b = c.skip();
+    let slot = c.int(b + 2) as u8;
+    let t = c.target();
+    let p = c.env().position_of(t);
+    if c.phase == PH_ENTER {
+        c.set_scratch32(slot, p[0]);
+        c.set_scratch32(slot + 4, p[1]);
+        return R_CONT;
+    }
+    if c.phase != PH_UPDATE {
+        return R_CONT;
+    }
+    let (xc, yc) = (c.fixed(b), c.fixed(b + 1));
+    let (xp, yp) = (c.scratch32(slot), c.scratch32(slot + 4));
+    let clamp = |v: i32, prev: i32, k: i32| {
+        if v > prev + k {
+            prev + k
+        } else if v < prev - k {
+            prev - k
+        } else {
+            v
+        }
+    };
+    let (x, y) = (clamp(p[0], xp, xc), clamp(p[1], yp, yc));
+    if t == ENT_SELF {
+        let e = c.env();
+        e.pos[0] = x;
+        e.pos[1] = y;
+    }
+    let q = c.env().position_of(t);
+    c.set_scratch32(slot, q[0]);
+    c.set_scratch32(slot + 4, q[1]);
+    R_CONT
 }
 
 /// Translate of the owner [vector, x, y, z, space, perSecond]. A NONE component adds nothing. In Self
