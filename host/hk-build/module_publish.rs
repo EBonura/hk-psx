@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 mod disc;
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
-/// Optional carried packs `HK_FX_FIT` holds a bit for in each of its three rows (game/src/modules.rs `fx_fit`).
+/// Optional carried packs `HK_FX_PACK_SECTORS` sizes (game/src/modules.rs `fx_fit`).
 const FX_FIT_PACKS: usize = 5;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -660,10 +660,12 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
         table.push((need, index, listed, shadeless));
     }
     // The guest decides which optional carried packages (the Knight's ability effects) it asks for into a
-    // scene (`modules::fx_fit`): `HK_FX_FIT`, per manifest scene (a u16), one bit for each optional pack that fits
-    // beside the scene's own modules and the Death and respawn clips (bits 0 to 4) or beside those and the
-    // Shade's art too (bits 5 to 9), or beside the room less the modules its boss retires (bits 10 to 14; modules.rs `retire_boss`), filled in
-    // the order the packs are listed, so a later pack never takes the room of an earlier one.
+    // scene (`modules::fx_fit`): `HK_FX_FIT`, per manifest scene (a u32), the pool sectors left beside the scene's own
+    // modules and the Death and respawn clips (byte 0), beside those and the Shade's art too (byte 1), and beside the
+    // room less the modules its boss retires (byte 2; modules.rs `retire_boss`); `HK_FX_PACK_SECTORS`, the sectors each
+    // optional pack reserves. The guest grants the packs it wants, in the order they are listed, while they fit: a pack
+    // nobody wants (Thorns of Agony's art for a Knight without the charm) no longer keeps out one that is wanted (Glowing
+    // Womb's hatchlings were never drawn in King's Pass, whose room the unworn packs before it had filled).
     {
         let scenes = config["room_scenes"].as_array().ok_or("room_scenes")?;
         let optional: Vec<u32> = config["optional"]
@@ -691,7 +693,7 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
             })
             .collect::<std::result::Result<_, Box<dyn std::error::Error>>>()?;
         if optional.len() > FX_FIT_PACKS {
-            return Err("HK_FX_FIT holds five optional packs".into());
+            return Err("HK_FX_PACK_SECTORS holds five optional packs".into());
         }
         let retire: Vec<u64> = config["retire"]
             .as_array()
@@ -703,6 +705,22 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
             .iter()
             .find(|s| s.name == "HK_FX_FIT")
             .ok_or("HK_FX_FIT symbol")?;
+        let packs = symbols
+            .iter()
+            .find(|s| s.name == "HK_FX_PACK_SECTORS")
+            .ok_or("HK_FX_PACK_SECTORS symbol")?;
+        if (packs.bytes as usize) < FX_FIT_PACKS {
+            return Err("HK_FX_PACK_SECTORS capacity".into());
+        }
+        let mut sizes_out = [0u8; FX_FIT_PACKS];
+        for (k, bytes) in optional.iter().enumerate() {
+            sizes_out[k] = u8::try_from(bytes / 2048).map_err(|_| "optional pack over 255 sectors")?;
+        }
+        let offset = 2048 + packs.address.checked_sub(load).ok_or("fx packs load")? as usize;
+        runtime
+            .get_mut(offset..offset + FX_FIT_PACKS)
+            .ok_or("fx packs bounds")?
+            .copy_from_slice(&sizes_out);
         let limit = config["pool"].as_u64().unwrap_or(0x17000) as u32 - 0x1000;
         // The Death clip and the respawn clips: what a room carries with no Shade (`carried_without_shade`).
         let light = carried_without_shade;
@@ -713,7 +731,6 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
                 .find(|e| e.1 == position)
                 .map(|e| (e.0, e.3))
                 .ok_or("room need")?;
-            let mut bits = 0u16;
             // What the room's boss gives back once she is done: the sizes of the retired modules among its own.
             let given: u32 = config["rooms"][position]
                 .as_array()
@@ -725,25 +742,21 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
                 .sum();
             // A room without a Shade (Hornet's) never carries it: both rows are the light one.
             let full = if shadeless { light } else { carried };
+            let mut word = 0u32;
             for (row, (beside, need)) in [(light, need), (full, need), (light, need - given)].into_iter().enumerate() {
-                let mut room = limit.saturating_sub(need + beside);
-                for (k, bytes) in optional.iter().enumerate() {
-                    if *bytes <= room {
-                        bits |= 1 << (FX_FIT_PACKS * row + k);
-                        room -= bytes;
-                    }
-                }
+                let room = (limit.saturating_sub(need + beside) / 2048).min(255);
+                word |= room << (8 * row);
             }
-            if 2 * (scene + 1) > symbol.bytes as usize {
+            if 4 * (scene + 1) > symbol.bytes as usize {
                 return Err("fx fit capacity".into());
             }
             let offset = 2048
                 + symbol.address.checked_sub(load).ok_or("fx fit load")? as usize
-                + 2 * scene;
+                + 4 * scene;
             runtime
-                .get_mut(offset..offset + 2)
+                .get_mut(offset..offset + 4)
                 .ok_or("fx fit bounds")?
-                .copy_from_slice(&bits.to_le_bytes());
+                .copy_from_slice(&word.to_le_bytes());
         }
     }
     table.sort_by(|a, b| b.cmp(a));

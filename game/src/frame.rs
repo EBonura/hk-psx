@@ -213,7 +213,7 @@ impl Game {
             | u8::from(hero_params::get(self.settings.cheats).thorns != 0) << 3
             // Glowing Womb worn: its hatchlings (`art_womb`, game/src/womb.rs).
             | u8::from(womb::wants_art(hero_params::get(self.settings.cheats).womb)) << 4;
-        let wants = wants & here.map_or(0, |scene| crate::modules::fx_fit(scene, self.shade.art_wanted(current)));
+        let wants = here.map_or(0, |scene| crate::modules::fx_fit(scene, self.shade.art_wanted(current), wants));
         if unsafe { ASKED } == (current, wants) {
             return;
         }

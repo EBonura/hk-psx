@@ -57,8 +57,11 @@ fan and left only its lower sparks showing under it. The effects that follow the
 Those sizes are more than the three sectors the pool-fit check counts per carried package, so the two packs are
 *optional* (`host/code_modules.py` `OPTIONAL`): the build's guarantee (the worst room beside the three largest of the
 Shade's art, the Death clip and the respawn clips) leaves them out. `hk-module-publish` writes `HK_FX_FIT` per
-manifest scene: which of the two packs fit beside the scene's own modules and the Death and respawn clips, and which
-fit beside the Shade's art too. The guest asks for a pack only where it fits (`modules::fx_fit`, frame.rs
+manifest scene: the pool sectors left beside the scene's own modules and the Death and respawn clips, beside the
+Shade's art too, and beside the room less what its boss retires (one byte each), and `HK_FX_PACK_SECTORS`, each optional
+pack's size. The guest grants the packs it wants, in pack order, while they fit (2026-12-01: the earlier bits were
+filled in pack order whether a pack was wanted or not, so in King's Pass the unworn packs ahead of `art_womb` took its
+room and Glowing Womb's hatchlings were never drawn). The guest asks for a pack only where it fits (`modules::fx_fit`, frame.rs
 `carry_ability_art`; the Shade's row while its art is wanted there), so the guarantee is never spent on them. Where a
 pack does not fit the effect is not drawn (`HK_FX_LATE` counts the casts that wanted one).
 

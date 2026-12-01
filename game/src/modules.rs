@@ -222,25 +222,38 @@ pub fn retire_boss() {
 /// Every package host/code_modules.py `CARRIED` names can be asked for at once.
 const CARRY_SLOTS: usize = 8;
 static mut CARRIED: [(u8, u16); CARRY_SLOTS] = [(u8::MAX, u16::MAX); CARRY_SLOTS];
-/// Per manifest scene, which of the optional carried packs (the Knight's ability art, `art_fx`, `art_fx_spell`,
-/// `art_spell`, `art_thorns` then `art_womb`) fit in the pool beside the scene's own modules: bits 0 to 4 beside the Death
-/// and respawn clips, bits 5 to 9 beside those and the Shade's art as well (the build's guarantee), bits 10 to 14 beside the
-/// Death and respawn clips and the room less what its boss has given back (`retire_boss`). The build writes it
-/// into the image (host/hk-build/module_publish.rs).
+/// Per manifest scene, the pool sectors the optional carried packs (the Knight's ability art, `art_fx`, `art_fx_spell`,
+/// `art_spell`, `art_thorns` then `art_womb`) may take beside the scene's own modules: byte 0 beside the Death and
+/// respawn clips, byte 1 beside those and the Shade's art as well (the build's guarantee), byte 2 beside the Death and
+/// respawn clips and the room less what its boss has given back (`retire_boss`). The build writes it into the image
+/// (host/hk-build/module_publish.rs); until then every pack fits.
 #[no_mangle]
-pub static mut HK_FX_FIT: [u16; SCENE_MODULES.len()] = [0x3ff; SCENE_MODULES.len()];
-/// The optional packs that fit in `scene` now: `HK_FX_FIT`'s light row, or its full row while the
-/// Shade's art is wanted there (`shade`).
-pub fn fx_fit(scene: usize, shade: bool) -> u8 {
+pub static mut HK_FX_FIT: [u32; SCENE_MODULES.len()] = [0x00ff_ffff; SCENE_MODULES.len()];
+/// The pool sectors each optional pack reserves, in the order above (written by the build like `HK_FX_FIT`).
+#[no_mangle]
+pub static mut HK_FX_PACK_SECTORS: [u8; 5] = [0; 5];
+/// Of the optional packs `wants` asks for (bit k for pack k), the ones granted in `scene` now: taken in pack order while
+/// they fit `HK_FX_FIT`'s light row, or its full row while the Shade's art is wanted there (`shade`), so a pack that
+/// is not wanted never takes the room of one that is.
+pub fn fx_fit(scene: usize, shade: bool, wants: u8) -> u8 {
     let fit = unsafe { HK_FX_FIT[scene] };
     let retired = scene == unsafe { CURRENT } && !unsafe { RETIRED }.is_empty();
-    ((if retired {
-        fit >> 10
+    let row = if retired {
+        2
     } else if shade {
-        fit >> 5
+        1
     } else {
-        fit
-    }) & 31) as u8
+        0
+    };
+    let mut room = (fit >> (8 * row)) & 0xff;
+    let mut granted = 0;
+    for (k, &sectors) in unsafe { &*(&raw const HK_FX_PACK_SECTORS) }.iter().enumerate() {
+        if wants & (1 << k) != 0 && u32::from(sectors) <= room {
+            granted |= 1 << k;
+            room -= u32::from(sectors);
+        }
+    }
+    granted
 }
 /// Ask for carried data module `m` (one with its own chunk, host/code_modules.py
 /// `CARRIED`) to be resident whenever manifest scene `scene` is, or for no scene
