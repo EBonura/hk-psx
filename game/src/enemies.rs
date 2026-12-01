@@ -5877,6 +5877,9 @@ pub struct Events {
     pub dream_soul: u16,
     /// Of `hits`, the ones Thorns of Agony's strike made.
     pub thorn_hits: u16,
+    /// Of `hits` and `kills`, the ones a Glowing Womb hatchling made (the shared path; a boss's own counts them as hits).
+    pub womb_hits: u16,
+    pub womb_kills: u16,
 }
 // The pieces of an enemy's answer to the Knight that every family shares (shared/hk-sim
 // components.rs holds the rest): each family tests its own boxes, then calls these.
@@ -6969,6 +6972,8 @@ impl EnemyWorld {
             hurt: Hurt::Ignored,
             dream_soul: 0,
             thorn_hits: 0,
+            womb_hits: 0,
+            womb_kills: 0,
         };
         let body = [
             player.x - crate::PARAMS.half_width,
@@ -7223,6 +7228,9 @@ impl EnemyWorld {
                 Some(knight) => moss_knight::hurt_box(actor, knight, spec),
                 None => actor.bounds(spec),
             };
+            // What a Glowing Womb hatchling's `Enemy Range` and `Damager` meet (game/src/womb.rs): every enemy that answers
+            // a hit here, by the box the hits are tested against.
+            crate::womb::note_target(slot, actor.source_id, [actor.x, actor.y], bounds);
             // Gruz Mother answers the nail through its own box and phases, and
             // hurts from `Hero Damager` rather than its body.
             if let Some(mut boss) = actor.gruz() {
@@ -7414,6 +7422,7 @@ impl EnemyWorld {
                 let damage = attack.damage;
                 if attack.hits(bounds) {
                     let thorns = attack.source == hk_sim::hero_attack::Source::Thorns;
+                    let womb = attack.source == hk_sim::hero_attack::Source::Hatchling;
                     let params = if thorns {
                         // Thorns' `Thorn Hit` is attack type Generic, which no `Spell Vulnerable` tag lets past
                         // `IsBlockingByDirection`: it is refused as the nail is, from the side of the Knight the actor
@@ -7421,6 +7430,10 @@ impl EnemyWorld {
                         let (at, b) = (attack.centre(), bounds);
                         let cardinal = hk_sim::thorns::cardinal(b[0] / 2 + b[2] / 2 - at[0], b[1] / 2 + b[3] / 2 - at[1]);
                         actor.blocking_params(spec, cardinal)
+                    } else if womb {
+                        // A hatchling's `Damager` is Generic too, with `direction` 0 and no `circleDirection`: its hit
+                        // always comes from the right (`HitInstance.GetActualDirection`, cardinal 0).
+                        actor.blocking_params(spec, 0)
                     } else {
                         // A shut Blocker's shell turns the ball the way it turns
                         // the nail: `IsBlockingByDirection` answers for every
@@ -7437,11 +7450,14 @@ impl EnemyWorld {
                         Hit::Damaged => {
                             events.hits += 1;
                             events.thorn_hits += u16::from(thorns);
+                            events.womb_hits += u16::from(womb);
                             actor.health.flash = FLASH_TICKS;
                         }
                         Hit::Killed => {
                             events.hits += 1;
                             events.thorn_hits += u16::from(thorns);
+                            events.womb_hits += u16::from(womb);
+                            events.womb_kills += u16::from(womb);
                             events.kills += 1;
                             crate::actor_persistence::killed(actor.scene, actor.source_id);
                             if let Runtime::Blocker(b) = &mut actor.runtime {

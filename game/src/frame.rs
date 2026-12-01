@@ -210,7 +210,9 @@ impl Game {
             | u8::from(ability_fx::wants_spell(self.cast.has_fireball)) << 1
             | u8::from(ability_fx::wants_quake_scream(&self.cast)) << 2
             // Thorns of Agony worn: its counter's `Thorn Attack` (`art_thorns`).
-            | u8::from(hero_params::get(self.settings.cheats).thorns != 0) << 3;
+            | u8::from(hero_params::get(self.settings.cheats).thorns != 0) << 3
+            // Glowing Womb worn: its hatchlings (`art_womb`, game/src/womb.rs).
+            | u8::from(womb::wants_art(hero_params::get(self.settings.cheats).womb)) << 4;
         let wants = wants & here.map_or(0, |scene| crate::modules::fx_fit(scene, self.shade.art_wanted(current)));
         if unsafe { ASKED } == (current, wants) {
             return;
@@ -222,6 +224,7 @@ impl Game {
         crate::modules::carry(crate::modules::ART_FX_SPELL, here.filter(|_| wants & 2 != 0));
         crate::modules::carry(crate::modules::ART_SPELL, here.filter(|_| wants & 4 != 0));
         crate::modules::carry(crate::modules::ART_THORNS, here.filter(|_| wants & 8 != 0));
+        crate::modules::carry(crate::modules::ART_WOMB, here.filter(|_| wants & 16 != 0));
     }
     /// Screen darkness for the death fade, 0 (none) to 255 (black).
     pub fn death_shade(&self) -> u8 {
@@ -531,6 +534,7 @@ pub fn render(
     // The ability effects and then the slashes are the things that may go undrawn when the cache is
     // spoken for.
     let fx = !game.vitals.dead && !game.door.hidden() && ability_fx::request(&mut needed, &mut needed_len);
+    let hatchlings = womb::request(&mut needed, &mut needed_len);
     let slashes = hit_fx::request(&mut needed, &mut needed_len);
     let corpse_parts = crate::hurt_fx::request(&mut needed, &mut needed_len);
     if early {
@@ -598,6 +602,10 @@ pub fn render(
     // time (Vitals::invulnerable_pulse), whatever the frame rate.
     let pulse = game.vitals.invulnerable_pulse();
     let tint = (128 - u32::from(pulse) * 128 / u32::from(hk_sim::PULSE_TICKS)) as u8;
+    // Glowing Womb's hatchlings fly just behind the Knight (z 0.0041 to 0.0049 against his 0.004).
+    if hatchlings {
+        prims += womb::draw(camera);
+    }
     // The Dash Burst and the wings sit a hair behind the Knight (local z 0.001).
     if fx {
         prims += ability_fx::draw(&game.player, camera);
@@ -1070,6 +1078,7 @@ pub fn debug_reset(game: &mut Game, target: &mut Option<usize>) {
     game.enemies = enemies::EnemyWorld::new();
     game.vitals = game.settings.cheats.new_vitals(VITAL_PARAMS);
     thorns_reset();
+    womb::reset();
     // The pool is resident rather than a field of the world state, so replacing
     // that state no longer empties it. Same clearing, now said out loud.
     *world::particles::pool() = world::particles::Pool::new();
@@ -1228,6 +1237,26 @@ fn thorns_due(vitals: &hk_sim::Vitals, damage: u16) -> u16 {
         scene_sfx::play(scene_sfx::HERO_THORN_COUNTER);
     }
     strike
+}
+/// Glowing Womb's tick (game/src/womb.rs) with this frame's Knight, terrain and charms: the hit a hatchling lands, if any.
+/// `paused` is PlayerData `disablePause` (a conversation holds the Knight).
+#[inline(never)]
+fn womb_tick(game: &mut Game, r: &world::Region, room: &Room, paused: bool) -> Option<HeroHit> {
+    let hero = hero_params::get(game.settings.cheats);
+    // Fury of the Fallen at exactly one mask: `OnEnable` adds 5 to the hatchling's damage.
+    let fury = hero.fury.0 != 0 && game.vitals.health == hero.fury.2;
+    let at_bench = game.bench.at_bench();
+    let edge = game.state.edge_reader(r, room);
+    let world = womb::World {
+        scene: r.scene,
+        hero: [game.player.x, game.player.y],
+        paused,
+        at_bench,
+        fury,
+        edge_count: room.counts[5],
+        edge: &edge,
+    };
+    womb::tick(hero.womb, &mut game.vitals, &world)
 }
 /// `Counter Start` plays `Thorn Attack` on the Knight (`StopAnimationControl` until `Counter End`): the clip and its age
 /// while the counter runs and its `art_thorns` pack is resident; elsewhere his own pose stays.
@@ -1389,6 +1418,7 @@ pub fn simulate(
         runner_audio::reset();
         game.vitals = game.settings.cheats.new_vitals(VITAL_PARAMS);
         thorns_reset();
+        womb::reset();
         // Respawn at the last bench (standing at its seat) or the new-game spawn.
         let (spawn, facing, slot) = game
             .respawn
@@ -1433,6 +1463,8 @@ pub fn simulate(
             .finish_hazard_respawn(game.settings.cheats.params());
         // A strike due when the hazard hit is not struck after the respawn.
         thorns_reset();
+        // `HAZARD RELOAD` recycles the hatchlings.
+        womb::hazard_reload();
         *target = Some(game.safe.2);
     } else if !game.vitals.dead {
         let door_exit = game.door.tick(r.scene);
@@ -1943,6 +1975,11 @@ pub fn simulate(
             &game.settings.cheats,
             game.vitals.health,
         );
+        // Glowing Womb's hatchlings (game/src/womb.rs): the spawner, their bodies, and the one hit a hatchling lands this
+        // tick, which every receiver below takes as it takes a spell's.
+        if let Some(hit) = womb_tick(game, r, room, read_consumes) {
+            attacks.push(hit);
+        }
         if thorns != 0 {
             let mut hit = HeroHit::polygon(
                 hk_sim::hero_attack::Source::Thorns,
@@ -2519,6 +2556,8 @@ pub fn simulate(
         unsafe {
             HK_ENEMY_HITS += enemy_events.hits as u32;
             HK_THORN_HITS += enemy_events.thorn_hits as u32;
+            womb::HK_WOMB_ENEMY_HITS += enemy_events.womb_hits as u32;
+            womb::HK_WOMB_KILLS += enemy_events.womb_kills as u32;
             HK_ENEMY_KILLS += enemy_events.kills as u32;
             HK_SOUL = game.vitals.soul as u32;
         }
@@ -2710,6 +2749,10 @@ pub fn simulate(
             }
         }
     }
+    // A dying Knight's hatchlings end (`K HATCHLING END`) while his death plays.
+    if game.vitals.dead {
+        womb_tick(game, r, room, true);
+    }
     let fired = game.reveals.tick(&game.player, PARAMS, |controller, body| {
         world::reveal_trigger_reaches(r.scene, controller, body)
     });
@@ -2795,6 +2838,8 @@ fn take_gate(
     crate::hurt_fx::clear();
     ability_fx::clear();
     thorns_reset();
+    // `LEAVING SCENE`: the hatchlings alive go with the Knight as a count.
+    womb::leaving_scene(hero_params::get(game.settings.cheats).womb);
     game.geo.leave_scene(r.scene, geo::GEO_PARAMS);
     game.geo.reset_enemies(r.scene);
     game.vitals.add_blue_health(game.life.leave_scene());

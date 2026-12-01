@@ -55,10 +55,30 @@ impl IdleBuzz {
         acceleration_max: i32,
         range: &mut impl FnMut(i32, i32) -> i32,
     ) {
+        let buzz = BuzzRange {
+            speed_max,
+            acceleration: [0, acceleration_max],
+            roaming: [ROAMING_RANGE; 2],
+            wait: [WAIT_MIN, WAIT_MAX],
+        };
+        self.step_range(position, velocity, &buzz, range);
+    }
+    /// The DoBuzz shape with every argument the caller's: `KnightHatchling.DoBuzz(waitMin, waitMax, speedMax,
+    /// accelerationMin, accelerationMax, roamingRange)` (Assembly-CSharp IL). Below the roaming box an axis draws its
+    /// acceleration from `min..max`, above it from `-max..min`, inside from `-max..max`; the IdleBuzz action is this
+    /// with a minimum of 0 and a square box of `ROAMING_RANGE`.
+    pub fn step_range(
+        &mut self,
+        position: [i32; 2],
+        velocity: &mut [i32; 2],
+        buzz: &BuzzRange,
+        range: &mut impl FnMut(i32, i32) -> i32,
+    ) {
         let v = velocity;
+        let [acceleration_min, acceleration_max] = buzz.acceleration;
         for axis in 0..2 {
-            let low = position[axis] < self.start[axis] - ROAMING_RANGE;
-            let high = position[axis] > self.start[axis] + ROAMING_RANGE;
+            let low = position[axis] < self.start[axis] - buzz.roaming[axis];
+            let high = position[axis] > self.start[axis] + buzz.roaming[axis];
             if (low && v[axis] < 0) || (high && v[axis] > 0) {
                 self.accel[axis] = if low {
                     acceleration_max
@@ -66,29 +86,38 @@ impl IdleBuzz {
                     -acceleration_max
                 } / 2000;
                 v[axis] = psx_math::int32::mul_div_i32(v[axis], 8, 9); // /= 1.125
-                self.wait = range(WAIT_MIN, WAIT_MAX);
+                self.wait = range(buzz.wait[0], buzz.wait[1]);
             }
         }
         if self.wait <= 0 {
             for (axis, &at) in position.iter().enumerate() {
-                let (lo, hi) = if at < self.start[axis] - ROAMING_RANGE {
-                    (0, acceleration_max)
-                } else if at > self.start[axis] + ROAMING_RANGE {
-                    (-acceleration_max, 0)
+                let (lo, hi) = if at < self.start[axis] - buzz.roaming[axis] {
+                    (acceleration_min, acceleration_max)
+                } else if at > self.start[axis] + buzz.roaming[axis] {
+                    (-acceleration_max, acceleration_min)
                 } else {
                     (-acceleration_max, acceleration_max)
                 };
                 self.accel[axis] = range(lo, hi) / 2000;
             }
-            self.wait = range(WAIT_MIN, WAIT_MAX);
+            self.wait = range(buzz.wait[0], buzz.wait[1]);
         }
         if self.wait > 0 {
             self.wait -= ONE / 50;
         }
         v[0] += self.accel[0];
         v[1] += self.accel[1];
-        clamp(v, speed_max);
+        clamp(v, buzz.speed_max);
     }
+}
+/// DoBuzz's arguments: the per-axis speed clamp, the acceleration bounds (Q16 units a second squared, before the source's
+/// divide by 2000), the roaming half-box about the start and the wait between draws (Q16 seconds).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BuzzRange {
+    pub speed_max: i32,
+    pub acceleration: [i32; 2],
+    pub roaming: [i32; 2],
+    pub wait: [i32; 2],
 }
 pub fn clamp(v: &mut [i32; 2], max: i32) {
     for axis in v.iter_mut() {

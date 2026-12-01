@@ -110,6 +110,16 @@ SPELL_PALETTE_CLIP = 'Fireball1 Cast'
 # drawn grown back to their size like any body frame.
 THORN_CLIPS = ('Thorn Attack',)
 THORN_SLOT_SIDE = 64
+# Glowing Womb's hatchlings (game/src/womb.rs): the `Knight Hatchling` prefab (resources.assets 4832), whose tk2d library
+# (WOMB_LIBRARY) carries its normal clips and the Defender's Crest `D ...` set (charm 10, which the port has no system for:
+# not cooked). WOMB_CLIPS are the clips `KnightHatchling` plays, in hk_sim::hatchling::Clip's order; every distinct sprite of
+# them is cooked once, at the Knight's density (the largest, a `Burst` frame, is 53 texels wide), as the one clip WOMB_CLIP
+# in the `art_womb` pack (carried while the charm is worn), with the body palette the spell poses take, and the guest plays
+# each clip through `WOMB_SEQUENCE` (data/ability-art.rs `WOMB_CLIPS`: offset into it, frames, fps, wrap, loop start).
+WOMB_LIBRARY = 21691
+WOMB_CLIPS = ('Hatch', 'Fly', 'TurnToFly', 'Attack', 'TurnToAttack', 'Burst', 'Tele Start', 'Tele End', 'Rest Start',
+              'Rest End')
+WOMB_CLIP = 'Knight Hatchling'
 # Effects mapped to the bright palette without being fitted into it, so adding them leaves every earlier frame's
 # texels as they were: the slam and the heads are the same white and blue light as the fireball's.
 FX_PALETTE_FROZEN = ('Quake Slam', 'Scream Heads')
@@ -142,7 +152,8 @@ STREAM_PACKS = (('art_death', 'data/art-death.hk', ('Death',)),
                 ('art_fx', 'data/art-fx.hk', ('Dash Effect', 'Double Jump Wings', 'Wall Puff', 'Double Jump Flash')),
                 ('art_fx_spell', 'data/art-fx-spell.hk', ('Fireball Blast', 'Fireball Wall Impact')),
                 ('art_spell', 'data/art-spell.hk', ('Quake Slam', 'Scream Heads') + SPELL_CLIPS),
-                ('art_thorns', 'data/art-thorns.hk', THORN_CLIPS))
+                ('art_thorns', 'data/art-thorns.hk', THORN_CLIPS),
+                ('art_womb', 'data/art-womb.hk', (WOMB_CLIP,)))
 # One streamed frame's record at the head of its pack: offset into the pack's coded texels (u32), width and
 # height (u16), palette (u32) and the four bounds (i32, Q16): the guest's `Frame` field for field.
 STREAM_RECORD = '<IHHIiiii'
@@ -646,13 +657,35 @@ def cook():
         clips.append(dict(name=name, start=start, count=len(clip['frames']),
                           fps=int(clip['fps']), wrap=clip['wrapMode'], loop=int(clip.get('loopStart', 0))))
 
+    # Glowing Womb's hatchling (WOMB_CLIPS), after Thorns' counter: the last streamed pack. Each distinct sprite once, at the
+    # hatchling's own origin and unit scale.
+    library = source.read(resources.objects[WOMB_LIBRARY])
+    womb_by_name = {c['name']: c for c in library['clips']}
+    missing = [n for n in WOMB_CLIPS if n not in womb_by_name]
+    assert not missing, f'the Knight Hatchling library lost {missing}'
+    womb_sprites, womb_sequence, womb_table = [], [], []
+    for name in WOMB_CLIPS:
+        clip = womb_by_name[name]
+        womb_table.append((len(womb_sequence), len(clip['frames']), int(clip['fps']), clip['wrapMode'],
+                           int(clip.get('loopStart', 0))))
+        for frame in clip['frames']:
+            key = (frame['spriteCollection']['m_FileID'], frame['spriteCollection']['m_PathID'], frame['spriteId'])
+            if key not in womb_sprites:
+                womb_sprites.append(key)
+            womb_sequence.append(womb_sprites.index(key))
+    assert len(womb_sprites) < 256, 'WOMB_SEQUENCE holds bytes'
+    start = len(images)
+    for file_id, path_id, sprite_id in womb_sprites:
+        sprite({'m_FileID': file_id, 'm_PathID': path_id}, sprite_id)
+    clips.append(dict(name=WOMB_CLIP, start=start, count=len(womb_sprites), fps=12, wrap=0, loop=0))
+
     # One CLUT per group of clips that fits a single 256x256 quantizer sheet, so
     # every frame of one animation keeps one palette.
     effect_names = {name for name, _, _ in EFFECT_CLIPS} | {'Soul Burst', 'Heal Flash'} | {name for name, _, _, _ in EFFECT_LIBRARY_CLIPS}
     groups, current = [], []
     corpse_names = {name for name, _, _ in CORPSE_CLIPS}
     for clip in clips:
-        if clip['name'] in effect_names or clip['name'] in fx_names or clip['name'] in SPELL_CLIPS + THORN_CLIPS or clip['name'] in corpse_names:
+        if clip['name'] in effect_names or clip['name'] in fx_names or clip['name'] in SPELL_CLIPS + THORN_CLIPS + (WOMB_CLIP,) or clip['name'] in corpse_names:
             continue
         indices = list(range(clip['start'], clip['start'] + clip['count']))
         if shelf([images[i].size for i in current + indices]) is None:
@@ -770,7 +803,7 @@ def cook():
     # `quantize_alpha_coverage` decides it, then the nearest colour of that class in the palette.
     anchor = by_clip[SPELL_PALETTE_CLIP]['start']
     spell_clut = next(k for k, group in enumerate(groups) if anchor in group)
-    for name in SPELL_CLIPS + THORN_CLIPS:
+    for name in SPELL_CLIPS + THORN_CLIPS + (WOMB_CLIP,):
         clip = by_clip[name]
         for i in range(clip['start'], clip['start'] + clip['count']):
             image = images[i]
@@ -826,6 +859,9 @@ def cook():
         'pub const STREAM_PACKS:&[(usize,usize)]=&[' + ','.join(f'({start},{end - start})' for start, end in pack_ranges) + '];',
     ]
     lines.append(f'pub const FOCUS_EFFECT_LOOP_START:usize={effect_loop};')
+    # Glowing Womb's clips over the distinct sprites of WOMB_CLIP: (offset into WOMB_SEQUENCE, frames, fps, wrap, loop start).
+    lines.append('pub const WOMB_CLIPS:&[(u16,u8,u8,u8,u8)]=&[' + ','.join(f'({o},{n},{f},{w},{l})' for o, n, f, w, l in womb_table) + '];')
+    lines.append('pub const WOMB_SEQUENCE:&[u8]=&[' + ','.join(map(str, womb_sequence)) + '];')
     # The effect clips' frames: a frame is `FX_FRAMES[n]..FX_FRAMES[n + 1]` of the parts it was cut into, and clip
     # `FX_FIRST_CLIP + k` starts at frame `FX_CLIP_FRAMES[k]`.
     lines.append(f'pub const FX_FIRST_CLIP:usize={clips.index(by_clip[FX_CLIPS[0][0]])};')

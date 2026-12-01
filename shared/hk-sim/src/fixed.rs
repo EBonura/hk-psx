@@ -76,6 +76,24 @@ pub fn hypot(dx: i32, dy: i32) -> u32 {
     psx_math::WideU::mul(x, x).mul_add(y, y).isqrt()
 }
 
+/// Vector2.ClampMagnitude: scale down only when longer than `max`. Kept out of line: the Hollow Shade's chase and the
+/// Glowing Womb's hatchlings share it.
+#[inline(never)]
+pub fn clamp_magnitude(v: &mut [i32; 2], max: i32) {
+    let (x, y) = (v[0] >> 8, v[1] >> 8);
+    let limit = max >> 8;
+    let length_sq = sum_sq(x, y);
+    if length_sq <= square(limit) {
+        return;
+    }
+    // The truncated >>8 magnitude underestimates, so bias the divisor up by one
+    // to keep the scaled result at or under `max` when it is measured again.
+    let length = length_sq.isqrt().max(1) + 1;
+    // limit and length come from i32 values shifted by 8, so both fit i32.
+    v[0] = psx_math::int32::mul_div_i32(v[0], limit, length as i32);
+    v[1] = psx_math::int32::mul_div_i32(v[1], limit, length as i32);
+}
+
 /// One AudioSource's rolloff: full volume to `near`, a Hermite segment from 1 down to 0 at `far`
 /// (both in 1/16 units of distance from the camera), with the curve's end tangents `m0` and `m1`
 /// in thousandths of the segment. A linear rolloff is `m0 = m1 = -1000`.

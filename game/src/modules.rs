@@ -220,27 +220,27 @@ pub fn retire_boss() {
 /// Carried data: (module, manifest scene) pairs gameplay asked for, which the
 /// scene's gate loads like its own art (`carry`).
 /// Every package host/code_modules.py `CARRIED` names can be asked for at once.
-const CARRY_SLOTS: usize = 7;
+const CARRY_SLOTS: usize = 8;
 static mut CARRIED: [(u8, u16); CARRY_SLOTS] = [(u8::MAX, u16::MAX); CARRY_SLOTS];
 /// Per manifest scene, which of the optional carried packs (the Knight's ability art, `art_fx`, `art_fx_spell`,
-/// `art_spell` then `art_thorns`) fit in the pool beside the scene's own modules: bits 0 to 3 beside the Death and
-/// respawn clips, bits 4 to 7 beside those and the Shade's art as well (the build's guarantee), bits 8 to 11 beside the
+/// `art_spell`, `art_thorns` then `art_womb`) fit in the pool beside the scene's own modules: bits 0 to 4 beside the Death
+/// and respawn clips, bits 5 to 9 beside those and the Shade's art as well (the build's guarantee), bits 10 to 14 beside the
 /// Death and respawn clips and the room less what its boss has given back (`retire_boss`). The build writes it
 /// into the image (host/hk-build/module_publish.rs).
 #[no_mangle]
-pub static mut HK_FX_FIT: [u16; SCENE_MODULES.len()] = [0xff; SCENE_MODULES.len()];
+pub static mut HK_FX_FIT: [u16; SCENE_MODULES.len()] = [0x3ff; SCENE_MODULES.len()];
 /// The optional packs that fit in `scene` now: `HK_FX_FIT`'s light row, or its full row while the
 /// Shade's art is wanted there (`shade`).
 pub fn fx_fit(scene: usize, shade: bool) -> u8 {
     let fit = unsafe { HK_FX_FIT[scene] };
     let retired = scene == unsafe { CURRENT } && !unsafe { RETIRED }.is_empty();
     ((if retired {
-        fit >> 8
+        fit >> 10
     } else if shade {
-        fit >> 4
+        fit >> 5
     } else {
         fit
-    }) & 15) as u8
+    }) & 31) as u8
 }
 /// Ask for carried data module `m` (one with its own chunk, host/code_modules.py
 /// `CARRIED`) to be resident whenever manifest scene `scene` is, or for no scene

@@ -60,6 +60,7 @@ mod hud;
 mod reveal_masks;
 mod secret_breaks;
 mod spec_pool;
+mod womb;
 mod world;
 /// Offsets into the boot art chunk (host/build_guest.py `boot_art`).
 mod boot_art {

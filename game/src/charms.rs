@@ -111,6 +111,14 @@ pub enum Effect {
     /// Thorns of Agony: as a hit's recoil ends, the vines strike around the
     /// Knight for the nail's damage before Fragile Strength (`HeroParams::thorns`).
     Thorns,
+    /// Glowing Womb: `Hatchling Spawn`'s `Hatch Time` (ticks), `Soul Cost` and `Hatchling Max`, and the hatchling's
+    /// damage (`HeroParams::womb`, game/src/womb.rs).
+    Womb {
+        hatch_ticks: u16,
+        soul_cost: u16,
+        max: u8,
+        damage: u16,
+    },
 }
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/charms.rs"));
 
@@ -486,6 +494,12 @@ fn compose(s: &State, mut p: HeroParams) -> HeroParams {
             // `set_thorn_damage` reads PlayerData `nailDamage`: charm order puts this (12) before Fragile
             // Strength (25), so the nail here is still the unmultiplied one.
             Effect::Thorns => p.thorns = p.vitals.nail_damage,
+            Effect::Womb {
+                hatch_ticks,
+                soul_cost,
+                max,
+                damage,
+            } => p.womb = hk_sim::hatchling::WombParams { hatch_ticks, soul_cost, max, damage },
             Effect::None | Effect::SoulOnDamage { .. } => {}
         }
     }
@@ -1153,6 +1167,17 @@ mod tests {
         // Off without the charms.
         let bare = compose(&State::new(), hero_base());
         assert_eq!((bare.fury_damage(5, 1), bare.thorns), (5, 0));
+    }
+    #[test]
+    fn glowing_womb_composes_its_spawner_and_hatchling_numbers() {
+        const WOMB: usize = 22;
+        assert_eq!((State::charm(WOMB).name, State::charm(WOMB).cost), ("Glowing Womb", 2));
+        let mut s = owning(&[WOMB]);
+        assert_eq!(s.toggle(WOMB), Ok(true));
+        let p = compose(&s, hero_base());
+        // `Hatch Time` 4 s, `Soul Cost` 8, `Hatchling Max` 4 (FSM 22487) and `normalDetails.damage` 9.
+        assert_eq!(p.womb, hk_sim::hatchling::WombParams { hatch_ticks: 240, soul_cost: 8, max: 4, damage: 9 });
+        assert_eq!(compose(&State::new(), hero_base()).womb, hk_sim::hatchling::WombParams::OFF);
     }
     #[test]
     fn the_numeric_charms_set_the_source_values() {

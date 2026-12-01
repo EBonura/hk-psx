@@ -34,6 +34,8 @@ pub enum Source {
     DreamNail,
     /// Thorns of Agony's `Thorn Hit` (a `damages_enemy` of attack type Generic: a spell's answer).
     Thorns,
+    /// A Glowing Womb hatchling's `Damager` (`DamageEnemies` of attack type Generic, direction 0).
+    Hatchling,
 }
 
 /// The original's `AttackTypes` as a `damages_enemy` carries it: Nail 0, Generic 1, Spell 2. A receiver that reads the
@@ -42,7 +44,7 @@ pub enum Source {
 pub enum AttackType {
     /// The nail's slashes (tag `Nail Attack`).
     Nail,
-    /// Thorns of Agony's `Thorn Hit` (untagged).
+    /// Thorns of Agony's `Thorn Hit` and a hatchling's `Damager` (untagged).
     Generic,
     /// Vengeful Spirit's ball (tag `Hero Spell`) and the other spells' hits.
     Spell,
@@ -211,7 +213,7 @@ impl HeroHit {
     pub fn attack_type(&self) -> Option<AttackType> {
         match (self.class, self.source) {
             (Class::Slash, _) => Some(AttackType::Nail),
-            (Class::Spell, Source::Thorns) => Some(AttackType::Generic),
+            (Class::Spell, Source::Thorns | Source::Hatchling) => Some(AttackType::Generic),
             (Class::Spell, _) => Some(AttackType::Spell),
             (Class::Dream, _) => None,
         }
@@ -278,8 +280,9 @@ fn overlap(a: [i32; 4], b: [i32; 4]) -> bool {
 
 /// Vengeful Spirit's ball, up to three of Dive's or Wraiths' hits (they never
 /// overlap each other, but either can run while a ball flies), the nail swing
-/// the Dream Nail and Thorns of Agony's strike.
-pub const MAX_HITS: usize = 7;
+/// the Dream Nail, Thorns of Agony's strike and one Glowing Womb hatchling's (frame.rs takes one hatchling hit a tick;
+/// another in contact lands on the next).
+pub const MAX_HITS: usize = 8;
 
 /// This tick's live hero attacks, built once after the Knight has moved and
 /// swung, and read by every receiver. Only the first `len` slots are written,
