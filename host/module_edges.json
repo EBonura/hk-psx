@@ -27,22 +27,22 @@
   [
     "hk_psx::dialogue::prepare",
     "shop",
-    "hk_psx::sly::live::prepare"
-  ],
-  [
-    "hk_psx::dialogue::prepare",
-    "shop",
     "hk_psx::salubra::live::prepare"
   ],
   [
     "hk_psx::dialogue::prepare",
-    "toll",
-    "hk_psx::toll::live::prepare"
+    "shop",
+    "hk_psx::sly::live::prepare"
   ],
   [
     "hk_psx::dialogue::prepare",
     "toll",
     "hk_psx::stag::live::prepare"
+  ],
+  [
+    "hk_psx::dialogue::prepare",
+    "toll",
+    "hk_psx::toll::live::prepare"
   ],
   [
     "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
@@ -187,17 +187,22 @@
   [
     "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
     "pigeon",
-    "hk_psx::enemies::hornet_encounter::advance::world::terrain"
+    "hk_psx::enemies::Actor::advance_pigeon::world::terrain"
   ],
   [
     "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
     "pigeon",
-    "hk_psx::enemies::Actor::advance_pigeon::world::terrain"
+    "hk_psx::enemies::hornet_encounter::advance::world::terrain"
   ],
   [
     "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
     "vengefly",
     "hk_psx::enemies::Actor::advance_vengefly::world::terrain"
+  ],
+  [
+    "hk_psx::enemies::Actor::horizontal_recoil::world::terrain",
+    "fsm3_body",
+    "hk_sim::walker_fsm::WalkerFsm::horizontal_recoil"
   ],
   [
     "hk_psx::enemies::Actor::local_bounds",
@@ -257,7 +262,17 @@
   [
     "hk_psx::enemies::Actor::new",
     "vengefly",
+    "hk_sim::vengefly::Vengefly::facing_from"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
+    "vengefly",
     "hk_sim::vengefly::Vengefly::new"
+  ],
+  [
+    "hk_psx::enemies::Actor::step_walker_tree::world::terrain",
+    "fsm3_body",
+    "hk_sim::walker_fsm::WalkerFsm::step"
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
@@ -345,6 +360,26 @@
     "hk_sim::vengefly::Vengefly::took_damage"
   ],
   [
+    "hk_psx::enemies::RunnerRuntime::die",
+    "fsm3_body",
+    "hk_sim::walker_fsm::WalkerFsm::die"
+  ],
+  [
+    "hk_psx::enemies::RunnerRuntime::took_damage",
+    "fsm3_body",
+    "hk_sim::walker_fsm::WalkerFsm::took_damage"
+  ],
+  [
+    "hk_psx::enemies::walker_tree",
+    "fsm3_body",
+    "hk_sim::walker_fsm::WalkerFsm::new"
+  ],
+  [
+    "hk_psx::enemies::walker_tree",
+    "fsm3_body",
+    "hk_sim::walker_fsm::family_of"
+  ],
+  [
     "hk_psx::frame::interact",
     "cornifer",
     "hk_psx::mapper::live::tick"
@@ -367,22 +402,22 @@
   [
     "hk_psx::frame::interact",
     "shop",
-    "hk_psx::sly::live::tick"
-  ],
-  [
-    "hk_psx::frame::interact",
-    "shop",
     "hk_psx::salubra::live::tick"
   ],
   [
     "hk_psx::frame::interact",
-    "toll",
-    "hk_psx::toll::live::tick"
+    "shop",
+    "hk_psx::sly::live::tick"
   ],
   [
     "hk_psx::frame::interact",
     "toll",
     "hk_psx::stag::live::tick"
+  ],
+  [
+    "hk_psx::frame::interact",
+    "toll",
+    "hk_psx::toll::live::tick"
   ],
   [
     "hk_psx::frame::render",
@@ -548,6 +583,21 @@
     "hk_sim::fsm3::dispatch",
     "fsm3_body",
     "hk_sim::fsm3_ai::entry"
+  ],
+  [
+    "hk_sim::fsm3::dispatch",
+    "fsm3_body",
+    "hk_sim::fsm3_collider::entry"
+  ],
+  [
+    "hk_sim::fsm3::dispatch",
+    "fsm3_body",
+    "hk_sim::fsm3_combat::entry"
+  ],
+  [
+    "hk_sim::fsm3::dispatch",
+    "fsm3_body",
+    "hk_sim::fsm3_raycast::entry"
   ],
   [
     "hk_sim::fsm3::dispatch",
