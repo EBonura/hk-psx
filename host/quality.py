@@ -357,6 +357,36 @@ SCENE_TABLE = (
     # scene id 72): the plain grid is nine views; the pack stage was not run.
     {'scene_id': 72, 'scene_name': 'Room_Town_Stag_Station', 'file': 'level9',
      'runtime_bounds': [-1, -5, 71, 36], 'camera_global_bounds': [0, 0, 70, 35]},
+    # Scene ids 73 to 79 are the other Greenpath helper's (Fungus1_12, 13, 23, 24, 25, 26): actors.py wants the ids
+    # contiguous, so the rows below cook only once those are in the table.
+    # The last Greenpath rooms (12-01). Envelopes and cameras are tools/cook_scene_pack.py's `envelope`; every view of
+    # every one of them passed the view cook on the plain 24x16 grid with no split (figures in MEASURED_VIEW_LAYOUTS'
+    # note below), so none has a measured layout. Gate pairs (each spawn has ground under it, world.entry_ground_y):
+    # - Fungus1_28 (Howling Cliffs side, the Baldur Shell): left2 pairs with Fungus1_20_v02's right1; left1 names
+    #   Cliffs_01 (not admitted, dropped).
+    # - Fungus1_29 (the Massive Moss Charger): right1 pairs with Fungus1_11's left1, left1 with Fungus1_12's right1.
+    # - Fungus1_34, 35, 36 (Stone Sanctuary, the mask shard in 36): 34's left1 pairs with Fungus1_11's right1, its
+    #   door1 (a `Door Control` door, entered on UP) with 35's left1, 35's right1 with 36's left1.
+    # - Fungus1_37 (a bench room): left1 pairs with Fungus1_11's right2.
+    # - Fungus1_Slug (Unn): right1 pairs with Fungus1_26's left1. Every acid box in it spans the room's width, so past
+    #   the entry ledge the Knight needs Isma's Tear (not a first-part ability); Shape of Unn is Unn's to give.
+    # - Room_Slug_Shrine (the Lake of Unn bench, Quirrel): left1 pairs with Fungus1_26's door_SlugShrine.
+    {'scene_id': 80, 'scene_name': 'Fungus1_28', 'file': 'level155',
+     'runtime_bounds': [-2, -5, 151, 71], 'camera_global_bounds': [0, 0, 150, 70]},
+    {'scene_id': 81, 'scene_name': 'Fungus1_29', 'file': 'level156',
+     'runtime_bounds': [-2, -5, 87, 35], 'camera_global_bounds': [0, 0, 85, 34]},
+    {'scene_id': 82, 'scene_name': 'Fungus1_34', 'file': 'level160',
+     'runtime_bounds': [-2, -5, 121, 36], 'camera_global_bounds': [0, 0, 120, 35]},
+    {'scene_id': 83, 'scene_name': 'Fungus1_35', 'file': 'level161',
+     'runtime_bounds': [-2, -5, 122, 38], 'camera_global_bounds': [0, 0, 120, 37]},
+    {'scene_id': 84, 'scene_name': 'Fungus1_36', 'file': 'level162',
+     'runtime_bounds': [-2, -5, 31, 26], 'camera_global_bounds': [0, 0, 30, 25]},
+    {'scene_id': 85, 'scene_name': 'Fungus1_37', 'file': 'level163',
+     'runtime_bounds': [-2, -5, 46, 26], 'camera_global_bounds': [0, 0, 45, 25]},
+    {'scene_id': 86, 'scene_name': 'Fungus1_Slug', 'file': 'level164',
+     'runtime_bounds': [-1, -5, 72, 111], 'camera_global_bounds': [0, 0, 70, 110]},
+    {'scene_id': 87, 'scene_name': 'Room_Slug_Shrine', 'file': 'level36',
+     'runtime_bounds': [-1, -5, 46, 26], 'camera_global_bounds': [0, 0, 45, 25]},
 )
 SCENE_COUNT = len(SCENE_TABLE)
 SCENE_FILES = tuple(scene['file'] for scene in SCENE_TABLE)
@@ -567,6 +597,13 @@ MEASURED_VIEW_LAYOUTS = {
     'Fungus1_03': ((-2, -6, 22, 10), (22, -6, 46, 10), (46, -6, 70, 10), (70, -6, 82, 10),
                    (-2, 10, 22, 26), (22, 10, 34, 26), (34, 10, 46, 26), (46, 10, 70, 26), (70, 10, 82, 26),
                    (-2, 26, 22, 36), (22, 26, 46, 36), (46, 26, 70, 36), (70, 26, 82, 36)),
+    # The last Greenpath rooms (scene ids 80 to 87), measured 12-01 by tools/cook_scene_pack.py's view cook (the pack
+    # stage needs a whole cook's data/regions and was not run): every view of the plain grid passed the draw-packet
+    # reservation and the view budget with no split, so none is listed here. Worst view per scene (views; pages of
+    # 19; CLUT slots of 416; texture records; room bytes past its pages): Fungus1_28 35, 12, 147, 151, 67,136;
+    # Fungus1_29 12, 6, 154, 156, 67,968; Fungus1_34 18, 4, 112, 114, 47,876; Fungus1_35 18, 4, 109, 111, 56,776;
+    # Fungus1_36 4, 5, 128, 130, 47,504; Fungus1_37 4, 4, 126, 132, 48,460; Fungus1_Slug 32, 5, 113, 119, 59,568;
+    # Room_Slug_Shrine 4, 3, 105, 108, 42,032. No actor bank is configured for any of them.
 }
 # Scenes after the two hand-tuned ones use the grid over their catalog envelope.
 GRID_SCENE_LAYOUTS = {scene['scene_id']: MEASURED_VIEW_LAYOUTS.get(scene['scene_name'])

@@ -1,0 +1,102 @@
+name walk-fungus1-37-bench
+title Fungus1_37 both ways and its bench: from Fungus1_11's right2 (f37-from-11.mcd) in, along to the RestBench, sit and save, get up, back out by left1
+max_ticks 20000
+sync poll
+# f37-from-11.mcd: tools/seed_card.py --from-card fungus1-31-entry.mcd --scene 69 --region 1114 --x 53.5 --y 61.400625 --facing 1
+# (Fungus1_11, on the floor by its right2 at x 55 to 56, y 60 to 64; hk-walkplan reaches it from the top1 drop with jumps only).
+# Arrivals: Fungus1_37 left1 at (0.5, 6.40), Fungus1_11 right2 at (54.5, 61.40). Scene ids: Fungus1_11 69, Fungus1_37 85.
+# The hops to the bench are `hk-walkplan Fungus1_37 0.5 6.40 23.4 6.40 --tol 0.6` on the scene pack's view-cook edges
+# (tools/cook_scene_pack.py, 12-01), not on an integration build: re-plan there if a landing misses. Bench Control's
+# trigger is x 21.9 to 24.8 (RestBench level163:262 at x 23.4).
+card f37-from-11.mcd
+include title-continue.walk
+check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_AMBIENCE_SCENE == 69
+hold right until HK_AMBIENCE_SCENE == 85 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check in-37-from-11 x between 0 2 ; y between 6.2 6.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+probe gate-11-37 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+walk 2.99
+walk 2.56   # run-up
+walk 2.99   # take-off
+hold right+cross for 5
+hold right for 14
+wait until y between 6.24 6.54 timeout 240   # land at x 5.62 jump 1 5 19 from 2.990 6.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 7.00
+walk 6.57   # run-up
+walk 7.00   # take-off
+hold right+cross for 5
+hold right for 13
+wait until y between 6.24 6.54 timeout 240   # land at x 9.49 jump 1 5 18 from 7.001 6.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 9.06   # run-up
+walk 9.49   # take-off
+hold right+cross for 5
+hold right for 14
+wait until y between 6.24 6.54 timeout 240   # land at x 12.12 jump 1 5 19 from 9.491 6.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 13.50
+walk 13.07   # run-up
+walk 13.50   # take-off
+hold right+cross for 8
+hold right for 13
+wait until y between 6.24 6.54 timeout 240   # land at x 16.41 jump 1 8 21 from 13.502 6.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 17.24
+walk 16.81   # run-up
+walk 17.24   # take-off
+hold right+cross for 16
+hold right for 25
+wait until y between 6.24 6.54 timeout 240   # land at x 22.91 jump 1 16 41 from 17.237 6.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 23.4
+press up                                       # sit on the bench
+wait until HK_BENCH_RESTS ge 1 timeout 600
+check rested HK_BENCH_RESTS ge 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+wait 120
+press cross                                    # get up
+wait until HK_WALK_READY == 1 timeout 600
+# Back to left1: `hk-walkplan Fungus1_37 23.4 6.40 0.8 6.40 --tol 0.6`, then into the gate.
+walk 20.91
+walk 21.34   # run-up
+walk 20.91   # take-off
+hold left+cross for 12
+hold left for 22
+wait until y between 6.24 6.54 timeout 240   # land at x 16.21 jump -1 12 34 from 20.910 6.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 16.64   # run-up
+walk 16.21   # take-off
+hold left+cross for 8
+hold left for 15
+wait until y between 6.24 6.54 timeout 240   # land at x 13.03 jump -1 8 23 from 16.207 6.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 12.75
+walk 13.18   # run-up
+walk 12.75   # take-off
+hold left+cross for 8
+hold left for 15
+wait until y between 6.24 6.54 timeout 240   # land at x 9.57 jump -1 8 23 from 12.749 6.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 10.00   # run-up
+walk 9.57   # take-off
+hold left+cross for 5
+hold left for 13
+wait until y between 6.24 6.54 timeout 240   # land at x 7.08 jump -1 5 18 from 9.568 6.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 7.51   # run-up
+walk 7.08   # take-off
+hold left+cross for 5
+hold left for 13
+wait until y between 6.24 6.54 timeout 240   # land at x 4.59 jump -1 5 18 from 7.078 6.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 5.02   # run-up
+walk 4.59   # take-off
+hold left+cross for 5
+hold left for 13
+wait until y between 6.24 6.54 timeout 240   # land at x 2.10 jump -1 5 18 from 4.588 6.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 1.27
+hold left until HK_AMBIENCE_SCENE == 69 timeout 1800
+wait until HK_WALK_READY == 1 timeout 900
+check back-in-11 x between 53 55 ; y between 61.2 61.6 ; HK_DEATHS == 0
+probe gate-37-11 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS

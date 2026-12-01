@@ -1,4 +1,4 @@
-"""Recognize the two Crossroads Blockers for guest admission.
+"""Recognize the Blockers (the two in the Crossroads, Fungus1_28's `Blocker 1`) for guest admission.
 
 The controller lives in shared/hk-sim/src/blocker.rs; this module admits only a
 placement whose serialized shape matches the one that was read to write it.
@@ -18,6 +18,10 @@ Two placements are admitted and they differ in exactly one authored value:
 - Crossroads_ShamanTemple (`level76:14853`) authors the same bool true and the
   child is a bare `Transform`. Nothing can ever clear it, so that Blocker never
   sleeps again once it has opened.
+
+Fungus1_28's `Blocker 1` is the Crossroads_11_alt placement again but for one audio bool (FSM_SHA256 below). Its
+`Blocker 2` faces left (unmirrored root, `Facing Right` false) and takes the `Left` launch branch (X Speed -1 to -15,
+Shot Origin -2.76): no admitted placement does, so it stays an unadmitted record and its `Terrain Block` stays terrain.
 
 Both halves are checked, because the bool alone would admit a placement whose
 trigger child had been stripped without the authored value being updated, and
@@ -46,6 +50,11 @@ FSM_SHA256 = {
     '32194e421ca1a5ab7e2f1421620b0e2b534e0c2849edf2b9fde9d96e8a3a6c64': True,
     # Crossroads_ShamanTemple: the bool is authored true and nothing lowers it.
     '854257702c33b7f1441e6c4a530f488a3512f11e752476cacc7407c5e5ba4dd2': False,
+    # Fungus1_28 `Blocker 1` (level155): the Crossroads_11_alt FSM with one variable changed, `Action Audio` false
+    # where both Crossroads Blockers author it true. Only `Action?` reads it, and only to skip its
+    # `TransitionToAudioSnapshot` (2 s) before `Open`, which the port does not present on any Blocker (see
+    # `limitations`), so it runs as the Crossroads_11_alt Blocker does, Unalert Range child included.
+    '04a596faebf0c11c62b119fcdd98e496e727e5744ffcdd8ae0942847a9ef03e2': True,
 }
 # The whole component set, so a placement carrying anything this port does not
 # run stays an unadmitted record. There is no `DamageHero` here: the Blocker

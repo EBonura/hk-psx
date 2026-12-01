@@ -1,0 +1,19 @@
+name walk-fungus1-29-gate
+title Fungus1_29's right1 both ways: from Fungus1_11's left1 (f29-from-11.mcd) into the Massive Moss Charger's room and straight back out
+max_ticks 12000
+sync poll
+# f29-from-11.mcd: tools/seed_card.py --from-card fungus1-31-entry.mcd --scene 69 --region 1106 --x 1.5 --y 32.400625 --facing -1
+# (Fungus1_11, on the ledge by its left1 at x -1 to 0, y 31 to 35). A seeded fixture: hk-walkplan finds no jump from the
+# room's floors up to that ledge (nearest x 4.48, y 22.27), so it proves the gate, not the way to it.
+# Arrivals: Fungus1_29 right1 at (84.5, 14.40), Fungus1_11 left1 at (0.5, 32.40). Scene ids: Fungus1_11 69, Fungus1_29 81.
+card f29-from-11.mcd
+include title-continue.walk
+check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_AMBIENCE_SCENE == 69
+hold left until HK_AMBIENCE_SCENE == 81 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check in-29-from-11 x between 83 85 ; y between 14.2 14.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+probe gate-11-29 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+hold right until HK_AMBIENCE_SCENE == 69 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check back-in-11 x between 0 2 ; y between 32.2 32.6 ; HK_DEATHS == 0
+probe gate-29-11 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS

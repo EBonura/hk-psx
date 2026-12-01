@@ -1,0 +1,21 @@
+name walk-fungus1-slug-gate
+title Fungus1_Slug's right1 both ways: from Fungus1_26's left1 onto Unn's entry ledge and straight back out
+max_ticks 12000
+sync poll
+# PENDING (saved as .walk.pending so walk-compile skips it; rename to .walk once the card exists). NEEDS ITS CARD from the integration cook with the other helper's Fungus1_26 (scene 76) admitted: seed
+#   tools/seed_card.py --from-card fungus1-31-entry.mcd --output tools/cards/slug-from-26.mcd --scene 76 \
+#     --region <chunk_id of the Fungus1_26 view holding (1.5, 21.40)> --x 1.5 --y 21.400625 --facing -1
+# A seeded fixture: Fungus1_26's left1 lies across the acid lake from its right1, and below Fungus1_Slug's entry ledge
+# every Acid Box spans the room, so both need Isma's Tear; this proves the gate only. Arrivals: Fungus1_Slug right1 at
+# (69.5, 101.40), Fungus1_26 left1 at (0.5, 21.40). Scene ids: Fungus1_26 76, Fungus1_Slug 86.
+card slug-from-26.mcd
+include title-continue.walk
+check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_AMBIENCE_SCENE == 76
+hold left until HK_AMBIENCE_SCENE == 86 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check in-slug-from-26 x between 68.5 70.5 ; y between 101.2 101.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+probe gate-26-slug HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+hold right until HK_AMBIENCE_SCENE == 76 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check back-in-26 x between 0 2 ; y between 21.2 21.6 ; HK_DEATHS == 0
+probe gate-slug-26 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS

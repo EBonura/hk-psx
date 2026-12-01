@@ -1,0 +1,18 @@
+name walk-fungus1-34-gate
+title Fungus1_34's left1 both ways: from Fungus1_11's right1 (f34-from-11.mcd) into Stone Sanctuary's first room and straight back out
+max_ticks 12000
+sync poll
+# f34-from-11.mcd: tools/seed_card.py --from-card fungus1-31-entry.mcd --scene 69 --region 1108 --x 53.5 --y 39.400625 --facing 1
+# (Fungus1_11, on the floor by its right1 at x 55 to 56, y 38 to 42; hk-walkplan reaches it from the top1 drop with jumps only).
+# Arrivals: Fungus1_34 left1 at (0.5, 4.40), Fungus1_11 right1 at (54.5, 39.40). Scene ids: Fungus1_11 69, Fungus1_34 82.
+card f34-from-11.mcd
+include title-continue.walk
+check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_AMBIENCE_SCENE == 69
+hold right until HK_AMBIENCE_SCENE == 82 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check in-34-from-11 x between 0 2 ; y between 4.2 4.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+probe gate-11-34 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+hold left until HK_AMBIENCE_SCENE == 69 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check back-in-11 x between 53 55 ; y between 39.2 39.6 ; HK_DEATHS == 0
+probe gate-34-11 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS

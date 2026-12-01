@@ -1,0 +1,67 @@
+name walk-fungus1-36-mask
+title Fungus1_36 both ways and its Mask Shard: from Fungus1_35's right1 in, along to the shard, jump into it, back out by left1
+max_ticks 16000
+sync poll
+# PENDING (saved as .walk.pending so walk-compile skips it; rename to .walk once the card exists). NEEDS ITS CARD from the integration cook: seed
+#   tools/seed_card.py --from-card fungus1-31-entry.mcd --output tools/cards/f36-from-35.mcd --scene 83 \
+#     --region <chunk_id of the Fungus1_35 view holding (118.5, 16.40)> --x 118.5 --y 16.400625 --facing 1
+# The shard (Heart Piece, `Heart Container Control`, level162:129) sits at (18.0, 7.97); its touch circle is x 17.57 to
+# 18.57, y 7.52 to 8.52, about 4.2 units over the floor's standing height, so a jump held about 25 ticks reaches it.
+# Hops: `hk-walkplan Fungus1_36 0.5 3.40 18.0 3.39 --tol 0.4` and back `... 18.0 3.39 0.8 3.40 --tol 0.6` on the scene
+# pack's view-cook edges (not an integration build). Arrivals: Fungus1_36 left1 at (0.5, 3.40), Fungus1_35 right1 at
+# (119.5, 16.40). Scene ids: Fungus1_35 83, Fungus1_36 84.
+card f36-from-35.mcd
+include title-continue.walk
+check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_AMBIENCE_SCENE == 83 ; HK_PICKUPS_TAKEN == 0
+hold right until HK_AMBIENCE_SCENE == 84 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check in-36-from-35 x between 0 2 ; y between 3.2 3.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+probe gate-35-36 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+walk 1.88
+walk 1.45   # run-up
+walk 1.88   # take-off
+hold right+cross for 12
+hold right for 19
+wait until y between 3.24 3.54 timeout 240   # land at x 6.17 jump 1 12 31 from 1.883 3.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 5.74   # run-up
+walk 6.17   # take-off
+hold right+cross for 12
+hold right for 19
+wait until y between 3.24 3.54 timeout 240   # land at x 10.46 jump 1 12 31 from 6.171 3.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 10.03   # run-up
+walk 10.46   # take-off
+hold right+cross for 24
+hold right for 28
+wait until y between 3.24 3.54 timeout 240   # land at x 17.65 jump 1 24 52 from 10.459 3.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 18.07
+hold cross for 25
+wait until HK_PICKUPS_TAKEN ge 1 timeout 300
+wait until HK_WALK_READY == 1 timeout 600
+check shard HK_PICKUPS_TAKEN == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+walk 15.79
+walk 16.22   # run-up
+walk 15.79   # take-off
+hold left+cross for 16
+hold left for 25
+wait until y between 3.24 3.54 timeout 240   # land at x 10.12 jump -1 16 41 from 15.787 3.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 9.84
+walk 10.27   # run-up
+walk 9.84   # take-off
+hold left+cross for 12
+hold left for 19
+wait until y between 3.24 3.54 timeout 240   # land at x 5.55 jump -1 12 31 from 9.839 3.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 5.98   # run-up
+walk 5.55   # take-off
+hold left+cross for 12
+hold left for 19
+wait until y between 3.24 3.54 timeout 240   # land at x 1.26 jump -1 12 31 from 5.551 3.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+hold left until HK_AMBIENCE_SCENE == 83 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check back-in-35 x between 118.5 120.5 ; y between 16.2 16.6 ; HK_DEATHS == 0 ; HK_PICKUPS_TAKEN == 1
+probe gate-36-35 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
