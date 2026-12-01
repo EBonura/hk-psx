@@ -11,6 +11,40 @@ import subprocess
 import struct
 import sys
 from pathlib import Path
+
+
+def _install_bank_reads():
+    """Record every checkout file this process reads from here on (an audit hook), for the scene
+    bank memo's receipts (`memo_scene_bank`). Installed before the bank code is imported, so the
+    tables it parses at import are recorded too."""
+    root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))+os.sep
+    skipped=tuple(root+d+os.sep for d in ('.venv','.git'))
+    memo=os.environ.get('HK_COOK_MEMO')
+    if memo and memo!='off':skipped+=(os.path.abspath(memo)+os.sep,)
+    else:skipped+=(root+'.hkpsx'+os.sep+'cook-memo'+os.sep,)
+    reads=set();global _CALL_READS
+    _CALL_READS=None
+    def hook(event,args):
+        if event!='open':return
+        try:
+            path,mode,flags=args
+            if not isinstance(path,(str,bytes,os.PathLike)):return
+            if isinstance(mode,str):
+                if any(c in mode for c in 'wax+'):return
+            elif flags&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_APPEND):return
+            full=os.path.abspath(os.fsdecode(path))
+            if (full.startswith(root) and not full.startswith(skipped) and '__pycache__' not in full
+                    and not full.endswith('.pack-meta.pickle')):
+                reads.add(full)
+                if _CALL_READS is not None:_CALL_READS.add(full)
+        except Exception:
+            pass
+    sys.addaudithook(hook)
+    return reads
+
+
+_CALL_READS=None
+_BANK_READS=_install_bank_reads() if os.environ.get('HK_COOK_MEMO')!='off' else None
 from scene_bank import BOOT_SCENE, build_scene, compressed, fnv, stored_hash, aligned, compact_resident, bootstrap_atlases, texture_flags, with_texture_attributes, split_stream
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -384,7 +418,121 @@ def _worker_start(snapshot):
 
 
 def _worker_bank(scene,blend):
-    return scene,scene_bank(scene,_WORKER_META,blend)
+    return scene,memo_scene_bank(scene,_WORKER_META,blend)
+
+
+BANK_MEMO_FORMAT=b'HKSB2'
+
+
+def _bank_key(scene,meta,blend):
+    """What a scene's bank is computed from besides code, files and the report's other members:
+    the scene, its blend kinds and its own region rows (each names its room file's sha256).
+    `scene_bank` reads other scenes' rows only to look up its own chunks (validate_geometry)."""
+    rows=[r for r in sorted(meta['regions'],key=lambda r:r['chunk_id']) if r['scene_id']==scene]
+    digest=hashlib.sha256(BANK_MEMO_FORMAT)
+    digest.update(json.dumps([scene,sorted((str(k),v) for k,v in blend.items()),rows,sys.version],
+                             sort_keys=True,default=str).encode())
+    return digest.hexdigest()
+
+
+class _Members(dict):
+    """The report as `scene_bank` sees it, recording which top-level members it reads; anything
+    that sees all of it (iteration, items(), copying, printing, comparing) records them all."""
+    def __init__(self,meta):
+        dict.__init__(self,meta);self.seen=set()
+    def __getitem__(self,key):self.seen.add(key);return dict.__getitem__(self,key)
+    def get(self,key,default=None):self.seen.add(key);return dict.get(self,key,default)
+    def __contains__(self,key):self.seen.add(key);return dict.__contains__(self,key)
+    def _all(self):self.seen.add('\0all')
+    def __iter__(self):self._all();return dict.__iter__(self)
+    def keys(self):self._all();return dict.keys(self)
+    def items(self):self._all();return dict.items(self)
+    def values(self):self._all();return dict.values(self)
+    def __len__(self):self._all();return dict.__len__(self)
+    def copy(self):self._all();return dict(dict.items(self))
+    def __eq__(self,other):self._all();return dict.__eq__(self,other)
+    def __ne__(self,other):self._all();return dict.__ne__(self,other)
+    def __repr__(self):self._all();return dict.__repr__(self)
+    def __reduce_ex__(self,protocol):self._all();return (dict,(dict(dict.items(self)),))
+    __hash__=None
+
+
+def _member_digests(meta,members):
+    """sha256 of each named member of the report but its region rows, which the key holds for the
+    bank's own scene ('\0all': every member, the rows included, and the name set)."""
+    if '\0all' in members:members=set(meta)|{'\0names','\0all'}  # every row too
+    else:members=members-{'regions'}
+    out={}
+    for name in sorted(members):
+        value=sorted(meta) if name in ('\0names','\0all') else meta.get(name,'\0absent')
+        out[name]=sha(json.dumps(value,sort_keys=True,default=str).encode())
+    return out
+
+
+def _bank_deps(call_reads):
+    """Every checkout module this process has loaded and file it has read, with its sha256: a
+    superset of what the bank code ran or parsed. The cooked regions (data/regions/) count only
+    when this bank's computation read them: each is read afresh by the scene that owns it, so a
+    region of a scene this worker banked earlier does not tie this scene's entry to it."""
+    regions=str(ROOT/'data'/'regions')+os.sep
+    files={p for p in _BANK_READS if not p.startswith(regions)}|set(call_reads)
+    venv=str(ROOT/'.venv')+os.sep
+    for module in list(sys.modules.values()):
+        path=getattr(module,'__file__',None)
+        if path:
+            path=os.path.abspath(path)
+            if path.startswith(str(ROOT)+os.sep) and not path.startswith(venv):files.add(path)
+    deps={}
+    for path in sorted(files):
+        try:deps[rel(path)]=sha(Path(path).read_bytes())
+        except OSError:deps[rel(path)]=None
+    return deps
+
+
+def _deps_hold(deps):
+    for path,digest in deps.items():
+        try:current=sha((ROOT/path).read_bytes())
+        except OSError:current=None
+        if current!=digest:return False
+    return True
+
+
+def memo_scene_bank(scene,meta,blend):
+    """scene_bank(scene, meta, blend), answered from the cook memo (scene-bank/ under
+    host/quantize.py memo_root) when the same inputs were banked before and every module and
+    file the computing process had loaded or read is unchanged. A one-enemy edit changes the
+    rows of one scene, so the other scenes' banks are reused. Each entry also records the
+    report's other members the computation read, with their digests, and a hit needs those
+    unchanged (total_pack_bytes, for one, changes with every region). HK_COOK_MEMO=off disables it;
+    HK_COOK_MEMO_VERIFY=1 recomputes every hit and fails on any difference."""
+    import pickle,zlib
+    from quantize import memo_root
+    root=memo_root()
+    if root is None or _BANK_READS is None:
+        return scene_bank(scene,meta,blend)
+    key=_bank_key(scene,meta,blend)
+    path=root/'scene-bank'/key[:2]/key
+    try:entry=pickle.loads(zlib.decompress(path.read_bytes()))
+    except (OSError,zlib.error,pickle.UnpicklingError,EOFError):entry=None
+    if (isinstance(entry,dict) and entry.get('format')==BANK_MEMO_FORMAT
+            and _member_digests(meta,set(entry['members']))==entry['members'] and _deps_hold(entry['deps'])):
+        try:os.utime(path)
+        except OSError:pass
+        if os.environ.get('HK_COOK_MEMO_VERIFY')=='1':
+            fresh=scene_bank(scene,meta,blend)
+            if pickle.dumps(fresh,protocol=5)!=pickle.dumps(entry['value'],protocol=5):
+                raise ValueError(f'scene bank memo entry {key} (scene {scene}) differs from a fresh bank')
+        return entry['value']
+    global _CALL_READS
+    _CALL_READS=set()
+    seen=_Members(meta)
+    try:value=scene_bank(scene,seen,blend)
+    finally:call_reads,_CALL_READS=_CALL_READS,None
+    blob=zlib.compress(pickle.dumps({'format':BANK_MEMO_FORMAT,'members':_member_digests(meta,seen.seen),
+                                     'deps':_bank_deps(call_reads),'value':value},protocol=5),1)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    temp=path.with_name(f'{key}.{os.getpid()}.tmp');temp.write_bytes(blob);temp.replace(path)
+    return value
 
 
 def scene_banks(scene_ids,meta,metadata,blend_kinds):
@@ -394,7 +542,7 @@ def scene_banks(scene_ids,meta,metadata,blend_kinds):
     report exactly as this process holds it (world.generate() has edited it), pickled."""
     jobs=int(os.environ.get('HK_COOK_JOBS') or max(1,min((os.cpu_count() or 4)-2,8)))
     if jobs<=1 or len(scene_ids)<2:
-        return {scene:scene_bank(scene,meta,blend_kinds.get(scene,{})) for scene in scene_ids}
+        return {scene:memo_scene_bank(scene,meta,blend_kinds.get(scene,{})) for scene in scene_ids}
     import multiprocessing,pickle,tempfile
     from concurrent.futures import ProcessPoolExecutor
     with tempfile.NamedTemporaryFile(dir=ROOT/'.hkpsx',suffix='.pack-meta.pickle',delete=False) as handle:

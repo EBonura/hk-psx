@@ -41,7 +41,22 @@ SAMPLE, ITERS = 8000, 16
 HK_DARK_PRIOR = np.array([[20, 22, 30], [45, 50, 65], [90, 95, 110]], np.float64)
 EDGE_REACH = 2
 
+def _slack(a):
+    """`a` as a C-contiguous float64 array inside a buffer 64 bytes longer than it.
+
+    Accelerate's dgemm (numpy's BLAS on macOS) reads up to 16 bytes past the end of the left
+    operand of x@c.T when x has 9 mod 16 rows: a probe with x ending right before an
+    inaccessible page faults there every time (9, 25, 41, ... 1033 rows), and passes with 16
+    bytes of slack. In the cook that read faulted only when x happened to end at the end of a
+    mapping, which killed a region worker now and then (python3.13-2026-11-30-224316.ips). Same
+    values, shape and strides, so the same kernel and the same result."""
+    buffer = np.empty(a.size + 8, np.float64)
+    out = buffer[:a.size].reshape(a.shape)
+    out[...] = a
+    return out
+
 def _assign(x, c):
+    x, c = _slack(x), _slack(c)
     d = (x*x).sum(1)[:, None] - 2*x@c.T + (c*c).sum(1)[None, :]
     return d.argmin(1), d.min(1)
 
