@@ -186,9 +186,12 @@ def main():
     source = Source()
     areas, refused = survey(source, SCENE_TABLE)
     listed = area_list()
+    # An area event AreaTitleController's list does not hold (Fungus1_35's NOEYES_TEMPLE) has no areaID or
+    # subArea to give the guest: the title is refused and reported rather than given a guessed kind.
+    for a in [a for a in areas if a['event'] not in listed]:
+        refused.append({'scene': a['scene_name'], 'reason': f'area event {a["event"]} is not in AreaTitleController\'s list'})
+    areas = [a for a in areas if a['event'] in listed]
     for a in areas:
-        if a['event'] not in listed:
-            raise ValueError(f'area event {a["event"]} is not in AreaTitleController\'s list')
         a['area_id'], a['sub_area'] = listed[a['event']]
         if not a['sub_area'] and not 0 < a['area_id'] < 256:
             raise ValueError(f'area {a["event"]} has areaID {a["area_id"]}, which the guest cannot tell from none')
