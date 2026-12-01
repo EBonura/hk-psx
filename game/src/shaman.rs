@@ -418,17 +418,17 @@ mod live {
                     if talk == Talk::Meet {
                         sfx::voice(&[sfx::SHAMAN_01, sfx::SHAMAN_02, sfx::SHAMAN_03, sfx::SHAMAN_04]);
                     } else if talk == Talk::Summoned2 {
-                        sfx::voice(&[sfx::SHAMAN_03]);
+                        sfx::voice_one(sfx::SHAMAN_03);
                     } else {
-                        sfx::voice(&[sfx::SHAMAN_04]);
+                        sfx::voice_one(sfx::SHAMAN_04);
                     }
                 }
             }
             if now == Some(Phase::Summon(0)) && before != now {
-                sfx::voice(&[sfx::SHAMAN_CHARGING_SPELL]);
+                sfx::voice_one(sfx::SHAMAN_CHARGING_SPELL);
             }
             if now == Some(Phase::Appear(0)) && before != now {
-                sfx::voice(&[sfx::SHAMAN_SPELL]);
+                sfx::voice_one(sfx::SHAMAN_SPELL);
             }
         }
         unsafe {

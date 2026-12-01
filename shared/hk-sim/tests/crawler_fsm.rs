@@ -24,7 +24,8 @@ fn crawler() -> Crawler {
 
 #[test]
 fn every_admitted_instance_selects_its_own_checked_graph() {
-    assert_eq!(GRAPHS.len(), 12);
+    // The admitted Crawlers: Crossroads ten, Fungus1_20_v02 two, Fungus1_28 three.
+    assert_eq!(GRAPHS.len(), 15);
     for &(scene, source, _, _) in GRAPHS {
         assert!(Crawler::new(scene as usize, source, 1).is_some());
     }

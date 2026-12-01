@@ -361,6 +361,8 @@ def scene_bank(scene,meta,blend):
     def bank(cameras):
         raw,e=build_scene(scene,inputs,page_limit=MAX_PAGES,scenery_cap=48,dedup_mode='blob',share_pixel_planes=True,cameras=cameras)
         if e['changed_static_textures']:raise ValueError('Lossless bank unexpectedly resampled scenery')
+        # Each ramp band names its own sheet's tint slot (scene_grading.ramp_table).
+        raw=scene_grading.ramp_slot_bank(raw,e)
         raw,additive=scene_grading.additive_palettes(raw,e,meta,blend)
         e['additive_palettes']={str(p):k for p,k in sorted(additive.items())}
         e['geometry_packet_bound']=validate_geometry(raw,e,meta)

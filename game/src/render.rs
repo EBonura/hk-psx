@@ -160,6 +160,21 @@ unsafe extern "C" {
     #[link_name = "HK_RENDER_TEMPLATES"]
     static mut TEMPLATES: [QuadTextured; MAX_TEXTURES];
 }
+/// The texture templates. In a dev 8 MiB build they sit at an absolute address above 2 MiB, which module code may not
+/// name (the shared publisher bounds every module relocation by a section), so code inlined into a module reaches them
+/// through this resident call there; a retail build reads the static directly.
+#[cfg(feature = "dev-ram-8m")]
+#[inline(never)]
+fn templates() -> &'static mut [QuadTextured; MAX_TEXTURES] {
+    // SAFETY: single-threaded guest; the linker gives HK_RENDER_TEMPLATES its own range (host/dev_ram.py).
+    unsafe { &mut *(&raw mut TEMPLATES) }
+}
+#[cfg(not(feature = "dev-ram-8m"))]
+#[inline(always)]
+fn templates() -> &'static mut [QuadTextured; MAX_TEXTURES] {
+    // SAFETY: single-threaded guest.
+    unsafe { &mut *(&raw mut TEMPLATES) }
+}
 // host/dev_ram.py sizes the dev-high templates as SCENE_TEXTURE_CAPACITY x 40.
 const _: () = assert!(core::mem::size_of::<QuadTextured>() == 40);
 static mut PACKETS: [Packet; CAP] = [const { Packet::ZERO }; CAP];
@@ -464,12 +479,12 @@ pub fn init(
                 }
                 if t.is_streamed() {
                     STREAMED[i / 32] |= 1 << (i % 32);
-                    TEMPLATES[i] = ZERO;
+                    templates()[i] = ZERO;
                 } else {
                     let page = crate::disc::scene_page_base(bank) + t.page as usize;
                     let (x, y) = hk_cache::residency::page_xy(page);
                     let tp = TexturePage::new(x, y, TextureDepth::Bit4);
-                    TEMPLATES[i] = template(t, tp, t.u, t.v);
+                    templates()[i] = template(t, tp, t.u, t.v);
                 }
             }
             // The scene's shared draw pool, for warm_step; legacy rooms have none.
@@ -632,7 +647,7 @@ fn derive_draw(d: &Draw) -> u16 {
         let xy = &d.xy;
         let axis = xy[1] == xy[3] && xy[0] == xy[4] && xy[2] == xy[6] && xy[5] == xy[7];
         if axis && cover[0] <= 4 {
-            let uv = uv_rect(&TEMPLATES[texture]);
+            let uv = uv_rect(&templates()[texture]);
             let full = cover[0] == 1
                 && cover[4] == 0
                 && cover[5] == 0
@@ -773,7 +788,7 @@ fn collect_occluders(camera: (i32, i32)) {
                 }
                 [l, t, r, b]
             } else {
-                let uv = uv_rect(&TEMPLATES[d.texture()]);
+                let uv = uv_rect(&templates()[d.texture()]);
                 match (&mut *(&raw mut CORE_MAP_CACHE)).map(xy, uv.w, uv.h, core) {
                     Some(r) => r,
                     None => continue,
@@ -1370,7 +1385,7 @@ pub fn bind_animation(room: &Room, animation_ids: &[u16], early: bool) -> hk_cac
             let slot = animation_cache::slot(id);
             let (u, v) = animation_cache::uv(slot);
             let (px, py) = animation_cache::page(slot);
-            TEMPLATES[id as usize] = template(t, TexturePage::new(px, py, TextureDepth::Bit4), u, v);
+            templates()[id as usize] = template(t, TexturePage::new(px, py, TextureDepth::Bit4), u, v);
         }
     }
     stats
@@ -1435,7 +1450,7 @@ pub fn texture_flash(id: usize, verts: [(i16, i16); 4], tint: (u8, u8, u8)) {
         if STREAMED[id / 32] & (1 << (id % 32)) != 0 {
             animation_cache::slot(id as u16);
         }
-        let mut words = quad_words(&TEMPLATES[id], verts, tint, None, 128);
+        let mut words = quad_words(&templates()[id], verts, tint, None, 128);
         // Semi-transparent command bit, the silhouette CLUT, ABR 1 (B+F).
         words[0] |= 1 << 25;
         words[2] = (words[2] & 0xffff)
@@ -1502,7 +1517,7 @@ pub fn texture_sub(id: usize, verts: [(i16, i16); 4], tint: (u8, u8, u8), rect: 
         if STREAMED[id / 32] & (1 << (id % 32)) != 0 {
             animation_cache::slot(id as u16);
         }
-        let t = &TEMPLATES[id];
+        let t = &templates()[id];
         let (u, v) = (
             (t.uv0_clut & 255) as u8 + rect[0],
             ((t.uv0_clut >> 8) & 255) as u8 + rect[1],
@@ -1790,7 +1805,7 @@ fn draw_scenery_xy(draw: usize, xy: [i32; 8], camera: (i32, i32)) -> u32 {
                 0
             };
         PACKETS[USED].write_plain(quad_words(
-            &TEMPLATES[d.texture()],
+            &templates()[d.texture()],
             verts,
             d.tint(),
             None,
@@ -1854,7 +1869,7 @@ pub fn texture_material_alpha(id: usize, verts: [(i16, i16); 4], tint: (u8, u8, 
         if STREAMED[id / 32] & (1 << (id % 32)) != 0 {
             animation_cache::slot(id as u16);
         }
-        let mut words = quad_words(&TEMPLATES[id], verts, tint, None, 128);
+        let mut words = quad_words(&templates()[id], verts, tint, None, 128);
         if material == SOURCE_ALPHA_COVERAGE {
             words[4] &= !(3 << 21);
         }
@@ -2177,7 +2192,7 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
                 n += ramp_band(d, f.min(256), v);
                 continue;
             }
-            let t = &TEMPLATES[d.texture()];
+            let t = &templates()[d.texture()];
             let uv = uv_rect(t);
             let opacity = OPACITIES[i] as u16 | if flags & BLACK_AVERAGE != 0 { 256 } else { 0 };
             if flags & LEGAL_EXTENT != 0 || scenery_geometry::legal(&v) {
@@ -2383,7 +2398,8 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
 }
 /// Material byte of an alpha-ramp band (host/ramps.py): an untextured
 /// gouraud band whose tint bytes are its alphas at its two edges and its
-/// colour kind (0 black, 1 the scene's Sprites/Lit sheet colour, 2 its unlit one).
+/// colour (0 black, else one more than its sheet's slot in the scene's tint
+/// table, host/scene_grading.py `ramp_table`).
 const RAMP: u8 = 2;
 /// The alphas where `ramp_band`'s rule changes (host/ramps.py SPLIT_ALPHAS):
 /// add or subtract below the first, an average with the tint first from the
@@ -2391,9 +2407,9 @@ const RAMP: u8 = 2;
 const RAMP_NET_BELOW: i32 = 64;
 const RAMP_TINT_FIRST: i32 = 128;
 const RAMP_FLAT: i32 = 240;
-/// The bound scene's sheet colours (Sprites/Lit, unlit) and its mean graded
+/// The bound scene's sheet colours, one per tint slot, and its mean graded
 /// scenery colour, the stand-in for what is behind a sheet.
-static mut RAMP_TINTS: [[u8; 3]; 2] = [[0; 3]; 2];
+static mut RAMP_TINTS: &[[u8; 3]] = &[];
 static mut RAMP_MEAN: [u8; 3] = [0; 3];
 /// Per screen row, the original's blend of the ramp bands drawn so far this
 /// frame across the whole screen width over the scene mean (undimmed): the
@@ -2413,7 +2429,7 @@ pub fn bind_ramps(scene: usize) {
     #[cfg(not(any(feature = "hero-light", feature = "hero-vignette")))]
     let (tints, mean) = {
         let _ = scene;
-        ([[0u8; 3]; 2], [0u8; 3])
+        (&[] as &[[u8; 3]], [0u8; 3])
     };
     unsafe {
         RAMP_TINTS = tints;
@@ -2457,7 +2473,12 @@ unsafe fn ramp_band(d: &Draw, factor: u32, v: [(i32, i32); 4]) -> u32 {
         backdrop.fill(RAMP_MEAN);
     }
     let dim = |c: [u8; 3]| c.map(|x| (x as i32 * factor as i32) >> 8);
-    let full = if d.tint[2] == 0 { [0; 3] } else { RAMP_TINTS[(d.tint[2] as usize - 1) & 1] };
+    // The cook gives every coloured band a slot of its scene's table.
+    let tints: &[[u8; 3]] = RAMP_TINTS;
+    let full = match (d.tint[2] as usize).checked_sub(1) {
+        Some(slot) => tints.get(slot).copied().unwrap_or([0; 3]),
+        None => [0; 3],
+    };
     let tint = dim(full);
     let (a0, a1) = (d.tint[0] as i32, d.tint[1] as i32);
     // Alpha at a row edge, the one nearer the first edge first.

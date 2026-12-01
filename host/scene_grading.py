@@ -253,33 +253,96 @@ def scenery_mean(raw, entry, grade, actors, additive=()):
     return [t / count for t in total] if count else [0.0, 0.0, 0.0]
 
 
-def ramp_colours(entry, grade, mean):
-    """([lit tint, unlit tint], mean) colours 0..255 of the scene's
-    alpha-ramp sheets (host/ramps.py), or None when it has none. A sheet blends
-    B*(1 - a) + T*a. T is the sheets' tint through the scene's grade (ambient
-    too for Sprites/Lit), one per shader (the draw's kind picks it); `mean` is
-    the scene's mean graded scenery colour, the guest's stand-in for B (as for
-    the vignette). The coloured sheets of a scene that share a shader share one
-    tint."""
-    colours, any_ramp = {1: set(), 2: set()}, False
-    for room in entry['source_rooms']:
-        draws = json.loads((ROOT / f"data/regions/region-{room['chunk_id']:03}/scene.json").read_text())['draws']
-        for d in draws:
-            r = d.get('ramp')
-            if r is None:
+# A ramp draw record (host/ramps.py, cook.py) is 44 bytes: its colour byte
+# (tint[2]) is at 42 and its material byte (ramps.RAMP) at 43.
+RAMP_COLOUR_BYTE = 42
+RAMP_MATERIAL = 2
+# The guest stores a ramp band's colour slot in a byte.
+MAX_RAMP_SLOTS = 255
+
+
+def ramp_sheets(chunks):
+    """Per room of `chunks`, its scenery draws' ramp tints: (kind, rgb) for a
+    ramp band (host/ramps.py; kind 0 black, 1 Sprites/Lit, 2 unlit), None
+    for any other draw."""
+    rooms = []
+    for chunk in chunks:
+        draws = json.loads((ROOT / f"data/regions/region-{chunk:03}/scene.json").read_text())['draws']
+        rooms.append([(d['ramp']['kind'], tuple(d['ramp']['rgb'])) if d.get('ramp') else None for d in draws])
+    return rooms
+
+
+def ramp_table(rooms):
+    """The scene's ramp tint table, `rooms` from ramp_sheets: (kind, rgb)
+    per slot, None for an empty one, or None when the scene has no ramp. A
+    band's colour byte is 0 for black, else its slot plus one. Slot 0 holds
+    the scene's first Sprites/Lit tint and slot 1 its first unlit tint, which
+    is the byte the region cook wrote (the kind), so a scene with at most one
+    tint per shader keeps its bytes; every other tint (Fungus1_26 has two
+    unlit ones) follows in (kind, rgb) order. "First" is the least in that
+    order. Each sheet keeps its own tint: none is merged or averaged."""
+    tints = {t for room in rooms for t in room if t is not None}
+    if not tints:
+        return None
+    coloured = sorted(t for t in tints if t[0] != 0)
+    firsts = [next((t for t in coloured if t[0] == kind), None) for kind in (1, 2)]
+    table = firsts + [t for t in coloured if t not in firsts]
+    if len(table) > MAX_RAMP_SLOTS:
+        raise ValueError(f'{len(table)} ramp tints, a colour byte holds {MAX_RAMP_SLOTS}')
+    return table
+
+
+def ramp_slot_bank(raw, entry, rooms=None):
+    """The bank `raw` (scene_bank.build_scene, `entry` its record) with each
+    ramp band's colour byte set to its sheet's slot in the scene's
+    ramp_table, after the bank is built and verified against its rooms, as
+    additive_palettes edits palettes: the room files and their hashes stay
+    the region cook's. A bank with at most one tint per shader is returned
+    unchanged. A band record the bank shares between draws of different
+    slots is refused. `rooms`: ramp_sheets of entry['source_rooms'] (read
+    from their scene.json when None)."""
+    if rooms is None:
+        rooms = ramp_sheets([room['chunk_id'] for room in entry['source_rooms']])
+    table = ramp_table(rooms)
+    if table is None:
+        return raw
+    slot = {t: i + 1 for i, t in enumerate(table) if t is not None}
+    s = entry['sections']
+    out, chosen = bytearray(raw), {}
+    for local, (room, sheets) in enumerate(zip(entry['source_rooms'], rooms)):
+        desc = struct.unpack_from('<10I', raw, s['rooms']['offset'] + 40 * local)
+        if desc[0] != room['chunk_id'] or desc[1] != len(sheets):
+            raise ValueError(f"ramp slots: bank room {room['chunk_id']} does not match its scene.json")
+        for i, t in enumerate(sheets):
+            if t is None:
                 continue
-            any_ramp = True
-            if r['kind'] in colours:
-                colours[r['kind']].add(tuple(r['rgb']))
-    if not any_ramp:
+            gid = struct.unpack_from('<H', raw, desc[5] + i * 2)[0]
+            rec = s['draws']['offset'] + gid * 44
+            if raw[rec + 43] != RAMP_MATERIAL or raw[rec + RAMP_COLOUR_BYTE] != t[0]:
+                raise ValueError(f"ramp slots: room {room['chunk_id']} draw {i} is not the ramp band scene.json names")
+            want = 0 if t[0] == 0 else slot[t]
+            if chosen.setdefault(gid, want) != want:
+                raise ValueError(f"ramp slots: bank draw {gid} is shared by bands of slots {chosen[gid]} and {want}")
+            out[rec + RAMP_COLOUR_BYTE] = want
+    return bytes(out)
+
+
+def ramp_colours(entry, grade, mean):
+    """(slot colours, mean) 0..255 for the scene's alpha-ramp sheets
+    (host/ramps.py), or None when it has none. A sheet blends
+    B*(1 - a) + T*a. T is the sheet's own tint through the scene's grade
+    (ambient too for Sprites/Lit), one per ramp_table slot (a band's colour
+    byte picks it); `mean` is the scene's mean graded scenery colour, the
+    guest's stand-in for B (as for the vignette). An empty slot is black
+    through the grade of its shader."""
+    table = ramp_table(ramp_sheets([room['chunk_id'] for room in entry['source_rooms']]))
+    if table is None:
         return None
     to8 = lambda rgb: [min(255, max(0, int(c * 255 + 0.5))) for c in rgb]
     add = []
-    for kind, tints in sorted(colours.items()):
-        if len(tints) > 1:
-            raise ValueError(f"scene {entry['scene_id']}: kind {kind} ramp sheets with {len(tints)} tints, the guest holds one: {sorted(tints)}")
-        rgb = list(next(iter(tints))) if tints else [0.0, 0.0, 0.0]
-        add.append(to8(grade.scenery(rgb) if kind == 1 else grade.camera(rgb)))
+    for i, t in enumerate(table):
+        kind, rgb = t if t is not None else (i + 1, (0.0, 0.0, 0.0))
+        add.append(to8(grade.scenery(list(rgb)) if kind == 1 else grade.camera(list(rgb))))
     return add, to8(mean)
 
 
@@ -383,10 +446,11 @@ def write_rust(meta, means=None, fogs=None):
             '// vignette_rgb: what full vignette alpha subtracts (the scene\'s mean graded scenery colour).\n'
             '#[derive(Clone,Copy)]\npub struct SceneLight{pub rgb:[u8;3],pub vignette_q8:u16,pub vignette_rgb:[u8;3]}\n'
             'pub const SCENE_LIGHTS:&[SceneLight]=&[\n' + '\n'.join(rows) + '\n];\n'
-            '// The scenes with alpha-ramp sheets (host/ramps.py): scene id, the graded sheet colours (Sprites/Lit sheets,\n'
-            '// then unlit ones) and the mean graded scenery colour, the stand-in for what is behind a sheet (ramp_colours).\n'
-            'pub const SCENE_FOGS:&[(u8,[[u8;3];2],[u8;3])]=&[\n'
-            + ''.join(f'({k},[[{a[0][0]},{a[0][1]},{a[0][2]}],[{a[1][0]},{a[1][1]},{a[1][2]}]],[{m[0]},{m[1]},{m[2]}]), // {report["scenes"][str(k)]["scene_name"]}\n'
+            '// The scenes with alpha-ramp sheets (host/ramps.py): scene id, the graded sheet colour of each tint slot (a\n'
+            '// band\'s colour byte less one: the first Sprites/Lit tint, the first unlit one, then the others, ramp_table)\n'
+            '// and the mean graded scenery colour, the stand-in for what is behind a sheet (ramp_colours).\n'
+            'pub const SCENE_FOGS:&[(u8,&[[u8;3]],[u8;3])]=&[\n'
+            + ''.join(f'({k},&[{",".join(f"[{c[0]},{c[1]},{c[2]}]" for c in a)}],[{m[0]},{m[1]},{m[2]}]), // {report["scenes"][str(k)]["scene_name"]}\n'
                       for k, (a, m) in sorted((fogs or {}).items())) + '];\n')
     if not RUST.is_file() or RUST.read_text() != text:
         RUST.write_text(text)

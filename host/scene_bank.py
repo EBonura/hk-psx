@@ -356,9 +356,11 @@ def ordered_pack(rectangles,weights,page_limit=None,max_extra=MAX_EXTRA_PAGES):
         adjacent.setdefault(a,{})[b]=w;adjacent.setdefault(b,{})[a]=w
     cache={}
     def fit(members):
+        # A copy: the caller installs it as a page layout and a later move deletes
+        # from that layout, which must not change the cached packing of this set.
         key=frozenset(members)
         if key not in cache:cache[key]=pack_one_page([(rects[i][0],rects[i][1],i)for i in key])
-        return cache[key]
+        return None if cache[key]is None else dict(cache[key])
     def together(p,page,skip=None):
         return sum(w for q,w in adjacent.get(p,{}).items()if assign[q]==page and q!=skip)
     order=sorted(adjacent,key=lambda p:(-sum(adjacent[p].values()),p))
@@ -399,6 +401,10 @@ def ordered_pack(rectangles,weights,page_limit=None,max_extra=MAX_EXTRA_PAGES):
     live=[page for page in pages if layouts[page]]
     renumber={old:new for new,old in enumerate(live)}
     placements=[(i,renumber[assign[i]],x,y,rects[i][0],rects[i][1])for page in live for i,(x,y)in sorted(layouts[page].items())]
+    placed=sorted(i for i,*_ in placements)
+    if placed!=sorted(rects):
+        missing=sorted(set(rects)-set(placed));twice=sorted({i for i in placed if placed.count(i)>1})
+        raise ValueError(f'ordered_pack lost planes {missing} and placed {twice} twice ({len(rects)} planes, {len(live)} pages)')
     after=cut_weight(assign,weights)
     if after>before:
         return base_pages,base,{'weight_cut_before':before,'weight_cut_after':before,'moved':0,'extra_pages':0,'fallback':True}

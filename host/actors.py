@@ -840,7 +840,7 @@ def generated_actor_records(region):
                 raise ValueError('FsmActor with a serialized body collider: ' + actor['source'])
             colliders = [{'bounds': list(actor['position'][:2]) * 2}]
         if not colliders or any(collider['bounds'] != colliders[0]['bounds'] for collider in colliders):
-            raise ValueError('actor requires unsupported distinct body colliders')
+            raise ValueError('actor requires unsupported distinct body colliders: ' + actor['source'])
         # A controller may answer the nail differently from its HealthManager,
         # and the False Knight does: `Check Health` restores the body instead of
         # letting it die, and `hasSpecialDeath` is the death sequence its own
@@ -1150,7 +1150,10 @@ def generated_actor_records(region):
             # The tree owns the clip and the box; nothing walks.
             speed, turn_ticks, turn_cooldown_ticks = 0, 0, 0
             initial_direction, random_start_direction = -1, False
-            rotation_q16 = control['rotation_q16']
+            # A `turns` family (the Plant Turret) may stand at any angle; the placement word carries quarter turns
+            # only, so the nearest quarter seats it and the tree's own rotation turns it from there (OPEN.md).
+            quarter = 90 * 65536
+            rotation_q16 = ((control['rotation_q16'] + quarter // 2) // quarter) * quarter % (4 * quarter)
         elif control['kind'] == 'WalkLeftRight':
             controller = 'hk_sim::ActorController::Crawler'
             speed, turn_ticks, turn_cooldown_ticks = control['speed'], control['turn_ticks'], control['turn_cooldown_ticks']

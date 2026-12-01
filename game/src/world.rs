@@ -313,7 +313,8 @@ fn actor_placement(object: &meta::Object<'_>) -> hk_sim::ActorPlacement {
         start_alert: flags & 4 != 0,
         start_right: flags & 8 != 0,
         rotation_q16: ((flags >> 8) & 3) as i32 * 90 * hk_sim::ONE,
-        state: (((flags >> 10) & 0x3ff) * 4) as u16,
+        // Payload word 0's high half: the family actor's state offset in words.
+        state: ((object.extra(0) as u32 >> 16) * 4) as u16,
         // Payload word 0's second byte (tools/world_metadata.py): the journal name its death records, plus one.
         journal: ((object.extra(0) >> 8) as u8).wrapping_sub(1),
     }

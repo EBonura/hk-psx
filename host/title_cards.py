@@ -156,6 +156,12 @@ def check_card_font(lines, boss_lines):
                          'host/hk-cook/src/font_strip.rs and cook again')
 
 
+# The title list as it stood when the port's `port.areaTitle` (a title index into this list, plus one) was retired
+# for `currentArea`: old saves still carry that index, so its migration reads this frozen order, never the live one
+# (admitting Fungus1_26 put ACID_LAKE first and shifted every live index).
+LEGACY_EVENTS = ('CROSSROADS', 'DIRTMOUTH', 'GREENPATH', 'KINGSPASS', 'SHAMANTEMPLE', 'FALSE_KNIGHT', 'MAWLEK', 'BIGFLY')
+
+
 def rust(areas, events, lines, area_ids=None):
     """`area_ids`: each event's AreaTitleController `areaID` (0 for a boss title), the encoding of PlayerData
     `currentArea` the guest's title card reads and writes."""
@@ -169,6 +175,9 @@ def rust(areas, events, lines, area_ids=None):
     ids = [(area_ids or {}).get(key, 0) for key in events]
     out.append('/// Each title\'s AreaTitleController `areaID`, the value PlayerData `currentArea` holds; 0 for a boss.')
     out.append(f'pub const AREA_IDS:[u8;{len(events)}]=[{",".join(map(str, ids))}];')
+    legacy = [(area_ids or {}).get(key, 0) for key in LEGACY_EVENTS]
+    out.append('/// AREA_IDS in the frozen order of the retired `port.areaTitle` (host/title_cards.py LEGACY_EVENTS).')
+    out.append(f'pub const LEGACY_AREA_IDS:[u8;{len(LEGACY_EVENTS)}]=[{",".join(map(str, legacy))}];')
     out.append(f'pub static AREAS:[Area;{len(areas)}]=[')
     for a in areas:
         trig = 'None' if a['trigger'] is None else 'Some([' + ','.join(str(round(v * ONE)) for v in a['trigger']) + '])'
@@ -186,9 +195,12 @@ def main():
     source = Source()
     areas, refused = survey(source, SCENE_TABLE)
     listed = area_list()
+    # An area event AreaTitleController's list does not hold (Fungus1_35's NOEYES_TEMPLE) has no areaID or
+    # subArea to give the guest: the title is refused and reported rather than given a guessed kind.
+    for a in [a for a in areas if a['event'] not in listed]:
+        refused.append({'scene': a['scene_name'], 'reason': f'area event {a["event"]} is not in AreaTitleController\'s list'})
+    areas = [a for a in areas if a['event'] in listed]
     for a in areas:
-        if a['event'] not in listed:
-            raise ValueError(f'area event {a["event"]} is not in AreaTitleController\'s list')
         a['area_id'], a['sub_area'] = listed[a['event']]
         if not a['sub_area'] and not 0 < a['area_id'] < 256:
             raise ValueError(f'area {a["event"]} has areaID {a["area_id"]}, which the guest cannot tell from none')
