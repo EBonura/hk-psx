@@ -237,7 +237,7 @@ class InstalledDoorTests(unittest.TestCase):
         doors = [(scene['scene_id'], list(gate['bounds']))
                  for scene in catalogue['scenes']
                  for gate in resolve_gates(catalogue, catalogue['regions'], scene)
-                 if gate['side'] == 5]
+                 if gate['side'] & 7 == 5]
         self.assertTrue(doors, 'the catalogue cooks at least one door gate')
         import json
         cooked = json.loads((ROOT / 'data/regions.json').read_text())['scenes']

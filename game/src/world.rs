@@ -779,6 +779,9 @@ pub struct Gate {
     pub entry_word: i32,
     /// Source gate side: 1 left, 2 right, 3 top, 4 bottom, 5 a door, 0 other.
     pub side: u8,
+    /// The destination is a door (GatePosition.door): the Knight appears at it with no walk-in, whatever
+    /// side he left by (host/world.py `DOOR_ENTRY`, bit 3 of the cooked side nibble).
+    pub enters_door: bool,
     /// `Delay Collider` FSM: ticks after the scene starts before this gate's
     /// collider exists (top gates, 3 s).
     pub delay_ticks: u16,
@@ -964,6 +967,7 @@ const NO_GATE: Gate = Gate {
     spawn: [0; 2],
     entry_word: 0,
     side: 0,
+    enters_door: false,
     delay_ticks: 0,
     need: 0,
 };
@@ -2593,7 +2597,8 @@ fn gate_of(o: &meta::Object, scene: usize) -> Gate {
         bounds: o.bounds(),
         spawn: [o.extra(0), o.extra(1)],
         entry_word: o.extra(2),
-        side: (destination >> 24 & 0xF) as u8,
+        side: (destination >> 24 & 0x7) as u8,
+        enters_door: destination >> 27 & 1 != 0,
         delay_ticks: o.flags(),
         need: (destination >> 28) as u8,
     }

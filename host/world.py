@@ -373,6 +373,8 @@ def entry_ground_y(scene_file, x, y):
 # need is its index here plus one, 0 for none, in the top four bits of its bank object's state word, and
 # game/src/world.rs binds each name to its player_data field (`GATE_NEEDS` in data/regions.rs).
 GATE_NEEDS = ('slyRescued', 'openedMapperShop')
+# Set in a resolved gate's side when its destination is a door (game/src/world.rs `Gate::enters_door`).
+DOOR_ENTRY = 8
 
 
 def gate_need(gate):
@@ -487,6 +489,12 @@ def resolve_gates(report, regions, scene):
         # Knight's own origin passes over it and never enters.
         if gate.get('door_control') and side == 0:
             side = 5
+        # Entering at a door is GatePosition.door: the Knight appears at the door and plays 'Exit Door To Idle', with
+        # no walk-in (the IL of HeroController.<EnterScene>d__487, as the spawn rule above). A left or right exit can
+        # lead to one (Room_Charm_Shop left1 into Crossroads_04's door_charmshop), so the guest is told apart from the
+        # source side: bit 3 of the side nibble (game/src/world.rs `Gate::enters_door`).
+        if destination['name'].startswith('door'):
+            side |= DOOR_ENTRY
         delay = gate.get('collider_delay', 0.)
         if not gate.get('collider_initially_enabled', True) and delay <= 0:
             raise ValueError('gate collider starts disabled without a Delay Collider FSM: ' + gate['source'])

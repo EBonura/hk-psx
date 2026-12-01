@@ -554,7 +554,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .iter()
         .find(|g| g["target_scene"].as_i64() == Some(next.id))
         .ok_or_else(|| format!("{} has no gate to {}", o.scene, o.next))?;
-    let (side, bounds) = (exit["side"].as_i64().unwrap_or(0), numbers(&exit["bounds"]));
+    let (side, bounds) = (exit["side"].as_i64().unwrap_or(0) & 7, numbers(&exit["bounds"]));
     let (gx, gy) = o.goal.unwrap_or_else(|| {
         let y = if side == 4 { bounds[3] } else { bounds[1] } + 1.39;
         let x = match side {
