@@ -6421,6 +6421,12 @@ pub static mut HK_ACT_VOLLEY: [u8; MAX_ACTORS] = [0; MAX_ACTORS];
 /// about 4.6 units either side), else 0. Read-only, for walk expressions (`publish_walk_words`).
 #[no_mangle]
 pub static mut HK_ACT_GAS: [u8; MAX_ACTORS] = [0; MAX_ACTORS];
+/// What the melee foe in that `HK_ACT` slot is doing: 1 while it attacks (a Moss Knight's slashes from their antic,
+/// its evade and its spit), 2 while it holds its shield up, 3 otherwise (open to the nail); 0 for a slot whose
+/// foe reports none of this. Read-only, for walk expressions
+/// (`publish_walk_words`): a player waits out a shield and an attack instead of swinging into them.
+#[no_mangle]
+pub static mut HK_ACT_GUARD: [u8; MAX_ACTORS] = [0; MAX_ACTORS];
 /// How many of the loaded scene's volley shots `HK_VOLLEY_SHOT` lists (two volleys).
 pub const WALK_SHOTS: usize = 8;
 /// How far from the Knight, on each axis, a volley shot must be to be listed (12 units, Q16).
@@ -6437,11 +6443,21 @@ pub static mut HK_VOLLEY_SHOT_DIR: [u8; WALK_SHOTS] = [0; WALK_SHOTS];
 /// `HK_ACT_VOLLEY` and `HK_ACT_GAS` for one live actor, out of line so the frame's hot code does not grow.
 #[inline(never)]
 #[cfg_attr(not(test), optimize(size))]
-fn walk_ranged(actor: &Actor) -> [u8; 2] {
+fn walk_ranged(actor: &Actor) -> [u8; 3] {
     match &actor.runtime {
-        Runtime::FatFly(f) => [f.controller.ticks_to_volley().map_or(0, |t| t.min(255) as u8), 0],
-        Runtime::Runner(r) => [0, u8::from(r.controller.gas_threat())],
-        _ => [0; 2],
+        Runtime::FatFly(f) => [f.controller.ticks_to_volley().map_or(0, |t| t.min(255) as u8), 0, 0],
+        Runtime::Runner(r) => [0, u8::from(r.controller.gas_threat()), 0],
+        Runtime::MossKnight(_) => {
+            use hk_sim::moss_knight::Phase;
+            let Some(k) = actor.moss_knight() else { return [0; 3] };
+            let guard = match k.controller.phase() {
+                Phase::Attack1 { .. } | Phase::Attack2 { .. } | Phase::Evade { .. } | Phase::Shoot { .. } => 1,
+                Phase::Shield { .. } | Phase::Block { .. } => 2,
+                _ => 3,
+            };
+            [0, 0, guard]
+        }
+        _ => [0; 3],
     }
 }
 /// The corpse of the loaded scene's last slot that holds one: `{x, y}` (Q16 world units, the corpse's origin)
@@ -6867,7 +6883,7 @@ impl EnemyWorld {
                 corpse = [body.x, body.y, phase];
             }
             let mut row = [ACT_NONE, 0];
-            let mut ranged = [0; 2];
+            let mut ranged = [0; 3];
             // A parked reserve (Gruz Mother's flies, the Vengefly King's summons) waits off the map, out of play. Hornet's
             // Greenpath sightings are no foe: the nail passes through her, so a walk must not swing at her. Nor is a buried
             // Moss Walker (invincible, harmless): a walk that swings at one never ends its fight.
@@ -6901,6 +6917,7 @@ impl EnemyWorld {
                 HK_ACT[slot] = row;
                 HK_ACT_VOLLEY[slot] = ranged[0];
                 HK_ACT_GAS[slot] = ranged[1];
+                HK_ACT_GUARD[slot] = ranged[2];
             }
         }
         self.publish_walk_shots(scene, [x, y]);

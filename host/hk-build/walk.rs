@@ -645,6 +645,9 @@ fn dodge(out: &mut String, label: &str, floor: Option<(f64, f64)>) {
     let hi = ((hi - DODGE_BAND) * ONE as f64).round() as i64;
     let _ = writeln!(out, "hold right until expr !($fire_dir > 0 && i32(HK_PLAYER_X) < {hi}) timeout 120 # {label}: off a volley's line, right");
     let _ = writeln!(out, "hold left until expr !($fire_dir < 0 && i32(HK_PLAYER_X) > {lo}) timeout 120 # {label}: off a volley's line, left");
+    // Out of a duelling foe's attack (`melee_*`, HK_ACT_GUARD 1): step away while it swings, as far as the floor allows.
+    let _ = writeln!(out, "hold left until expr !($melee_right && i32(HK_PLAYER_X) > {lo}) timeout 60 # {label}: back out of an attack, left");
+    let _ = writeln!(out, "hold right until expr !($melee_left && i32(HK_PLAYER_X) < {hi}) timeout 60 # {label}: back out of an attack, right");
     // Away from a gassing Shaker that is off this floor (one the fight cannot reach), only where the floor reaches past
     // its cloud (5.6 units from it). A Shaker on the floor is fought as before (walk-shaker-fight): stepping away from
     // it whenever it winds up would never let the nail reach it.
