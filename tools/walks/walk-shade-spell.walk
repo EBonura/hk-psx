@@ -1,6 +1,6 @@
 name walk-shade-spell
 title Dirtmouth: a Shade recorded with Vengeful Spirit and one cast (shadeFireballLevel 1, shadeMP 1) casts one Shadow Ball, then dies to the nail and returns its Geo
-max_ticks 9000
+max_ticks 16000
 sync poll
 # A seeded card (tools/seed_card.py hks6 from town-shade.mcd with shadeMP=1, shadeFireballLevel=1, fireballLevel=1):
 # the record town-shade boots from (a Shade six units from the bench, 99 Geo), with the two PlayerData fields Hero
@@ -10,17 +10,35 @@ include title-continue.walk
 check start HK_DEATHS == 0 ; HK_SHADE_PRESENT == 1 ; HK_SHADE_BALLS == 0
 press cross                                    # off the bench
 wait 60
-# Attack Choice rolls FIREBALL at .2 each time the chain runs (every Fly and every Position timeout), so stand in the
-# open and let it come; Fireball Pos then backs off to 12 units, casts, and the ball crosses the street at 20 u/s.
-wait until expr u32(HK_SHADE_BALLS) >= 1 || u32(HK_DEATHS) != 0 timeout 5000
-check cast HK_SHADE_BALLS == 1 ; HK_DEATHS == 0
+# Attack Choice rolls FIREBALL at .2 each time the chain runs (every Fly timeout and every Position timeout); the other .8
+# is Position, which closes to 3 units and slashes (Slash Range 5, level within .2). Standing still let five slashes land
+# before a roll came up FIREBALL (HK_DEATHS 1, HK_SHADE_BALLS 0). HK_SHADE_X is the Shade's record (its spawn, x 126.4),
+# not where it flies, so the walk cycles on the spawn instead of chasing it: stand 6 units right of the spawn (inside
+# Alert 7.27), and once its Startle (35 ticks) has run, walk on to x 158.4, 32 right of the spawn (the Knight walks 8.3 u/s,
+# the Shade flies at 4). Its Fly times out on the way and rolls: Position follows him past Max Roam (25) and retreats home
+# to Idle; Fireball Pos holds 12 units off him (x 146 or so, inside the roam) and casts. The street is flat from x 40 to 165.
+loop cast-cycle until expr u32(HK_SHADE_BALLS) >= 1 || u32(HK_DEATHS) != 0 max 24 timeout 12000
+hold left until expr i32(HK_PLAYER_X) <= 8677376 || u32(HK_SHADE_BALLS) >= 1 timeout 600
+wait 45
+hold right until expr i32(HK_PLAYER_X) >= 10380902 || u32(HK_SHADE_BALLS) >= 1 timeout 600
+wait 300
+end
+check cast HK_SHADE_BALLS == 1 ; HK_DEATHS == 0 ; HK_SHADE_DRAWN gt 0
 wait 90                                        # the ball's flight and fade (70 ticks)
 check one HK_SHADE_BALLS == 1                  # shadeMP 1: one cast
 # Kill it: two nail hits (10 HP, nailDamage 5).
-loop fight until expr u32(HK_SHADE_KILLS) >= 1 || u32(HK_DEATHS) != 0 max 60 timeout 3000
-hold left until expr i32(HK_PLAYER_X) <= i32(HK_SHADE_X) + 65536 || u32(HK_SHADE_PRESENT) == 0 timeout 120
-hold right until expr i32(HK_PLAYER_X) >= i32(HK_SHADE_X) - 65536 || u32(HK_SHADE_PRESENT) == 0 timeout 120
-strike
-wait 6
+# HK_SHADE_X follows the Shade while it lives (the record takes the live position every tick). Close to within 2.5 units,
+# face it and swing: the `strike` macro reads the foe table, which the Shade is not in. A swing from 158.4 back to it takes
+# up to 230 ticks of walking, so the closing holds wait 600.
+loop fight until expr u32(HK_SHADE_KILLS) >= 1 || u32(HK_DEATHS) != 0 max 120 timeout 6000
+hold left until expr i32(HK_PLAYER_X) <= i32(HK_SHADE_X) + 163840 || u32(HK_SHADE_PRESENT) == 0 timeout 600
+hold right until expr i32(HK_PLAYER_X) >= i32(HK_SHADE_X) - 163840 || u32(HK_SHADE_PRESENT) == 0 timeout 600
+if expr i32(HK_SHADE_X) < i32(HK_PLAYER_X)
+press left for 2
+end
+if expr i32(HK_SHADE_X) >= i32(HK_PLAYER_X)
+press right for 2
+end
+press square for 3 rest 20
 end
 check killed HK_SHADE_KILLS == 1 ; HK_SHADE_PRESENT == 0 ; HK_SHADE_BALLS == 1 ; HK_DEATHS == 0

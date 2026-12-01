@@ -12,9 +12,40 @@ include title-continue.walk
 check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_AMBIENCE_SCENE == 57
 hold left until HK_AMBIENCE_SCENE == 68 timeout 900
 wait until HK_WALK_READY == 1 timeout 900
-check in-03-from-17 x between 78 80 ; y between 17.2 17.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
-probe gate-17-03 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+# The side-gate walk-in (great_door ENTRY lead 12 + walk 28 ticks, 3.87 units) carries him off the right1 ledge (floor y 16 from
+# x 76 to 80) at x 75.6, and he lands on the floor below (y 2, origin 3.39).
+check in-03-from-17 x between 75.0 76.2 ; y between 3.2 3.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+show gate-17-03 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+# Back up to the right1 ledge: hk-walkplan Fungus1_03 75.6 3.39 79.0 17.4 --tol 0.6 (four hops: the box at y 7, the step at
+# y 12.4, the ledge at y 16.3 on the left, then across to the right1 ledge), then right into the gate.
+at 75.60 3.39
+walk 75.60
+hold left+cross for 28
+hold left for 4
+wait until y between 8.27 8.57 timeout 240
+wait until HK_WALK_READY == 1 timeout 300
+walk 71.12
+walk 71.55
+walk 71.12
+hold left+cross for 20
+hold left for 11
+wait until y between 12.24 12.54 timeout 240
+wait until HK_WALK_READY == 1 timeout 300
+walk 66.40
+walk 66.83
+hold right+cross for 20
+hold right for 11
+wait until y between 16.17 16.47 timeout 240
+wait until HK_WALK_READY == 1 timeout 300
+walk 71.68
+walk 71.25
+walk 71.68
+hold right+cross for 24
+hold right for 25
+wait until y between 17.24 17.54 timeout 240
+wait until HK_WALK_READY == 1 timeout 300
+check on-right1-ledge x between 77 80 ; y between 17.2 17.6 ; HK_DEATHS == 0
 hold right until HK_AMBIENCE_SCENE == 57 timeout 900
 wait until HK_WALK_READY == 1 timeout 900
-check back-in-17 x between 0 2 ; y between 8.2 8.6 ; HK_DEATHS == 0
-probe gate-03-17 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+check back-in-17 x between 3.8 5.0 ; y between 8.2 8.6 ; HK_DEATHS == 0
+show gate-03-17 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS

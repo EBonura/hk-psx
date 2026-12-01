@@ -13,9 +13,26 @@ hold right until HK_SCENE_GATE_LOADS ge 1 timeout 1500        # along the street
 wait until HK_GAME_MODE == 1 timeout 1800
 wait until HK_WALK_READY == 1 timeout 600
 check landed HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ENEMY_KILLS == 0
-walk 46                                                       # left along the floor, toward the lower Runner
+# The landing (52.6, 11.39) is on the upper floor (y 10, x 39 to 60+); the lower Runner (level37 5196, spawn 42.6, 2.6)
+# patrols the floor under it (y 1). Down by the gap at x 36 to 38: hk-walkplan Crossroads_01 52.6 11.39 42.0 2.4 --tol 0.8
+# (a hop over the breakable poles at x 41 and 43, then off the edge into the gap), then nail rounds on the lower floor.
+at 52.60 11.39
+walk 49.56
+walk 49.99
+walk 49.56
+hold left+cross for 12
+hold left for 22
+wait until y between 11.24 11.54 timeout 240
+wait until HK_WALK_READY == 1 timeout 300
+walk 45.28
+walk 44.85
+hold left+cross for 16
+hold left for 24
+wait until y between 2.24 2.54 timeout 240
+wait until HK_WALK_READY == 1 timeout 300
+check lower-floor y between 2.2 2.6 ; HK_DEATHS == 0
 loop runner-round until HK_ENEMY_KILLS ge 1 max 8 timeout 6000
-  fight 3
+  fight 3 38.5 58
 end
 wait 60
 check runner-dead HK_ENEMY_KILLS ge 1 ; HK_ENEMY_HITS ge 2 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_WALKER_TREE_TICKS ge 60

@@ -28,13 +28,13 @@ wait until HK_REGION_ID == 79 timeout 7200     # the Knight drops in (79 = the t
 wait until y gt 45.8 timeout 600               # he is at the top of the shaft
 wait until HK_OPENING_CRASHES == 1 timeout 1200   # the drop lands: the crash
 check landed HK_OPENING_CRASHES == 1 ; HK_HARD_LANDINGS == 1 ; HK_OPENING_FLOCKS == 0
-probe at-landing HK_PARTICLES_SPAWNED HK_PARTICLES_ACTIVE HK_PARTICLES_DROPPED HK_SCENE_SFX_MISSED
+show at-landing HK_PARTICLES_SPAWNED HK_PARTICLES_ACTIVE HK_PARTICLES_DROPPED HK_SCENE_SFX_MISSED
 wait until HK_OPENING_FLOCKS == 1 timeout 120
 check flock HK_OPENING_FLOCKS == 1 ; HK_HARD_LAND_LEFT gt 150 ; HK_PARTICLES_ACTIVE gt 0
 wait 10
-probe crows-in-flight HK_PARTICLES_SPAWNED HK_PARTICLES_ACTIVE HK_PARTICLES_DROPPED HK_SCENE_SFX_MISSED
+show crows-in-flight HK_PARTICLES_SPAWNED HK_PARTICLES_ACTIVE HK_PARTICLES_DROPPED HK_SCENE_SFX_MISSED
 wait until HK_HARD_LAND_LEFT == 0 timeout 400
 check got-up HK_OPENING_FLOCKS == 1 ; HK_OPENING_CRASHES == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 hold right until x gt 36.5 timeout 300                 # control is back: he walks
 check walks HK_OPENING_FLOCKS == 1 ; HK_DEATHS == 0
-probe sounds HK_SCENE_SFX_MISSED HK_SCENE_SFX_BYTES
+show sounds HK_SCENE_SFX_MISSED HK_SCENE_SFX_BYTES

@@ -23,7 +23,7 @@ wait 60
 check gp1-seated HK_HORNET_GREENPATH == 0 ; expr (u32(HK_HORNET_SIGHTINGS) & 256) != 0 ; HK_DEATHS == 0
 include fungus1-02-chain.walk
 wait until HK_WALK_READY == 1 timeout 300
-probe gp1-state HK_HORNET_GREENPATH HK_HORNET_SIGHT_PHASE HK_HORNET_SIGHTINGS
+show gp1-state HK_HORNET_GREENPATH HK_HORNET_SIGHT_PHASE HK_HORNET_SIGHTINGS
 check gp1 expr (u32(HK_HORNET_SIGHTINGS) & 1) != 0 ; HK_HORNET_GREENPATH <= 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 check in-fungus1-06 x between 0 6 ; y between 14 19 ; HK_HEALTH >= 1
 include fungus1-06a-chain.walk
@@ -36,8 +36,8 @@ include fungus1-07-chain.walk
 include fungus1-19-chain.walk
 # GP2 is seated in Fungus1_10 whatever GP1 did (her gate is the counter above 1).
 include fungus1-10-chain.walk
-probe gp2-state HK_HORNET_GREENPATH HK_HORNET_SIGHT_PHASE HK_HORNET_SIGHTINGS
+show gp2-state HK_HORNET_GREENPATH HK_HORNET_SIGHT_PHASE HK_HORNET_SIGHTINGS
 check gp2 expr (u32(HK_HORNET_SIGHTINGS) & 514) == 514 ; HK_HORNET_GREENPATH == 2 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 include fungus1-30-chain.walk
-probe gp3-state HK_HORNET_GREENPATH HK_HORNET_SIGHT_PHASE HK_HORNET_SIGHTINGS
+show gp3-state HK_HORNET_GREENPATH HK_HORNET_SIGHT_PHASE HK_HORNET_SIGHTINGS
 check gp3 expr (u32(HK_HORNET_SIGHTINGS) & 1028) == 1028 ; HK_HORNET_GREENPATH == 3 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HEALTH >= 1

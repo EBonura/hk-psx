@@ -7,14 +7,15 @@ sync poll
 # `Nail Attack` whose damages_enemy direction is in [0, 45) or [135, 225) and a `Hero Spell`: the up slash does nothing,
 # the side slash hides the pole, shows `Breakable Pole Base` and flings `Breakable Pole Top` at speed 20, 40 to 60
 # degrees (to the left here). It sends no EnemyKillShake, so HK_BREAK_SHAKES stays 0 while HK_BREAK_COUNT counts it.
-# The landing is x 52.5 (walk-well-safe).
+# The landing is x 52.5 (walk-well-safe). The side slash reaches 3.2 units from the Knight (walk-prelude reach), so from
+# x 44.3 it also took Pole 1 (box to x 41.2) and HK_BREAK_COUNT read 2; from x 45.2 only Pole 3 is in reach.
 card town-continue.mcd
 include title-continue.walk
 hold right until HK_SCENE_GATE_LOADS ge 1 timeout 1500        # along the street and down the well
 wait until HK_GAME_MODE == 1 timeout 1800
 wait until HK_WALK_READY == 1 timeout 600
 check landed HK_BREAK_COUNT == 0 ; HK_BREAK_SHAKES == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
-walk 44.3 tol 0.2                                             # just right of Breakable Pole 3, on the floor
+walk 45.2 tol 0.2                                             # right of Breakable Pole 3, out of reach of Pole 1
 press left for 2 rest 10                                      # face it
 press up+square for 3 rest 40                                # an up slash: the pole does not answer it
 check up-slash-refused HK_BREAK_COUNT == 0 ; HK_DEBRIS_ACTIVE == 0

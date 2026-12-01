@@ -1,6 +1,9 @@
 name walk-zombie-leap-tree
 title Crossroads_21's Zombie Leaper on its original Zombie Leap tree with the shared Walker (dev build, host/walker_families.json zombie_leap switched on): it patrols, leaps on its trigger frame, lands and dies to the nail, closed loop, no cheat
 max_ticks 60000
+sync poll
+# Poll-synchronous like walk-zombie-swipe-tree: on frame time the dev 8 MiB disc's title had not opened its input at the
+# fixed 300-tick wait, Start Game was never taken and the walk stood on the title until step 5 timed out.
 # Needs a dev build (HK_DEV_RAM=8) with the zombie_leap row's "interpreter" set true; on any other build the Leaper runs its
 # hand-written controller and the tree-ticks check refuses the walk (run it with the switch off to compare: only that check
 # changes). From the Crossroads_47 bench through Crossroads_03 into Crossroads_21 at the right (walk-husk-hits' route), down

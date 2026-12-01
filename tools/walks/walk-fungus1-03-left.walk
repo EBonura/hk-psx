@@ -3,15 +3,16 @@ title Fungus1_03's left1 both ways: from Fungus1_31's right1 (f03-from-31.mcd) i
 max_ticks 12000
 sync poll
 # f03-from-31.mcd: tools/seed_card.py --from-card fungus1-31-entry.mcd --scene 63 --region 1044 --x 34.0 --y 115.400625 --facing 1
-# (Fungus1_31, on the floor by its right1 at x 36 to 37, y 114 to 118). Fungus1_03 left1 lands at (0.5, 29.40).
+# (Fungus1_31, on the floor by its right1 at x 36 to 37, y 114 to 118). Fungus1_03 left1 lands at (0.5, 29.40), and the
+# side-gate walk-in (great_door ENTRY lead 12 + walk 28 ticks) carries him 3.87 inward: x 4.37 there, x 31.63 back in Fungus1_31.
 card f03-from-31.mcd
 include title-continue.walk
 check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_AMBIENCE_SCENE == 63
 hold right until HK_AMBIENCE_SCENE == 68 timeout 900
 wait until HK_WALK_READY == 1 timeout 900
-check in-03-from-31 x between 0 2 ; y between 29.2 29.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
-probe gate-31-03 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+check in-03-from-31 x between 3.8 5.0 ; y between 29.2 29.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+show gate-31-03 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
 hold left until HK_AMBIENCE_SCENE == 63 timeout 900
 wait until HK_WALK_READY == 1 timeout 900
-check back-in-31 x between 34.5 36.5 ; y between 115.2 115.6 ; HK_DEATHS == 0
-probe gate-03-31 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+check back-in-31 x between 31.0 32.3 ; y between 115.2 115.6 ; HK_DEATHS == 0
+show gate-03-31 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS

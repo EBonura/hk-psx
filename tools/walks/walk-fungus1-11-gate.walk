@@ -12,4 +12,4 @@ include title-continue.walk
 wait until HK_AMBIENCE_SCENE == 69 timeout 1200
 wait until HK_WALK_READY == 1 timeout 900
 check in-11-from-19 x between 38 44 ; y between 0 69 ; HK_DEATHS == 0 ; HK_CHEATS == 0
-probe gate-19-11 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+show gate-19-11 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
