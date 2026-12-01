@@ -105,8 +105,10 @@ pub static mut HK_READ_OPENED: u32 = 0;
 pub static mut HK_READ_CLOSED: u32 = 0;
 /// Glyph and art packets a frame can hold. The worst screen is the charm board (tests/charms_runtime
 /// counts 357 for the longest name and description, spaces included, with every ring, circle and
-/// the vessel's glow); a tablet page is at most 161 letters. It was 416, 24 bytes each.
-pub(crate) const CAP: usize = 360;
+/// the vessel's glow); a tablet page is at most 161 letters. It was 416, 24 bytes each. The Hunter's
+/// Journal page is busier now (data/journal.rs `PAGE_GLYPHS`, about 460: a list window, the longest
+/// description and notes), so 480: 2,880 bytes more than 360.
+pub(crate) const CAP: usize = 480;
 #[repr(C, align(4))]
 struct Glyph {
     tag: u32,
@@ -258,6 +260,7 @@ pub fn open() -> bool {
         || crate::mapper::open()
         || crate::sly::open()
         || crate::salubra::open()
+        || crate::hunter::open()
         || crate::toll::open()
         || crate::stag::open()
         || crate::game_map::open()
@@ -268,6 +271,7 @@ pub fn consumes_actions() -> bool {
         || crate::mapper::consumes_actions()
         || crate::sly::consumes_actions()
         || crate::salubra::consumes_actions()
+        || crate::hunter::consumes_actions()
         || crate::toll::consumes_actions()
         || crate::stag::consumes_actions()
         || crate::game_map::open()
@@ -287,6 +291,7 @@ pub fn cancel() {
     crate::mapper::cancel();
     crate::sly::cancel();
     crate::salubra::cancel();
+    crate::hunter::cancel();
     crate::toll::cancel();
     crate::stag::cancel();
     crate::game_map::cancel();
@@ -305,6 +310,7 @@ pub fn reset() {
     crate::mapper::cancel();
     crate::sly::cancel();
     crate::salubra::cancel();
+    crate::hunter::cancel();
     crate::toll::cancel();
     crate::stag::cancel();
     crate::game_map::cancel();
@@ -339,6 +345,7 @@ pub fn npc_speaking() -> Option<u32> {
         .or_else(crate::mapper::speaking)
         .or_else(crate::sly::speaking)
         .or_else(crate::salubra::speaking)
+        .or_else(crate::hunter::speaking)
 }
 /// A scene has loaded: the NPCs that read PlayerData once as their scene
 /// loads decide whether they are there (Sly's `Active?`, Cornifer's `Init`).
@@ -403,14 +410,24 @@ pub fn npc_tick(
     } else {
         crate::salubra::idle(bits);
     }
-    let in_range = in_range
-        .filter(|&s| !crate::mapper::owns(scene, s) && !crate::sly::owns(s) && !crate::salubra::owns(s));
+    // The Hunter's conversation is resident (game/src/hunter.rs): the module space is full.
+    crate::hunter::tick(
+        scene,
+        in_range.is_some_and(crate::hunter::owns),
+        eligible && unsafe { !STATE.open() && CONVO.active.is_none() } && !crate::mapper::open() && !crate::sly::open()
+            && !crate::salubra::open(),
+        bits,
+    );
+    let in_range = in_range.filter(|&s| {
+        !crate::mapper::owns(scene, s) && !crate::sly::owns(s) && !crate::salubra::owns(s) && !crate::hunter::owns(s)
+    });
     unsafe {
         let eligible = eligible
             && !STATE.open()
             && !crate::mapper::open()
             && !crate::sly::open()
-            && !crate::salubra::open();
+            && !crate::salubra::open()
+            && !crate::hunter::open();
         let convo = &mut *(&raw mut CONVO);
         let event = convo.step(
             NPC_LINES,
@@ -603,9 +620,9 @@ pub fn prepare(
         BOX_COUNT = 0;
         BACKBOARD_COUNT = 0;
         FADE = 128;
-        let board = pause.is_some_and(|(p, _)| (p.charms.open || p.cheats) && !p.confirm_reset);
+        let board = pause.is_some_and(|(p, _)| (p.charms.open || p.journal.open || p.cheats) && !p.confirm_reset);
         crate::hud::hide(board);
-        if pause.is_some_and(|(p, _)| p.charms.open) {
+        if pause.is_some_and(|(p, _)| p.charms.open || p.journal.open) {
             // The inventory is open: the area title ends (`INVENTORY OPENED`).
             crate::title_card::dismiss();
         }
@@ -637,6 +654,8 @@ pub fn prepare(
                 );
             } else if p.charms.open {
                 crate::charms::panel(&p.charms);
+            } else if p.journal.open {
+                crate::journal::panel(&p.journal);
             } else if p.cheats {
                 // The rows do not leave room for the crest: the dim and the glow only.
                 pause_backdrop(4, false, 0);
@@ -744,6 +763,7 @@ pub fn prepare(
         } else if crate::mapper::prepare(camera, geo) {
         } else if crate::modules::loaded(crate::modules::SHOP) && crate::sly::prepare(camera) {
         } else if crate::modules::loaded(crate::modules::SHOP) && crate::salubra::prepare(camera) {
+        } else if crate::hunter::prepare(camera) {
         } else if crate::modules::loaded(crate::modules::TOLL) && crate::toll::prepare(camera, geo) {
         } else if crate::modules::loaded(crate::modules::TOLL) && crate::stag::prepare(camera) {
         } else if crate::modules::loaded(crate::modules::SHAMAN) && crate::shaman::prepare(camera) {
@@ -844,6 +864,7 @@ pub(crate) fn panel_up(save_ui: crate::save_ui::Ui) -> bool {
         || crate::mapper::open()
         || crate::sly::open()
         || crate::salubra::open()
+        || crate::hunter::open()
         || crate::toll::open()
         || crate::stag::open()
         || crate::shaman::open()
@@ -1266,6 +1287,7 @@ pub(crate) fn prompt_up() -> bool {
             || crate::mapper::prompting()
             || crate::sly::prompting()
             || crate::salubra::prompting()
+            || crate::hunter::prompting()
             || crate::toll::prompting()
             || crate::stag::prompting()
             || crate::pickups::prompt().is_some()

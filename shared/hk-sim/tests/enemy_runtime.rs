@@ -882,6 +882,7 @@ const PLACEMENT: hk_sim::ActorPlacement = hk_sim::ActorPlacement {
     start_right: false,
     rotation_q16: 0,
     state: 0,
+    journal: hk_sim::NO_JOURNAL,
 };
 const SPEC: ActorSpec = ActorSpec {
     controller: ActorController::Crawler { recoil_steps: 8 },
@@ -3495,6 +3496,7 @@ const fn arena_member(source_id: u32, x: i32) -> (hk_sim::ActorPlacement, &'stat
             start_right: false,
             rotation_q16: 0,
             state: 0,
+            journal: hk_sim::NO_JOURNAL,
         },
         &SPEC,
     )

@@ -356,6 +356,13 @@ def actor_sources(sc, bounds=None, summons=True):
                         'EnemyDreamnailReaction'):
                 actor[kind] = component
                 actor[kind + '_source'] = sc.sid(component_id)
+        # The PlayerData name its death records in the Hunter's Journal (`EnemyDeathEffects.playerDataName`, on any of
+        # its subclasses: the False Knight's EnemyDeathEffectsBlackKnight, Hornet's EnemyDeathEffectsUninfected), which
+        # tools/world_metadata.py stamps on the placement (host/journal.py `name_index`).
+        deaths = [tree.get('playerDataName') for _, kind, tree in records if kind.startswith('EnemyDeathEffects')]
+        if len(deaths) > 1:
+            raise ValueError('an actor with more than one EnemyDeathEffects: ' + actor['source'])
+        actor['journal_name'] = deaths[0] if deaths and deaths[0] else None
         fsms = []
         for ref in sc.gos[gid]['m_Component']:
             obj = source.ref(sc.file, ref['component'])

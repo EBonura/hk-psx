@@ -1687,6 +1687,11 @@ struct Actor {
     recoil: [i32; 2],
     corpse: Option<hk_sim::Corpse>,
     geo_paid: bool,
+    /// The Hunter's Journal name its death records (`ActorPlacement::journal`), `NO_JOURNAL` once recorded:
+    /// `EnemyDeathEffects.RecieveDeathEvent` records once per object (`didFire`; no first-part enemy's corpse is
+    /// recyclable), so a recycled Hatcher baby stays recorded, as it stays `geo_paid`. One byte: a second one costs
+    /// every slot four (tests/enemy_runtime.rs holds EnemyWorld's size).
+    journal: u8,
     /// A Dream Nail slash pays SOUL once per actor, as the source's
     /// `EnemyDreamnailReaction` clears its state after the first impact.
     dream_taken: bool,
@@ -2252,6 +2257,7 @@ impl Actor {
             recoil: [0; 2],
             corpse: None,
             geo_paid: false,
+            journal: placement.journal,
             dream_taken: false,
             located: crate::disc::Located::NONE,
             runtime: match spec.controller {
@@ -6408,6 +6414,17 @@ impl EnemyWorld {
             }
         }
     }
+    /// Each source actor's death, once, for the Hunter's Journal (`EnemyDeathEffects.RecordKillForJournal`):
+    /// `record` gets the journal name of every actor of `scene` that died since the last call.
+    #[inline(never)]
+    pub fn take_journal_deaths(&mut self, scene: usize, mut record: impl FnMut(u8)) {
+        for actor in self.actors.iter_mut().flatten().filter(|a| a.scene == scene) {
+            if actor.health.dead && actor.journal != hk_sim::NO_JOURNAL {
+                record(actor.journal);
+                actor.journal = hk_sim::NO_JOURNAL;
+            }
+        }
+    }
     pub const fn new() -> Self {
         Self {
             actors: [None; MAX_ACTORS],
@@ -6639,6 +6656,7 @@ impl EnemyWorld {
                 let a = slot.as_mut().expect("the actor just seated");
                 a.health.dead = true;
                 a.geo_paid = true;
+                a.journal = hk_sim::NO_JOURNAL;
                 if let Runtime::Blocker(b) = &mut a.runtime {
                     b.controller.die();
                 }
@@ -6648,6 +6666,7 @@ impl EnemyWorld {
                 a.health.hp = 0;
                 a.health.dead = true;
                 a.geo_paid = true;
+                a.journal = hk_sim::NO_JOURNAL;
             }
             // A boss reports its load-time state before anything advances it,
             // so a route that never crosses the trigger still reads 65 hp and a
@@ -6666,6 +6685,7 @@ impl EnemyWorld {
             {
                 seated.health.dead = true;
                 seated.geo_paid = true;
+                seated.journal = hk_sim::NO_JOURNAL;
             }
             if let Some(boss) = seated.false_knight() {
                 seated.publish_false_knight(boss);
@@ -7894,6 +7914,9 @@ impl EnemyWorld {
                 actor.health.hp = 0;
                 actor.health.dead = true;
                 actor.geo_paid = true;
+                // Not a recorded kill either: `Kill Zombies` takes them out with no corpse and no Geo (unverified
+                // against the original's journal; the walk-journal-* walks do not cover it).
+                actor.journal = hk_sim::NO_JOURNAL;
                 actor.corpse = None;
                 crate::boss_fx::request(crate::boss_fx::BURST, actor.x, actor.y, scene);
                 unsafe { HK_MINIONS_KILLED = HK_MINIONS_KILLED.wrapping_add(1) };
@@ -9054,6 +9077,7 @@ mod hatcher_pool_tests {
         start_right: false,
         rotation_q16: 0,
         state: 0,
+        journal: hk_sim::NO_JOURNAL,
     };
     const HATCHER_AT: hk_sim::ActorPlacement = hk_sim::ActorPlacement {
         source_id: 5007,
@@ -9440,6 +9464,7 @@ mod runner_runtime_tests {
         start_right: false,
         rotation_q16: 0,
         state: 0,
+        journal: hk_sim::NO_JOURNAL,
     };
     // Source-free six-clip bank with the real Runner rates/lengths. Each clip's
     // frames reference a distinct texture so draw selection is independently visible.

@@ -53,6 +53,8 @@ pub enum Grant {
     RancidEgg,
     /// A PlayerData ability bit (`persist::HAS_*`) the shiny's big-item state sets.
     Ability(u8),
+    /// The Hunter's Journal: the big-item state `Journal` sets hasJournal.
+    Journal,
 }
 #[derive(Clone, Copy)]
 pub struct Pickup {
@@ -73,6 +75,9 @@ pub struct Pickup {
     /// The Cloak Corpse's shiny: `Cloak Corpse Control` activates it once
     /// `hornet1Defeated`.
     pub after_hornet: bool,
+    /// The Hunter's Journal in Fungus1_08: out once metHunter holds (the Hunter's `Spit`, or `Check Journal
+    /// Placement` on a later load).
+    pub after_hunter: bool,
     pub first: u16,
     pub count: u16,
     /// Frames per second, x256.
@@ -141,6 +146,8 @@ pub struct World {
     kneel: Option<Kneel>,
     /// `hornet1Defeated`, set by the caller each tick before `collect`.
     pub hornet_defeated: bool,
+    /// `metHunter`, set the same way.
+    pub hunter_met: bool,
 }
 fn overlap(a: [i32; 4], b: [i32; 4]) -> bool {
     a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
@@ -162,6 +169,7 @@ impl World {
             up_held: false,
             kneel: None,
             hornet_defeated: false,
+            hunter_met: false,
         }
     }
     /// A scene entered: chests shut and pickups waiting, except what the save
@@ -279,6 +287,7 @@ impl World {
                     && (!spec.after_false_knight || false_knight_defeated)
                     && (!spec.after_arena || arena_won)
                     && (!spec.after_hornet || self.hornet_defeated)
+                    && (!spec.after_hunter || self.hunter_met)
                 {
                     p.phase = Held::Ready;
                     p.ticks = 0;

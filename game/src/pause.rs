@@ -17,6 +17,17 @@ const _: () = assert!(
         && CROSS == crate::charms::CROSS
 );
 const CHARMS_ROW: usize = 6;
+/// The inventory's pane buttons (the source's `Menu Pane Left` and `Menu Pane Right`, the bumpers): L1 and R1
+/// (journal.rs holds these to `psx_pad::button`).
+pub(crate) const PANE_BUTTONS: u16 = 1 << 10 | 1 << 11;
+const _: () = assert!(
+    UP == crate::journal::UP
+        && DOWN == crate::journal::DOWN
+        && LEFT == crate::journal::LEFT
+        && RIGHT == crate::journal::RIGHT
+        && CIRCLE == crate::journal::CIRCLE
+        && CROSS == crate::journal::CROSS
+);
 /// The Quit to Menu row's index, when the list has one.
 pub const QUIT_INDEX: usize = 7;
 /// `HK_PAUSE_ROWS` bits: the pause list ends with Quit to Menu (a shipping disc), and the Cheats page
@@ -62,6 +73,8 @@ pub struct State {
     pub controls: bool,
     pub cheats: bool,
     pub charms: crate::charms::Screen,
+    /// The Hunter's Journal pane (journal.rs), the inventory's other pane once the Knight has the Journal.
+    pub journal: crate::journal::Pane,
     pub action: crate::cheats::Action,
     /// The cheats page's Reset session row has been pressed and waits for X (yes) or O (no).
     /// The development reset used to be the Select button, which is the original's
@@ -80,6 +93,7 @@ impl State {
             controls: false,
             cheats: false,
             charms: crate::charms::Screen::new(),
+            journal: crate::journal::Pane::new(),
             action: crate::cheats::Action::None,
             confirm_reset: false,
             reset_requested: false,
@@ -92,6 +106,7 @@ impl State {
         self.controls = false;
         self.cheats = false;
         self.charms = crate::charms::Screen::new();
+        self.journal = crate::journal::Pane::new();
         self.action = crate::cheats::Action::None;
         self.confirm_reset = false;
         self.reset_requested = false;
@@ -125,9 +140,28 @@ impl State {
             }
             return false;
         }
+        // The journal pane, like the board, owns every button while it is up.
+        if self.journal.open {
+            match self.journal.step_live(press) {
+                crate::journal::Step::Close => self.row = CHARMS_ROW,
+                crate::journal::Step::Pane => self.charms.enter(),
+                crate::journal::Step::Stay if press & PANE_BUTTONS != 0 => {
+                    self.journal.close();
+                    self.charms.enter();
+                }
+                crate::journal::Step::Stay => {}
+            }
+            return false;
+        }
         // The charm board owns every button while it is up, including Circle,
-        // so closing it cannot also resume the game.
+        // so closing it cannot also resume the game. A pane button moves to the
+        // journal once the Knight has it (the inventory shows only owned panes).
         if self.charms.open {
+            if press & PANE_BUTTONS != 0 && crate::journal::owned() {
+                self.charms.open = false;
+                self.journal.enter_live();
+                return false;
+            }
             if self.charms.step(press) {
                 self.row = CHARMS_ROW;
             }

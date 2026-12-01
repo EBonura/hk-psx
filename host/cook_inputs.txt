@@ -148,3 +148,5 @@ host/shops.py
 host/cornifer.py
 host/read_points.py
 host/inspect_il.py
+# The journal: tools/world_metadata.py stamps each placement's name index from it (name_index), and its own cook.
+host/journal.py

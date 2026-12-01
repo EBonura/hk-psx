@@ -252,7 +252,7 @@ pub fn region_actors(
         .into_iter()
         .flat_map(|bank| bank.objects().flatten())
         .filter(|o| o.kind() == KIND_ACTOR && o.flags() & 64 != 0)
-        .map(move |o| (actor_placement(&o), &specs[o.extra(0) as usize]))
+        .map(move |o| (actor_placement(&o), &specs[(o.extra(0) & 0xff) as usize]))
 }
 /// `region_actors` with each placement's object index in its bank region,
 /// which `region_actor` reads back without a scan.
@@ -264,7 +264,7 @@ pub fn region_actors_indexed(
         .into_iter()
         .flat_map(|bank| (0..bank.object_count()).filter_map(move |i| Some((i, bank.object(i)?))))
         .filter(|(_, o)| o.kind() == KIND_ACTOR && o.flags() & 64 != 0)
-        .map(move |(i, o)| (i, actor_placement(&o), &specs[o.extra(0) as usize]))
+        .map(move |(i, o)| (i, actor_placement(&o), &specs[(o.extra(0) & 0xff) as usize]))
 }
 /// The runner audio family the actors of scene `scene_id` play (true: Mossman), None when it places no
 /// Runner and no Zombie Shield, so no bank is needed to enter it.
@@ -287,7 +287,7 @@ pub fn region_actor(
     (o.kind() == KIND_ACTOR && o.flags() & 64 != 0).then(|| {
         (
             actor_placement(&o),
-            &scene_specs(region.scene)[o.extra(0) as usize],
+            &scene_specs(region.scene)[(o.extra(0) & 0xff) as usize],
         )
     })
 }
@@ -301,7 +301,7 @@ pub fn region_actor_count(region: &Region) -> usize {
 pub fn actors_key(region: &Region) -> Option<usize> {
     bank_region(region).map(|_| region.global_id)
 }
-/// The placement words of one `KIND_ACTOR` object (hk-format world_meta.rs).
+/// The placement words of one `KIND_ACTOR` object (hk-format world_meta.rs): the spec index is word 0's low byte.
 fn actor_placement(object: &meta::Object<'_>) -> hk_sim::ActorPlacement {
     let flags = object.flags();
     hk_sim::ActorPlacement {
@@ -314,6 +314,8 @@ fn actor_placement(object: &meta::Object<'_>) -> hk_sim::ActorPlacement {
         start_right: flags & 8 != 0,
         rotation_q16: ((flags >> 8) & 3) as i32 * 90 * hk_sim::ONE,
         state: (((flags >> 10) & 0x3ff) * 4) as u16,
+        // Payload word 0's second byte (tools/world_metadata.py): the journal name its death records, plus one.
+        journal: ((object.extra(0) >> 8) as u8).wrapping_sub(1),
     }
 }
 /// Reveal mask draw bindings of a catalogue region: (controller, draw) pairs

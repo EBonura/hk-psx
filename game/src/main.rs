@@ -137,6 +137,8 @@ mod shaman;
 mod shop;
 mod sly;
 mod salubra;
+mod hunter;
+mod journal;
 mod stag;
 mod soul_totems;
 mod spstack;
@@ -731,6 +733,7 @@ pub(crate) fn grant_item(grant: pickups::Grant, name: &'static str, touch: bool)
         pickups::Grant::RancidEgg => {
             shop::pick_up(|s| s.rancid_eggs = s.rancid_eggs.saturating_add(1))
         }
+        pickups::Grant::Journal => player_data::store().put(player_data::HAS_JOURNAL, true),
     }
     // An ability is `Shiny Control`'s big item: its own item-get panel names it (the Cloak's is
     // enemies/hornet.rs), so the corner banner of the charm and relic route must not name it too.

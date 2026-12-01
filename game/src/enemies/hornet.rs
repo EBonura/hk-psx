@@ -251,6 +251,9 @@ pub fn tick(
         if let Effect::Persist { field, value } = e {
             if field == hf::field::HORNET1_DEFEATED && value != 0 {
                 crate::persist::set_player(crate::persist::HORNET_1_DEFEATED);
+                // Her death in the journal (`Hornet Boss 1`'s EnemyDeathEffectsUninfected, playerDataName Hornet): her
+                // fight is this module, not an actor of the bank, so it records her itself.
+                crate::journal::record_hornet();
             }
         } else if let Effect::Struck { attack, .. } = e {
             hits += 1;

@@ -86,6 +86,13 @@ pub fn prepare(room: &Room, ids: &[u16]) -> Stats {
                     crate::texture_upload::upload(dest(slot, width, height), bytes);
                     return Some(bytes.len() as u32);
                 }
+                if key >= crate::journal::KEY_BASE {
+                    // The journal page's chosen portrait, between the board's icons and the props: linked RAM.
+                    let (bytes, width, height) =
+                        crate::journal::texels((key - crate::journal::KEY_BASE) as usize)?;
+                    crate::texture_upload::upload(dest(slot, width, height), bytes);
+                    return Some(bytes.len() as u32);
+                }
                 if key >= crate::charms::KEY_BASE {
                     let (bytes, width, height) =
                         crate::charms::texels((key - crate::charms::KEY_BASE) as usize)?;

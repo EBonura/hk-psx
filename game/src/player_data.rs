@@ -146,8 +146,23 @@ pub const SHADE_MP: Field = 115;
 pub const SHADE_FIREBALL_LEVEL: Field = 116;
 /// Elderbug's once-only news row after a stag station opens (his `Station Opened` state writes it).
 pub const ELDERBUG_SPEECH_STATION: Field = 117;
+/// The Hunter and his Journal (game/src/hunter.rs, game/src/journal.rs). Ids 118 to 129 are held for the lanes that
+/// took ids beside this one; the lead renumbers at the merge (they are `port.reserved*` until then).
+/// `metHunter` (Fungus1_08 `Hunter Eyes` `Meet`), `hasJournal` (the Journal shiny's `Journal` state) and
+/// `lastJournalItem` (the page's `Get Details`, where the cursor returns when no entry is new).
+pub const MET_HUNTER: Field = 130;
+pub const HAS_JOURNAL: Field = 131;
+pub const LAST_JOURNAL_ITEM: Field = 132;
+/// `killed<Name>` and `newData<Name>` for each of the journal's name slots (data/journal.rs `NAMES`), a bit a name in
+/// two words each; then `kills<Name>` as the kills taken off it (the source counts down from its new-save value,
+/// `Name::target`, which a record then leaves out at zero), a byte a name, four to a word.
+pub const PORT_JOURNAL_KILLED: Field = 133;
+pub const PORT_JOURNAL_NEW: Field = 135;
+pub const PORT_JOURNAL_KILLS: Field = 137;
+pub const JOURNAL_NAMES: usize = 48;
+pub const JOURNAL_KILL_WORDS: usize = JOURNAL_NAMES / 4;
 
-pub const COUNT: usize = 118;
+pub const COUNT: usize = 149;
 pub const NAMES: [&str; COUNT] = [
     "falseKnightDefeated",
     "falseKnightFirstPlop",
@@ -267,6 +282,37 @@ pub const NAMES: [&str; COUNT] = [
     "shadeMP",
     "shadeFireballLevel",
     "elderbugSpeechStation",
+    "port.reserved118",
+    "port.reserved119",
+    "port.reserved120",
+    "port.reserved121",
+    "port.reserved122",
+    "port.reserved123",
+    "port.reserved124",
+    "port.reserved125",
+    "port.reserved126",
+    "port.reserved127",
+    "port.reserved128",
+    "port.reserved129",
+    "metHunter",
+    "hasJournal",
+    "lastJournalItem",
+    "port.journalKilled_0to31",
+    "port.journalKilled_32to63",
+    "port.journalNewData_0to31",
+    "port.journalNewData_32to63",
+    "port.journalKillsTaken_0to3",
+    "port.journalKillsTaken_4to7",
+    "port.journalKillsTaken_8to11",
+    "port.journalKillsTaken_12to15",
+    "port.journalKillsTaken_16to19",
+    "port.journalKillsTaken_20to23",
+    "port.journalKillsTaken_24to27",
+    "port.journalKillsTaken_28to31",
+    "port.journalKillsTaken_32to35",
+    "port.journalKillsTaken_36to39",
+    "port.journalKillsTaken_40to43",
+    "port.journalKillsTaken_44to47",
 ];
 /// A new game's value. Matches what the owners start on: `shop::State::new`'s
 /// five masks and `charms::State::new`'s three notches (checked where both are
@@ -543,6 +589,12 @@ const _: () = {
     assert!(same(NAMES[ELDERBUG_SPEECH_SLY], "elderbugSpeechSly"));
     assert!(same(NAMES[ELDERBUG_SPEECH_MAP_SHOP], "elderbugSpeechMapShop"));
     assert!(same(NAMES[ELDERBUG_SPEECH_STATION], "elderbugSpeechStation"));
+    assert!(same(NAMES[MET_HUNTER], "metHunter") && same(NAMES[HAS_JOURNAL], "hasJournal"));
+    assert!(same(NAMES[LAST_JOURNAL_ITEM], "lastJournalItem"));
+    assert!(same(NAMES[PORT_JOURNAL_KILLED], "port.journalKilled_0to31"));
+    assert!(same(NAMES[PORT_JOURNAL_NEW], "port.journalNewData_0to31"));
+    assert!(same(NAMES[PORT_JOURNAL_KILLS], "port.journalKillsTaken_0to3"));
+    assert!(PORT_JOURNAL_KILLS + JOURNAL_KILL_WORDS == COUNT && JOURNAL_NAMES <= 64);
     assert!(same(NAMES[MINER_EARLY], "minerEarly"));
     assert!(same(NAMES[MAP_GREENPATH], "mapGreenpath"));
     assert!(same(NAMES[CORN_CROSSROADS_ENCOUNTERED], "corn_crossroadsEncountered"));

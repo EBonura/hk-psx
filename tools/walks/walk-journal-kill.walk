@@ -1,0 +1,39 @@
+name walk-journal-kill
+title Crossroads_07 with the Hunter's Journal: a Tiktik killed is recorded (killedClimber, newDataClimber, one kill off killsClimber), and the journal pane opened from the charm board lists it, chosen, its new mark gone; Left twice goes back to the board
+max_ticks 14000
+sync poll
+# tools/cards/journal-c07.mcd: tiktik-c07-floor.mcd (a seeded record in Crossroads_07, region 138, on the floor right of
+# the platform Climber 7 circles; walk-tiktik-ceiling) as HKS6 with hasJournal set (tools/seed_card.py hks6
+# --player-field hasJournal=1; id 131 until the lead renumbers it, then the card is seeded again). No cheats: the
+# Tiktik takes more than one swing and may touch the Knight.
+card journal-c07.mcd
+include title-continue.walk
+check start HK_JOURNAL_KILLS == 0 ; HK_JOURNAL_LAST == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+walk 11                                        # under the platform's middle
+wait until HK_WALK_READY == 1 timeout 300
+# Hanging from the underside, within half a unit of the Knight's x (walk-tiktik-ceiling's).
+def under_me any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && abs(ax - i32(HK_PLAYER_X)) <= 32768 && ay >= 6 * 65536 + 26214 && ay <= 6 * 65536 + 52429)
+def dead i32(HK_CORPSE) != 2147483647
+loop strike-under until expr $dead max 30 timeout 9000
+wait until expr $under_me timeout 1200
+hold up for 1
+hold up+cross until expr i32(HK_PLAYER_VY) > 0 timeout 10
+hold up+cross until expr i32(HK_PLAYER_VY) <= 0 timeout 60
+press up+square
+wait until HK_WALK_READY == 1 timeout 300
+end
+check killed expr $dead ; HK_JOURNAL_KILLS == 1 ; HK_JOURNAL_LAST != 0 ; HK_DEATHS == 0
+wait until HK_WALK_READY == 1 timeout 300
+hold select until HK_PAUSED == 1 timeout 60    # the inventory: the charm board
+press r1 rest 10
+check journal-page HK_JOURNAL_OPEN == 1 ; HK_JOURNAL_LISTED == 1 ; HK_JOURNAL_PAGE == 1 ; HK_JOURNAL_ENTRY != 0
+wait 40                                        # the portrait's slot and palette are in
+check journal-page-drawn HK_JOURNAL_OPEN == 1 ; HK_JOURNAL_PAGE == 1
+press down rest 5                              # `Check Down` at the list's end: no move
+check list-end HK_JOURNAL_PAGE == 1
+press left rest 5                              # `Arrow L`
+press left rest 5                              # `Move Pane L`
+check charm-board-again HK_JOURNAL_OPEN == 0 ; HK_PAUSED == 1
+repeat 2 press circle rest 5
+wait until HK_PAUSED == 0 timeout 60
+check end HK_JOURNAL_KILLS == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
