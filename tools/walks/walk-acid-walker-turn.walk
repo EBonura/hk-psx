@@ -1,0 +1,132 @@
+name walk-acid-walker-turn
+title the Acid Walker in Fungus1_11's acid (19.9, 13.1) walks its pool on its original tree and turns at the wall
+max_ticks 12000
+sync poll
+# The Acid Walker runs its `Acid Walker`, `Detect Terrain` (Wall Range) and Enemy Range trees on the compact tier
+# (host/enemy_families.json row acid_walker): it walks at its Walk Speed the way it faces, under gravity on the terrain solver; when
+# its Wall Range box meets terrain, Detect Terrain sets Wall Range and Walk sends TURN: Turn (the 20-tick Turn clip, standing still),
+# Flip, Start Walk the other way. HK_FSM_ACTOR_PLAY is 3 << 8 | clip: 768 Walk, 769 Turn, 770 BounceToWalk. The Knight cannot enter
+# the acid, so the walk watches from the ledge at (15.3, 17.8) above it.
+# Route: f11-from-19.mcd drops the Knight in at Fungus1_11's top1 (walk-fungus1-11-gate); the hops are hk-walkplan's
+# (`hk-walkplan Fungus1_11 41 72.5 15.27 17.8 --tol 0.4` on the f-fsm lane's packs, feat3 build9). The ceiling turrets may spit on
+# the way down; nothing is planned around them. Not run yet.
+card f11-from-19.mcd
+include title-continue.walk
+wait until HK_AMBIENCE_SCENE == 69 timeout 1200
+wait until HK_WALK_READY == 1 timeout 900
+check in-11 HK_DEATHS == 0 ; HK_CHEATS == 0
+at 41.00 64.65
+walk 40.17
+walk 40.60   # run-up
+walk 40.17   # take-off
+hold left+cross for 5
+hold left for 32
+wait until y between 59.24 59.54 timeout 240   # land at x 35.05 jump -1 5 37 from 40.170 64.648 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 33.67
+walk 34.10   # run-up
+walk 33.67   # take-off
+hold left+cross for 5
+hold left for 8
+wait until y between 59.24 59.54 timeout 240   # land at x 31.87 jump -1 5 13 from 33.669 59.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 31.04
+walk 31.47   # run-up
+walk 31.04   # take-off
+hold left+cross for 5
+hold left for 8
+wait until y between 59.24 59.54 timeout 240   # land at x 29.24 jump -1 5 13 from 31.041 59.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 29.67   # run-up
+walk 29.24   # take-off
+hold left+cross for 5
+hold left for 8
+wait until y between 59.24 59.54 timeout 240   # land at x 27.44 jump -1 5 13 from 29.243 59.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 27.87   # run-up
+walk 27.44   # take-off
+hold left+cross for 5
+hold left for 8
+wait until y between 59.24 59.54 timeout 240   # land at x 25.65 jump -1 5 13 from 27.445 59.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 24.82
+walk 25.25   # run-up
+walk 24.82   # take-off
+hold left+cross for 5
+hold left for 8
+wait until y between 59.24 59.54 timeout 240   # land at x 23.02 jump -1 5 13 from 24.816 59.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 23.45   # run-up
+walk 23.02   # take-off
+hold left+cross for 5
+hold left for 22
+wait until y between 57.24 57.54 timeout 240   # land at x 19.28 jump -1 5 27 from 23.018 59.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 19.71   # run-up
+walk 19.28   # take-off
+hold left+cross for 34
+hold left for 27
+wait until y between 57.24 57.54 timeout 240   # land at x 10.85 jump -1 34 61 from 19.284 57.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 10.02
+drop 9.39 47.39
+walk 11.95
+walk 11.52   # run-up
+walk 11.95   # take-off
+hold right+cross for 12
+hold right for 31
+wait until y between 44.24 44.54 timeout 240   # land at x 17.90 jump 1 12 43 from 11.953 47.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 17.47   # run-up
+walk 17.90   # take-off
+hold right+cross for 24
+hold right for 28
+wait until y between 44.24 44.54 timeout 240   # land at x 25.09 jump 1 24 52 from 17.900 44.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 24.66   # run-up
+walk 25.09   # take-off
+hold right+cross for 34
+hold right for 8
+wait until y between 49.24 49.54 timeout 240   # land at x 30.90 jump 1 34 42 from 25.093 44.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 31.18
+walk 30.75   # run-up
+walk 31.18   # take-off
+hold right+cross for 12
+hold right for 19
+wait until y between 49.24 49.54 timeout 240   # land at x 35.47 jump 1 12 31 from 31.179 49.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 35.04   # run-up
+walk 35.47   # take-off
+hold right+cross for 5
+hold right for 35
+wait until y between 39.24 39.54 timeout 240   # land at x 41.00 jump 1 5 40 from 35.467 49.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 39.89
+drop 35.47 33.39
+walk 33.81
+walk 34.24   # run-up
+walk 33.81   # take-off
+hold left+cross for 24
+hold left for 28
+wait until y between 33.24 33.54 timeout 240   # land at x 26.61 jump -1 24 52 from 33.807 33.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 27.04   # run-up
+walk 26.61   # take-off
+hold left+cross for 20
+hold left for 36
+wait until y between 30.24 30.54 timeout 240   # land at x 18.87 jump -1 20 56 from 26.615 33.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 19.30   # run-up
+walk 18.87   # take-off
+hold left+cross for 12
+hold left for 20
+wait until y between 17.65 17.95 timeout 240   # land at x 14.44 jump -1 12 32 from 18.869 30.391 tight -
+wait until HK_WALK_READY == 1 timeout 300
+walk 15.00
+wait until HK_FSM_ACTOR_PLAY == 769 timeout 1800
+wait until HK_FSM_ACTOR_PLAY == 768 timeout 120
+wait until HK_FSM_ACTOR_PLAY == 769 timeout 1800
+wait until HK_FSM_ACTOR_PLAY == 768 timeout 120
+check acid-walker-turns HK_FSM_ACTOR_PLAY == 768 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+show acid-walker HK_FSM_ACTOR_PLAY

@@ -833,8 +833,10 @@ def generated_actor_records(region):
             colliders = [{'bounds': list(actor['position'][:2]) * 2}]
         if control['kind'] == 'FsmActor':
             # A family with no serialized collider: tk2d builds its box from the frame that plays, and the guest
-            # reads that table (hk_sim::fsm_actor). The spec's own box is the empty one at the origin.
-            if colliders:
+            # reads that table (hk_sim::fsm_actor). The spec's own box is the empty one at the origin. A family whose
+            # body boxes the family table carries (`family_body`: host/hk-fsm enemy_family.rs `body: boxes`) leaves its
+            # serialized ones to that table too.
+            if colliders and not control.get('family_body'):
                 raise ValueError('FsmActor with a serialized body collider: ' + actor['source'])
             colliders = [{'bounds': list(actor['position'][:2]) * 2}]
         if not colliders or any(collider['bounds'] != colliders[0]['bounds'] for collider in colliders):

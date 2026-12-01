@@ -49,6 +49,10 @@ struct Row {
     scaled: bool,
     /// The tree moves its object and plays its clip on its first step (no rest-frame check).
     moves: bool,
+    /// The HealthManager is invincible from this `invincibleFromDirection` (the guest's direction test; 0: none).
+    blocks_from: i64,
+    /// The family table carries the body boxes (`body: boxes`), not the spec.
+    family_body: bool,
 }
 
 impl Row {
@@ -96,6 +100,8 @@ fn rows() -> Result<Vec<Row>> {
             scale_x: row["scale_x"].as_f64(),
             scaled: row["scaled"].as_bool().unwrap_or(false),
             moves: row["moves"].as_bool().unwrap_or(false),
+            blocks_from: row["blocks_from"].as_i64().unwrap_or(0),
+            family_body: row["body"].as_str() == Some("boxes"),
         });
     }
     Ok(out)
@@ -243,6 +249,19 @@ pub fn recognize(sc: &Scene, source: &Source, gid: i64, name: &str) -> Result<Js
     ];
     if let Some(sx) = row.scale_x {
         record.push(("art_sx".into(), Json::Float(sx)));
+    }
+    // `blocks_from`: an invincible HealthManager that blocks from one direction (HealthManager.IsBlockingByDirection); the
+    // guest tests the direction (`fsm_actor::blocks`), so the spec's own flag is off.
+    if row.blocks_from != 0 {
+        let health = records.iter().find(|r| r.1 == "HealthManager").map(|r| r.2).ok_or("HealthManager")?;
+        if !get(health, "invincible")?.truthy() || get(health, "invincibleFromDirection")?.int() != Some(row.blocks_from) {
+            return err(format!("{}: the HealthManager does not block from direction {}", row.name, row.blocks_from));
+        }
+        record.push(("invincible".into(), Json::Bool(false)));
+        record.push(("invincible_from_direction".into(), Json::Int(row.blocks_from)));
+    }
+    if row.family_body {
+        record.push(("family_body".into(), Json::Bool(true)));
     }
     record.push(("limitations".into(), Json::List(row.limitations.iter().map(|s| js(s)).collect())));
     Ok(Json::Obj(record))

@@ -145,6 +145,81 @@
         "Its flight and turn sounds are not presented."
       ],
       "runtime": 48
+    },
+    {
+      "name": "acid_walker",
+      "id": 3,
+      "name_prefixes": [
+        "Acid Walker"
+      ],
+      "components": [
+        "HealthManager",
+        "DamageHero",
+        "Rigidbody2D",
+        "BoxCollider2D",
+        "BigBouncer",
+        "FSMActivator",
+        "tk2dSprite",
+        "tk2dSpriteAnimator"
+      ],
+      "fsms": [
+        {
+          "on": "",
+          "name": "Acid Walker",
+          "digest": "f0250fa50e81cd70a5b08b976f2e570c401bcac4e1dac38c94dd50203a981441"
+        },
+        {
+          "on": "Wall Range",
+          "name": "Detect Terrain",
+          "digest": "db1ced7789b6be7484f5fb21d796784827cb3533cdc326e642388a20b0c4ffb8"
+        },
+        {
+          "on": "Enemy Range",
+          "name": "FSM",
+          "digest": "a4dad0ec8d733e2dd5da33816857478f15fc54cf4c2e45eb09c6d720e5b8a4ae"
+        },
+        {
+          "on": "Shell",
+          "name": "FSM",
+          "digest": "5d515741550ac53c245ea3ebbb36cedd39415e7139ac20003ef1115fa7a37564",
+          "inert": "deparent_and_follow: the Shell leaves the object's hierarchy and sets its position to the object's every frame; its start state's both branches lead to Follow 2, which keeps the Shell's own scale 1. The adapter puts the Shell's box at the object's position, unmirrored (Family::shell)."
+        },
+        {
+          "on": "Shell",
+          "name": "Des",
+          "digest": "ec82e2f99d468f623018b3d76a2a0f0d474f640e01cae53ecb1790cb63bf6e85",
+          "inert": "destroy_if_gameobject_null: the Shell destroys itself once its parent is gone. The Shell is part of the object's actor here, so it goes when the object dies."
+        },
+        {
+          "on": "Shell",
+          "name": "Block Bounce",
+          "digest": "d0e6f40022ab97897eba2e74db176e5efda68cc400666343b75648f79160c419",
+          "inert": "forwards the Shell's BLOCKED DOWN (its HealthManager blocks every direction) to the object: the adapter hands the object's tree BLOCKED DOWN for a down-slash blocked on the Shell (FsmActor::blocked_down)."
+        }
+      ],
+      "trigger_child": null,
+      "terrain_child": "Wall Range",
+      "shell_child": "Shell",
+      "activator": true,
+      "moves": true,
+      "gravity": true,
+      "body": "boxes",
+      "blocks_from": 4,
+      "rest": "Walk",
+      "clips": [
+        "Walk",
+        "Turn",
+        "BounceToWalk"
+      ],
+      "limitations": [
+        "The body is the box that bounds the root's two BoxCollider2Ds; the terrain solver moves it under gravity with the tree's horizontal speed, and a wall it meets stops it without zeroing that speed.",
+        "Enemy Range (layer Enemy Detector, which meets only Enemies) sees no other enemy: the Enemy Range bool stays false.",
+        "The Shell blocks every nail hit (HealthManager invincible from every direction) and gives the hero an ordinary bounce from above; its Block Hit effect is not presented and its own evasion window is not kept.",
+        "FSMActivator's staggered start is not kept: the trees start on the first step.",
+        "The corpse (EnemyDeathEffects' corpse prefab) is not presented: the Acid Walker and its Shell are gone when it dies.",
+        "The walk loop sound is not presented."
+      ],
+      "runtime": 48
     }
   ]
 }

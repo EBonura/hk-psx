@@ -1,5 +1,5 @@
 //! HKFSM03 family 2: events and messaging.
-use crate::fsm3::{r_event, r_stateless, Ctx, R_CONT};
+use crate::fsm3::{r_event, r_stateless, Ctx, PH_ENTER, R_CONT};
 use hk_format::fsm3::{ops::events, NONE8};
 
 #[inline(never)]
@@ -47,7 +47,9 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
                 _ => 0,
             }
         };
-        if bits & (1 << kind) != 0 {
+        // The callbacks (OnTriggerEnter2D and the rest) come before the frame's updates: a state entered in this pass
+        // missed them, as the one Enter's FINISHED leads back to does.
+        if bits & (1 << kind) != 0 && c.phase != PH_ENTER {
             return r_event(c.event(3));
         }
         R_CONT
@@ -81,8 +83,10 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         // inside (1) or leaving (2) the owner's trigger volume, as the actor says this tick. It stays active.
         let kind = c.int(0) as u8 & 3;
         let f = c.f;
+        // As Trigger2dEventLayer: a state entered in this pass missed this frame's callbacks.
+        let entering = c.phase == PH_ENTER;
         let e = c.env();
-        if (f >= 8 || (e.trigger_fsms >> f) & 1 != 0) && e.trigger & (1 << kind) != 0 {
+        if !entering && (f >= 8 || (e.trigger_fsms >> f) & 1 != 0) && e.trigger & (1 << kind) != 0 {
             return r_event(c.event(3));
         }
         R_CONT
