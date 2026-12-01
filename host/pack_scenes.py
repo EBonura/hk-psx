@@ -419,22 +419,52 @@ def _worker_bank(scene,blend):
     return scene,memo_scene_bank(scene,_WORKER_META,blend)
 
 
-BANK_MEMO_FORMAT=b'HKSB1'
-_REPORT_REST={}
+BANK_MEMO_FORMAT=b'HKSB2'
 
 
 def _bank_key(scene,meta,blend):
-    """What a scene's bank is computed from besides code and files: the scene, its blend kinds, its
-    own region rows (each names its room file's sha256) and every other member of the report as
-    world.generate() left it. Other scenes' rows are not read by `scene_bank`."""
-    if id(meta) not in _REPORT_REST:
-        _REPORT_REST.clear()
-        _REPORT_REST[id(meta)]=sha(json.dumps({k:v for k,v in meta.items() if k!='regions'},sort_keys=True,default=str).encode())
+    """What a scene's bank is computed from besides code, files and the report's other members:
+    the scene, its blend kinds and its own region rows (each names its room file's sha256).
+    `scene_bank` reads other scenes' rows only to look up its own chunks (validate_geometry)."""
     rows=[r for r in sorted(meta['regions'],key=lambda r:r['chunk_id']) if r['scene_id']==scene]
     digest=hashlib.sha256(BANK_MEMO_FORMAT)
-    digest.update(json.dumps([scene,sorted((str(k),v) for k,v in blend.items()),rows,_REPORT_REST[id(meta)],sys.version],
+    digest.update(json.dumps([scene,sorted((str(k),v) for k,v in blend.items()),rows,sys.version],
                              sort_keys=True,default=str).encode())
     return digest.hexdigest()
+
+
+class _Members(dict):
+    """The report as `scene_bank` sees it, recording which top-level members it reads; anything
+    that sees all of it (iteration, items(), copying, printing, comparing) records them all."""
+    def __init__(self,meta):
+        dict.__init__(self,meta);self.seen=set()
+    def __getitem__(self,key):self.seen.add(key);return dict.__getitem__(self,key)
+    def get(self,key,default=None):self.seen.add(key);return dict.get(self,key,default)
+    def __contains__(self,key):self.seen.add(key);return dict.__contains__(self,key)
+    def _all(self):self.seen.add('\0all')
+    def __iter__(self):self._all();return dict.__iter__(self)
+    def keys(self):self._all();return dict.keys(self)
+    def items(self):self._all();return dict.items(self)
+    def values(self):self._all();return dict.values(self)
+    def __len__(self):self._all();return dict.__len__(self)
+    def copy(self):self._all();return dict(dict.items(self))
+    def __eq__(self,other):self._all();return dict.__eq__(self,other)
+    def __ne__(self,other):self._all();return dict.__ne__(self,other)
+    def __repr__(self):self._all();return dict.__repr__(self)
+    def __reduce_ex__(self,protocol):self._all();return (dict,(dict(dict.items(self)),))
+    __hash__=None
+
+
+def _member_digests(meta,members):
+    """sha256 of each named member of the report but its region rows, which the key holds for the
+    bank's own scene ('\0all': every member, the rows included, and the name set)."""
+    if '\0all' in members:members=set(meta)|{'\0names','\0all'}  # every row too
+    else:members=members-{'regions'}
+    out={}
+    for name in sorted(members):
+        value=sorted(meta) if name in ('\0names','\0all') else meta.get(name,'\0absent')
+        out[name]=sha(json.dumps(value,sort_keys=True,default=str).encode())
+    return out
 
 
 def _bank_deps(call_reads):
@@ -469,7 +499,9 @@ def memo_scene_bank(scene,meta,blend):
     """scene_bank(scene, meta, blend), answered from the cook memo (scene-bank/ under
     host/quantize.py memo_root) when the same inputs were banked before and every module and
     file the computing process had loaded or read is unchanged. A one-enemy edit changes the
-    rows of one scene, so the other scenes' banks are reused. HK_COOK_MEMO=off disables it;
+    rows of one scene, so the other scenes' banks are reused. Each entry also records the
+    report's other members the computation read, with their digests, and a hit needs those
+    unchanged (total_pack_bytes, for one, changes with every region). HK_COOK_MEMO=off disables it;
     HK_COOK_MEMO_VERIFY=1 recomputes every hit and fails on any difference."""
     import pickle,zlib
     from quantize import memo_root
@@ -480,7 +512,8 @@ def memo_scene_bank(scene,meta,blend):
     path=root/'scene-bank'/key[:2]/key
     try:entry=pickle.loads(zlib.decompress(path.read_bytes()))
     except (OSError,zlib.error,pickle.UnpicklingError,EOFError):entry=None
-    if isinstance(entry,dict) and entry.get('format')==BANK_MEMO_FORMAT and _deps_hold(entry['deps']):
+    if (isinstance(entry,dict) and entry.get('format')==BANK_MEMO_FORMAT
+            and _member_digests(meta,set(entry['members']))==entry['members'] and _deps_hold(entry['deps'])):
         try:os.utime(path)
         except OSError:pass
         if os.environ.get('HK_COOK_MEMO_VERIFY')=='1':
@@ -490,9 +523,11 @@ def memo_scene_bank(scene,meta,blend):
         return entry['value']
     global _CALL_READS
     _CALL_READS=set()
-    try:value=scene_bank(scene,meta,blend)
+    seen=_Members(meta)
+    try:value=scene_bank(scene,seen,blend)
     finally:call_reads,_CALL_READS=_CALL_READS,None
-    blob=zlib.compress(pickle.dumps({'format':BANK_MEMO_FORMAT,'deps':_bank_deps(call_reads),'value':value},protocol=5),1)
+    blob=zlib.compress(pickle.dumps({'format':BANK_MEMO_FORMAT,'members':_member_digests(meta,seen.seen),
+                                     'deps':_bank_deps(call_reads),'value':value},protocol=5),1)
     path.parent.mkdir(parents=True,exist_ok=True)
     temp=path.with_name(f'{key}.{os.getpid()}.tmp');temp.write_bytes(blob);temp.replace(path)
     return value
