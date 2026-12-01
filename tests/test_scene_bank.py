@@ -215,6 +215,19 @@ class OrderedPackTests(unittest.TestCase):
         self.assertEqual(first,second)
         self.assertLessEqual(first[0],18)
 
+    def test_polish_places_every_plane(self):
+        # The polish once installed fit()'s cached layout as a page and then deleted a moved plane from it,
+        # so a later fit() of that set handed back a layout missing a plane (Fungus1_04, scene 62: plane 55).
+        sides=[(48,128),(16,64),(128,96),(256,64),(192,192),(64,128),(48,192),(48,192),(192,96),(32,256),(16,16),
+          (192,64),(192,128),(32,192),(192,64),(64,16),(96,96)]
+        rects=[(w,h,i) for i,(w,h) in enumerate(sides)]
+        weights={(4,6):668,(3,11):1207,(9,10):359,(0,14):33,(8,14):546,(2,15):108,(7,13):993,(3,7):486,(15,16):448,
+          (4,5):865,(2,11):871,(0,8):349,(10,11):974,(5,15):179,(11,15):572,(3,5):344,(4,14):798,(10,14):972,(1,12):139,
+          (0,10):858,(3,12):894,(1,15):242,(12,14):260,(1,3):575,(5,10):719,(5,7):181,(5,8):719,(13,15):270,(3,15):547,
+          (10,16):880,(5,9):694,(5,16):316,(11,14):178,(6,9):223,(2,4):777,(7,16):929,(6,16):777,(2,9):123}
+        pages,placements,report=ordered_pack(rects,weights,18)
+        self.assertEqual(sorted(i for i,*_ in placements),list(range(len(sides))))
+
     def test_one_page_packer_agrees_with_dense_pack(self):
         rects=[(128,128,0),(128,128,1),(128,64,2),(64,64,3)]
         placed=pack_one_page(rects);count,base=dense_pack(rects)
