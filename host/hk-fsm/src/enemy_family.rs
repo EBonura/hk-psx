@@ -47,8 +47,14 @@ struct Row {
     points: Vec<String>,
     /// The tree turns the object (iTweenRotateTo, LookAt2dGameObjectSmooth, RotateTo).
     turns: bool,
-    /// The object's own collider is a CircleCollider2D that is always there (`Family::body`).
-    circle_body: bool,
+    /// The object's own collider (`Family::body`): "circle" (a CircleCollider2D as its 2r square) or "box" (a BoxCollider2D,
+    /// scaled by the placement's local scale), always there; anything else: none.
+    body: Option<String>,
+    /// The object is a kinematic body its tree moves (`Family::moves`).
+    moves: bool,
+    /// The x scale the tree gives the object as it starts (the Lazy Flyer's SetScale x = 1 or -1 over an authored 0.83):
+    /// the box and the art take it instead of the placement's.
+    scale_x: Option<f64>,
     /// Float variables whose initial value is the placement's (the control record carries it; the bank holds zero).
     vary: Vec<String>,
     /// Variables whose initial value differs between placements but that the tree writes before it reads them: the bank
@@ -96,7 +102,9 @@ fn manifest(root: &std::path::Path) -> Result<Vec<Row>> {
                 None => Vec::new(),
             },
             turns: row.get("turns").and_then(serde_json::Value::as_bool).unwrap_or(false),
-            circle_body: row.get("body").and_then(serde_json::Value::as_str) == Some("circle"),
+            body: row.get("body").and_then(serde_json::Value::as_str).map(str::to_owned),
+            moves: row.get("moves").and_then(serde_json::Value::as_bool).unwrap_or(false),
+            scale_x: row.get("scale_x").and_then(serde_json::Value::as_f64),
             vary: match row.get("vary") {
                 Some(_) => strings("vary")?,
                 None => Vec::new(),
@@ -204,7 +212,21 @@ fn scan(sc: &Scene, row: &Row, out: &mut Vec<Placement>) -> Result<()> {
             let c = |k: &str| p.get(k).and_then(Value::float).ok_or("point coordinate");
             points.push((kid, [q16(c("x")?), q16(c("y")?)]));
         }
-        let body = if row.circle_body {
+        let body = if row.body.as_deref() == Some("box") {
+            let boxes: Vec<&Value> = own.iter().filter(|r| r.1 == "BoxCollider2D").map(|r| r.2).collect();
+            let [b] = boxes.as_slice() else { return Err(format!("{name}: expected one BoxCollider2D").into()) };
+            if !b.get("m_Enabled").is_some_and(Value::truthy) {
+                return Err(format!("{name}: its BoxCollider2D is off").into());
+            }
+            let tid = *sc.go_transform.get(&gid).ok_or("actor transform")?;
+            let scale = sc.transform(tid).and_then(|t| t.get("m_LocalScale")).ok_or("actor scale")?;
+            let f = |v: Option<&Value>| v.and_then(Value::float).ok_or("box field");
+            let (sx, sy) = (row.scale_x.map_or_else(|| f(scale.get("x")).map(f64::abs), Ok)?, f(scale.get("y"))?.abs());
+            let (offset, size) = (b.get("m_Offset"), b.get("m_Size"));
+            let (ox, oy) = (f(offset.and_then(|o| o.get("x")))? * sx, f(offset.and_then(|o| o.get("y")))? * sy);
+            let (hx, hy) = (f(size.and_then(|o| o.get("x")))? * sx / 2.0, f(size.and_then(|o| o.get("y")))? * sy / 2.0);
+            Some([q16(ox - hx), q16(oy - hy), q16(ox + hx), q16(oy + hy)])
+        } else if row.body.as_deref() == Some("circle") {
             let circles: Vec<&Value> = own.iter().filter(|r| r.1 == "CircleCollider2D").map(|r| r.2).collect();
             let [circle] = circles.as_slice() else { return Err(format!("{name}: expected one CircleCollider2D").into()) };
             if !circle.get("m_Enabled").is_some_and(Value::truthy) {
@@ -476,10 +498,11 @@ pub fn cook_families(root: &std::path::Path) -> Result<()> {
             families,
             "    Family {{ name: \"{}\", bank: &BANK_{up}, clips: &CLIPS_{up}, boxes: &BOXES_{up}, body: {body}, slots: &SLOTS_{up}, \
              env_clips: {env:?}, death_slot: {death}, rest_slot: {rest}, runtime: RUNTIME_{up} as u16, points: &POINTS_{up}, \
-             turns: {}, vary: &VARY_{up}, shot_slot: {} }},",
+             turns: {}, vary: &VARY_{up}, shot_slot: {}, moves: {} }},",
             row.name,
             row.turns,
-            if row.shot { row.clips.len() } else { 255 }
+            if row.shot { row.clips.len() } else { 255 },
+            row.moves
         )?;
         runtimes.push(runtime);
         println!(

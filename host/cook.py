@@ -380,6 +380,8 @@ def append_actor_art(s,sc,actors,atlas,frames,clips):
         # A placement turned a quarter has no diagonal; its scale is the norm of each basis column (the guest turns the sprite).
         if control.get('art_axes')=='basis':
             sx=math.hypot(matrix[0][0],matrix[1][0])*sprite['_scale']['x'];sy=math.hypot(matrix[0][1],matrix[1][1])*sprite['_scale']['y']
+        # A family whose tree sets the x scale as it starts (host/enemy_families.json `scale_x`).
+        if 'art_sx' in control:sx=control['art_sx']*sprite['_scale']['x']
         color=sprite['_color'];alpha=round(color['a']*255)
         # A recognizer that already knows which of its clips are the walk and
         # turn slots says so, rather than growing this chain a branch per

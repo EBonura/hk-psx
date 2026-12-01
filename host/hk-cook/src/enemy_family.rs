@@ -43,6 +43,12 @@ struct Row {
     /// Float variables whose initial value is the placement's, and variables the tree writes before it reads.
     vary: Vec<String>,
     unread_initials: Vec<String>,
+    /// The x scale the tree gives the object as it starts (the art takes it).
+    scale_x: Option<f64>,
+    /// Any uniform positive scale of the placement is admitted (the art and box take it).
+    scaled: bool,
+    /// The tree moves its object and plays its clip on its first step (no rest-frame check).
+    moves: bool,
 }
 
 impl Row {
@@ -87,6 +93,9 @@ fn rows() -> Result<Vec<Row>> {
             turns: row["turns"].as_bool().unwrap_or(false),
             vary: if row.get("vary").is_some() { strings(row, "vary")? } else { Vec::new() },
             unread_initials: if row.get("unread_initials").is_some() { strings(row, "unread_initials")? } else { Vec::new() },
+            scale_x: row["scale_x"].as_f64(),
+            scaled: row["scaled"].as_bool().unwrap_or(false),
+            moves: row["moves"].as_bool().unwrap_or(false),
         });
     }
     Ok(out)
@@ -183,7 +192,9 @@ pub fn recognize(sc: &Scene, source: &Source, gid: i64, name: &str) -> Result<Js
         (quarter * 90 * 65536, cos, sin)
     };
     let basis = [[cos, -sin], [sin, cos]];
-    if (0..2).any(|i| (0..2).any(|j| (m[i][j] - basis[i][j]).abs() > BASIS_TOLERANCE)) {
+    // A `scaled` row admits a uniform positive scale: the basis divided by it must be the rotation.
+    let s = if row.scaled { m[0][0].hypot(m[1][0]) } else { 1.0 };
+    if s <= 0.0 || (0..2).any(|i| (0..2).any(|j| (m[i][j] / s - basis[i][j]).abs() > BASIS_TOLERANCE)) {
         return err("unsupported enemy family rotation or scale");
     }
     let animator = records.iter().rev().find(|r| r.1 == "tk2dSpriteAnimator").map(|r| r.2);
@@ -207,7 +218,7 @@ pub fn recognize(sc: &Scene, source: &Source, gid: i64, name: &str) -> Result<Js
         if default.and_then(|c| c.get("name")).and_then(Value::str).as_deref() != Some(row.rest.as_str()) {
             return err(format!("{}: the default clip FSMActivator plays is not {}", row.name, row.rest));
         }
-    } else {
+    } else if !row.moves {
         let rest = by_name(&row.rest).ok_or("rest clip")?;
         let last = get(rest, "frames")?.list().unwrap_or(&[]).last().and_then(|f| f.get("spriteId")).and_then(Value::int);
         if last != get(sprite, "_spriteId")?.int() {
@@ -218,7 +229,7 @@ pub fn recognize(sc: &Scene, source: &Source, gid: i64, name: &str) -> Result<Js
     for (i, c) in row.clips.iter().enumerate() {
         bindings.push((format!("f{i}"), js(c)));
     }
-    Ok(Json::Obj(vec![
+    let mut record = vec![
         ("kind".into(), js("FsmActor")),
         ("guest_enabled".into(), Json::Bool(true)),
         ("family".into(), js(&row.name)),
@@ -229,8 +240,12 @@ pub fn recognize(sc: &Scene, source: &Source, gid: i64, name: &str) -> Result<Js
         ("no_corpse".into(), Json::Bool(true)),
         ("art_axes".into(), js("basis")),
         ("art_bindings".into(), Json::Obj(bindings)),
-        ("limitations".into(), Json::List(row.limitations.iter().map(|s| js(s)).collect())),
-    ]))
+    ];
+    if let Some(sx) = row.scale_x {
+        record.push(("art_sx".into(), Json::Float(sx)));
+    }
+    record.push(("limitations".into(), Json::List(row.limitations.iter().map(|s| js(s)).collect())));
+    Ok(Json::Obj(record))
 }
 
 /// The trigger box of child `child`, seated on the actor, in the actor's own frame (Q16).

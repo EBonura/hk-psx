@@ -108,6 +108,9 @@ fn turret(ticks: u32, hero: impl Fn(u32) -> [i32; 2], terrain: &[[i32; 4]]) -> R
         terrain: terrain.as_ptr(),
         terrain_count: terrain.len() as u16,
         trigger_frame,
+        vel: [0; 2],
+        scale_x: ONE,
+        fixed_steps: 0,
     };
     // SAFETY: the block is the family's runtime size and outlives the actor.
     let mut t = unsafe { FsmActor::seat(TURRET, block.as_mut_ptr(), 180 * ONE) };
@@ -176,4 +179,63 @@ fn a_turret_hides_when_the_hero_comes_close_and_wall_blocks_its_sight() {
     let wall = [[-5 * ONE, 7 * ONE, 5 * ONE, 7 * ONE]];
     let run = turret(300, |_| [0, 4 * ONE], &wall);
     assert!(run.plays.is_empty(), "{:?}", run.plays);
+}
+
+// The Aluba (Lazy Flyer Enemy), family 2: a kinematic body its `Lazy Flyer` tree flies left and right.
+const ALUBA: u8 = 2;
+const A_FLY: u8 = 0;
+const A_TURN: u8 = 1;
+
+#[test]
+fn an_aluba_patrols_ten_units_either_side_of_its_start_and_turns() {
+    let mut block = vec![0u32; fa::runtime_bytes(ALUBA) / 4];
+    let start = [31 * ONE, 22 * ONE];
+    let (mut pos, mut vel, mut scale_x, mut acc) = (start, [0, 0], ONE, 0u32);
+    // SAFETY: the block is the family's runtime size and outlives the actor.
+    let mut a = unsafe { FsmActor::seat(ALUBA, block.as_mut_ptr(), 0) };
+    let (mut plays, mut min_x, mut max_x, mut flips) = (vec![], i32::MAX, i32::MIN, 0);
+    for n in 0..3600u32 {
+        // The adapter's 50 Hz steps inside the 60 Hz tick, and its move.
+        acc += 50;
+        let steps = (acc / 60) as u8;
+        acc %= 60;
+        let s = fa::Senses {
+            inside: false,
+            pos: [pos[0], pos[1], 0],
+            hero: [0, 0, 0],
+            terrain: core::ptr::null(),
+            terrain_count: 0,
+            trigger_frame: false,
+            vel,
+            scale_x,
+            fixed_steps: steps,
+        };
+        // SAFETY: seated above, started once.
+        let out = if n == 0 { unsafe { a.start(3, 0, s, &[]) } } else { a.tick(s) };
+        if let Some((c, _)) = out.play {
+            plays.push((n, c));
+        }
+        if (out.scale_x < 0) != (scale_x < 0) {
+            flips += 1;
+        }
+        (vel, scale_x) = (out.vel, out.scale_x);
+        pos[0] += vel[0] / 50 * i32::from(steps);
+        pos[1] += vel[1] / 50 * i32::from(steps);
+        min_x = min_x.min(pos[0]);
+        max_x = max_x.max(pos[0]);
+        if vel[0] != 0 && out.play.is_none() && plays.last().is_some_and(|p| p.1 == A_FLY) {
+            assert!((3 * ONE..=4 * ONE).contains(&vel[0].abs()), "Fly Speed is 3 to 4 units a second ({})", vel[0]);
+            assert_eq!(vel[0] < 0, scale_x < 0, "SetScale x -1 flies left, 1 right");
+        }
+        assert_eq!(vel[1], 0, "it never moves up or down");
+    }
+    let clips: Vec<u8> = plays.iter().map(|p| p.1).collect();
+    println!("aluba plays {plays:?}, x {:.2} to {:.2}", min_x as f64 / 65536.0, max_x as f64 / 65536.0);
+    assert_eq!(clips[0], A_FLY);
+    assert!(clips.contains(&A_TURN), "it turns");
+    assert!(flips >= 2, "it turns back and forth ({flips})");
+    // Detect Turn tests the bounds only after Fly's 2 s; the turn pause (up to 1 s) and the deceleration carry it on.
+    assert!(min_x > start[0] - 20 * ONE && max_x < start[0] + 20 * ONE, "it stays near its beat");
+    assert!(max_x - min_x > 15 * ONE, "it covers its beat");
+    assert_eq!(fa::death(ALUBA), None, "no death clip: it is gone when it dies");
 }

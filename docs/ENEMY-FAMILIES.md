@@ -133,3 +133,27 @@ Not presented: the Cover and Under sprites (leaves in front, the dark hole behin
 Effect flash, Burst Grass, the wake and spit sounds, the Spike Ball's break and its return off the nail (`Nail Hit`), the corpse
 (the Death clip plays in place; the original flings `Corpse Plant Turret`). iTween starts on the state's entry frame; its own Start
 may begin a frame later.
+
+## Aluba (Lazy Flyer Enemy), 12-01
+
+Row `lazy_flyer` (Fungus1_26's one placement; Fungus3_48's is another digest and stays refused). Its `Lazy Flyer` tree flies
+the object left and right: Init takes its x and sets Left X and Right X 10 units either side (`Flight Distance`), then (both of
+SendRandomEvent's events lead to `Right` in the original) Right or Left sets the x scale to 1 or -1, draws Fly Speed 3 to 4 (Left's
+RandomFloat runs from -3 to -4, which the cook now admits: Random.Range takes its ends in either order), Fly plays `Fly` and sets
+the velocity for 2 s, Detect Turn sends TURN past either bound, Turn Pause waits 0 to 1 s still flying, Turn Anim plays `Turn` and
+decelerates by 0.95 a fixed step, Turn picks the other side. What the row needed:
+
+* `moves`: the object is a kinematic body (Rigidbody2D kinematic, gravity 0, a trigger box: no terrain contact) its tree moves.
+  The adapter keeps its velocity and x scale, runs the tree's 50 Hz fixed steps inside the 60 Hz tick (before the update), moves
+  it by the velocity each fixed step, mirrors its box and its sprite by the scale's sign, and starts its trees on the first step
+  (Init reads its position).
+* `scaled` (a uniform 0.83 placement scale is admitted) and `scale_x: 1.0` (SetScale writes x = 1 or -1 on the first step and
+  leaves y at 0.83, so the art and the box take x 1, y 0.83). `body: box`: the root BoxCollider2D, scaled. DamageHero 1, 1 HP.
+* No Death clip: the object is gone when it dies (the corpse is not presented).
+* DecelerateV2 on the light tier (on entry and every fixed step, the boss tier's rule; FIXED_ALWAYS). Every other light bank cooks
+  byte-identical to the base.
+
+Test: shared/hk-sim tests/fsm_actor.rs (the beat on the cooked bank: Fly at 3 to 4 units/s, the scale's sign with the velocity, a
+Turn at each end, 17.8 to 45.1 over a minute from a start at 31). Walk `walk-aluba-patrol` (card f26-from-25.mcd) watches the beat
+from the east shore (512 Fly, 513 Turn on `HK_FSM_ACTOR_PLAY`); over the acid the Knight of the first part cannot reach it, so no
+kill walk. Not run yet.

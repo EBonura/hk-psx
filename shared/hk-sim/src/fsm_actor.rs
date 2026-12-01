@@ -49,6 +49,9 @@ pub struct Family {
     pub vary: &'static [(u8, u16)],
     /// The spec clip slot of the object the tree makes (CreateObject), 255: it makes none.
     pub shot_slot: u8,
+    /// The object is a kinematic body its tree moves (SetVelocity2d, DecelerateV2): the caller keeps its velocity and x
+    /// scale (`Senses`, `Out`) and moves it.
+    pub moves: bool,
 }
 include!("../../../data/enemy_families.rs");
 
@@ -76,11 +79,26 @@ pub struct Senses {
     pub terrain_count: u16,
     /// The playing clip's trigger frame came up this step (`triggered`).
     pub trigger_frame: bool,
+    /// A moving family's velocity and transform x scale (Q16) as the last step left them, and the 50 Hz fixed steps that fall
+    /// in this 60 Hz tick (run before the update, as Unity runs FixedUpdate first).
+    pub vel: [i32; 2],
+    pub scale_x: i32,
+    pub fixed_steps: u8,
 }
 impl Senses {
     /// A tree that only listens on its trigger box (the Plant Trap).
     pub const fn trigger(inside: bool) -> Self {
-        Self { inside, pos: [0; 3], hero: [0; 3], terrain: core::ptr::null(), terrain_count: 0, trigger_frame: false }
+        Self {
+            inside,
+            pos: [0; 3],
+            hero: [0; 3],
+            terrain: core::ptr::null(),
+            terrain_count: 0,
+            trigger_frame: false,
+            vel: [0; 2],
+            scale_x: 1 << 16,
+            fixed_steps: 0,
+        }
     }
 }
 
@@ -95,6 +113,9 @@ pub struct Out {
     pub one_shot: u32,
     /// `Env::fx`.
     pub fx: u8,
+    /// The velocity and x scale the actions left (a moving family's body keeps them).
+    pub vel: [i32; 2],
+    pub scale_x: i32,
 }
 
 /// `FsmActor::flags`.
@@ -170,6 +191,8 @@ impl FsmActor {
         env.terrain = senses.terrain;
         env.terrain_count = senses.terrain_count;
         env.trigger_frame = senses.trigger_frame;
+        env.vel = senses.vel;
+        env.scale_x = senses.scale_x;
         env.rotation = self.rotation;
         env.points = f.points.as_ptr();
         env.point_count = f.points.len() as u8;
@@ -189,7 +212,7 @@ impl FsmActor {
             let slot = family(self.family).slots.iter().find(|s| s.0 == *id)?.1;
             Some((slot, u32::from(*from)))
         });
-        Out { play, spawn: env.spawn, sound: env.sound, one_shot: env.one_shot, fx: env.fx }
+        Out { play, spawn: env.spawn, sound: env.sound, one_shot: env.one_shot, fx: env.fx, vel: env.vel, scale_x: env.scale_x }
     }
     /// One nominal 60 Hz frame.
     #[inline(never)]
@@ -203,6 +226,9 @@ impl FsmActor {
         let mut env = self.env(u8::from(entered) | u8::from(senses.inside) << 1 | u8::from(left) << 2, &senses);
         // SAFETY: `mem` was laid out for this bank by `new`.
         let mut tree = unsafe { Tree::attach(bank(self.family), self.block(), &mut env) };
+        for _ in 0..senses.fixed_steps {
+            tree.step(crate::fsm3::PH_FIXED);
+        }
         tree.step(PH_UPDATE);
         self.harvest(&env)
     }
@@ -298,6 +324,12 @@ pub fn hurt_box(id: u8, clip: u8, tick: u32) -> Option<[i32; 4]> {
 #[inline(never)]
 pub fn shot_slot(id: u8) -> u8 {
     family(id).shot_slot
+}
+
+/// Whether the family's object is a body its tree moves.
+#[inline(never)]
+pub fn moves(id: u8) -> bool {
+    family(id).moves
 }
 
 /// Whether the family's tree turns its object.

@@ -129,6 +129,19 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         add_force2d(c)
     } else if op == transform::ADD_FORCE2D_V2 {
         add_force(c)
+    } else if op == transform::DECELERATE_V2 {
+        // DecelerateV2 [gameObject, deceleration]: on entry and every fixed step each velocity component is multiplied by the
+        // factor; one that would flip sign stops instead (the boss tier's rule). It never finishes.
+        if (c.phase == PH_ENTER || c.phase == PH_FIXED) && c.target() == ENT_SELF {
+            let k = c.fixed(c.skip());
+            let e = c.env();
+            for v in e.vel.iter_mut() {
+                let after = mul_shr_i32(*v, k, 16);
+                *v = if (*v < 0) != (after < 0) && after != 0 { 0 } else { after };
+            }
+            e.dirty |= crate::fsm3::DIRTY_VEL | crate::fsm3::DIRTY_VEL_X | crate::fsm3::DIRTY_VEL_Y;
+        }
+        R_CONT
     } else if op == transform::DECELERATE {
         // Decelerate [gameObject, deceleration]: every fixed step, each axis toward zero.
         if c.phase == PH_FIXED {

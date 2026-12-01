@@ -280,20 +280,8 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                         return Err("CheckCollisionSide with stored outputs, an event that is not one, or trigger filtering".into());
                     }
                 }
-                if key == op_of("RandomFloat") {
-                    let lit = |w: u16| -> Option<i32> {
-                        match w >> 13 {
-                            T_INLINE => Some(inline_value(w & 0x1fff) << 16),
-                            T_CONST => Some(ir.pool[(w & 0x1fff) as usize] as i32),
-                            _ => None,
-                        }
-                    };
-                    if let (Some(lo), Some(hi)) = (lit(a.operands[0]), lit(a.operands[1])) {
-                        if hi < lo {
-                            return Err("RandomFloat with max below min".into());
-                        }
-                    }
-                }
+                // RandomFloat with max below min (the Lazy Flyer's `Left`: -3 to -4) is admitted: `Random.Range` takes the two
+                // ends in either order, and both tiers' `min + draw * (max - min)` covers the same interval either way.
                 if key == wait {
                     // [time, finishEvent, realTime, scratch]: the time is a literal under 500 s.
                     let (tag, p) = (a.operands[0] >> 13, (a.operands[0] & 0x1fff) as usize);

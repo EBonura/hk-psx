@@ -108,6 +108,43 @@
         "iTweenRotateTo starts on the state's entry frame; iTween's own Start may begin it a frame later."
       ],
       "runtime": 144
+    },
+    {
+      "name": "lazy_flyer",
+      "id": 2,
+      "name_prefixes": [
+        "Lazy Flyer Enemy"
+      ],
+      "components": [
+        "HealthManager",
+        "DamageHero",
+        "BoxCollider2D",
+        "tk2dSprite",
+        "tk2dSpriteAnimator"
+      ],
+      "fsms": [
+        {
+          "on": "",
+          "name": "Lazy Flyer",
+          "digest": "c781ea1a57c03d2d4f4c354ea977998da9f67922fac60f4251d8b82fce0c6d18"
+        }
+      ],
+      "trigger_child": null,
+      "moves": true,
+      "scaled": true,
+      "scale_x": 1.0,
+      "body": "box",
+      "rest": "Fly",
+      "clips": [
+        "Fly",
+        "Turn"
+      ],
+      "limitations": [
+        "A kinematic body moved by its velocity with no terrain contact, as its Rigidbody2D (kinematic, gravity 0) has none.",
+        "The corpse (EnemyDeathEffects' corpse prefab) is not presented: the Aluba is gone when it dies.",
+        "Its flight and turn sounds are not presented."
+      ],
+      "runtime": 48
     }
   ]
 }

@@ -36,7 +36,7 @@ def _children(sc, gid):
     return result
 
 
-def _rotation_q16(sc, gid, any_angle):
+def _rotation_q16(sc, gid, any_angle, scaled=False):
     """The rotation of the actor's world basis in Q16 degrees: a quarter turn of unit scale, or (for a family whose tree
     turns its object) any proper rotation of unit scale; anything else is refused."""
     matrix = sc.world(sc.go_transform[gid])
@@ -48,8 +48,10 @@ def _rotation_q16(sc, gid, any_angle):
         quarter = round(degrees / 90) % 4
         cos, sin = [(1, 0), (0, 1), (-1, 0), (0, -1)][quarter]
         rotation = quarter * 90 * 65536
-    if any(abs(matrix[i][j] - value) > BASIS_TOLERANCE
-           for i, row in enumerate([[cos, -sin], [sin, cos]]) for j, value in enumerate(row)):
+    # A `scaled` row admits a uniform positive scale: the basis divided by it must be the rotation.
+    s = math.hypot(matrix[0][0], matrix[1][0]) if scaled else 1
+    if s <= 0 or any(abs(matrix[i][j] / s - value) > BASIS_TOLERANCE
+                     for i, row in enumerate([[cos, -sin], [sin, cos]]) for j, value in enumerate(row)):
         raise ValueError('unsupported enemy family rotation or scale')
     return rotation
 
@@ -116,7 +118,7 @@ def recognize(sc, actor):
         # The trigger's box in the actor's own frame (the guest turns it with the placement), Q16.
         trigger_q16 = [round((offset['x'] - size['x'] / 2) * 65536), round((offset['y'] - size['y'] / 2) * 65536),
                        round((offset['x'] + size['x'] / 2) * 65536), round((offset['y'] + size['y'] / 2) * 65536)]
-    rotation_q16 = _rotation_q16(sc, gid, row.get('turns', False))
+    rotation_q16 = _rotation_q16(sc, gid, row.get('turns', False), row.get('scaled', False))
     animator = actor.get('tk2dSpriteAnimator')
     sprite = actor.get('tk2dSprite')
     if animator is None or sprite is None or sprite['_scale'] != {'x': 1., 'y': 1., 'z': 1.}:
@@ -130,14 +132,17 @@ def recognize(sc, actor):
         clip_names = [c['name'] for c in library['clips']]
         if not 0 <= animator['defaultClipId'] < len(clip_names) or clip_names[animator['defaultClipId']] != row['rest']:
             raise ValueError(f'{row["name"]}: the default clip FSMActivator plays is not {row["rest"]}')
-    else:
+    elif not row.get('moves', False):
+        # (A moving family's tree plays its clip on its first step, so its rest frame is never seen.)
         # The prefab's sprite is the last frame of the rest clip, which the tree never plays at rest: the guest shows that
         # frame until the first trigger.
         rest = next(c for c in library['clips'] if c['name'] == row['rest'])
         if rest['frames'][-1]['spriteId'] != sprite['_spriteId']:
             raise ValueError(f'{row["name"]}: the authored sprite is not the last frame of {row["rest"]}')
     bindings = {'walk': row['rest'], 'turn': row['rest']}
+    # A tree that sets the object's x scale as it starts draws at that scale (the Lazy Flyer's SetScale x = 1 or -1).
+    extra = {'art_sx': row['scale_x']} if 'scale_x' in row else {}
     bindings.update({f'f{i}': clip for i, clip in enumerate(row['clips'])})
     return {'kind': 'FsmActor', 'guest_enabled': True, 'family': row['name'], 'family_id': row['id'],
             'rotation_q16': rotation_q16, 'vary_q16': vary_q16, 'trigger_q16': trigger_q16, 'no_corpse': True, 'art_axes': 'basis',
-            'art_bindings': bindings, 'limitations': list(row['limitations'])}
+            'art_bindings': bindings, **extra, 'limitations': list(row['limitations'])}
