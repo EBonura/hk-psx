@@ -158,10 +158,15 @@ pub const LAST_JOURNAL_ITEM: Field = 120;
 pub const PORT_JOURNAL_KILLED: Field = 121;
 pub const PORT_JOURNAL_NEW: Field = 123;
 pub const PORT_JOURNAL_KILLS: Field = 125;
+/// `megaMossChargerEncountered` (Fungus1_29 `Mossy Control` `Shake`: a later visit finds the boss
+/// hidden) and `megaMossChargerDefeated` (its corpse's `Save`; the boss's `DeactivateIfPlayerdataTrue`),
+/// game/src/enemies/mega_moss_charger.rs.
+pub const MEGA_MOSS_CHARGER_ENCOUNTERED: Field = 137;
+pub const MEGA_MOSS_CHARGER_DEFEATED: Field = 138;
 pub const JOURNAL_NAMES: usize = 48;
 pub const JOURNAL_KILL_WORDS: usize = JOURNAL_NAMES / 4;
 
-pub const COUNT: usize = 137;
+pub const COUNT: usize = 139;
 pub const NAMES: [&str; COUNT] = [
     "falseKnightDefeated",
     "falseKnightFirstPlop",
@@ -300,6 +305,8 @@ pub const NAMES: [&str; COUNT] = [
     "port.journalKillsTaken_36to39",
     "port.journalKillsTaken_40to43",
     "port.journalKillsTaken_44to47",
+    "megaMossChargerEncountered",
+    "megaMossChargerDefeated",
 ];
 /// A new game's value. Matches what the owners start on: `shop::State::new`'s
 /// five masks and `charms::State::new`'s three notches (checked where both are
@@ -581,7 +588,10 @@ const _: () = {
     assert!(same(NAMES[PORT_JOURNAL_KILLED], "port.journalKilled_0to31"));
     assert!(same(NAMES[PORT_JOURNAL_NEW], "port.journalNewData_0to31"));
     assert!(same(NAMES[PORT_JOURNAL_KILLS], "port.journalKillsTaken_0to3"));
-    assert!(PORT_JOURNAL_KILLS + JOURNAL_KILL_WORDS == COUNT && JOURNAL_NAMES <= 64);
+    assert!(PORT_JOURNAL_KILLS + JOURNAL_KILL_WORDS == MEGA_MOSS_CHARGER_ENCOUNTERED && JOURNAL_NAMES <= 64);
+    assert!(same(NAMES[MEGA_MOSS_CHARGER_ENCOUNTERED], "megaMossChargerEncountered"));
+    assert!(same(NAMES[MEGA_MOSS_CHARGER_DEFEATED], "megaMossChargerDefeated"));
+    assert!(MEGA_MOSS_CHARGER_DEFEATED + 1 == COUNT);
     assert!(same(NAMES[MINER_EARLY], "minerEarly"));
     assert!(same(NAMES[MAP_GREENPATH], "mapGreenpath"));
     assert!(same(NAMES[CORN_CROSSROADS_ENCOUNTERED], "corn_crossroadsEncountered"));

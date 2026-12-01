@@ -11,6 +11,8 @@ pub(crate) mod hornet;
 mod moss_knight;
 #[path = "enemies/vengefly_king.rs"]
 mod vengefly_king;
+#[path = "enemies/mega_moss_charger.rs"]
+mod mega_moss_charger;
 #[path = "enemies/hornet_encounter.rs"]
 mod hornet_encounter;
 /// `HERO CAST SPELL`, which the Knight's `Spell Control` broadcasts to every FSM: set by the frame where the
@@ -670,6 +672,9 @@ pub static mut HK_MW_HITS: u32 = 0;
 /// Spit globs that reached the hero.
 #[no_mangle]
 pub static mut HK_MW_SHOT_HITS: u32 = 0;
+/// Wall and roof Moss Walkers that have shaken out of their tuft (walk telemetry).
+#[no_mangle]
+pub static mut HK_MW_SURFACE_WAKES: u32 = 0;
 /// `Roar Lock`: the Knight takes no input while a boss roars at it.
 static mut ROAR_LOCK: bool = false;
 /// `Battle Control`'s `Kill Zombies` (the arena's `KillMinions`) was sent for scene `n - 1`: the next tick removes the
@@ -1001,9 +1006,25 @@ struct MossWalkerRuntime {
     animation_tick: u32,
 }
 impl MossWalkerRuntime {
+    /// Whether the placement's y scale is -1 (`ActorController::MossWalker::flip_y`).
+    fn flip_y(spec: &ActorSpec) -> bool {
+        matches!(spec.controller, ActorController::MossWalker { flip_y: true, .. })
+    }
+    /// The draw's facing and rotation (Q16 degrees, the draw's convention: the
+    /// sprite lands as R(-rotation) * mirror(-facing)). The source transform is
+    /// R(quarter) * diag(sx, sy) with the facing -sx; a y scale of -1 is the
+    /// same matrix as R(quarter + 180) * diag(-sx, 1).
+    fn draw_pose(&self, spec: &ActorSpec, quarter: i8) -> (i32, i32) {
+        let facing = self.controller.facing();
+        if Self::flip_y(spec) {
+            (-facing, -(quarter as i32 * 90 + 180) * ONE)
+        } else {
+            (facing, -(quarter as i32) * 90 * ONE)
+        }
+    }
     fn clip(&self, spec: &ActorSpec) -> u16 {
         use hk_sim::moss_walker::Clip;
-        let ActorController::MossWalker { clips } = spec.controller else {
+        let ActorController::MossWalker { clips, .. } = spec.controller else {
             panic!("Moss Walker runtime with other metadata")
         };
         match self.controller.clip() {
@@ -1923,6 +1944,7 @@ enum Runtime {
     ZombieShield(ZombieShieldRuntime),
     MossKnight(moss_knight::Knight),
     VengeflyKing(vengefly_king::King),
+    MegaMossCharger(mega_moss_charger::Mega),
     HuskGuard(HuskGuardRuntime),
     Blocker(BlockerRuntime),
     Pigeon(PigeonRuntime),
@@ -2070,6 +2092,14 @@ impl Actor {
             _ => None,
         }
     }
+    /// The Massive Moss Charger, while its module (`moss_charger`) is in.
+    #[inline(never)]
+    fn mega_moss_charger(&self) -> Option<&mega_moss_charger::Mega> {
+        match &self.runtime {
+            Runtime::MegaMossCharger(m) if crate::modules::require(crate::modules::MOSS_CHARGER) => Some(m),
+            _ => None,
+        }
+    }
     /// The Vengefly King, while its module (`gruz_mother`) is in.
     #[inline(never)]
     fn vengefly_king(&self) -> Option<&vengefly_king::King> {
@@ -2120,6 +2150,11 @@ impl Actor {
             },
             _ if matches!(self.runtime, Runtime::MossCharger(_)) => hk_sim::EnemyParams {
                 invincible: self.moss_charger().is_some_and(|m| m.controller.invincible()),
+                ..spec.health
+            },
+            // `SetInvincible` from `Submerge CD` until `Emerge`/`Leap Start`.
+            _ if matches!(self.runtime, Runtime::MegaMossCharger(_)) => hk_sim::EnemyParams {
+                invincible: self.mega_moss_charger().is_none_or(|m| m.invincible()),
                 ..spec.health
             },
             _ => spec.health,
@@ -2441,6 +2476,9 @@ impl Actor {
                     descend: 0,
                 }),
                 ActorController::VengeflyKing => Runtime::VengeflyKing(vengefly_king::seat(seed)),
+                ActorController::MegaMossCharger => {
+                    Runtime::MegaMossCharger(mega_moss_charger::seat([placement.x, placement.y], seed))
+                }
                 ActorController::FsmActor { family, .. } => Self::spawn_fsm_actor(family, seed, placement.state),
                 ActorController::Gruzzer => Runtime::Gruzzer(GruzzerRuntime {
                     controller: hk_sim::gruzzer::Gruzzer::new(seed),
@@ -2496,11 +2534,17 @@ impl Actor {
                     origin_y: placement.y,
                     animation_tick: 0,
                 }),
-                ActorController::MossWalker { .. } => Runtime::MossWalker(MossWalkerRuntime {
+                // `Check Type` on the placement's world rotation and y scale;
+                // `Check Dir` on its x scale, which the cook writes as the facing.
+                ActorController::MossWalker { flip_y, .. } => Runtime::MossWalker(MossWalkerRuntime {
                     controller: hk_sim::moss_walker::MossWalker::new(
-                        -1,
+                        if placement.initial_direction > 0 { 1 } else { -1 },
                         placement.start_alert,
                         seed,
+                        hk_sim::moss_walker::Surface::check_type(
+                            ((placement.rotation_q16 + 45 * ONE).div_euclid(90 * ONE)).rem_euclid(4) as u8,
+                            flip_y,
+                        ),
                     ),
                     animation_tick: 0,
                 }),
@@ -2601,12 +2645,11 @@ impl Actor {
                     run_loop: false,
                 }),
                 // `Init` plays `Closed` and raises the shell; `Direction` then
-                // branches on the FSM's own `Facing Right`, not on the
-                // transform, so nothing of the placement's mirror reaches the
-                // controller. The placement's `initial_direction` still carries
-                // it, for the sprite.
+                // branches on the FSM's own `Facing Right`, which the cook
+                // writes as the placement's `initial_direction` after proving
+                // the transform mirror agrees (host/blocker.py `_launch`).
                 ActorController::Blocker { sleeps, .. } => Runtime::Blocker(BlockerRuntime {
-                    controller: hk_sim::blocker::Blocker::new(sleeps),
+                    controller: hk_sim::blocker::Blocker::new(sleeps, placement.initial_direction > 0),
                     rng: seed,
                     animation_tick: 0,
                 }),
@@ -2732,6 +2775,9 @@ impl Actor {
         }
         if let Some(k) = self.vengefly_king() {
             return vengefly_king::frame_box(k, spec);
+        }
+        if let Some(m) = self.mega_moss_charger() {
+            return mega_moss_charger::frame_box(m);
         }
         if let Some(m) = self.moss_charger() {
             return m.controller.collider_or(NO_FRAME_BOX);
@@ -3129,6 +3175,11 @@ impl Actor {
         }
         if self.vengefly_king().is_some() {
             vengefly_king::advance(self, spec, count, &edge, context, emit);
+            return;
+        }
+        if self.mega_moss_charger().is_some() {
+            self.spawn_state = SpawnState::Ready;
+            mega_moss_charger::advance(self, count, &edge, context);
             return;
         }
         if let Some(mut boss) = self.gruz() {
@@ -3640,14 +3691,20 @@ impl Actor {
                 Err(_) => panic!("Moss Walker sight outside validated coordinates"),
             };
         }
-        // The art faces left at scale +1, so the scale sign is minus the facing.
+        // The art faces left at scale +1, so the scale sign is minus the facing. A wall or roof
+        // placement's rays are the floor ones under its transform: the origin takes the rotation
+        // and both scales, the direction the rotation alone (`RayCast2dV2` `TransformDirection`).
+        let ActorController::MossWalker { flip_y, .. } = spec.controller else {
+            return;
+        };
+        let rotation_degrees_q16 = self.spawn_quarter as i32 * 90 * ONE;
         let ray = |origin: [i32; 2], direction: [i32; 2], length: i32| {
             climber_ray_hit(
                 hk_sim::climber::Ray {
                     position: pos,
-                    rotation_degrees_q16: 0,
+                    rotation_degrees_q16,
                     scale_x_sign: -m.controller.facing() as i8,
-                    local_origin: origin,
+                    local_origin: [origin[0], if flip_y { -origin[1] } else { origin[1] }],
                     local_direction: direction,
                     length,
                     layer_mask: 256,
@@ -3669,6 +3726,9 @@ impl Actor {
             use crate::scene_sfx as sfx;
             // `Shake`: its emerge and one of three looks; `Walk Start` keys the footstep loop until `Hide`.
             if step.sound == Some(mw::Sound::Emerge) {
+                if m.controller.surface() != mw::Surface::Floor {
+                    unsafe { HK_MW_SURFACE_WAKES = HK_MW_SURFACE_WAKES.wrapping_add(1) }
+                }
                 sfx::play_at(sfx::MOSS_FLYER_WALKER_EMERGE, pos);
                 sfx::play_any_at(&[sfx::CEILING_DROPPER_LOOK_2, sfx::CEILING_DROPPER_LOOK_4, sfx::CEILING_DROPPER_LOOK_5], pos);
             }
@@ -3684,10 +3744,13 @@ impl Actor {
         self.walk.direction = m.controller.facing();
         let b = self.local_bounds(spec);
         let offset = b[0] + (b[2] - b[0]) / 2;
-        let vx = m.controller.vx();
+        let [vx, vy] = m.controller.velocity();
+        // `SetGravity2dScale` 1 on a floor, 0 on a wall or roof, which then keep
+        // whatever velocity was last set until terrain stops it.
+        let gravity = m.controller.gravity();
         let mut p = Params {
             speed: vx.abs(),
-            gravity: 60 * ONE,
+            gravity: if gravity { 60 * ONE } else { 0 },
             fall: 100 * ONE,
             half_width: (b[2] - b[0]) / 2,
             bottom: b[1],
@@ -3695,7 +3758,7 @@ impl Actor {
             ..Params::ZERO
         };
         let mut body = Player::spawn(self.x + offset, self.y);
-        body.vy = self.vy;
+        body.vy = if gravity { self.vy } else { vy };
         body.grounded = self.grounded;
         if self.spawn_state != SpawnState::Ready {
             if !hk_sim::resolve_actor_spawn(&mut body, p, count, edge) {
@@ -3704,13 +3767,16 @@ impl Actor {
             }
             self.spawn_state = SpawnState::Ready;
         }
-        let before = body.x;
+        let before = [body.x, body.y];
         body.step(p, vx.signum(), false, count, edge);
-        // A frictionless body against a wall: Box2D zeroes the normal velocity.
-        if vx != 0 && body.x - before != vx / 60 {
+        // A frictionless body against terrain: Box2D zeroes the normal velocity.
+        if (vx != 0 && body.x - before[0] != vx / 60) || (vy != 0 && body.y - before[1] != vy / 60) {
             m.controller.stopped();
         }
-        recoil_step!(self, body, p, count, edge, horizontal);
+        // A wall or roof walker's `Recoil` is frozen at speed 0 (`stopped` on the hit).
+        if m.controller.recoils() {
+            recoil_step!(self, body, p, count, edge, horizontal);
+        }
         self.x = body.x - offset;
         self.y = body.y;
         self.vy = body.vy;
@@ -5496,10 +5562,9 @@ impl Actor {
     /// `CheckAlertRangeByName` reads an `AlertRange` child, and `AlertRange`
     /// is driven by `PlayMakerTriggerStay` on the child's own trigger box, so
     /// the sense is the hero's collider against that box. All three boxes are
-    /// `crate::blocker` constants in the actor's own frame; they are never
-    /// mirrored by facing, because the placement's transform mirror does not
-    /// reach this FSM at all and `host/blocker.py` proves the authored boxes
-    /// against those constants before a placement is admitted.
+    /// `hk_sim::blocker` constants in the actor's own frame, reflected for an
+    /// unmirrored (left-facing) placement; `host/blocker.py` proves the
+    /// authored boxes against them before a placement is admitted.
     // Its own function so the family can stream as a code module.
     #[inline(never)]
     fn advance_blocker(
@@ -5518,10 +5583,11 @@ impl Actor {
                 context.hero_body,
             )
         };
+        let [alert, attack, unalert] = blocker.controller.boxes();
         let senses = hk_sim::blocker::Senses {
-            in_alert_range: at(hk_sim::blocker::ALERT),
-            in_attack_range: at(hk_sim::blocker::ATTACK),
-            in_unalert_range: at(hk_sim::blocker::UNALERT),
+            in_alert_range: at(alert),
+            in_attack_range: at(attack),
+            in_unalert_range: at(unalert),
             completed: blocker.completed(spec, room),
             can_roller: crate::blocker_roller::can_spawn(),
         };
@@ -6757,6 +6823,7 @@ impl EnemyWorld {
                 Runtime::MossKnight(_) => 23,
                 Runtime::VengeflyKing(_) => 24,
                 Runtime::HornetEncounter(_) => 25,
+                Runtime::MegaMossCharger(_) => 26,
             };
             let flags =
                 a.grounded as u32 | (a.health.dead as u32) << 1 | ((a.health.flash > 0) as u32) << 2;
@@ -7743,7 +7810,7 @@ impl EnemyWorld {
                                 Runtime::HatcherBaby(_) => {}
                                 Runtime::ZombieShield(z) => z.controller.die(),
                                 Runtime::MossKnight(k) => k.controller.die(),
-                                Runtime::VengeflyKing(_) => {}
+                                Runtime::VengeflyKing(_) | Runtime::MegaMossCharger(_) => {}
                                 Runtime::HuskGuard(g) => {
                                     g.controller.die();
                                     g.run_loop = false;
@@ -7770,6 +7837,9 @@ impl EnemyWorld {
                             }
                             if actor.vengefly_king().is_some() {
                                 vengefly_king::died(actor);
+                            }
+                            if actor.mega_moss_charger().is_some() {
+                                mega_moss_charger::died(actor);
                             }
                             state.enemy_death_particles(
                                 region,
@@ -7812,6 +7882,10 @@ impl EnemyWorld {
                             // `Hanging` waits for TAKE DAMAGE alone.
                             if actor.vengefly_king().is_some() {
                                 vengefly_king::took_damage(actor);
+                            }
+                            // Recoil's HIT RIGHT / HIT LEFT (speed 0), which only `Charge` answers.
+                            if actor.mega_moss_charger().is_some() {
+                                mega_moss_charger::struck(actor, cardinal);
                             }
                             // `Fatty Fly Attack`'s global TAKE DAMAGE: the wind-up, from anywhere.
                             if let (Runtime::FatFly(f), true) =
@@ -7949,6 +8023,14 @@ impl EnemyWorld {
                                 3 => [0, -recoil_speed],
                                 _ => [hit.facing * recoil_speed, 0],
                             };
+                            // A wall or roof Moss Walker's `Recoil` is frozen (`Wall`/`Roof`
+                            // SetRecoilFreeze): `Recoil::Freeze` zeroes its velocity instead.
+                            if let Runtime::MossWalker(ref mut m) = actor.runtime {
+                                if !m.controller.recoils() {
+                                    m.controller.stopped();
+                                    actor.recoil_left = 0;
+                                }
+                            }
                         }
                     }
                     // `HealthManager::Invincible` sends BLOCKED HIT, which only
@@ -8217,6 +8299,10 @@ impl EnemyWorld {
                 vengefly_king::draw(&mut draws, room, actor, king, spec, camera);
                 continue;
             }
+            if let Some(m) = actor.mega_moss_charger() {
+                mega_moss_charger::draw(&mut draws, room, actor, m, spec, camera);
+                continue;
+            }
             // A summon's spawner draws as it descends, its colour from black (`shade`); a parked reserve does not.
             draws.shade = match actor.runtime {
                 Runtime::Vengefly(f) if f.descend != 0 => summon_shade(f.descend),
@@ -8274,7 +8360,7 @@ impl EnemyWorld {
                     m.clip(spec),
                     m.animation_tick,
                     (actor.x, actor.y),
-                    m.controller.facing(),
+                    m.draw_pose(spec, actor.spawn_quarter).0,
                 )
             } else if let Some(f) = actor.fat_fly() {
                 let clip = match f.controller.clip() {
@@ -8443,6 +8529,13 @@ impl EnemyWorld {
                 .map(|c| -c.controller.rotation())
                 // A compact-tier object keeps its placement's quarter turn.
                 .or_else(|| actor.fsm_ready().then(|| -(actor.spawn_quarter as i32) * 90 * ONE))
+                // A wall or roof Moss Walker is drawn under its transform.
+                .or_else(|| {
+                    actor
+                        .moss_walker()
+                        .map(|m| m.draw_pose(spec, actor.spawn_quarter).1)
+                        .filter(|r| *r != 0)
+                })
                 // The lunge's FaceAngle, by the same M * R * F reading: the
                 // transform's z angle, negated (Q12 turns to Q16 degrees).
                 .or_else(|| {

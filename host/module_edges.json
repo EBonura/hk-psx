@@ -688,5 +688,30 @@
     "main",
     "lifeblood",
     "hk_psx::lifeblood::presentation::apply"
+  ],
+  [
+    "hk_psx::enemies::Actor::local_bounds",
+    "moss_charger",
+    "hk_psx::enemies::mega_moss_charger::frame_box"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
+    "moss_charger",
+    "hk_psx::enemies::mega_moss_charger::seat"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "moss_charger",
+    "hk_psx::enemies::mega_moss_charger::died"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "moss_charger",
+    "hk_psx::enemies::mega_moss_charger::struck"
+  ],
+  [
+    "hk_psx::frame::render",
+    "moss_charger",
+    "hk_psx::enemies::mega_moss_charger::draw"
   ]
 ]

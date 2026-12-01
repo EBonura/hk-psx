@@ -280,6 +280,7 @@ fn encode_controller(c: &ActorController, w: &mut Writer) {
             w.u8(reserve as u8);
         }
         C::VengeflyKing => w.u8(25),
+        C::MegaMossCharger => w.u8(27),
         C::Gruzzer => w.u8(6),
         C::GruzzerReserve { origin } => {
             w.u8(7);
@@ -297,9 +298,10 @@ fn encode_controller(c: &ActorController, w: &mut Writer) {
             w.u16s(&clips);
             w.i32s(&tile);
         }
-        C::MossWalker { clips } => {
+        C::MossWalker { clips, flip_y } => {
             w.u8(10);
             w.u16s(&clips);
+            w.bool(flip_y);
         }
         C::Baldur { start_clip, roll_clip, stop_clip } => {
             w.u8(11);
@@ -387,7 +389,7 @@ fn encode_controller(c: &ActorController, w: &mut Writer) {
 /// decoder reads a payload with one loop over this table and builds the variant from the numbers, which
 /// takes a fraction of the code of a reader call per field (`Runner`, tag 3, carries a nested enum and
 /// is read by hand).
-const SHAPES: [&[u8]; 27] = [
+const SHAPES: [&[u8]; 28] = [
     &[1],
     &[4, 4, 4, 4],
     &[],
@@ -398,7 +400,7 @@ const SHAPES: [&[u8]; 27] = [
     &[4, 4],
     &[4, 4, 4, 4, 4, 4, 4, 4],
     &[2, 2, 2, 2, 4, 4, 4, 4],
-    &[2, 2, 2, 2],
+    &[2, 2, 2, 2, 5],
     &[2, 2, 2],
     &[2, 2, 2],
     &[2, 1],
@@ -415,6 +417,7 @@ const SHAPES: [&[u8]; 27] = [
     &[1, 4, 4, 4, 4],
     &[],
     &[1, 2, 2, 2],
+    &[],
 ];
 const MAX_FIELDS: usize = 24;
 
@@ -461,7 +464,7 @@ fn decode_controller(r: &mut Reader) -> Option<ActorController> {
         7 => C::GruzzerReserve { origin: coords(&a, 0) },
         8 => C::AcidFlyer { amount: a[0], speed: a[1], lead: coords(&a, 2), shell: coords(&a, 4) },
         9 => C::Mosquito { clips: clips(&a, 0), tile: coords(&a, 4) },
-        10 => C::MossWalker { clips: clips(&a, 0) },
+        10 => C::MossWalker { clips: clips(&a, 0), flip_y: a[4] != 0 },
         11 => C::Baldur { start_clip: a[0] as u16, roll_clip: a[1] as u16, stop_clip: a[2] as u16 },
         12 => C::Aspid { fire_clip: a[0] as u16, shot_clip: a[1] as u16, impact_clip: a[2] as u16 },
         13 => C::Hatcher { fire_clip: a[0] as u16, max_hatched: a[1] as u8 },
@@ -480,6 +483,7 @@ fn decode_controller(r: &mut Reader) -> Option<ActorController> {
         22 => C::MossCharger { clips: clips(&a, 0), range: coords(&a, 7), scale_y: a[11] },
         24 => C::MossKnight { flags: a[0] as u8, alert: coords(&a, 1) },
         25 => C::VengeflyKing,
+        27 => C::MegaMossCharger,
         26 => C::HornetEncounter { sighting: a[0] as u8, clips: clips(&a, 1) },
         23 => C::FatFly { attack_clip: a[0] as u16, shot_clip: a[1] as u16, impact_clip: a[2] as u16 },
         _ => C::FalseKnight {

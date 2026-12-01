@@ -1,0 +1,242 @@
+//! Fungus1_29's Massive Moss Charger in the guest: `hk_sim::mega_moss_charger` on its body, drawn from
+//! the boss bank host/mega_moss_charger.py cooks into the scene.
+//!
+//! - `DeactivateIfPlayerdataTrue(megaMossChargerDefeated)`: once it is beaten it is never seated.
+//! - `Init` reads `megaMossChargerEncountered`: a later visit finds it hidden, with no intro.
+//! - `Roar` locks the Knight's input (`Roar Lock`) for its two seconds.
+//! - The death writes `megaMossChargerDefeated` (its corpse's `Save`, which is not presented); the Geo,
+//!   the journal entry and the death effects are the common enemy death's.
+//!
+//! Everything here is the `moss_charger` room module's (host/code_modules.py): the resident side asks
+//! whether the module is in, then calls these.
+use super::{
+    draw_bank_parts, overlap, Actor, ActorSpec, Draws, Params, Player, RunnerContext, Runtime,
+    NO_FRAME_BOX, ONE,
+};
+use hk_format::Room;
+use hk_sim::mega_moss_charger::{self as mm, MegaMossCharger, Phase};
+
+#[cfg(not(test))]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/mega_moss_charger_art.rs"));
+
+#[derive(Clone, Copy)]
+pub(crate) struct Mega {
+    controller: MegaMossCharger,
+    /// Ticks since the clip showing started.
+    tick: u32,
+    /// The last body step was stopped along x by terrain (`Collision2dEventLayer`, read next frame).
+    blocked: bool,
+    /// Beaten on an earlier visit: never seated (`DeactivateIfPlayerdataTrue`).
+    gone: bool,
+}
+impl Mega {
+    pub(super) fn invincible(&self) -> bool {
+        self.gone || self.controller.invincible()
+    }
+}
+
+fn bank(spec: &ActorSpec) -> crate::boss_art::Bank {
+    #[cfg(not(test))]
+    {
+        crate::boss_art::Bank {
+            anchor: spec.turn_clip,
+            sprites: &MEGA_ART_SPRITES,
+            clips: &MEGA_ART_CLIPS,
+            sequence: &MEGA_ART_SEQUENCE,
+        }
+    }
+    /// The host tests have no cooked data: their fixture stands in (shared/hk-sim/tests/enemy_runtime.rs).
+    #[cfg(test)]
+    {
+        let _ = spec;
+        crate::mega_moss_charger_art::BANK
+    }
+}
+
+#[inline(never)]
+pub(super) fn seat(start: [i32; 2], seed: u32) -> Mega {
+    let gone = crate::persist::player(crate::player_data::MEGA_MOSS_CHARGER_DEFEATED as u32);
+    let encountered = crate::persist::player(crate::player_data::MEGA_MOSS_CHARGER_ENCOUNTERED as u32);
+    unsafe { HK_MEGA_PHASE = if gone { phase_number(Phase::Dead) } else { 0 } }
+    Mega { controller: MegaMossCharger::new(start, encountered, seed), tick: 0, blocked: false, gone }
+}
+
+/// `Terrain Checker` against terrain: three rays across its box (top, middle, bottom), from the edge
+/// nearer the body to the far one.
+fn checker_in_terrain(actor: &Actor, m: &Mega, count: usize, edge: &impl Fn(usize) -> [i32; 4]) -> bool {
+    let b = m.controller.terrain_checker();
+    let (near, far) = if m.controller.dir() > 0 { (b[0], b[2]) } else { (b[2], b[0]) };
+    [b[1], (b[1] + b[3]) / 2, b[3]].iter().any(|&y| {
+        super::segment_hits_terrain([actor.x + near, actor.y + y], [actor.x + far, actor.y + y], count, edge)
+    })
+}
+
+/// One tick of the boss: its controller, then the body at the velocity it set.
+#[inline(never)]
+pub(super) fn advance(
+    actor: &mut Actor,
+    count: usize,
+    edge: &impl Fn(usize) -> [i32; 4],
+    context: RunnerContext,
+) {
+    let Runtime::MegaMossCharger(mut m) = actor.runtime else { return };
+    if m.gone {
+        return;
+    }
+    let pos = [actor.x, actor.y];
+    let mut senses = mm::Senses {
+        hero_x: context.hero[0],
+        blocked: m.blocked,
+        checker_in_terrain: checker_in_terrain(actor, &m, count, edge),
+        y: actor.y,
+        ..mm::Senses::default()
+    };
+    if m.controller.needs_wake_range() {
+        let w = mm::WAKE_RANGE;
+        senses.in_wake_range = overlap([pos[0] + w[0], pos[1] + w[1], pos[0] + w[2], pos[1] + w[3]], context.hero_body);
+    }
+    if m.controller.needs_attack_range() {
+        let (s, r) = (m.controller.start(), mm::ATTACK_RANGE);
+        senses.in_attack_range = overlap([s[0] + r[0], s[1] + r[1], s[0] + r[2], s[1] + r[3]], context.hero_body);
+    }
+    // `In Air` ends at the start height; a floor met first ends it too (see the recognizer's limitations).
+    if m.controller.phase() == Phase::InAir && actor.grounded && m.controller.velocity()[1] <= 0 {
+        senses.y = senses.y.min(m.controller.start()[1]);
+    }
+    let encountered = crate::persist::player(crate::player_data::MEGA_MOSS_CHARGER_ENCOUNTERED as u32);
+    let step = m.controller.tick(senses, encountered);
+    if let Some(p) = step.teleport {
+        if p[0] != i32::MIN {
+            actor.x = p[0];
+        }
+        actor.y = p[1];
+        actor.vy = 0;
+        actor.grounded = false;
+    }
+    if step.encountered {
+        crate::persist::set_player(crate::player_data::MEGA_MOSS_CHARGER_ENCOUNTERED as u32);
+    }
+    if let Some(on) = step.roar_lock {
+        unsafe { super::ROAR_LOCK = on }
+    }
+    if step.shake {
+        crate::camera::request(crate::camera::Shake::Average);
+    }
+    m.tick = if step.play.is_some() { 0 } else { m.tick.saturating_add(1) };
+    actor.walk.direction = m.controller.dir();
+    unsafe { HK_MEGA_PHASE = phase_number(m.controller.phase()) }
+    step_body(actor, &mut m, count, edge);
+    actor.runtime = Runtime::MegaMossCharger(m);
+}
+
+/// The body against terrain: the union of the colliders on, or the body polygon's box while none is
+/// (a hidden boss does not move).
+fn step_body(actor: &mut Actor, m: &mut Mega, count: usize, edge: &impl Fn(usize) -> [i32; 4]) {
+    let v = m.controller.velocity();
+    m.blocked = false;
+    if v == [0, 0] && m.controller.gravity_scale() == 0 {
+        return;
+    }
+    let b = m.controller.hurt_box().unwrap_or(mm::CHARGE_HIT);
+    let offset = b[0] + (b[2] - b[0]) / 2;
+    let p = Params {
+        speed: v[0].abs(),
+        gravity: psx_math::Wide::mul(m.controller.gravity_scale(), 60 * ONE).shr_i32(16),
+        fall: 100 * ONE,
+        half_width: (b[2] - b[0]) / 2,
+        bottom: b[1],
+        top: b[3],
+        ..Params::ZERO
+    };
+    let mut body = Player::spawn(actor.x + offset, actor.y);
+    body.vy = v[1];
+    let before = body.x;
+    body.step(p, v[0].signum(), false, count, edge);
+    // A blocking contact zeroes the normal velocity (Box2D, no friction).
+    let vx = if v[0] != 0 && body.x - before != v[0] / 60 {
+        m.blocked = true;
+        0
+    } else {
+        v[0]
+    };
+    actor.x = body.x - offset;
+    actor.y = body.y;
+    actor.vy = body.vy;
+    actor.grounded = body.grounded;
+    m.controller.moved([vx, body.vy]);
+}
+
+/// The colliders on, mirrored to the facing, relative to it: the nail's target and its DamageHero.
+#[inline(never)]
+pub(super) fn frame_box(m: &Mega) -> [i32; 4] {
+    if m.gone {
+        return NO_FRAME_BOX;
+    }
+    m.controller.hurt_box().unwrap_or(NO_FRAME_BOX)
+}
+
+/// `Recoil.RecoilByDirection`'s HIT RIGHT / HIT LEFT for a hit that did not kill.
+#[inline(never)]
+pub(super) fn struck(actor: &mut Actor, cardinal: u8) {
+    let Runtime::MegaMossCharger(mut m) = actor.runtime else { return };
+    let step = m.controller.struck(cardinal);
+    if step.play.is_some() {
+        m.tick = 0;
+    }
+    actor.runtime = Runtime::MegaMossCharger(m);
+}
+
+/// The death: `ZERO HP` stops the FSM; `megaMossChargerDefeated` is written (the corpse's `Save`).
+#[inline(never)]
+pub(super) fn died(actor: &mut Actor) {
+    let Runtime::MegaMossCharger(mut m) = actor.runtime else { return };
+    m.controller.die();
+    unsafe {
+        super::ROAR_LOCK = false;
+        HK_MEGA_PHASE = phase_number(Phase::Dead);
+        HK_MEGA_DEFEATED = 1;
+    }
+    crate::persist::set_player(crate::player_data::MEGA_MOSS_CHARGER_DEFEATED as u32);
+    actor.runtime = Runtime::MegaMossCharger(m);
+}
+
+#[inline(never)]
+pub(super) fn draw(draws: &mut Draws, room: &Room, actor: &Actor, m: &Mega, spec: &ActorSpec, camera: (i32, i32)) {
+    if m.gone || !m.controller.shown() || actor.health.dead {
+        return;
+    }
+    let b = bank(spec);
+    if let Some(sprite) = b.frame(m.controller.clip() as usize, m.tick) {
+        // The art faces right as authored (scale x +1 charges right); the bank draws -1 unmirrored.
+        draw_bank_parts(draws, room, &b, sprite, (actor.x, actor.y), -m.controller.dir(), camera, actor.health.flash);
+    }
+}
+
+fn phase_number(phase: Phase) -> u32 {
+    match phase {
+        Phase::StartPause => 0,
+        Phase::Sleep => 1,
+        Phase::Shake => 2,
+        Phase::Roar => 3,
+        Phase::Submerge(_) => 4,
+        Phase::SubmergeCd => 5,
+        Phase::Hidden => 6,
+        Phase::EmergePause => 7,
+        Phase::Flip(_) => 8,
+        Phase::Emerge => 9,
+        Phase::Charge => 10,
+        Phase::HitPush => 11,
+        Phase::LeapAntic => 12,
+        Phase::LeapLaunch => 13,
+        Phase::InAir => 14,
+        Phase::Dead => 15,
+    }
+}
+
+/// Route telemetry: the boss's phase (0 Start Pause, 1 Sleep, 2 Shake, 3 Roar, 4 Submerge, 5 Submerge CD,
+/// 6 Hidden, 7 Emerge Pause, 8 Flip, 9 Emerge, 10 Charge, 11 Hit push, 12 Leap Antic, 13 Leap Launch,
+/// 14 In Air, 15 Dead) and its defeat written.
+#[no_mangle]
+pub static mut HK_MEGA_PHASE: u32 = 0;
+#[no_mangle]
+pub static mut HK_MEGA_DEFEATED: u32 = 0;

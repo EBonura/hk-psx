@@ -25,7 +25,7 @@ use hk_unity::{Source, Value};
 
 const FSM_NAME: &str = "Blocker Control";
 /// Fingerprint of `Blocker Control` per placement, and what the hash proves: whether it sleeps.
-const FSM_SHA256: [(&str, bool); 2] = [
+const FSM_SHA256: [(&str, bool); 4] = [
     (
         "32194e421ca1a5ab7e2f1421620b0e2b534e0c2849edf2b9fde9d96e8a3a6c64",
         true,
@@ -33,6 +33,16 @@ const FSM_SHA256: [(&str, bool); 2] = [
     (
         "854257702c33b7f1441e6c4a530f488a3512f11e752476cacc7407c5e5ba4dd2",
         false,
+    ),
+    // Fungus1_28 `Blocker 1`: the Crossroads_11_alt FSM with `Action Audio` false.
+    (
+        "04a596faebf0c11c62b119fcdd98e496e727e5744ffcdd8ae0942847a9ef03e2",
+        true,
+    ),
+    // Fungus1_28 `Blocker 2`: `Blocker 1` with `Facing Right` 0 (the `Left` branch).
+    (
+        "bd62b00a539090bfb71b7dbf0b80c3bac8597d44082a97642cad2a717def4393",
+        true,
     ),
 ];
 const COMPONENTS: [&str; 17] = [
@@ -93,6 +103,9 @@ const ATTACK_Q16: [i64; 4] = [-162202, -229293, 427134, 733486];
 const UNALERT_Q16: [i64; 4] = [-785266, -652750, 1873773, 771067];
 const SHOT_ORIGIN_Q16: [i64; 2] = [180879, 51118];
 const SHOT_VX_Q16: [i64; 2] = [196608, 983040];
+/// `Left`'s, as its `SetFloatValue`s write them (min -1, max -15).
+const SHOT_ORIGIN_LEFT_Q16: [i64; 2] = [-180879, 51118];
+const SHOT_VX_LEFT_Q16: [i64; 2] = [-65536, -983040];
 const SHOT_VY_Q16: i64 = 1310720;
 const IDLE_TICKS: [i64; 2] = [48, 72];
 const CORPSE_NAME: &str = "Corpse Blocker";
@@ -178,6 +191,7 @@ fn unalert(
     children: &[(String, (i64, i64))],
     origin: [f64; 2],
     sleeps: bool,
+    unalert_box: [i64; 4],
 ) -> Result<()> {
     let Some(&(_, (gid, _))) = children.iter().find(|c| c.0 == "Unalert Range") else {
         return err("Blocker is missing its Unalert Range child");
@@ -212,7 +226,7 @@ fn unalert(
     {
         return err("Blocker Unalert Range trigger writes a different gate");
     }
-    trigger_box(sc, children, "Unalert Range", origin, UNALERT_Q16)
+    trigger_box(sc, children, "Unalert Range", origin, unalert_box)
 }
 
 fn ints(v: Option<&Value>) -> Vec<i64> {
@@ -354,22 +368,30 @@ fn enabled_actions(data: &Value, suffix: &str) -> Vec<usize> {
         .collect()
 }
 
-/// `Direction` -> `Right`, the only launch branch an admitted Blocker takes.
-fn launch(fsm: &Value) -> Result<()> {
+/// `Direction` -> `Right` or `Left` by `Facing Right` (host/blocker.py `_launch`); answers
+/// whether it faces right.
+fn launch(fsm: &Value) -> Result<bool> {
     let vars: Vec<(String, &Value)> = variables(fsm)
         .into_iter()
         .filter(|(_, v)| !v.is_map())
         .collect();
     let var = |k: &str| vars.iter().find(|(name, _)| name == k).map(|(_, v)| *v);
-    if var("Facing Right").and_then(num) != Some(1.0) {
-        return err("a left-facing Blocker takes the unaudited Left launch branch");
-    }
+    let facing_right = match var("Facing Right").and_then(num) {
+        Some(f) if f == 1.0 => true,
+        Some(f) if f == 0.0 => false,
+        _ => return err("unsupported Blocker Facing Right"),
+    };
+    let (branch, want_vx, want_origin) = if facing_right {
+        ("Right", SHOT_VX_Q16, SHOT_ORIGIN_Q16)
+    } else {
+        ("Left", SHOT_VX_LEFT_Q16, SHOT_ORIGIN_LEFT_Q16)
+    };
     let vy = var("Shot Y Speed").cloned().unwrap_or(Value::Int(0));
     if !near(Some(&vy), SHOT_VY_Q16 as f64 / 65536.0) {
         return err("unsupported Blocker Shot Y Speed");
     }
     let sts = states(fsm)?;
-    let right = state(&sts, "Right").ok_or("no Right state")?;
+    let right = state(&sts, branch).ok_or("no launch state")?;
     let data = get(right, "actionData")?;
     let mut written: Vec<(String, Value)> = Vec::new();
     for i in enabled_actions(data, "SetFloatValue") {
@@ -404,9 +426,9 @@ fn launch(fsm: &Value) -> Result<()> {
             .map_or(0, |w| py_round(num(&w.1).unwrap_or(f64::NAN) * 65536.0))
     };
     let speeds = [speed("X Speed Min"), speed("X Speed Max")];
-    if speeds != SHOT_VX_Q16 {
+    if speeds != want_vx {
         return err(format!(
-            "Blocker launch speeds {speeds:?} are not the admitted {SHOT_VX_Q16:?}"
+            "Blocker {branch} launch speeds {speeds:?} are not the admitted {want_vx:?}"
         ));
     }
     let origins = enabled_actions(data, "SetVector3XYZ");
@@ -423,15 +445,20 @@ fn launch(fsm: &Value) -> Result<()> {
         xyz.push(num(&v).unwrap_or(f64::NAN));
     }
     let origin = [py_round(xyz[0] * 65536.0), py_round(xyz[1] * 65536.0)];
-    if origin != SHOT_ORIGIN_Q16 {
+    if origin != want_origin {
         return err(format!(
-            "Blocker Shot Origin {origin:?} is not the admitted {SHOT_ORIGIN_Q16:?}"
+            "Blocker {branch} Shot Origin {origin:?} is not the admitted {want_origin:?}"
         ));
     }
     if !near(Some(&n(xyz[2])), 0.0) {
         return err("Blocker Shot Origin leaves the guest source plane");
     }
-    Ok(())
+    Ok(facing_right)
+}
+
+/// A sense box reflected about the actor's x (hk_sim::blocker::mirror_box).
+fn mirror(b: [i64; 4]) -> [i64; 4] {
+    [-b[2], b[1], -b[0], b[3]]
 }
 
 /// `Idle`'s `WaitRandom`, the whole of the Blocker's fire rate.
@@ -541,15 +568,20 @@ pub fn recognize(sc: &Scene, source: &Source, gid: i64, position: [f64; 3]) -> R
     }
     let tid = *sc.go_transform.get(&gid).ok_or("actor has no transform")?;
     let m = u(sc.world(tid))?;
-    // Both admitted placements are mirrored, the pose the constant boxes were measured in.
-    if m[0][0] >= 0.0
-        || (m[0][0].abs() - 1.0).abs() > 1e-6
+    // A right-facing Blocker is mirrored (the pose the constant boxes were measured in), a
+    // left-facing one is not and its boxes are those reflected.
+    if (m[0][0].abs() - 1.0).abs() > 1e-6
         || (m[1][1] - 1.0).abs() > 1e-6
         || m[0][1].abs() > 1e-6
         || m[1][0].abs() > 1e-6
     {
         return err("unsupported Blocker layer or initial scale");
     }
+    let facing_right = launch(fsm)?;
+    if (m[0][0] < 0.0) != facing_right {
+        return err("Blocker transform mirror disagrees with its Facing Right");
+    }
+    let boxes = [ALERT_Q16, ATTACK_Q16, UNALERT_Q16].map(|b| if facing_right { b } else { mirror(b) });
     let bx = body_box(&records, "Blocker")?;
     let (bs, bo) = (xy(bx, "m_Size")?, xy(bx, "m_Offset")?);
     if !get(bx, "m_Enabled")?.truthy()
@@ -565,12 +597,12 @@ pub fn recognize(sc: &Scene, source: &Source, gid: i64, position: [f64; 3]) -> R
         return err("Blocker is missing children");
     }
     let origin = [position[0], position[1]];
-    trigger_box(sc, &children, "Alert Range New", origin, ALERT_Q16)?;
-    trigger_box(sc, &children, "Attack Range", origin, ATTACK_Q16)?;
+    trigger_box(sc, &children, "Alert Range New", origin, boxes[0])?;
+    trigger_box(sc, &children, "Attack Range", origin, boxes[1])?;
     for name in ["Alert Range New", "Attack Range"] {
         alert_range(sc, &children, name)?;
     }
-    unalert(sc, &children, origin, sleeps)?;
+    unalert(sc, &children, origin, sleeps, boxes[2])?;
     // `Terrain Block` is cooked as static terrain regardless; checked only so a
     // placement whose solid footprint differs from its body box is not admitted quietly.
     let terrain_gid = children
@@ -592,7 +624,6 @@ pub fn recognize(sc: &Scene, source: &Source, gid: i64, position: [f64; 3]) -> R
     {
         return err("unsupported Blocker Terrain Block");
     }
-    launch(fsm)?;
     idle_wait(fsm)?;
     let shot = shot(sc, source, fsm)?;
     let corpse_source = corpse(sc, source, &records)?;

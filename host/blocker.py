@@ -20,8 +20,9 @@ Two placements are admitted and they differ in exactly one authored value:
   sleeps again once it has opened.
 
 Fungus1_28's `Blocker 1` is the Crossroads_11_alt placement again but for one audio bool (FSM_SHA256 below). Its
-`Blocker 2` faces left (unmirrored root, `Facing Right` false) and takes the `Left` launch branch (X Speed -1 to -15,
-Shot Origin -2.76): no admitted placement does, so it stays an unadmitted record and its `Terrain Block` stays terrain.
+`Blocker 2` is `Blocker 1` with `Facing Right` false (the only variable that differs) on an unmirrored root: it takes
+the `Left` launch branch (Shot Origin (-2.76, 0.78), X Speed -1 to -15) and its three sense boxes are the admitted ones
+reflected about the actor's x, which this module proves from the placement's own world matrix.
 
 Both halves are checked, because the bool alone would admit a placement whose
 trigger child had been stripped without the authored value being updated, and
@@ -55,6 +56,9 @@ FSM_SHA256 = {
     # `TransitionToAudioSnapshot` (2 s) before `Open`, which the port does not present on any Blocker (see
     # `limitations`), so it runs as the Crossroads_11_alt Blocker does, Unalert Range child included.
     '04a596faebf0c11c62b119fcdd98e496e727e5744ffcdd8ae0942847a9ef03e2': True,
+    # Fungus1_28 `Blocker 2` (level155): `Blocker 1`'s FSM with `Facing Right` 0 rather than 1, so `Direction` takes
+    # `Left`. Its `Unalert Range` child carries the trigger, so it sleeps.
+    'bd62b00a539090bfb71b7dbf0b80c3bac8597d44082a97642cad2a717def4393': True,
 }
 # The whole component set, so a placement carrying anything this port does not
 # run stays an unadmitted record. There is no `DamageHero` here: the Blocker
@@ -95,6 +99,9 @@ UNALERT_Q16 = [-785266, -652750, 1873773, 771067]
 # `Right`'s `Shot Origin` and `X Speed Min`/`X Speed Max`, and `Shot Y Speed`.
 SHOT_ORIGIN_Q16 = [180879, 51118]
 SHOT_VX_Q16 = [196608, 983040]
+# `Left`'s, as its `SetFloatValue`s write them (min -1, max -15; hk_sim::blocker SHOT_VX_LEFT holds them as [lo, hi]).
+SHOT_ORIGIN_LEFT_Q16 = [-180879, 51118]
+SHOT_VX_LEFT_Q16 = [-65536, -983040]
 SHOT_VY_Q16 = 1310720
 # `Idle`'s `WaitRandom(0.8, 1.2)` in ticks, which blocker.rs holds as IDLE_TICKS.
 IDLE_TICKS = [48, 72]
@@ -173,7 +180,7 @@ def _alert_range(sc, children, name):
         raise ValueError('unsupported Blocker ' + name + ' AlertRange component')
 
 
-def _unalert(sc, children, origin, sleeps):
+def _unalert(sc, children, origin, sleeps, unalert_box):
     """The `Unalert Range` child, which is the two placements' one difference.
 
     A Blocker that sleeps has the trigger and the FSM that writes the bool; one
@@ -200,7 +207,7 @@ def _unalert(sc, children, origin, sleeps):
     # drives this Blocker's own gate rather than something else's.
     if variables.get('FSM Name') != FSM_NAME or variables.get('Bool Name') != 'Unalert Range':
         raise ValueError('Blocker Unalert Range trigger writes a different gate')
-    return _trigger_box(sc, children, 'Unalert Range', origin, UNALERT_Q16)
+    return _trigger_box(sc, children, 'Unalert Range', origin, unalert_box)
 
 
 def _shot(source, sc, fsm):
@@ -252,22 +259,30 @@ def _shot(source, sc, fsm):
 
 
 def _launch(fsm):
-    """`Direction` -> `Right`, which is the only branch an admitted Blocker takes.
+    """`Direction` -> `Right` or `Left`, by the FSM's `Facing Right`; answers whether it faces right.
 
     Facing here is the FSM's own `Facing Right` variable and not the placement's
     transform: `SetVector3XYZ` writes a world-space `Shot Origin` that
     `SpawnObjectFromGlobalPool` adds to the spawn point's position without
     consulting a transform, and the `X Speed` pair is signed the same way. So a
-    mirrored root moves the sprite and nothing else.
+    mirrored root moves the sprite and nothing else. Both branches also write
+    `Angle Min`/`Angle Max`, which no action in the FSM reads.
     """
     variables = {v['name']: v['value'] for group in fsm['variables'].values() if isinstance(group, list)
                  for v in group if isinstance(v, dict) and 'name' in v and 'value' in v
                  and not isinstance(v['value'], dict)}
-    if variables.get('Facing Right') != 1:
-        raise ValueError('a left-facing Blocker takes the unaudited Left launch branch')
+    if variables.get('Facing Right') not in (0, 1):
+        raise ValueError('unsupported Blocker Facing Right')
+    facing_right = variables['Facing Right'] == 1
+    branch, want_vx, want_origin = (('Right', SHOT_VX_Q16, SHOT_ORIGIN_Q16) if facing_right
+                                    else ('Left', SHOT_VX_LEFT_Q16, SHOT_ORIGIN_LEFT_Q16))
     if not _near(variables.get('Shot Y Speed', 0), SHOT_VY_Q16 / 65536):
         raise ValueError('unsupported Blocker Shot Y Speed')
-    state = next(st for st in fsm['states'] if st['name'] == 'Right')
+    direction = next(st for st in fsm['states'] if st['name'] == 'Direction')
+    if sorted((t['fsmEvent']['name'], t['toState']) for t in direction['transitions']) \
+            != [('LEFT', 'Left'), ('RIGHT', 'Right')]:
+        raise ValueError('unsupported Blocker Direction branches')
+    state = next(st for st in fsm['states'] if st['name'] == branch)
     data = state['actionData']
     written = {}
     for index, name in enumerate(data['actionNames']):
@@ -277,24 +292,30 @@ def _launch(fsm):
         target, value = fields.get('floatVariable'), fields.get('floatValue')
         if not isinstance(target, dict) or not target.get('useVariable') \
                 or not isinstance(value, dict) or value.get('useVariable'):
-            raise ValueError('unsupported Blocker Right launch assignment')
+            raise ValueError('unsupported Blocker ' + branch + ' launch assignment')
         written[target['name']] = value['value']
     speeds = [round(written.get(key, 0) * 65536) for key in ('X Speed Min', 'X Speed Max')]
-    if speeds != SHOT_VX_Q16:
-        raise ValueError(f'Blocker launch speeds {speeds} are not the admitted {SHOT_VX_Q16}')
+    if speeds != want_vx:
+        raise ValueError(f'Blocker {branch} launch speeds {speeds} are not the admitted {want_vx}')
     origins = [i for i, n in enumerate(data['actionNames'])
                if n.endswith('SetVector3XYZ') and data['actionEnabled'][i]]
     if len(origins) != 1:
-        raise ValueError('Blocker Right no longer writes a single Shot Origin')
+        raise ValueError('Blocker ' + branch + ' no longer writes a single Shot Origin')
     fields = action_fields(data, origins[0])
     written = [_scalar(fields.get(key, 0.)) for key in 'xyz']
     if any(isinstance(value, str) for value in written):
         raise ValueError('Blocker Shot Origin is written from a variable')
     origin = [round(float(value) * 65536) for value in written[:2]]
-    if origin != SHOT_ORIGIN_Q16:
-        raise ValueError(f'Blocker Shot Origin {origin} is not the admitted {SHOT_ORIGIN_Q16}')
+    if origin != want_origin:
+        raise ValueError(f'Blocker {branch} Shot Origin {origin} is not the admitted {want_origin}')
     if not _near(written[2], 0):
         raise ValueError('Blocker Shot Origin leaves the guest source plane')
+    return facing_right
+
+
+def _mirror(box):
+    """A sense box reflected about the actor's x (hk_sim::blocker::mirror_box)."""
+    return [-box[2], box[1], -box[0], box[3]]
 
 
 def _idle_wait(fsm):
@@ -397,13 +418,17 @@ def recognize(sc, actor):
     if len(actor['position']) < 3 or abs(actor['position'][2]) > .01:
         raise ValueError('Blocker depth differs from guest source plane')
     matrix = sc.world(sc.go_transform[gid])
-    # Both admitted placements are mirrored, which is the pose the constant
-    # sense boxes were measured in. A placement with the opposite basis would
-    # need every box flipped and the `Left` launch branch, neither of which is
-    # audited, so it stays an unadmitted record.
-    if matrix[0][0] >= 0 or abs(abs(matrix[0][0]) - 1) > 1e-6 or abs(matrix[1][1] - 1) > 1e-6 \
+    # A right-facing Blocker is mirrored, which is the pose the constant sense
+    # boxes were measured in; a left-facing one is unmirrored and its boxes are
+    # those reflected. The sprite is drawn by the transform and the launch by
+    # `Facing Right`, so the two must agree or the shell would spit backwards.
+    if abs(abs(matrix[0][0]) - 1) > 1e-6 or abs(matrix[1][1] - 1) > 1e-6 \
             or abs(matrix[0][1]) > 1e-6 or abs(matrix[1][0]) > 1e-6:
         raise ValueError('unsupported Blocker layer or initial scale')
+    facing_right = _launch(fsm)
+    if (matrix[0][0] < 0) != facing_right:
+        raise ValueError('Blocker transform mirror disagrees with its Facing Right')
+    boxes = [box if facing_right else _mirror(box) for box in (ALERT_Q16, ATTACK_Q16, UNALERT_Q16)]
     box = body_box(records, 'Blocker')
     if not box['m_Enabled'] or box['m_IsTrigger'] or box['m_EdgeRadius'] != 0 \
             or not all(_near(box['m_Size'][k], v) for k, v in zip('xy', BODY_SIZE)) \
@@ -414,11 +439,11 @@ def recognize(sc, actor):
     if missing:
         raise ValueError('Blocker is missing children: ' + ', '.join(missing))
     origin = actor['position'][:2]
-    _trigger_box(sc, children, 'Alert Range New', origin, ALERT_Q16)
-    _trigger_box(sc, children, 'Attack Range', origin, ATTACK_Q16)
+    _trigger_box(sc, children, 'Alert Range New', origin, boxes[0])
+    _trigger_box(sc, children, 'Attack Range', origin, boxes[1])
     for name in ('Alert Range New', 'Attack Range'):
         _alert_range(sc, children, name)
-    _unalert(sc, children, origin, sleeps)
+    _unalert(sc, children, origin, sleeps, boxes[2])
     # `Terrain Block` is a layer 8 child the world geometry cook already lays
     # down as static terrain, independently of whether this actor is admitted.
     # It is checked here only so that a placement whose solid footprint differs
@@ -428,7 +453,6 @@ def recognize(sc, actor):
     if sc.gos[terrain_gid]['m_Layer'] != 8 or len(terrain) != 1 or terrain[0]['m_IsTrigger'] \
             or terrain[0]['m_Size'] != box['m_Size'] or terrain[0]['m_Offset'] != box['m_Offset']:
         raise ValueError('unsupported Blocker Terrain Block')
-    _launch(fsm)
     _idle_wait(fsm)
     shot = _shot(source, sc, fsm)
     corpse = _corpse(source, sc, records)
@@ -441,9 +465,10 @@ def recognize(sc, actor):
         'fsm_sha256': fingerprint, 'assemblies_sha256': dict(ASSEMBLIES),
         'library_source': source.sid(library_object),
         'sleeps': sleeps, 'shot': shot, 'corpse_source': corpse,
-        # `Blocker Control` never turns and never moves; the mirror the sprite
-        # is drawn with is the whole of what the transform contributes.
-        'initial_direction': 1 if matrix[0][0] < 0 else -1,
+        # `Blocker Control` never turns and never moves. This is `Facing Right`
+        # (proved equal to the transform mirror above): the guest draws the
+        # sprite by it and hands it to hk_sim::blocker::Blocker::new.
+        'initial_direction': 1 if facing_right else -1,
         'art_bindings': dict({'walk': 'Idle', 'turn': 'Closed'},
                              **{slot: SLOT_CLIPS[slot] for slot in CLIP_SLOTS}),
         'limitations': [
