@@ -81,7 +81,12 @@ pub struct Event {
     /// `Reached Top` / `Reached Bot`: the loop stops and the one-shot plays again.
     pub reached: bool,
 }
-
+/// Lifts one scene holds (game/src/lift.rs slots).
+pub const MAX_PER_SCENE: usize = 2;
+/// Edges each lift hands the Knight's solver: its box's four sides.
+pub const EDGES_PER_LIFT: usize = 4;
+/// The moving edges the Knight's step may meet after the room's (world.rs `KNIGHT_EXTRA_EDGES`).
+pub const KNIGHT_EDGES: usize = MAX_PER_SCENE * EDGES_PER_LIFT;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Lift {
     pub y: i32,

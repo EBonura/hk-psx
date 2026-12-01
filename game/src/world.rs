@@ -917,7 +917,7 @@ pub const EDGE_CACHE: usize = 144;
 /// lifts those beside two gates' seven, seventeen at once.
 pub const SCRIPT_EDGE_SLOTS: usize = 20;
 /// Moving terrain only the Knight meets, after the room's edges: the lifts' boxes (game/src/lift.rs).
-pub const KNIGHT_EXTRA_EDGES: usize = crate::lift::EDGES;
+pub const KNIGHT_EXTRA_EDGES: usize = hk_sim::lift::KNIGHT_EDGES;
 pub struct State {
     /// The room's edges, then up to `KNIGHT_EXTRA_EDGES` moving ones for the Knight's step (`knight_reader`).
     edge_cache: [[i32; 4]; EDGE_CACHE + KNIGHT_EXTRA_EDGES],

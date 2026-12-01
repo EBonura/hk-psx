@@ -12,11 +12,11 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/lift.rs"));
 use hk_sim::lift::{Contact, Lift, Phase};
 use hk_sim::ONE;
 
-/// Lifts one scene holds.
-const MAX: usize = 2;
-/// Edges each lift hands the Knight's solver.
-pub const EDGES_PER_LIFT: usize = 4;
-pub const EDGES: usize = MAX * EDGES_PER_LIFT;
+/// Lifts one scene holds, and the edges each hands the Knight's solver (shared with world.rs through hk_sim, so the
+/// host tools that compile world.rs alone see the same numbers).
+const MAX: usize = hk_sim::lift::MAX_PER_SCENE;
+pub const EDGES_PER_LIFT: usize = hk_sim::lift::EDGES_PER_LIFT;
+pub const EDGES: usize = hk_sim::lift::KNIGHT_EDGES;
 /// How far outside its collider the Knight's body still touches a lift: he stands exactly on its top.
 const TOUCH: i32 = ONE / 32;
 
