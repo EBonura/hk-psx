@@ -15,6 +15,7 @@ pub mod components;
 mod corpse;
 pub mod crawler_fsm;
 pub mod fixed;
+pub mod fling;
 pub mod false_knight;
 pub mod fsm3;
 pub mod fury;

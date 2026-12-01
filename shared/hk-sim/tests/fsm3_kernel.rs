@@ -615,3 +615,55 @@ fn float_subtract_takes_a_step_or_a_rate() {
     run.tree().step(PH_UPDATE);
     assert_eq!((run.tree().cell(0, 0), run.tree().cell(0, 1)), (-2 * 65536, -65536));
 }
+
+#[test]
+fn fling_objects_from_global_pool_draws_its_count_and_leaves_a_replayable_request() {
+    // FlingObjectsFromGlobalPool [obj0, spawnPoint None, position (2, 3) pool, min 3, max 3, speed 5..10, angle 0..360,
+    // variation 0.25 x 0.25, FSM None, event None], then RandomFloat [0, 1, cell2] to see the generator moved past the
+    // objects' twelve draws.
+    let mut f = Fsm {
+        cells: 3,
+        objs: 1,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(
+                    8,
+                    ops::object::FLING_OBJECTS_FROM_GLOBAL_POOL,
+                    0,
+                    vec![
+                        op(f3::T_OBJ, 0),
+                        none(),
+                        op(T_CONST, 0),
+                        lit(3),
+                        lit(3),
+                        lit(5),
+                        lit(10),
+                        lit(0),
+                        lit(360),
+                        op(T_CONST, 3),
+                        op(T_CONST, 3),
+                        none(),
+                        none(),
+                    ],
+                ),
+                act(1, ops::math::RANDOM_FLOAT, 0, vec![lit(0), lit(1), cell(2)]),
+            ],
+        )])
+    };
+    f.pool = vec![2 * 65536, 3 * 65536, 0, 16384];
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    let fl = run.env.fling;
+    assert_eq!((fl.object, fl.count, fl.origin), (0, 3, [2 * 65536, 3 * 65536]));
+    assert_eq!((fl.speed, fl.angle, fl.variation), ([5 * 65536, 10 * 65536], [0, 360 * 65536], [16384, 16384]));
+    // The seed is the generator after the count draw (seed 1 at init, one step).
+    let after_count = psx_fx::NrLcg::step(1);
+    assert_eq!(fl.seed, after_count);
+    let mut rng = after_count;
+    for _ in 0..12 + 1 {
+        rng = psx_fx::NrLcg::step(rng);
+    }
+    let expected = psx_math::int32::mul_shr_i32((rng >> 8) as i32, 65536, 24);
+    assert_eq!(run.tree().cell(0, 2), expected);
+}
