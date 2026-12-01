@@ -260,6 +260,11 @@ fn preverified(_:usize)->bool{false}
 const SCENE_ARENA_BYTES:usize=48;
 const AMBIENCE_STAGE_BYTES:usize=0;
 fn prefetch_guard(_:usize){}
+// No map bank is read ahead in this harness, so the gate stages the map itself (`prepare_map` below).
+#[derive(Clone,Copy)]struct Bank{ok:bool,map:bool,scene:usize}
+struct Prefetch{bank:Bank}
+static mut PREFETCH:Prefetch=Prefetch{bank:Bank{ok:false,map:false,scene:EMPTY}};
+fn prefetch_state()->&'static mut Prefetch{unsafe{&mut *(&raw mut PREFETCH)}}
 // The harness admits through the per-chunk path; the staged-tail path is
 // covered by the tour and the routes.
 #[derive(Clone,Copy)]enum Stage{Read,Tail{base:usize,pre:usize}}
