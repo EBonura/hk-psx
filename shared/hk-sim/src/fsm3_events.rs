@@ -12,6 +12,15 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         let ev = c.event(3);
         c.send(ev, NONE8, ticks);
         r_stateless(c.flags)
+    } else if op == events::SET_FSM_BOOL {
+        // SetFsmBool [gameObject?, fsm index, variable slot, setValue] (the cooker resolved the names in the tree): another FSM
+        // of the tree takes the value. A pair outside the tree (index 255) is not this tier's. Finished unless every frame.
+        let b = c.skip();
+        let (f, slot, v) = (c.int(b), c.int(b + 1), c.bit(b + 2));
+        if f >= 0 && (f as u8) < c.t.bank.fsm_count() {
+            c.t.set_bit(f as u8, slot as usize, v);
+        }
+        r_stateless(c.flags)
     } else if op == events::GET_COMPONENT {
         // GetComponent [gameObject, storeComponent]: the component of the object variable's type. The tier's objects are the
         // actor's own components, which the cook checked are there (the family's required components), so the variable takes a

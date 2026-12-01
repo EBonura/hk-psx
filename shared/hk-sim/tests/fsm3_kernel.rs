@@ -700,3 +700,21 @@ fn find_game_object_by_the_player_tag_is_the_hero_and_collision_sides_skip_unset
     run.tree().step(hk_sim::fsm3::PH_COLLISION_STAY);
     assert_eq!(run.tree().state(0), 1);
 }
+
+#[test]
+fn set_fsm_bool_writes_another_fsm_of_the_tree() {
+    // FSM 0: SetFsmBool (owner) [fsm 1, slot 1, true]; FSM 1 holds the bit. An index outside the tree (255) writes nothing.
+    let a = fsm(vec![state(
+        &[],
+        vec![
+            act(2, ops::events::SET_FSM_BOOL, f3::F_OWNER, vec![lit(1), lit(1), lit(1)]),
+            act(2, ops::events::SET_FSM_BOOL, f3::F_OWNER, vec![lit(255), lit(0), lit(1)]),
+        ],
+    )]);
+    let b = fsm(vec![state(&[], vec![])]);
+    let mut run = Run::new(&[a, b], 1, 0);
+    run.tree().step(PH_UPDATE);
+    assert!(run.tree().bit_value(1, 1));
+    assert!(!run.tree().bit_value(1, 0));
+    assert!(!run.tree().bit_value(0, 0));
+}

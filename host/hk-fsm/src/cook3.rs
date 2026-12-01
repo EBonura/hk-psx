@@ -94,6 +94,9 @@ pub fn cook_tree_with(fsms: &[(i64, &Value)], fields: Option<&[String]>) -> Resu
             }
         }
     }
+    // SetFsm* / GetFsm* name another FSM of the tree and its variable: cook them to the FSM's index and the slot, as the
+    // boss cooker does.
+    crate::boss::resolve_fsm_vars(&mut irs, &ctx)?;
     check_contracts(&irs, &ctx)?;
     resolve_player_data(&mut irs, &ctx, fields)?;
     let senders = irs
