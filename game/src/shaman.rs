@@ -403,39 +403,34 @@ mod live {
     pub fn idle(scene: usize, bits: u16) {
         me().idle(scene, bits)
     }
-    /// The Shaman's voice for this tick. Resident on purpose (the `shaman` module patterns in
-    /// host/code_modules.py do not name it): inlined into the module's `tick`, the compiler hoisted a
-    /// `lui` of these tables into a back-branch delay slot that the shared publisher mispaired with a
-    /// later LO16 of another `lui` on the same register ("HI16 target bounds", hk-fix OPEN.md).
-    #[inline(never)]
-    fn voice_lines(opened: bool, before: Option<Phase>, now: Option<Phase>) {
-        use crate::scene_sfx as sfx;
-        // `Conversation Control`: `Meet` speaks one of four, `Summoned 1` and the later talks `Shaman_04`,
-        // `Summoned 2` `Shaman_03`; `Summon Anim` charges the spell and `Spell Appear` brings it.
-        if opened {
-            if let Some(Phase::Talk(talk, _)) = now {
-                if talk == Talk::Meet {
-                    sfx::voice(&[sfx::SHAMAN_01, sfx::SHAMAN_02, sfx::SHAMAN_03, sfx::SHAMAN_04]);
-                } else if talk == Talk::Summoned2 {
-                    sfx::voice(&[sfx::SHAMAN_03]);
-                } else {
-                    sfx::voice(&[sfx::SHAMAN_04]);
-                }
-            }
-        }
-        if now == Some(Phase::Summon(0)) && before != now {
-            sfx::voice(&[sfx::SHAMAN_CHARGING_SPELL]);
-        }
-        if now == Some(Phase::Appear(0)) && before != now {
-            sfx::voice(&[sfx::SHAMAN_SPELL]);
-        }
-    }
     /// One tick. The `shaman` room module's entry (host/code_modules.py), with `Shaman::step`: never inlined.
     #[inline(never)]
     pub fn tick(scene: usize, body: [i32; 4], eligible: bool, bits: u16) -> Event {
         let before = me().phase;
         let event = me().step(&mut Store, scene, body, eligible, bits);
-        voice_lines(event.opened, before, me().phase);
+        {
+            use crate::scene_sfx as sfx;
+            let now = me().phase;
+            // `Conversation Control`: `Meet` speaks one of four, `Summoned 1` and the later talks `Shaman_04`,
+            // `Summoned 2` `Shaman_03`; `Summon Anim` charges the spell and `Spell Appear` brings it.
+            if event.opened {
+                if let Some(Phase::Talk(talk, _)) = now {
+                    if talk == Talk::Meet {
+                        sfx::voice(&[sfx::SHAMAN_01, sfx::SHAMAN_02, sfx::SHAMAN_03, sfx::SHAMAN_04]);
+                    } else if talk == Talk::Summoned2 {
+                        sfx::voice_one(sfx::SHAMAN_03);
+                    } else {
+                        sfx::voice_one(sfx::SHAMAN_04);
+                    }
+                }
+            }
+            if now == Some(Phase::Summon(0)) && before != now {
+                sfx::voice_one(sfx::SHAMAN_CHARGING_SPELL);
+            }
+            if now == Some(Phase::Appear(0)) && before != now {
+                sfx::voice_one(sfx::SHAMAN_SPELL);
+            }
+        }
         unsafe {
             HK_SHAMAN_STATE = u32::from(state(&Store));
             HK_SHAMAN_TALKS += u32::from(event.opened);

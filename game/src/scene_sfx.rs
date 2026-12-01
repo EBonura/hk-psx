@@ -647,6 +647,13 @@ pub fn voice(table: &[u8]) {
         play_one_of(table, [cx, cy], hk_sim::fixed::ACTOR_ROLLOFF);
     }
 }
+/// `voice` with a single clip. Module code calls this rather than `voice(&[clip])`: a one-entry
+/// table is a .data constant, and a module that names it can get its `lui` scheduled into a
+/// branch delay slot that the shared publisher pairs with the wrong LO16 (hk-fix OPEN.md).
+#[inline(never)]
+pub fn voice_one(clip: u8) {
+    voice(core::slice::from_ref(&clip));
+}
 /// Each frame her `Idle` clip is at `frame` (its own index within the clip): one pickaxe clip
 /// on the frame the strike starts, if she is within earshot.
 pub fn myla_strike(camera: (i32, i32), at: [i32; 2], frame: usize) {

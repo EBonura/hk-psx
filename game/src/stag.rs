@@ -426,18 +426,18 @@ mod live {
                 TRAVEL = Some(to);
             }
         }
-        use crate::scene_sfx::{voice, BELL_HIT, STAG_01, STAG_02, STAG_03, STAG_04, STAG_05, STAG_ARRIVE};
+        use crate::scene_sfx::{voice, voice_one, BELL_HIT, STAG_01, STAG_02, STAG_03, STAG_04, STAG_05, STAG_ARRIVE};
         if event.rang {
-            voice(&[BELL_HIT]);
+            voice_one(BELL_HIT);
         }
         if event.called {
-            voice(&[STAG_ARRIVE]);
+            voice_one(STAG_ARRIVE);
         }
         if event.opened {
             crate::audio::ui_confirm();
             // `Meeting`, `Open map`, `Meet` and `Convo Choice` each play one of his five; `Exhausted` plays `Stag_01`.
             if event.line == Some(Line::End) {
-                voice(&[STAG_01]);
+                voice_one(STAG_01);
             } else {
                 voice(&[STAG_01, STAG_02, STAG_03, STAG_04, STAG_05]);
             }
