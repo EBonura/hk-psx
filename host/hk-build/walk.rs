@@ -31,7 +31,8 @@
 //! def        NAME EXPRESSION             name an expression; `$NAME` stands for it in later lines
 //! hold       BUTTONS for N               hold for N ticks
 //! repeat     N press BUTTONS [for H] [rest R]
-//! probe      NAME WORD [WORD...]         checkpoint that reports each word (never passes)
+//! probe      NAME WORD [WORD...]         checkpoint that reports each word (never passes; hk-walkplan room reads its log lines)
+//! show       NAME WORD [WORD...]         checkpoint that records each word and passes (XFAIL: the value is in the report page)
 //! check      NAME COND [; COND...]       checkpoint whose conditions must hold
 //! sync       poll                        from here on, every wait/hold/press acts on the game's own pad polls (`sync = "poll"`,
 //!                                        psoxide-gate 03b72e6f or later) instead of video frames; HK polls once per simulation tick
@@ -405,9 +406,9 @@ pub fn compile(text: &str, setup: &Setup) -> Result<String> {
                     let _ = writeln!(body, "repeat = {count}");
                 }
             }
-            "probe" => {
+            "probe" | "show" => {
                 let [checkpoint, probes @ ..] = rest else {
-                    return Err(located("probe NAME WORD...".into()));
+                    return Err(located(format!("{directive} NAME WORD...")));
                 };
                 step(&mut body);
                 if sync {
@@ -417,11 +418,21 @@ pub fn compile(text: &str, setup: &Setup) -> Result<String> {
                 }
                 let _ = writeln!(body, "checkpoint = \"{checkpoint}\"\ngolden = false\nno_matrix = true");
                 for probe in probes {
-                    let cond = parse_cond(&[probe, "eq", "-1"], &words).map_err(located);
-                    let mut cond = cond?;
+                    // `probe` fails on purpose so the gate log prints the value (hk-walkplan room reads those lines).
+                    // `show` asks for a range that holds no value and marks the assert an expected failure: the gate
+                    // counts it XFAIL, which passes, and keeps the value in the report.
+                    let cond = if *directive == "show" {
+                        parse_cond(&[probe, "between", "1", "0"], &words)
+                    } else {
+                        parse_cond(&[probe, "eq", "-1"], &words)
+                    };
+                    let mut cond = cond.map_err(located)?;
                     cond.word.signed = true;
                     // The word is read in its own units: report raw words, not world units.
-                    write_cond(&mut body, "[step.assert]", &cond, Some(&format!("probe {probe}")));
+                    write_cond(&mut body, "[step.assert]", &cond, Some(&format!("{directive} {probe}")));
+                    if *directive == "show" {
+                        body.push_str("expect_fail = true\n");
+                    }
                 }
             }
             "check" => {
@@ -1195,6 +1206,15 @@ mod tests {
         assert!(toml.contains("hold = 2\nwait = 22\nrepeat = 3"));
         assert_eq!(toml.matches("[[step.assert]]").count(), 3);
         assert!(toml.contains("checkpoint = \"p\""));
+    }
+
+    #[test]
+    fn a_show_records_without_failing() {
+        let toml = compile_text("name t\nshow s x HK_HEALTH\n").unwrap();
+        assert_eq!(toml.matches("expect_fail = true").count(), 2);
+        assert_eq!(toml.matches("op = \"between\"").count(), 2);
+        assert!(toml.contains("note = \"show HK_HEALTH\""));
+        assert!(compile_text("name t\nloop a until x ge 1 max 3 timeout 9\nshow p x\nend\n").unwrap_err().contains("no probe"));
     }
 
     #[test]
