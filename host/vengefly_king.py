@@ -223,7 +223,8 @@ def recognize(sc, actor):
         'art_bindings': {'walk': 'Snap', 'turn': 'Snap'},
         'limitations': [
             'The art is a boss bank of the eight clips Big Buzzer and its corpse play and Zote\'s Land; the roar wave,'
-            ' blood, the swoop dust, the corpse\'s steam, jitter, Death Fall and chunks are not presented.',
+            ' blood, the swoop dust and Death Fall are not presented; the corpse\'s Steam and Blow are the scene\'s boss'
+            ' effects (host/hk-cook break_effects/fx.rs collect_vengefly_king).',
             'Its sounds (the buzz loop, roars, swoop) are not played.',
             'The hurt box is the box tk2d writes from the frame showing; the body is the serialized box.',
             'A Buzzer Summon\'s descent and fade-in are not drawn: its fly appears where the tween ends, a second'
