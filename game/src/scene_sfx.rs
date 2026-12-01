@@ -647,13 +647,6 @@ pub fn voice(table: &[u8]) {
         play_one_of(table, [cx, cy], hk_sim::fixed::ACTOR_ROLLOFF);
     }
 }
-/// The NPCs whose conversation runs on the shared chain (dialogue.rs) speak as it opens: Elderbug's `Conversation
-/// Control` states play one of his five clips, Iselda's one of her three (a scene holds only its own NPC's). Myla sings instead (`myla_sing`); her scene holds none of these.
-pub fn npc_opened() {
-    voice(&[ELDERBUG_01, ELDERBUG_02, ELDERBUG_03, ELDERBUG_04, ELDERBUG_05]);
-    // Iselda's `Meet`, `Convo 1` and `Repeat` each play one of hers; only Room_mapper's bank holds them.
-    voice(&[ISELDA_SHOP_TALK_01, ISELDA_SHOP_TALK_02, ISELDA_SHOP_TALK_03]);
-}
 /// Each frame her `Idle` clip is at `frame` (its own index within the clip): one pickaxe clip
 /// on the frame the strike starts, if she is within earshot.
 pub fn myla_strike(camera: (i32, i32), at: [i32; 2], frame: usize) {
@@ -682,18 +675,5 @@ pub fn myla_strike(camera: (i32, i32), at: [i32; 2], frame: usize) {
     if let Some((address, rate, gain, pitch, _)) = lookup(event) {
         let gain = (i32::from(gain) * level / 4096).min(i32::from(i16::MAX)) as i16;
         audio::shared_clip(address, rate, gain, pitch);
-    }
-}
-/// The conversation with her opens: her `Conversation Control` plays `Miner_01_sing`. Call every
-/// frame with whether she is speaking; it plays on the rising edge, on the shared voice so the
-/// hum on the scene voice carries on under it.
-pub fn myla_sing(speaking: bool) {
-    static mut WAS: bool = false;
-    let rising = speaking && unsafe { !WAS };
-    unsafe {
-        WAS = speaking;
-    }
-    if rising && resident(MINER_01_SING) {
-        play_shared(MINER_01_SING);
     }
 }

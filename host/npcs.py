@@ -946,7 +946,7 @@ def _latch_variables(fsm):
     return written - fed
 
 
-def choice_rows(source, scene, gid, chain_flags, runtime, defaults=None):
+def choice_rows(source, scene, gid, chain_flags, runtime, defaults=None, chain_values=None):
     """`Conversation Control`'s whole choice, resolved against what the port tracks.
 
     `conversation_chain` walks one fresh save at a time; this walks every branch
@@ -958,7 +958,9 @@ def choice_rows(source, scene, gid, chain_flags, runtime, defaults=None):
       value that means it is set),
     * a field the port keeps (`runtime`: field -> ('field', name), ('spell',)
       or ('visited', title)),
-    * a latch (`_latch_variables`).
+    * a latch (`_latch_variables`),
+    * an int this NPC's chain counts up (`chain_values`: field -> {value: the cursor after the conversation that
+      writes it}), which an `IntSwitch` may read: each case is a cursor test, in descending cursor order.
 
     A decided branch whose terms are all known runs as `_walk` would. One with
     run-time terms forks: first the arm where its terms all hold (that test is
@@ -973,6 +975,7 @@ def choice_rows(source, scene, gid, chain_flags, runtime, defaults=None):
     """
     if defaults is None:
         defaults = playerdata_defaults(source.directory / 'Managed/Assembly-CSharp.dll')
+    chain_values = chain_values or {}
     name = scene.gos[gid]['m_Name']
     _cid, convo = _fsms(scene, gid)[CONVO_FSM]
     origins = _origins(convo)
@@ -1078,7 +1081,18 @@ def choice_rows(source, scene, gid, chain_flags, runtime, defaults=None):
                     if field in chain_flags:
                         if not amount:
                             raise LookupError(f'{name} clears its own chain flag {field}')
-                        effect(ctx, ('cursor', chain_flags[field]))
+                        if field in chain_values:
+                            if amount not in chain_values[field]:
+                                raise LookupError(f'{name} writes {field} {amount} in {current}, which its chain '
+                                                  'never does')
+                            effect(ctx, ('cursor', chain_values[field][amount]))
+                        else:
+                            effect(ctx, ('cursor', chain_flags[field]))
+                        # A chain flag the port also keeps is written as well: other systems read it (Iselda's
+                        # `Meet` sets metIselda, which the map's vendor pin reads; host/game_map.py).
+                        kept = runtime.get(field)
+                        if kept is not None and kept[0] == 'field':
+                            effect(ctx, ('field', field, int(amount)))
                     elif sym is not None and sym[0] == 'field':
                         effect(ctx, ('field', field, int(amount)))
                     else:
@@ -1091,6 +1105,8 @@ def choice_rows(source, scene, gid, chain_flags, runtime, defaults=None):
                     if var:
                         if field in ctx['pd']:
                             ctx['vars'][var] = ctx['pd'][field]
+                        elif kind == 'GetPlayerDataInt' and field in chain_values:
+                            ctx['vars'][var] = ('chain_int', field)
                         elif symbol(field) is not None:
                             # An int is only ever compared with zero below (a level or a count).
                             ctx['vars'][var] = symbol(field)
@@ -1148,6 +1164,24 @@ def choice_rows(source, scene, gid, chain_flags, runtime, defaults=None):
                 elif branch['action'] == 'IntSwitch' and isinstance(ctx['vars'].get(branch['variable']), tuple):
                     # A run-time PlayerData int: one arm a case, then the arm none of them matches.
                     sym = ctx['vars'][branch['variable']]
+                    if sym[0] == 'chain_int':
+                        # The chain's own counter: the int equals a cursor value exactly (each conversation writes
+                        # the next value), so a case is `cursor >= its value`, tried from the highest down; the
+                        # fresh-save value is cursor 0, which needs no test and catches the rest.
+                        field = sym[1]
+                        cursors = dict(chain_values[field])
+                        cursors[defaults.get(field, 0)] = 0
+                        reachable = sorted((c for c in branch['cases'] if c['value'] in cursors),
+                                           key=lambda c: -cursors[c['value']])
+                        for case in reachable:
+                            held = fork(ctx)
+                            if cursors[case['value']]:
+                                held['tests'].append([(('cursor', cursors[case['value']]), True)])
+                            held['pd'][field] = case['value']
+                            follow(current, at, case['event'], held)
+                        if not any(cursors[c['value']] == 0 for c in reachable):
+                            follow(current, at, '', fork(ctx, past_cases=True))
+                        return None
                     if sym[0] != 'field':
                         raise LookupError(f'{name} switches on {sym} in {current}')
                     for case in branch['cases']:

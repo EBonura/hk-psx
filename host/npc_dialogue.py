@@ -25,7 +25,7 @@ Not cooked: the yes/no box and the conversation's own audio.
 import hashlib, json, re
 from source import ROOT, dump
 from language import sheet as language_sheet
-from npcs import DEACTIVATORS, choice_rows, conversation_chain, playerdata_defaults
+from npcs import CONVO_FSM, DEACTIVATORS, choice_rows, conversation_chain, playerdata_defaults
 from read_points import wrap_page
 
 # Same panel as the tablets, so the same page and glyph bounds hold.
@@ -90,12 +90,16 @@ def choices(source, scene, npc, chain, advances, sheets, defaults, runtime, latc
     `chain` is what `conversations` cooked (the cursor's conversations); a row whose pages are one of them plays
     that conversation, and any other gets a conversation of its own after them.
     """
-    flags = {}
+    flags, values = {}, {}
     for index, conversation in enumerate(chain):
         for write in conversation['writes']:
             flags.setdefault(write['field'], index + 1)
+            # An int the chain counts up (Quirrel's quirrelSlugShrine: 1, 2, 3): each value is the cursor after the
+            # conversation that writes it.
+            if write['action'] == 'SetPlayerDataInt':
+                values.setdefault(write['field'], {})[write['value']] = index + 1
     rows = []
-    for row in choice_rows(source, scene, npc['game_object'], flags, runtime, defaults):
+    for row in choice_rows(source, scene, npc['game_object'], flags, runtime, defaults, values):
         pages, first_page = [], None
         for index, entry in enumerate(row['entries']):
             key, sheet = entry.get('key'), entry.get('sheet')
@@ -127,11 +131,57 @@ def choices(source, scene, npc, chain, advances, sheets, defaults, runtime, latc
         raise ValueError(f'{len(latches)} conversation latches exceed the guest\'s {MAX_LATCHES}')
     rows = _merge_adjacent(rows)
     conversations = [c['pages'] for c in chain]
+    extra = []
     for row in rows:
         if row['pages'] not in conversations:
             conversations.append(row['pages'])
+            extra.append({'pages': row['pages'], 'states': row['states']})
         row['conversation'] = conversations.index(row['pages'])
-    return rows, conversations[len(chain):]
+    return rows, extra
+
+
+# `To Shop` (Iselda's and Salubra's `Conversation Control`) broadcasts this as the meeting ends: the counter's
+# `Shop Region` opens its shelf (game/src/shop.rs `request_shelf`).
+SHOP_OPEN = 'DO SHOP OPEN'
+# The voice actions a conversation state plays, and where their clip parameters live: an FsmObject
+# (`AudioPlayerOneShotSingle.audioClip`, type 24) or an element of an object array (`AudioPlayerOneShot.audioClips`,
+# type 5).
+VOICE_ACTIONS = ('AudioPlayerOneShot', 'AudioPlayerOneShotSingle')
+
+
+def voice_events():
+    """{source clip name: scene_sfx event name} for every clip host/hk-cook/src/scene_sfx.rs cooks."""
+    text = (ROOT / 'host/hk-cook/src/scene_sfx.rs').read_text()
+    return {clip: name for name, clip in re.findall(r'ev\(\s*"(\w+)",\s*"[^"]+",\s*-?\d+,\s*"([^"]+)"', text)}
+
+
+def state_extras(source, scene, gid, names):
+    """What a conversation's states do beyond speaking: the voice clips they play (source names, in order) and
+    whether one of them opens the shop (`SHOP_OPEN`)."""
+    from npcs import _fsms, _enabled, _word
+    from focus import action_fields
+    _cid, convo = _fsms(scene, gid)[CONVO_FSM]
+    states = {s['name']: s for s in convo['states']}
+    clips, shop = [], False
+    for name in names:
+        data = states[name]['actionData']
+        for index, kind in _enabled(states[name]):
+            if kind == 'SendEventByName' and _word(action_fields(data, index).get('sendEvent')) == SHOP_OPEN:
+                shop = True
+            if kind not in VOICE_ACTIONS:
+                continue
+            start = data['actionStartIndex'][index]
+            end = data['actionStartIndex'][index + 1] if index + 1 < len(data['actionNames']) else len(data['paramName'])
+            for i in range(start, end):
+                kind_code, pos = data['paramDataType'][i], data['paramDataPos'][i]
+                ref = (data['fsmObjectParams'][pos].get('value') if kind_code == 24
+                       else data['unityObjectParams'][pos] if kind_code == 5 else None)
+                if not ref or not ref.get('m_PathID'):
+                    continue
+                clip = source.ref(scene.file, ref)
+                if source.typename(clip) == 'AudioClip':
+                    clips.append(source.read(clip)['m_Name'])
+    return list(dict.fromkeys(clips)), shop
 
 
 def font_advances(source):
@@ -226,11 +276,18 @@ def cook(source, scenes, npcs):
     ordered = sorted((n for n in npcs if not n.get('scripted')), key=lambda n: (n['scene_id'], n['game_object']))
     if len(ordered) > MAX_SLOTS:
         raise ValueError(f'{len(ordered)} cooked NPCs exceed the {MAX_SLOTS} save cursor slots')
-    runtime, latches = runtime_fields(), {}
+    runtime, latches, events = runtime_fields(), {}, voice_events()
     for slot, npc in enumerate(ordered):
-        chain = conversations(source, scenes[npc['scene_id']], npc, advances, sheets, defaults)
-        rows, extra = choices(source, scenes[npc['scene_id']], npc, chain, advances, sheets, defaults,
+        scene = scenes[npc['scene_id']]
+        chain = conversations(source, scene, npc, advances, sheets, defaults)
+        rows, extra = choices(source, scene, npc, chain, advances, sheets, defaults,
                               runtime, latches)
+        # Each conversation's voice (the clips its states play that scene_sfx cooks) and whether it ends at the
+        # counter's shelf (`To Shop`).
+        for conversation in chain + extra:
+            clips, conversation['shop'] = state_extras(source, scene, npc['game_object'], conversation['states'])
+            conversation['voice'] = [events[c] for c in clips if c in events]
+            conversation['voice_uncooked'] = [c for c in clips if c not in events]
         if len(chain) + len(extra) > 255:
             raise ValueError(f'{npc["name"]} has too many conversations')
         records.append({'scene': npc['scene_id'], 'source_id': npc['game_object'],
@@ -246,6 +303,7 @@ def cook(source, scenes, npcs):
                       'conversations': [
                           {'terminal': c['terminal'], 'pages': len(c['pages']),
                            'advance_page': c['advance_page'], 'states': c['states'],
+                           'voice': c['voice'], 'voice_uncooked': c['voice_uncooked'], 'shop': c['shop'],
                            'stops_in': c['stops_in'], 'not_decoded': c['not_decoded'],
                            'entries': [{'key': e['key'], 'sheet': e['sheet'], 'state': e['state'],
                                         'writes': e['writes']} for e in c['entries']]}
@@ -258,12 +316,15 @@ def cook(source, scenes, npcs):
            'pub static NPC_LINES:&[NpcLines]=&[']
     def pages_rs(pages):
         return ','.join('&[' + ','.join(_quote(line) for line in page) + ']' for page in pages)
+
+    def conversation_rs(c, advance_page):
+        voice = ','.join(f'crate::scene_sfx::{name.upper()}' for name in c['voice'])
+        return ('NpcConversation{pages:&[%s],advance_page:%d,voice:&[%s],shop:%s}'
+                % (pages_rs(c['pages']), advance_page, voice, 'true' if c['shop'] else 'false'))
     for record in records:
-        chain = ','.join('NpcConversation{pages:&[%s],advance_page:%d}' % (pages_rs(c['pages']), c['advance_page'])
-                         for c in record['chain'])
+        chain = ','.join(conversation_rs(c, c['advance_page']) for c in record['chain'])
         # A conversation only a choice row plays never moves the cursor by itself.
-        chain += ''.join(',NpcConversation{pages:&[%s],advance_page:%d}' % (pages_rs(p), len(p))
-                         for p in record['extra'])
+        chain += ''.join(',' + conversation_rs(c, len(c['pages'])) for c in record['extra'])
         rows = ','.join('NpcChoice{tests:&[%s],conversation:%d,advance_page:%d,effects:&[%s]}'
                         % (','.join('Test{pred:%s,expect:%s}' % (_pred(sym), 'true' if expect else 'false')
                                     for sym, expect in r['tests']),

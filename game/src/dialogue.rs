@@ -51,6 +51,8 @@ impl Progress for World {
     }
     fn write(&mut self, field: u16, value: i32) {
         crate::player_data::store().set(field as usize, value);
+        // HK_WORLD_PLAYER carries the low ids (metIselda) for the routes.
+        crate::persist::publish();
     }
 }
 // Two panels, one pad. The tablet reader and the NPC panel each name the bits
@@ -440,8 +442,13 @@ pub fn npc_tick(
             bits,
         );
         HK_NPC_OPENED += u32::from(event.opened);
-        if event.opened {
-            crate::scene_sfx::npc_opened();
+        if let Some(i) = convo.active.filter(|_| event.opened) {
+            // The voice the chosen conversation's states play (Iselda's `Meet` `Iselda_Shop_talk_01`).
+            crate::scene_sfx::voice(NPC_LINES[i].conversations[convo.entry].voice);
+        }
+        if event.shop {
+            // `To Shop`: `DO SHOP OPEN` to the counter's `Shop Region` (game/src/shop.rs).
+            crate::shop::request_shelf();
         }
         HK_NPC_SOURCE = convo.active.map_or(0, |i| NPC_LINES[i].source_id);
         HK_NPC_PAGE = convo.page as u32;

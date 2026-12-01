@@ -69,11 +69,26 @@ ADMITTED = {
     # plays `Eyes Open` once the Knight is in its `Appear Region` and `Eyes Idle` after; the port shows `Eyes Idle`
     # from the start. His conversation is game/src/hunter.rs (host/journal.py), so he is SCRIPTED.
     ('Fungus1_08', 'Hunter Eyes'): ('Eyes Idle', 'Eyes Idle', 'Eyes Idle'),
+    # Iselda behind her counter in Room_mapper. Her conversation is a chain (`Meet`, which writes metIselda and ends in
+    # `To Shop`, then `Convo 1`, then `Repeat`): npc_dialogue.py cooks it, with the shelf `To Shop` opens. Her `NPC
+    # Anim` / `Anim End` clips (`Talk Convo Start`, `Talk Shop Start`, their ends) and her `Look Region`'s `Look Left`
+    # / `Look Right` are not cooked: all three slots hold `Idle`, her default clip.
+    ('Room_mapper', 'Iselda'): ('Idle', 'Idle', 'Idle'),
+    # Quirrel on the Lake of Unn's shore in Room_Slug_Shrine. His art is two sprites (ART_PARTS): the head on the
+    # object itself (`Shine Head Idle`, one frame) and the `Quirrel Bod` child (`Shine Bod`). `NPC Anim` plays `Shine
+    # Head Talk Start` on the head and `Anim End` `Shine Head Talk End`; neither is cooked, so every slot holds the
+    # idle. His chain (QUIRREL_GREENPATH_1/2/3, then REPEAT, counted on quirrelSlugShrine) is npc_dialogue.py's.
+    ('Room_Slug_Shrine', 'Quirrel Slug Shrine'): ('Shine Head Idle', 'Shine Head Idle', 'Shine Head Idle'),
 }
 # NPCs whose art is a child's: (scene, object) -> the child that carries the tk2dSprite and its animator. The talk
 # trigger and the conversation stay the object's own. The child's animator does not start itself (the NPC's own
 # FSM plays its clips), so its default clip is not checked.
 ART_CHILD = {('Fungus1_08', 'Hunter Eyes'): 'Eyes'}
+# NPCs drawn as more than one sprite: (scene, object) -> the children whose own tk2dSprite draws with the art object's,
+# each playing its own default clip (its animator starts itself). The cook composes them into one image per frame
+# (`_compose`), back to front by z as tk2d sorts sprites that share a sorting layer and order, so the guest draws one
+# sprite as for any NPC. Quirrel: the head is the object's own sprite, the body its `Quirrel Bod` child.
+ART_PARTS = {('Room_Slug_Shrine', 'Quirrel Slug Shrine'): ('Quirrel Bod',)}
 # NPCs whose conversation is not a chain npc_dialogue.py can cook. Their art and trigger cook here as usual.
 # Cornifer's ends in a yes/no purchase: host/cornifer.py and game/src/mapper.rs.
 # Sly's rescue is not a chain either: his conversation is one choice on slyRescued that writes the field the
@@ -255,6 +270,7 @@ def npc_sources(scene_name, sc, activation):
                 and trigger[1] <= reach[3] and trigger[3] >= reach[1]):
             continue
         art = _child(sc, gid, ART_CHILD[(scene_name, go['m_Name'])]) if (scene_name, go['m_Name']) in ART_CHILD else gid
+        parts = [_child(sc, art, part) for part in ART_PARTS.get((scene_name, go['m_Name']), ())]
         position = sc.point(art)
         marker = sc.point(_child(sc, gid, 'Prompt Marker'))
         animator = _component(sc, art, 'tk2dSpriteAnimator')
@@ -270,7 +286,7 @@ def npc_sources(scene_name, sc, activation):
                                + ', '.join(gates))
         result.append({
             'source': f'{scene_file}:{gid}', 'game_object': gid, 'name': go['m_Name'],
-            'art_object': art,
+            'art_object': art, 'art_parts': parts,
             'scripted': (scene_name, go['m_Name']) in SCRIPTED,
             'position': [position[0], position[1]], 'bounds': trigger,
             'marker': [marker[0], marker[1]],
@@ -283,66 +299,135 @@ def npc_sources(scene_name, sc, activation):
     return result
 
 
+def _layer(source, sc, gid, drawn_only):
+    """One sprite of an NPC's art: its animator, library and the scale, tint and mirroring its frames cook with."""
+    animator = _component(sc, gid, 'tk2dSpriteAnimator')
+    sprite = _component(sc, gid, 'tk2dSprite')
+    library_o = source.ref(sc.file, animator['library'])
+    matrix = sc.world(sc.go_transform[gid])
+    if matrix[0][1] or matrix[1][0]:
+        raise ValueError(f'{sc.gos[gid]["m_Name"]} is rotated; an NPC frame is an upright rectangle')
+    # Hero Is Left / Hero Is Right read this scale to choose the talk clip,
+    # so a mirrored NPC would invert the guest's own side test. A drawn-only
+    # NPC chooses no talk clip, so its frames are cooked mirrored instead.
+    mirrored = matrix[0][0] < 0
+    if matrix[0][0] == 0 or (mirrored and not drawn_only):
+        raise ValueError(f'{sc.gos[gid]["m_Name"]} is mirrored; the talk clip choice is unmodelled')
+    return {'gid': gid, 'animator': animator, 'library_o': library_o, 'library': source.read(library_o),
+            'sx': abs(matrix[0][0] * sprite['_scale']['x']), 'sy': abs(matrix[1][1] * sprite['_scale']['y']),
+            'alpha': sprite['_color']['a'], 'mirrored': mirrored, 'origin': sc.point(gid)}
+
+
+def _compose(images):
+    """Sprites `(image, box)` (world units about one origin, y up), back to front, as one image over their union.
+
+    The first sprite sets the texel density; the others are resampled to it when theirs differs."""
+    ppu_x = images[0][0].width / (images[0][1][2] - images[0][1][0])
+    ppu_y = images[0][0].height / (images[0][1][3] - images[0][1][1])
+    union = (min(b[0] for _i, b in images), min(b[1] for _i, b in images),
+             max(b[2] for _i, b in images), max(b[3] for _i, b in images))
+    canvas = Image.new('RGBA', (round((union[2] - union[0]) * ppu_x), round((union[3] - union[1]) * ppu_y)))
+    for image, box in images:
+        size = (round((box[2] - box[0]) * ppu_x), round((box[3] - box[1]) * ppu_y))
+        if size != image.size:
+            image = image.resize(size, Image.Resampling.BILINEAR)
+        layer = Image.new('RGBA', canvas.size)
+        layer.paste(image, (round((box[0] - union[0]) * ppu_x), round((union[3] - box[3]) * ppu_y)))
+        canvas = Image.alpha_composite(canvas, layer)
+    return canvas, union
+
+
 def append_npc_art(source, sc, npcs, atlas, frames, clips):
     """Append each NPC's three clips to one room bank, in NPC_SLOTS order.
 
     A binding may name the same source clip twice; the atlas keys its images by
     sprite, so the second slot costs frame records and no texture.
     """
-    textures, collections, cache = {}, {}, {}
+    textures, collections, images = {}, {}, {}
     scale = FOCAL / -CAM_Z
+
+    def sprite_image(layer, frame):
+        """One frame of one sprite, scaled, tinted and mirrored, with its box about the sprite's own origin."""
+        collection_o = source.ref(layer['library_o'].assets_file, frame['spriteCollection'])
+        sid = source.sid(collection_o)
+        if sid not in collections:
+            collections[sid] = source.read(collection_o)
+        index = frame['spriteId']
+        key = (sid, index, layer['sx'], layer['sy'], layer['alpha'], layer['mirrored'])
+        if key not in images:
+            image, box = tk_sprite(source, collection_o.assets_file, collections[sid], index, textures)
+            image.putalpha(image.getchannel('A').point(lambda a: round(a * layer['alpha'])))
+            box = (box[0] * layer['sx'], box[1] * layer['sy'], box[2] * layer['sx'], box[3] * layer['sy'])
+            if layer['mirrored']:
+                # The object's negative x scale: the frame and its box turn about the NPC's origin.
+                image = image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                box = (-box[2], box[1], -box[0], box[3])
+            images[key] = (image, box)
+        return key, images[key]
+
+    def library_clip(layer, name):
+        clip = next((c for c in layer['library']['clips'] if c['name'] == name), None)
+        if clip is None:
+            raise ValueError(f'{sc.gos[layer["gid"]]["m_Name"]}\'s library has no {name!r} clip')
+        return clip
+
+    cache = {}
     for npc in npcs:
         gid = npc.get('art_object', npc['game_object'])
-        animator = _component(sc, gid, 'tk2dSpriteAnimator')
-        sprite = _component(sc, gid, 'tk2dSprite')
-        library_o = source.ref(sc.file, animator['library'])
-        library = source.read(library_o)
+        main = _layer(source, sc, gid, npc.get('drawn_only'))
+        animator, library = main['animator'], main['library']
         # The guest stands the NPC in its default clip with no FSM behind it,
         # which is only what the scene shows if the animator starts it itself.
         default = library['clips'][animator['defaultClipId']]['name']
         own_art = gid == npc['game_object']
         if own_art and (default != npc['default_clip'] or not animator['playAutomatically']):
             raise ValueError(f'{npc["name"]} no longer idles on {npc["default_clip"]!r}')
-        matrix = sc.world(sc.go_transform[gid])
-        sx = abs(matrix[0][0] * sprite['_scale']['x'])
-        sy = abs(matrix[1][1] * sprite['_scale']['y'])
-        # Hero Is Left / Hero Is Right read this scale to choose the talk clip,
-        # so a mirrored NPC would invert the guest's own side test. A drawn-only
-        # NPC chooses no talk clip, so its frames are cooked mirrored instead.
-        mirrored = matrix[0][0] < 0
-        if matrix[0][0] == 0 or (mirrored and not npc.get('drawn_only')):
-            raise ValueError(f'{npc["name"]} is mirrored; the talk clip choice is unmodelled')
-        npc['mirrored'] = mirrored
-        colour = sprite['_color']
+        # The other sprites (ART_PARTS) each play their own default clip, which their animator starts itself.
+        parts = []
+        for part_gid in npc.get('art_parts', []):
+            part = _layer(source, sc, part_gid, npc.get('drawn_only'))
+            if not part['animator']['playAutomatically'] or part['mirrored'] != main['mirrored']:
+                raise ValueError(f'{npc["name"]}\'s {sc.gos[part_gid]["m_Name"]} does not start its own clip '
+                                 'or faces the other way')
+            part['clip'] = part['library']['clips'][part['animator']['defaultClipId']]
+            parts.append(part)
+        npc['mirrored'] = main['mirrored']
         npc['clip_base'] = len(clips)
-        npc['visual_scale'] = [sx, sy]
-        npc['library'] = source.sid(library_o)
+        npc['visual_scale'] = [main['sx'], main['sy']]
+        npc['library'] = source.sid(main['library_o'])
         cooked = {}
         for name in npc['clips']:
-            # A child's art (ART_CHILD) binds one long clip to every slot (the Hunter's `Eyes Idle` is 280 frames):
-            # the slots share its frame records rather than repeating them.
-            if not own_art and name in cooked:
+            # A child's art (ART_CHILD) binds one long clip to every slot (the Hunter's `Eyes Idle` is 280 frames), and a
+            # composed NPC repeats one composite: the slots share its frame records rather than repeating them.
+            if (not own_art or parts) and name in cooked:
                 clips.append(dict(cooked[name]))
                 continue
-            clip = next((c for c in library['clips'] if c['name'] == name), None)
-            if clip is None:
-                raise ValueError(f'{npc["name"]}\'s library has no {name!r} clip')
+            clip = library_clip(main, name)
+            # Every sprite steps together: the composite has the longest clip's frames, at its rate, and a sprite with
+            # one frame holds it. Any other mix would need the clips' common period, which no admitted NPC has.
+            layers = [(main, clip)] + [(part, part['clip']) for part in parts]
+            count = max(len(c['frames']) for _l, c in layers)
+            driver = next(c for _l, c in layers if len(c['frames']) == count)
+            for layer, c in layers:
+                if len(c['frames']) not in (1, count) or (len(c['frames']) > 1 and c['fps'] != driver['fps']):
+                    raise ValueError(f'{npc["name"]}: {c["name"]} ({len(c["frames"])} at {c["fps"]}) does not step with '
+                                     f'{driver["name"]} ({count} at {driver["fps"]})')
             start = len(frames)
-            for frame in clip['frames']:
-                collection_o = source.ref(library_o.assets_file, frame['spriteCollection'])
-                sid = source.sid(collection_o)
-                if sid not in collections:
-                    collections[sid] = source.read(collection_o)
-                index = frame['spriteId']
-                key = (sid, index, sx, sy, colour['a'], mirrored)
+            for f in range(count):
+                picked = [(layer, c['frames'][f if len(c['frames']) > 1 else 0]) for layer, c in layers]
+                keys, sprites = [], []
+                for layer, frame in picked:
+                    key, (image, box) = sprite_image(layer, frame)
+                    dx, dy = layer['origin'][0] - main['origin'][0], layer['origin'][1] - main['origin'][1]
+                    keys.append(key)
+                    sprites.append((layer['origin'][2], image, (box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy)))
+                key = tuple(keys)
                 if key not in cache:
-                    image, box = tk_sprite(source, collection_o.assets_file, collections[sid], index, textures)
-                    image.putalpha(image.getchannel('A').point(lambda a: round(a * colour['a'])))
-                    box = (box[0] * sx, box[1] * sy, box[2] * sx, box[3] * sy)
-                    if mirrored:
-                        # The object's negative x scale: the frame and its box turn about the NPC's origin.
-                        image = image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-                        box = (-box[2], box[1], -box[0], box[3])
+                    if len(sprites) == 1:
+                        image, box = sprites[0][1], sprites[0][2]
+                    else:
+                        # Back to front: the camera looks along +z, so the larger z is further away.
+                        image, box = _compose([(i, b) for _z, i, b in sorted(sprites, key=lambda t: -t[0])])
                     width, height = (box[2] - box[0]) * scale, (box[3] - box[1]) * scale
                     try:
                         cache[key] = (atlas.add_tiled(image, width, height), box)
@@ -350,9 +435,12 @@ def append_npc_art(source, sc, npcs, atlas, frames, clips):
                         raise ValueError(f'{npc["name"]} frame '
                                          f'{width:.0f}x{height:.0f}: {error}') from error
                 texture, box = cache[key]
-                frames.append({'texture': texture, 'box': box, 'sprite': f'{sid}:{index}', 'event': frame})
-            clips.append({'name': f'{source.sid(library_o)}/{name}', 'start': start,
-                          'count': len(clip['frames']), 'fps': clip['fps'],
-                          'wrap': guest_wrap(clip), 'loopStart': clip.get('loopStart', 0)})
+                # The frame's own events are the driving clip's.
+                frame = next(fr for (_l, c), (_p, fr) in zip(layers, picked) if c is driver)
+                frames.append({'texture': texture, 'box': box,
+                               'sprite': '+'.join(f'{k[0]}:{k[1]}' for k in keys), 'event': frame})
+            clips.append({'name': f'{source.sid(main["library_o"])}/{name}', 'start': start,
+                          'count': count, 'fps': driver['fps'],
+                          'wrap': guest_wrap(driver), 'loopStart': driver.get('loopStart', 0)})
             cooked[name] = clips[-1]
     return npcs
