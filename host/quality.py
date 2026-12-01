@@ -380,6 +380,10 @@ SCENE_TABLE = (
      'runtime_bounds': [-2, -5, 92, 26], 'camera_global_bounds': [0, 0, 90, 25]},
     {'scene_id': 76, 'scene_name': 'Fungus1_26', 'file': 'level154',
      'runtime_bounds': [-2, -5, 112, 66], 'camera_global_bounds': [0, 0, 110, 65]},
+    {'scene_id': 77, 'scene_name': 'Fungus1_23', 'file': 'level151',
+     'runtime_bounds': [-2, -5, 152, 31], 'camera_global_bounds': [0, 0, 150, 30]},
+    {'scene_id': 78, 'scene_name': 'Fungus1_24', 'file': 'level152',
+     'runtime_bounds': [-2, -5, 96, 41], 'camera_global_bounds': [0, 0, 95, 40]},
 )
 SCENE_COUNT = len(SCENE_TABLE)
 SCENE_FILES = tuple(scene['file'] for scene in SCENE_TABLE)
@@ -590,6 +594,13 @@ MEASURED_VIEW_LAYOUTS = {
     'Fungus1_03': ((-2, -6, 22, 10), (22, -6, 46, 10), (46, -6, 70, 10), (70, -6, 82, 10),
                    (-2, 10, 22, 26), (22, 10, 34, 26), (34, 10, 46, 26), (46, 10, 70, 26), (70, 10, 82, 26),
                    (-2, 26, 22, 36), (22, 26, 46, 36), (46, 26, 70, 36), (70, 26, 82, 36)),
+    # Measured 12-01 by the same view cook: three of Fungus1_24's grid views, [-2, 11, 22, 27], [10, 11, 22, 27] (the
+    # first's second half) and [22, 11, 46, 27], are over the draw-packet reservation and halve as below. 18 views;
+    # worst 8 pages, 176 CLUT slots, 179 records, 75,208 room bytes past its pages, 752 packets.
+    'Fungus1_24': ((-2, -5, 22, 11), (22, -5, 46, 11), (46, -5, 70, 11), (70, -5, 94, 11), (94, -5, 96, 11),
+                   (-2, 11, 10, 27), (10, 11, 22, 19), (10, 19, 22, 27), (22, 11, 34, 27), (34, 11, 46, 27),
+                   (46, 11, 70, 27), (70, 11, 94, 27), (94, 11, 96, 27),
+                   (-2, 27, 22, 41), (22, 27, 46, 41), (46, 27, 70, 41), (70, 27, 94, 41), (94, 27, 96, 41)),
 }
 # Scenes after the two hand-tuned ones use the grid over their catalog envelope.
 GRID_SCENE_LAYOUTS = {scene['scene_id']: MEASURED_VIEW_LAYOUTS.get(scene['scene_name'])
