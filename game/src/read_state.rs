@@ -7,6 +7,9 @@ pub struct ReadPoint {
     pub marker: [i32; 2],
     pub pages: &'static [&'static [&'static str]],
     pub label: &'static str,
+    /// The need (host/world.py GATE_NEEDS, one-based; 0 none) under which the sign is gone: Town's map shop notice
+    /// hangs on Mappers_house/closed, which `Check Opened` turns off once openedMapperShop is set.
+    pub hidden_by: u8,
 }
 pub const UP: u16 = 0x10;
 pub const DOWN: u16 = 0x40;
@@ -25,6 +28,8 @@ pub struct State {
     pub page: usize,
     previous: u16,
     release: bool,
+    /// Bit n set: need n + 1 is met, so a point `hidden_by` it is not there (`set_needs`).
+    needs: u8,
 }
 impl State {
     pub const fn new() -> Self {
@@ -34,7 +39,12 @@ impl State {
             page: 0,
             previous: 0,
             release: false,
+            needs: 0,
         }
+    }
+    /// The needs met now (bit n for need n + 1), read before each `step`.
+    pub fn set_needs(&mut self, needs: u8) {
+        self.needs = needs;
     }
     pub fn open(&self) -> bool {
         self.active.is_some()
@@ -85,7 +95,11 @@ impl State {
         self.prompt = if eligible && !self.release {
             points
                 .iter()
-                .position(|p| p.scene == scene && hk_sim::polygon_hits_box(p.polygon, body))
+                .position(|p| {
+                    p.scene == scene
+                        && (p.hidden_by == 0 || self.needs >> (p.hidden_by - 1) & 1 == 0)
+                        && hk_sim::polygon_hits_box(p.polygon, body)
+                })
         } else {
             None
         };
@@ -110,6 +124,7 @@ mod tests {
             marker: [50, 150],
             pages: &[&["first"], &["second"]],
             label: "Inspect",
+            hidden_by: 0,
         },
         ReadPoint {
             scene: 1,
@@ -118,6 +133,7 @@ mod tests {
             marker: [50, 150],
             pages: &[&["other"]],
             label: "Inspect",
+            hidden_by: 0,
         },
     ];
     const BODY: [i32; 4] = [20, 20, 30, 30];
@@ -183,5 +199,26 @@ mod tests {
             assert_eq!(s.page, 1);
             assert!(s.open());
         }
+    }
+    #[test]
+    fn a_sign_its_need_hides_does_not_open() {
+        static SIGN: [ReadPoint; 1] = [ReadPoint {
+            scene: 0,
+            source_id: 3,
+            polygon: &[[0, 0], [100, 0], [100, 100], [0, 100]],
+            marker: [50, 150],
+            pages: &[&["opening soon"]],
+            label: "Inspect",
+            hidden_by: 2,
+        }];
+        let mut s = State::new();
+        s.set_needs(0b01);
+        s.step(&SIGN, 0, BODY, true, 0);
+        assert!(s.step(&SIGN, 0, BODY, true, UP).opened, "another need met leaves it");
+        s.cancel();
+        s.step(&SIGN, 0, BODY, true, 0);
+        s.set_needs(0b10);
+        assert!(!s.step(&SIGN, 0, BODY, true, UP).opened, "its need met hides it");
+        assert_eq!(s.prompt, None);
     }
 }

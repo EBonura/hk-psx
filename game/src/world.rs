@@ -828,6 +828,11 @@ const NEED_FIELDS: [crate::player_data::Field; GATE_NEEDS.len()] = {
 fn need_met(need: u8) -> bool {
     need == 0 || crate::player_data::store().flag(NEED_FIELDS[need as usize - 1])
 }
+/// Every gate need met now, bit n for need n + 1 (a sign a need hides: `read_state::ReadPoint::hidden_by`).
+pub fn needs_met() -> u8 {
+    const _: () = assert!(GATE_NEEDS.len() <= 8, "needs_met packs one bit a need into a u8");
+    (0..GATE_NEEDS.len()).fold(0, |bits, i| bits | u8::from(need_met(i as u8 + 1)) << i)
+}
 #[cfg(test)]
 fn need_met(_: u8) -> bool {
     true

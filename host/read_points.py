@@ -117,6 +117,25 @@ def door_points(source,advances):
 REGION_STATES=('Idle','In Range','Can Talk?','Take Control','Box Up','Read','Convo End')
 
 
+def hidden_by(sc, gid):
+    """The need number (host/world.py GATE_NEEDS, one-based; 0 none) under which a sign the fresh save shows is hidden.
+
+    A building swap (`Check Opened` on Town's Mappers_house) turns its `closed` child on and `open` off on a fresh save
+    and the other way round once its field is set, so a sign under `closed` ("For all your mapping supplies, we will be
+    opening soon") goes away when the shop opens. host/activation.py records the fresh-save branch as an `activates`
+    row named `parent/child`; a sign below that child is hidden while the row's field is set.
+    """
+    from world import GATE_NEEDS
+    chain=[gid]+sc.ancestor_gos(gid);names=[sc.gos[a]['m_Name'] for a in chain]
+    paths={f'{parent}/{child}' for child,parent in zip(names,names[1:])}
+    rows=[r for r in sc.gates.activates if '/' in r['object'] and r['object'] in paths]
+    if not rows:return 0
+    fields={r['field'] for r in rows}
+    if len(fields)!=1 or next(iter(fields)) not in GATE_NEEDS:
+        raise ValueError(f'{names[0]}: shown by {sorted(fields)}, which GATE_NEEDS does not number alone')
+    return GATE_NEEDS.index(next(iter(fields)))+1
+
+
 def region_points(source,advances,entries):
     report=json.loads((ROOT/'data/regions.json').read_text());points=[];skipped=[]
     for scene in report['scenes']:
@@ -148,7 +167,8 @@ def region_points(source,advances,entries):
                 raise ValueError(f'{key}: tablet glyph packet budget exceeded')
             points.append({'source':source.sid(sc.file.objects[ident]),'source_sha256':hashlib.sha256(sc.file.objects[ident].get_raw_data()).hexdigest(),
                            'collider':source.sid(sc.file.objects[ci]),'scene':scene['scene_id'],'polygon':polys[0],
-                           'marker':sc.point(markers[0])[:2],'key':key,'label':variables['Prompt Name'],'pages':pages})
+                           'marker':sc.point(markers[0])[:2],'key':key,'label':variables['Prompt Name'],'pages':pages,
+                           'hidden_by':hidden_by(sc,gid)})
     print('inspect_region: cooked',sorted(p['key'] for p in points),'skipped',skipped)
     return points
 
@@ -200,7 +220,7 @@ def cook():
         poly=','.join('['+','.join(str(round(v*65536)) for v in xy)+']' for xy in p['polygon'])
         marker=','.join(str(round(v*65536)) for v in p['marker'])
         pages=','.join('&['+','.join(json.dumps(line) for line in page)+']' for page in p['pages'])
-        out.append('ReadPoint{scene:'+str(p['scene'])+',source_id:'+p['source'].split(':')[1]+',polygon:&['+poly+'],marker:['+marker+'],pages:&['+pages+'],label:'+json.dumps(p['label'])+'},')
+        out.append('ReadPoint{scene:'+str(p['scene'])+',source_id:'+p['source'].split(':')[1]+',polygon:&['+poly+'],marker:['+marker+'],pages:&['+pages+'],label:'+json.dumps(p['label'])+',hidden_by:'+str(p.get('hidden_by',0))+'},')
     out.extend(['];','pub const ADVANCES:[u8;95]=['+','.join(map(str,advances))+'];'])
     (ROOT/'data/read_points.rs').write_text('\n'.join(out)+'\n')
     audit=ROOT/'.hkpsx/read-points';audit.mkdir(exist_ok=True)

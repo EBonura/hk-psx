@@ -332,6 +332,7 @@ pub fn tick(
     // One panel at a time: a tablet cannot open behind an open conversation.
     let eligible = eligible && unsafe { CONVO.active.is_none() };
     unsafe {
+        STATE.set_needs(crate::world::needs_met());
         let e = STATE.step(POINTS, scene, body, eligible, bits);
         HK_READ_OPENED += u32::from(e.opened);
         HK_READ_CLOSED += u32::from(e.closed);
