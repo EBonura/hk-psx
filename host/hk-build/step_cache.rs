@@ -86,6 +86,31 @@ fn read_state(path: &Path) -> String {
     }
 }
 
+/// The digest of the top-level members `keys` of the JSON object in `path` (`\0names`: its member
+/// names), from their raw text, or `None` when the file is not a JSON object.
+fn json_digest(path: &Path, keys: &[String]) -> Option<String> {
+    let text = std::fs::read(path).ok()?;
+    let members: BTreeMap<String, &serde_json::value::RawValue> = serde_json::from_slice(&text).ok()?;
+    let mut hasher = Sha256::new();
+    for key in keys {
+        hasher.update(key.as_bytes());
+        hasher.update(b"\0");
+        if key == "\0names" {
+            for name in members.keys() {
+                hasher.update(name.as_bytes());
+                hasher.update(b"\n");
+            }
+        } else {
+            match members.get(key) {
+                Some(raw) => hasher.update(raw.get().as_bytes()),
+                None => hasher.update(b"\0absent"),
+            }
+        }
+        hasher.update(b"\0");
+    }
+    Some(hex(hasher.finalize()))
+}
+
 /// The state the trace records for a stat probe: `absent`, `dir`, `file:<size>` or `other`.
 fn probe_state(path: &Path) -> String {
     match std::fs::metadata(path) {
@@ -196,6 +221,13 @@ impl Context {
                 if recorded.as_str() != Some(state(&self.full_path(path)).as_str()) {
                     return Some(format!("{path} changed"));
                 }
+            }
+        }
+        for (path, record) in receipt["json_inputs"].as_object().into_iter().flatten() {
+            let keys: Vec<String> = record["keys"].as_array().into_iter().flatten()
+                .filter_map(Value::as_str).map(str::to_string).collect();
+            if json_digest(&self.full_path(path), &keys).as_deref() != record["digest"].as_str() {
+                return Some(format!("{path} changed in the members the step read"));
             }
         }
         let Some(outputs) = receipt["outputs"].as_object() else {
@@ -361,12 +393,32 @@ impl Context {
                 }
             }
         };
+        // Big JSON reports a process used only member by member: (sha it read, members).
+        let mut json_reads: BTreeMap<String, (String, BTreeSet<String>)> = BTreeMap::new();
+        let mut whole: BTreeSet<String> = BTreeSet::new();
         for record in &records {
             let pid = record["pid"].as_i64().unwrap_or(-1);
-            for table in ["reads", "modules"] {
-                for (path, state) in record[table].as_object().into_iter().flatten() {
-                    merge(&mut inputs, path, state.as_str().unwrap_or(""), pid)?;
+            let projected = record["json_reads"].as_object().cloned().unwrap_or_default();
+            for (path, state) in record["reads"].as_object().into_iter().flatten() {
+                let state = state.as_str().unwrap_or("");
+                if let Some(read) = projected.get(path) {
+                    if let Some(writers) = writer.get(path.as_str()) {
+                        if writers.iter().any(|w| *w != pid) {
+                            return Err(format!("{path} read by one process and written by another"));
+                        }
+                    }
+                    let entry = json_reads.entry(path.clone()).or_insert_with(|| (state.to_string(), BTreeSet::new()));
+                    if entry.0 != state || read["sha"].as_str() != Some(state) {
+                        return Err(format!("processes saw {path} in two states"));
+                    }
+                    entry.1.extend(read["keys"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string));
+                } else {
+                    whole.insert(path.clone());
+                    merge(&mut inputs, path, state, pid)?;
                 }
+            }
+            for (path, state) in record["modules"].as_object().into_iter().flatten() {
+                merge(&mut inputs, path, state.as_str().unwrap_or(""), pid)?;
             }
             for (path, state) in record["probes"].as_object().into_iter().flatten() {
                 merge(&mut probes, path, state.as_str().unwrap_or(""), pid)?;
@@ -387,7 +439,7 @@ impl Context {
             }
             for spawn in record["spawns"].as_array().into_iter().flatten() {
                 match spawn["kind"].as_str() {
-                    Some("python") => {}
+                    Some("python") | Some("interpreter-query") => {}
                     Some("openssl") => {
                         let program = spawn["program"].as_str().ok_or("openssl not found on PATH")?;
                         inputs.insert(program.to_string(), read_state(Path::new(program)));
@@ -399,6 +451,25 @@ impl Context {
                         }
                     }
                     other => return Err(format!("unknown subprocess kind {other:?}")),
+                }
+            }
+        }
+        // A report some process read whole, or that changed since it was read, is keyed whole.
+        let mut json_table = Map::new();
+        for (path, (sha, keys)) in json_reads {
+            if whole.contains(&path) {
+                if inputs.get(&path) != Some(&sha) {
+                    return Err(format!("processes saw {path} in two states"));
+                }
+                continue;
+            }
+            let keys: Vec<String> = keys.into_iter().collect();
+            match (read_state(Path::new(&path)) == sha).then(|| json_digest(Path::new(&path), &keys)).flatten() {
+                Some(digest) => {
+                    json_table.insert(self.key_path(&path), json!({"keys": keys, "digest": digest}));
+                }
+                None => {
+                    inputs.insert(path, sha);
                 }
             }
         }
@@ -441,6 +512,7 @@ impl Context {
             "inputs": keyed(inputs),
             "probes": keyed(probes),
             "lists": keyed(lists),
+            "json_inputs": json_table,
             "outputs": output_table,
             "exact_dirs": exact,
         }))

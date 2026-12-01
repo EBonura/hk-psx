@@ -57,6 +57,7 @@ def _install(trace_dir):
                         os.environ.get('TMPDIR', '/tmp')})
 
     reads = {}
+    real_stat, real_lstat = os.stat, os.lstat
     writes = []
     written = set()
     removed = set()
@@ -112,6 +113,135 @@ def _install(trace_dir):
         if path in reads or path in written or path in shared_writes():
             return
         reads[path] = state(path)
+        if path.endswith('.json') and len(reads[path]) == 64:
+            try:
+                size = real_stat(path).st_size
+            except OSError:
+                return
+            if size >= BIG_JSON:
+                big[path] = {'sha': reads[path], 'size': size, 'opens': 0, 'loads': 0, 'keys': set()}
+
+    # A big JSON report (data/regions.json is 128 MB) is keyed on the top-level members a step
+    # used, not its whole bytes, when every read of it in a process went into json.loads and the
+    # parsed object was used only through member access: an asset step that needs the scene list
+    # is not rerun because an actor row changed. The object handed back records which members
+    # were read; anything that sees all of it (items(), values(), copying, pickling, printing,
+    # comparing) marks the file as wholly read, and listing the member names keys the name set.
+    BIG_JSON = 1 << 20
+    WHOLE, NAMES = '\0whole', '\0names'
+    big = {}
+
+    class Tracked(dict):
+        __slots__ = ('_seen',)
+        __hash__ = None
+
+        def __init__(self, value, seen):
+            dict.__init__(self, value)
+            self._seen = seen
+
+        def __getitem__(self, key):
+            self._seen.add(key)
+            return dict.__getitem__(self, key)
+
+        def get(self, key, default=None):
+            self._seen.add(key)
+            return dict.get(self, key, default)
+
+        def __contains__(self, key):
+            self._seen.add(key)
+            return dict.__contains__(self, key)
+
+        def pop(self, key, *default):
+            self._seen.add(key)
+            return dict.pop(self, key, *default)
+
+        def setdefault(self, key, default=None):
+            self._seen.add(key)
+            return dict.setdefault(self, key, default)
+
+        def __iter__(self):
+            self._seen.add(NAMES)
+            return dict.__iter__(self)
+
+        def keys(self):
+            self._seen.add(NAMES)
+            return dict.keys(self)
+
+        def __len__(self):
+            self._seen.add(NAMES)
+            return dict.__len__(self)
+
+        def __reversed__(self):
+            self._seen.add(NAMES)
+            return dict.__reversed__(self)
+
+        def _whole(self):
+            self._seen.add(WHOLE)
+
+        def items(self):
+            self._whole()
+            return dict.items(self)
+
+        def values(self):
+            self._whole()
+            return dict.values(self)
+
+        def copy(self):
+            self._whole()
+            return dict(dict.items(self))
+
+        def popitem(self):
+            self._whole()
+            return dict.popitem(self)
+
+        def __eq__(self, other):
+            self._whole()
+            return dict.__eq__(self, other)
+
+        def __ne__(self, other):
+            self._whole()
+            return dict.__ne__(self, other)
+
+        def __repr__(self):
+            self._whole()
+            return dict.__repr__(self)
+
+        __str__ = __repr__
+
+        def __or__(self, other):
+            self._whole()
+            return dict(dict.items(self)) | other
+
+        def __ror__(self, other):
+            self._whole()
+            return other | dict(dict.items(self))
+
+        def __reduce_ex__(self, protocol):
+            # Pickles and copies as the plain dict it stands for.
+            self._whole()
+            return (dict, (dict(dict.items(self)),))
+
+        def __reduce__(self):
+            return self.__reduce_ex__(2)
+
+    real_loads = json.loads
+
+    def loads(text, *args, **kwargs):
+        value = real_loads(text, *args, **kwargs)
+        if not big or type(value) is not dict or args or any(v is not None for v in kwargs.values()):
+            return value
+        if getattr(local, 'busy', False):
+            return value
+        for info in big.values():
+            if info['size'] != len(text):
+                continue
+            data = text if isinstance(text, (bytes, bytearray)) else text.encode('utf-8', 'surrogatepass')
+            if len(data) == info['size'] and hashlib.sha256(data).hexdigest() == info['sha']:
+                info['loads'] += 1
+                return Tracked(value, info['keys'])
+        return value
+
+    json.loads = loads
 
     def classify(executable, args):
         argv = [os.fsdecode(a) for a in args] if isinstance(args, (list, tuple)) else [os.fsdecode(args)]
@@ -122,6 +252,11 @@ def _install(trace_dir):
             import shutil
             found = shutil.which(os.fsdecode(executable) if executable else argv[0])
             return {'kind': 'openssl', 'argv': argv, 'program': os.path.realpath(found) if found else None}
+        # platform.architecture() asks file(1) about the interpreter: covered by the context key.
+        if program == 'file' and argv[1:] and all(
+                a.startswith('-') or os.path.realpath(a).rstrip(sep) + sep in ignored
+                or os.path.realpath(a).startswith(ignored) for a in argv[1:]):
+            return {'kind': 'interpreter-query', 'argv': argv}
         if program == 'cargo' and argv[1:2] == ['run']:
             return {'kind': 'cargo-run', 'argv': argv}
         return None
@@ -138,6 +273,14 @@ def _install(trace_dir):
                 path = norm(path)
                 if skip(path):
                     return
+                # open(dir, opener=...) (tempfile.NamedTemporaryFile) names the directory; the
+                # opener's own os.open reports the file it creates.
+                try:
+                    import stat as stat_module
+                    if stat_module.S_ISDIR(real_stat(path).st_mode):
+                        return
+                except OSError:
+                    pass
                 if isinstance(mode, str):
                     write = any(c in mode for c in 'wax+')
                     read = 'r' in mode or '+' in mode
@@ -147,6 +290,8 @@ def _install(trace_dir):
                     read = access != os.O_WRONLY
                 if read:
                     note_read(path)
+                    if path in big:
+                        big[path]['opens'] += 1
                 if write:
                     note_write(path)
             elif event == 'os.rename':
@@ -209,7 +354,6 @@ def _install(trace_dir):
         finally:
             local.busy = False
 
-    real_stat, real_lstat = os.stat, os.lstat
 
     def probe(path):
         if isinstance(path, int):
@@ -264,6 +408,8 @@ def _install(trace_dir):
         record = {'pid': pid, 'ppid': os.getppid(), 'argv': sys.argv, 'reads': reads, 'modules': modules,
                   'writes': writes, 'removed': sorted(removed - written), 'rmtree': rmtrees, 'lists': lists, 'probes': probes, 'spawns': spawns,
                   'unskippable': unskippable,
+                  'json_reads': {path: {'sha': info['sha'], 'keys': sorted(info['keys'])} for path, info in big.items()
+                                 if info['loads'] and info['loads'] == info['opens'] and WHOLE not in info['keys']},
                   'temp_writes': [p for p in writes if p.startswith(temp_roots)]}
         temp = os.path.join(trace_dir, f'{pid}.json.tmp')
         with open(temp, 'w') as out:
