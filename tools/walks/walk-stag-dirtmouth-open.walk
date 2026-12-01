@@ -39,10 +39,21 @@ press square rest 20
 check switch HK_SWITCH_FIELDS_SET == 1
 wait 90
 # still: the upper floor, the switch struck, the way left to left1 open.
+# Walking left stops at x 32.25 (the cooked edges: the box at x 31.87 to 32.87, top 18.88, beside the floor at y 19 from
+# x 16 to 32, a 0.12 lip the Knight's solver does not step). hk-walkplan Room_Town_Stag_Station 38.2 20.27 24.5 20.39
+# --open 20.5,18.9,24.0,24.3 (the Station Door's Roof Collider gone) hops it; the walk over the lift itself is a walk.
+walk 32.68
+walk 32.25
+hold left+cross for 24
+hold left for 28
+wait until y between 20.24 20.54 timeout 240
+wait until HK_WALK_READY == 1 timeout 300
+check over-the-lip x between 24.5 25.6 ; HK_DEATHS == 0
 hold left until HK_AMBIENCE_SCENE == 1 timeout 900
 wait until HK_GAME_MODE == 1 timeout 1800
 wait until HK_WALK_READY == 1 timeout 300
 check in-dirtmouth HK_DEATHS == 0 ; x between 140 145
+wait 90                                        # the port takes no gate for 90 ticks after one (frame.rs gate_cooldown)
 press up
 wait until HK_AMBIENCE_SCENE == 72 timeout 900
 wait until HK_GAME_MODE == 1 timeout 1800
