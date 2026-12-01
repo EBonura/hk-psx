@@ -899,8 +899,11 @@ def postpack_npc_bank(report, source, scenes):
         append_npc_art(source,sc,npcs,atlas,frames,clips)
         atlas.pack()
         if atlas.pages:raise ValueError('NPC bank unexpectedly requires resident pages')
-        base=ROOT/row['path'] if composed else ROOT/'data/regions'/f'region-{row["chunk_id"]:03}'/'room.hk'
-        raw=base.read_bytes()
+        # The immutable base pack stays the row's base_path (geo.py and others read its scene.json beside it); a composed
+        # view only reads its bytes from the pack the actor postpass already wrote.
+        base=ROOT/'data/regions'/f'region-{row["chunk_id"]:03}'/'room.hk'
+        base_raw=base.read_bytes()
+        raw=(ROOT/row['path']).read_bytes() if composed else base_raw
         # Appended straight after the view's own clips: nothing else shares this
         # index space, so no padding is needed and no existing clip index moves.
         clip_base=struct.unpack_from('<6I',raw,8)[4]
@@ -912,7 +915,7 @@ def postpack_npc_bank(report, source, scenes):
         # over_budget and cook.py count it the same way).
         if len(pack)-deduplication['pages_after']*32768>ROOM_BYTE_BUDGET:raise ValueError('NPC bank exceeds host staging budget')
         (ROOT/row['path']).write_bytes(pack)
-        row.update(base_path=str(base.relative_to(ROOT)),base_sha256=hashlib.sha256(raw).hexdigest(),
+        row.update(base_path=str(base.relative_to(ROOT)),base_sha256=hashlib.sha256(base_raw).hexdigest(),
                    bytes=len(pack),sha256=hashlib.sha256(pack).hexdigest(),textures=deduplication['textures_after'],
                    pages=deduplication['pages_after'],stream_bytes=deduplication['stream_bytes_after'],
                    npc_bank_bytes=npc_bank_bytes,texture_deduplication=deduplication,
