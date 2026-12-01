@@ -81,6 +81,8 @@ pub fn cook_tree_with(fsms: &[(i64, &Value)], fields: Option<&[String]>) -> Resu
     // FindGameObject by the tag "Player" is the hero (HeroController's GameObject carries the tag): the tag operand becomes
     // INLINE 1, which the handlers read as the hero; the main camera query keeps its string.
     let player = ctx.strings.get("Player").copied();
+    let empty = ctx.strings.get("").copied();
+    let collision = op_of("Collision2dEvent");
     let find = op_of("FindGameObject");
     for ir in &mut irs {
         let pool = ir.pool.clone();
@@ -90,6 +92,11 @@ pub fn cook_tree_with(fsms: &[(i64, &Value)], fields: Option<&[String]>) -> Resu
                 let is_player = tag >> 13 == T_CONST && player.is_some_and(|id| pool.get((tag & 0x1fff) as usize) == Some(&id));
                 if Some((a.family, a.op)) == find && is_player {
                     a.operands[1] = opd(T_INLINE, 1)?;
+                }
+                // Collision2dEvent's collideTag "" matches any collider (String.IsNullOrEmpty), as None does.
+                let is_empty = tag >> 13 == T_CONST && empty.is_some_and(|id| pool.get((tag & 0x1fff) as usize) == Some(&id));
+                if Some((a.family, a.op)) == collision && is_empty {
+                    a.operands[1] = opd(T_NONE, 0)?;
                 }
             }
         }
@@ -728,6 +735,7 @@ pub fn cook_all(root: &std::path::Path) -> Result<()> {
     cook_vengeflies3(root)?;
     crate::enemy_family::cook_families(root)?;
     cook_walker_families(root)?;
+    crate::critter::cook_critters(root)?;
     cook_hornet3(root)?;
     cook_scripts3(root)
 }

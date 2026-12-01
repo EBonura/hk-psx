@@ -10,6 +10,16 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         r_stateless(c.flags)
     } else if op == object::FLING_OBJECTS_FROM_GLOBAL_POOL {
         fling(c)
+    } else if op == object::DESTROY_SELF {
+        // DestroySelf [detachChildren]: the actor is destroyed (and its children detached first when asked). A request.
+        let detach = c.bit(0);
+        let e = c.env();
+        e.dirty |= crate::fsm3::DIRTY_DESTROY | if detach { crate::fsm3::DIRTY_DETACH_CHILDREN } else { 0 };
+        crate::fsm3::R_FIN
+    } else if op == object::ACTIVATE_ALL_CHILDREN || op == object::SET_PARENT {
+        // ActivateAllChildren [gameObject, activate] and SetParent [gameObject, parent, resetLocalPosition, resetLocalRotation]:
+        // the tier keeps no hierarchy and its child FSMs run with the actor, so neither changes what it runs. They finish.
+        crate::fsm3::R_FIN
     } else if op == object::DETACH_CHILDREN {
         // DetachChildren [gameObject]: the actor's children leave it (a request; the tier keeps no hierarchy). It always
         // finishes.

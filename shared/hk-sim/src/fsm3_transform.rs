@@ -58,6 +58,23 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             c.set(b + 1 + k, p[k as usize]);
         }
         r_stateless(c.flags)
+    } else if op == transform::SET_POSITION {
+        // SetPosition [gameObject, vector, x, y, z, space]: the vector (or the position), then each set component; every object
+        // this tier knows is a root, so local is world.
+        let b = c.skip();
+        if c.target() == ENT_SELF {
+            let mut p = c.env().pos;
+            if !c.is_none(b) {
+                p = [c.comp(b, 0), c.comp(b, 1), c.comp(b, 2)];
+            }
+            for k in 0..3u8 {
+                if !c.is_none(b + 1 + k) {
+                    p[k as usize] = c.fixed(b + 1 + k);
+                }
+            }
+            c.env().pos = p;
+        }
+        r_stateless(c.flags)
     } else if op == transform::SET_SCALE {
         // SetScale [gameObject, vector, x, y, z]: the vector (or the current scale), then each component that is set. The
         // tier keeps the x scale of the actor (the facing); y and z are not drawn.

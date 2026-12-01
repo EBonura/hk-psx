@@ -134,7 +134,7 @@ MODULES = {
     # The Pigeon's module also holds Hornet's three Greenpath sightings (game/src/enemies/hornet_encounter.rs and
     # hk_sim::hornet_encounter): Fungus1_02, Fungus1_10 and Fungus1_30 carry it for her alone, and the resident set has
     # no code id to spare for a module of its own.
-    'pigeon': _sim('pigeon', 'hornet_encounter') + _actor('advance_pigeon', 'pigeon_senses')
+    'pigeon': _sim('pigeon', 'hornet_encounter', 'pigeon_fsm') + _actor('advance_pigeon', 'pigeon_senses', 'pigeon_tree_tick')
               + ('*7enemies16hornet_encounter*',),
     # climber_ray_hit stays resident: the SDK scan cannot resolve its
     # modulo-indexed switch table once the table is in a module.
@@ -325,6 +325,13 @@ FAMILY_TREE = {row['id']: row['name'] + '3' for row in enemy_family.MANIFEST}
 # `interpreter` switch, shared/hk-sim walker_fsm.rs): controller kind -> the cooked tree, whose action modules the kind's
 # rooms then carry. A retail build never runs them, so it carries nothing for them.
 WALKER_FAMILIES = json.loads((Path(__file__).resolve().parent / 'walker_families.json').read_text())['families']
+# Critter families (host/critter_families.json, shared/hk-sim pigeon_fsm.rs) the same way: controller kind -> the cooked trees
+# whose action modules the kind's rooms carry in a dev build with the row switched on.
+CRITTER_FAMILIES = json.loads((Path(__file__).resolve().parent / 'critter_families.json').read_text())['families']
+CRITTER_TREE = {}
+for _row in CRITTER_FAMILIES:
+    if dev_ram.ON and _row['interpreter']:
+        CRITTER_TREE.setdefault(_row['kind'], []).append(_row['name'] + '3')
 WALKER_TREE = {'Runner': [row['name'] + '3' for row in WALKER_FAMILIES
                           if row['interpreter'] and row['kind'] == 'ZombieSwipeWalker']} if dev_ram.ON else {}
 # Resident functions allowed to hold import sites (mangled fragments): the
@@ -422,6 +429,9 @@ def scene_modules(regions_rs, debris=()):
             mods.add('art_fsm_state')
         for k in kinds & WALKER_TREE.keys():
             for label in WALKER_TREE[k]:
+                mods |= fsm3_modules(label)
+        for k in kinds & CRITTER_TREE.keys():
+            for label in CRITTER_TREE[k]:
                 mods |= fsm3_modules(label)
         for k in kinds & KIND_MODULE.keys():
             need = KIND_MODULE[k]
@@ -618,6 +628,8 @@ def manifest_rust(packed, regions_rs, props_rs=None):
     # Every Walker family's action modules (they share the adapter, so one mask guards them all).
     lines.append('pub const FSM3_WALKERS:psx_math::Mask64='
                  + _mask(set().union(*(fsm3_modules(row['name'] + '3') for row in WALKER_FAMILIES))) + ';')
+    lines.append('pub const FSM3_CRITTERS:psx_math::Mask64='
+                 + _mask(set().union(*(fsm3_modules(row['name'] + '3') for row in CRITTER_FAMILIES))) + ';')
     # The action modules each enemy family's bank needs, by family id (hk_sim::ActorController::FsmActor `family`).
     lines += [f'pub const FSM_FAMILY_TREES:[psx_math::Mask64;{len(FAMILY_TREE)}]=['
               + ','.join(_mask(fsm3_modules(FAMILY_TREE[i])) for i in sorted(FAMILY_TREE)) + '];']

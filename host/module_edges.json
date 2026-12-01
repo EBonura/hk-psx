@@ -261,6 +261,16 @@
   ],
   [
     "hk_psx::enemies::Actor::new",
+    "pigeon",
+    "hk_sim::pigeon_fsm::PigeonFsm::new"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
+    "pigeon",
+    "hk_sim::pigeon_fsm::family_of"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
     "vengefly",
     "hk_sim::vengefly::Vengefly::facing_from"
   ],
@@ -358,6 +368,11 @@
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
     "vengefly",
     "hk_sim::vengefly::Vengefly::took_damage"
+  ],
+  [
+    "hk_psx::enemies::PigeonRuntime::die",
+    "pigeon",
+    "hk_sim::pigeon_fsm::PigeonFsm::die"
   ],
   [
     "hk_psx::enemies::RunnerRuntime::die",

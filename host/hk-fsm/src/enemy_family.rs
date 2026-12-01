@@ -81,17 +81,17 @@ fn manifest(root: &std::path::Path) -> Result<Vec<Row>> {
     Ok(rows)
 }
 
-fn go_of(tree: &Value) -> Option<i64> {
+pub(crate) fn go_of(tree: &Value) -> Option<i64> {
     tree.get("m_GameObject").and_then(|g| g.get("m_PathID")).and_then(Value::int)
 }
 
 /// The `(path id, type, tree)` of every object of the scene on GameObject `gid`.
-fn records<'a>(sc: &'a Scene, gid: i64) -> Vec<(i64, &'a str, &'a Value)> {
+pub(crate) fn records<'a>(sc: &'a Scene, gid: i64) -> Vec<(i64, &'a str, &'a Value)> {
     sc.objects.iter().filter(|o| go_of(&o.tree) == Some(gid)).map(|o| (o.id, o.typename.as_str(), &o.tree)).collect()
 }
 
 /// Child GameObjects of `gid` by name.
-fn children(sc: &Scene, gid: i64) -> Result<Vec<(String, i64)>> {
+pub(crate) fn children(sc: &Scene, gid: i64) -> Result<Vec<(String, i64)>> {
     let tid = *sc.go_transform.get(&gid).ok_or("actor has no transform")?;
     let mut out = Vec::new();
     for c in sc.transform(tid).and_then(|t| t.get("m_Children")).and_then(Value::list).unwrap_or(&[]) {

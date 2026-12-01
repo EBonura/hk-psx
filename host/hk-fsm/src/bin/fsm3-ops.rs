@@ -24,9 +24,9 @@ pub const TREES: [(&str, &str); 4] =
 /// GameObjectIsNull (level50:4324), Vector3Multiply (level138:7463), CheckAlertRangeByName and SetAudioClip (level37:4755), SetHP
 /// (level48:255), SetHealthManagerReset and SetIsDead (level57:4346), FlingObjectsFromGlobalPool (level57:4346), AddForce2d, RandomInt
 /// and Tk2dSpriteSetScale (the Pigeon, level128:7500), SetCircleCollider (level73:3032), DetachChildren (level128:7577), AudioPlay
-/// (level45:1850), FloatAdd (level37:4801). Everything after the Plant Trap was set into ops.rs by hand on
+/// (level45:1850), FloatAdd (level37:4801), Collision2dEvent (level50:4324), DistanceFly (level130:5305). Everything after the Plant Trap was set into ops.rs by hand on
 /// 11-30 from `fsm3-dump DATA - Sids ...`, as the census cache this tool reads is no longer on disk.
-pub const EXTRA: [&str; 16] = [
+pub const EXTRA: [&str; 18] = [
     "level133:239",
     "sharedassets105.assets:62",
     "level150:10095",
@@ -43,6 +43,8 @@ pub const EXTRA: [&str; 16] = [
     "level128:7577",
     "level45:1850",
     "level37:4801",
+    "level50:4324",
+    "level130:5305",
 ];
 /// The scene scripts HKSCR01 carried (.hkpsx/script-bank.json), now cooked as HKFSM03.
 pub const SCRIPTS: [&str; 11] = [
