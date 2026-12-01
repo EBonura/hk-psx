@@ -107,16 +107,17 @@ fn interpolate(table: &[(i32, i32)], x: i32) -> i32 {
     table[table.len() - 1].1
 }
 
-/// The scene's alpha-ramp colours (host/ramps.py): the sheet tints
-/// (Sprites/Lit sheets, then unlit ones) and the mean scenery colour that
-/// stands in for what is behind a sheet. Black for a scene without.
-pub fn scene_fog(scene: usize) -> ([[u8; 3]; 2], [u8; 3]) {
+/// The scene's alpha-ramp colours (host/ramps.py): the sheet tint of each
+/// slot a band's colour byte names (host/scene_grading.py `ramp_table`) and
+/// the mean scenery colour that stands in for what is behind a sheet. No
+/// slots and black for a scene without.
+pub fn scene_fog(scene: usize) -> (&'static [[u8; 3]], [u8; 3]) {
     for &(s, tints, mean) in SCENE_FOGS {
         if s as usize == scene {
             return (tints, mean);
         }
     }
-    ([[0; 3]; 2], [0; 3])
+    (&[], [0; 3])
 }
 
 fn scene_light(scene: usize) -> Option<SceneLight> {

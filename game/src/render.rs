@@ -2383,7 +2383,8 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
 }
 /// Material byte of an alpha-ramp band (host/ramps.py): an untextured
 /// gouraud band whose tint bytes are its alphas at its two edges and its
-/// colour kind (0 black, 1 the scene's Sprites/Lit sheet colour, 2 its unlit one).
+/// colour (0 black, else one more than its sheet's slot in the scene's tint
+/// table, host/scene_grading.py `ramp_table`).
 const RAMP: u8 = 2;
 /// The alphas where `ramp_band`'s rule changes (host/ramps.py SPLIT_ALPHAS):
 /// add or subtract below the first, an average with the tint first from the
@@ -2391,9 +2392,9 @@ const RAMP: u8 = 2;
 const RAMP_NET_BELOW: i32 = 64;
 const RAMP_TINT_FIRST: i32 = 128;
 const RAMP_FLAT: i32 = 240;
-/// The bound scene's sheet colours (Sprites/Lit, unlit) and its mean graded
+/// The bound scene's sheet colours, one per tint slot, and its mean graded
 /// scenery colour, the stand-in for what is behind a sheet.
-static mut RAMP_TINTS: [[u8; 3]; 2] = [[0; 3]; 2];
+static mut RAMP_TINTS: &[[u8; 3]] = &[];
 static mut RAMP_MEAN: [u8; 3] = [0; 3];
 /// Per screen row, the original's blend of the ramp bands drawn so far this
 /// frame across the whole screen width over the scene mean (undimmed): the
@@ -2413,7 +2414,7 @@ pub fn bind_ramps(scene: usize) {
     #[cfg(not(any(feature = "hero-light", feature = "hero-vignette")))]
     let (tints, mean) = {
         let _ = scene;
-        ([[0u8; 3]; 2], [0u8; 3])
+        (&[] as &[[u8; 3]], [0u8; 3])
     };
     unsafe {
         RAMP_TINTS = tints;
@@ -2457,7 +2458,12 @@ unsafe fn ramp_band(d: &Draw, factor: u32, v: [(i32, i32); 4]) -> u32 {
         backdrop.fill(RAMP_MEAN);
     }
     let dim = |c: [u8; 3]| c.map(|x| (x as i32 * factor as i32) >> 8);
-    let full = if d.tint[2] == 0 { [0; 3] } else { RAMP_TINTS[(d.tint[2] as usize - 1) & 1] };
+    // The cook gives every coloured band a slot of its scene's table.
+    let tints: &[[u8; 3]] = RAMP_TINTS;
+    let full = match (d.tint[2] as usize).checked_sub(1) {
+        Some(slot) => tints.get(slot).copied().unwrap_or([0; 3]),
+        None => [0; 3],
+    };
     let tint = dim(full);
     let (a0, a1) = (d.tint[0] as i32, d.tint[1] as i32);
     // Alpha at a row edge, the one nearer the first edge first.

@@ -357,6 +357,8 @@ def scene_bank(scene,meta,blend):
         raw=(ROOT/r['path']).read_bytes()
         if sha(raw)!=r['sha256']:raise ValueError('Stale source room: '+str(r['chunk_id']))
         inputs.append((r['chunk_id'],raw))
+    # Each ramp band names its own sheet's tint slot (scene_grading.ramp_table).
+    inputs=scene_grading.ramp_slot_bytes(inputs)
     cameras={r['chunk_id']:(tuple(r['camera_x']),tuple(r['camera_y']))for r in meta['regions']if r['scene_id']==scene and 'camera_x' in r and 'camera_y' in r}
     def bank(cameras):
         raw,e=build_scene(scene,inputs,page_limit=MAX_PAGES,scenery_cap=48,dedup_mode='blob',share_pixel_planes=True,cameras=cameras)
