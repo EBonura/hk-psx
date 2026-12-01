@@ -357,12 +357,12 @@ def scene_bank(scene,meta,blend):
         raw=(ROOT/r['path']).read_bytes()
         if sha(raw)!=r['sha256']:raise ValueError('Stale source room: '+str(r['chunk_id']))
         inputs.append((r['chunk_id'],raw))
-    # Each ramp band names its own sheet's tint slot (scene_grading.ramp_table).
-    inputs=scene_grading.ramp_slot_bytes(inputs)
     cameras={r['chunk_id']:(tuple(r['camera_x']),tuple(r['camera_y']))for r in meta['regions']if r['scene_id']==scene and 'camera_x' in r and 'camera_y' in r}
     def bank(cameras):
         raw,e=build_scene(scene,inputs,page_limit=MAX_PAGES,scenery_cap=48,dedup_mode='blob',share_pixel_planes=True,cameras=cameras)
         if e['changed_static_textures']:raise ValueError('Lossless bank unexpectedly resampled scenery')
+        # Each ramp band names its own sheet's tint slot (scene_grading.ramp_table).
+        raw=scene_grading.ramp_slot_bank(raw,e)
         raw,additive=scene_grading.additive_palettes(raw,e,meta,blend)
         e['additive_palettes']={str(p):k for p,k in sorted(additive.items())}
         e['geometry_packet_bound']=validate_geometry(raw,e,meta)

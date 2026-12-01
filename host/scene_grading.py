@@ -292,38 +292,39 @@ def ramp_table(rooms):
     return table
 
 
-def ramp_slot_bytes(inputs, rooms=None):
-    """`inputs` ((chunk id, cooked room bytes) for one scene, as the bank
-    takes them) with each ramp band's colour byte set to its slot in the
-    scene's ramp_table. Rooms without a band to move are returned as they
-    are, so a scene with at most one tint per shader is unchanged. `rooms`:
-    ramp_sheets of the inputs (read from their scene.json when None)."""
-    from region_delta import layout
+def ramp_slot_bank(raw, entry, rooms=None):
+    """The bank `raw` (scene_bank.build_scene, `entry` its record) with each
+    ramp band's colour byte set to its sheet's slot in the scene's
+    ramp_table, after the bank is built and verified against its rooms, as
+    additive_palettes edits palettes: the room files and their hashes stay
+    the region cook's. A bank with at most one tint per shader is returned
+    unchanged. A band record the bank shares between draws of different
+    slots is refused. `rooms`: ramp_sheets of entry['source_rooms'] (read
+    from their scene.json when None)."""
     if rooms is None:
-        rooms = ramp_sheets([chunk for chunk, _ in inputs])
+        rooms = ramp_sheets([room['chunk_id'] for room in entry['source_rooms']])
     table = ramp_table(rooms)
     if table is None:
-        return inputs
+        return raw
     slot = {t: i + 1 for i, t in enumerate(table) if t is not None}
-    out = []
-    for (chunk, raw), sheets in zip(inputs, rooms):
-        c = layout(raw)[0]
-        if c[2] != len(sheets):
-            raise ValueError(f'room {chunk}: {c[2]} draw records, scene.json has {len(sheets)} draws')
-        at = 40 + c[1] * 16
-        edited = None
+    s = entry['sections']
+    out, chosen = bytearray(raw), {}
+    for local, (room, sheets) in enumerate(zip(entry['source_rooms'], rooms)):
+        desc = struct.unpack_from('<10I', raw, s['rooms']['offset'] + 40 * local)
+        if desc[0] != room['chunk_id'] or desc[1] != len(sheets):
+            raise ValueError(f"ramp slots: bank room {room['chunk_id']} does not match its scene.json")
         for i, t in enumerate(sheets):
             if t is None:
                 continue
-            rec = at + i * 44
+            gid = struct.unpack_from('<H', raw, desc[5] + i * 2)[0]
+            rec = s['draws']['offset'] + gid * 44
             if raw[rec + 43] != RAMP_MATERIAL or raw[rec + RAMP_COLOUR_BYTE] != t[0]:
-                raise ValueError(f'room {chunk} draw {i}: not the ramp band scene.json names')
+                raise ValueError(f"ramp slots: room {room['chunk_id']} draw {i} is not the ramp band scene.json names")
             want = 0 if t[0] == 0 else slot[t]
-            if want != t[0]:
-                edited = edited or bytearray(raw)
-                edited[rec + RAMP_COLOUR_BYTE] = want
-        out.append((chunk, bytes(edited) if edited else raw))
-    return out
+            if chosen.setdefault(gid, want) != want:
+                raise ValueError(f"ramp slots: bank draw {gid} is shared by bands of slots {chosen[gid]} and {want}")
+            out[rec + RAMP_COLOUR_BYTE] = want
+    return bytes(out)
 
 
 def ramp_colours(entry, grade, mean):
