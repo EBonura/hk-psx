@@ -19,25 +19,25 @@ walk 127.0
 wait 10
 press up rest 20
 check news-open HK_NPC_SOURCE == 1001 ; HK_NPC_CONVERSATION == 4
-loop pages until HK_NPC_SOURCE == 0 max 12 timeout 900
+loop pages-news until HK_NPC_SOURCE == 0 max 12 timeout 900
 press cross rest 30
 end
 wait 10
 press up rest 20
 check history-open HK_NPC_SOURCE == 1001 ; HK_NPC_CONVERSATION == 2
-loop pages until HK_NPC_SOURCE == 0 max 12 timeout 900
+loop pages-history until HK_NPC_SOURCE == 0 max 12 timeout 900
 press cross rest 30
 end
 wait 10
 press up rest 20
 check hint-open HK_NPC_SOURCE == 1001 ; HK_NPC_CONVERSATION == 10
-loop pages until HK_NPC_SOURCE == 0 max 12 timeout 900
+loop pages-hint until HK_NPC_SOURCE == 0 max 12 timeout 900
 press cross rest 30
 end
 wait 10
 press up rest 20
 check generic-after-hint HK_NPC_SOURCE == 1001 ; HK_NPC_CONVERSATION == 3
-loop pages until HK_NPC_SOURCE == 0 max 12 timeout 900
+loop pages-generic until HK_NPC_SOURCE == 0 max 12 timeout 900
 press cross rest 30
 end
 check done HK_DEATHS == 0 ; HK_CHEATS == 0
