@@ -766,3 +766,47 @@ fn float_add_audio_play_and_detach_children() {
     assert_eq!(run.env.one_shot, 9);
     assert_ne!(run.env.dirty & k::DIRTY_DETACH_CHILDREN, 0);
 }
+
+#[test]
+fn distance_fly_closes_and_backs_off_and_collision2d_event_takes_a_contact() {
+    use hk_sim::fsm3 as k;
+    // DistanceFly (owner, fixed) [hero, distance 2, speedMax 1, acceleration 0.25 (pool), targetsHeight false, height 0];
+    // Collision2dEvent [enter, tag None, E1, None, None].
+    let mut f = Fsm {
+        objs: 1,
+        ..fsm(vec![
+            state(
+                &[(1, 1)],
+                vec![
+                    act(8, ops::object::GET_HERO, 0, vec![op(f3::T_OBJ, 0)]),
+                    act(
+                        5,
+                        ops::ai::DISTANCE_FLY,
+                        f3::F_OWNER | f3::F_FIXED,
+                        vec![op(f3::T_OBJ, 0), lit(2), lit(1), op(T_CONST, 0), lit(0), lit(0)],
+                    ),
+                    act(2, ops::events::COLLISION2D_EVENT, f3::F_UPDATE, vec![lit(0), none(), ev(1), none(), none()]),
+                ],
+            ),
+            state(&[], vec![]),
+        ])
+    };
+    f.pool = vec![16384];
+    let mut run = Run::new(&[f], 2, 0);
+    run.env.hero = [10 << 16, 0, 0];
+    run.tree().step(PH_UPDATE);
+    // Far (10 > 2) and the hero to the right and level: x gains 0.25, y loses 0.25 (not below: away is down).
+    assert_eq!(run.env.vel, [16384, -16384]);
+    for _ in 0..10 {
+        run.tree().step(k::PH_FIXED);
+    }
+    assert_eq!(run.env.vel[0], 65536, "held to speedMax");
+    // Close (1 < 2): it backs off on x.
+    run.env.hero = [1 << 16, 0, 0];
+    run.tree().step(k::PH_FIXED);
+    assert_eq!(run.env.vel[0], 65536 - 16384);
+    assert_eq!(run.tree().state(0), 0);
+    run.env.contacts = 4;
+    run.tree().step(k::PH_COLLISION_ENTER);
+    assert_eq!(run.tree().state(0), 1);
+}

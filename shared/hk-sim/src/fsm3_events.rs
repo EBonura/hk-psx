@@ -21,6 +21,21 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             c.t.set_bit(f as u8, slot as usize, v);
         }
         r_stateless(c.flags)
+    } else if op == events::COLLISION2D_EVENT {
+        // Collision2dEvent [collision, collideTag, sendEvent, storeCollider, storeForce]: in the enter (0) or stay (1)
+        // callback, a contact of the body raises the event when the tag is None or empty (the cooker writes "" as None).
+        // The tier's contacts are terrain, whose tag this tier does not keep, so a named tag never matches; exit (2) and
+        // particle (3) contacts are not this tier's. It stays active.
+        let kind = c.int(0);
+        let listening = match kind {
+            0 => crate::fsm3::PH_COLLISION_ENTER,
+            1 => crate::fsm3::PH_COLLISION_STAY,
+            _ => 0xff,
+        };
+        if c.phase == listening && c.env().contacts != 0 && c.is_none(1) {
+            return r_event(c.event(2));
+        }
+        R_CONT
     } else if op == events::GET_COMPONENT {
         // GetComponent [gameObject, storeComponent]: the component of the object variable's type. The tier's objects are the
         // actor's own components, which the cook checked are there (the family's required components), so the variable takes a

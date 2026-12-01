@@ -48,7 +48,7 @@ const STRING_WRITERS: &[&str] = &["SetStringValue", "BuildString", "ConvertIntTo
 const FIXED_EVERY: &[&str] = &["AddForce2d"];
 
 /// Action types whose callbacks run in the fixed-step pass whatever their parameters say.
-const FIXED_ALWAYS: &[&str] = &["IdleBuzz", "ChaseObject", "Decelerate"];
+const FIXED_ALWAYS: &[&str] = &["IdleBuzz", "ChaseObject", "Decelerate", "DistanceFly"];
 
 /// Boss trees only: types that never finish and run every fixed step (they define `OnFixedUpdate` and have no `everyFrame`)...
 const BOSS_FIXED_ALWAYS: &[&str] = &["DecelerateV2", "DecelerateXY"];

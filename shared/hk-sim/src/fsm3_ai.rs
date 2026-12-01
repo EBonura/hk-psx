@@ -46,6 +46,8 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         let v = set && c.env().can_see_hero;
         c.set_bit(1, v);
         r_stateless(c.flags)
+    } else if op == ai::DISTANCE_FLY {
+        distance_fly(c)
     } else if op == ai::CHECK_TARGET_DIRECTION {
         check_target_direction(c)
     } else if op == ai::FACE_ANGLE {
@@ -332,4 +334,38 @@ fn check_target_direction(c: &mut Ctx<'_, '_>) -> u16 {
         }
     }
     crate::fsm3::r_with(r_stateless(c.flags) & crate::fsm3::R_FIN != 0, first)
+}
+
+/// DistanceFly [gameObject, target, distance, speedMax, acceleration, targetsHeight, height]: on entry and every fixed step,
+/// each axis's velocity gains `acceleration` toward the target while farther than `distance` and away from it while not
+/// (with `targetsHeight` the vertical axis seeks the target's height plus `height` instead, and stops at it), then each
+/// is held to `speedMax`. It never finishes.
+#[inline(never)]
+fn distance_fly(c: &mut Ctx<'_, '_>) -> u16 {
+    if c.phase != PH_ENTER && c.phase != PH_FIXED {
+        return R_CONT;
+    }
+    let b = c.skip();
+    let (me, you) = (c.target(), c.obj(b));
+    let (keep, max, accel, height_mode, height) = (c.fixed(b + 1), c.fixed(b + 2), c.fixed(b + 3), c.bit(b + 4), c.fixed(b + 5));
+    let (a, t) = (c.env().position_of(me), c.env().position_of(you));
+    let far = distance([a[0], a[1], 0], [t[0], t[1], 0]) > keep;
+    let toward = |s: i32, d: i32| if (s < d) == far { accel } else { -accel };
+    let e = c.env();
+    let mut v = e.vel;
+    v[0] += toward(a[0], t[0]);
+    if height_mode {
+        let goal = t[1] + height;
+        if a[1] < goal {
+            v[1] += accel;
+        }
+        if a[1] > goal {
+            v[1] -= accel;
+        }
+    } else {
+        v[1] += toward(a[1], t[1]);
+    }
+    e.vel = [v[0].clamp(-max, max), v[1].clamp(-max, max)];
+    e.dirty |= crate::fsm3::DIRTY_VEL | crate::fsm3::DIRTY_VEL_X | crate::fsm3::DIRTY_VEL_Y;
+    R_CONT
 }
