@@ -78,6 +78,22 @@ pub fn cook_tree_with(fsms: &[(i64, &Value)], fields: Option<&[String]>) -> Resu
             }
         }
     }
+    // FindGameObject by the tag "Player" is the hero (HeroController's GameObject carries the tag): the tag operand becomes
+    // INLINE 1, which the handlers read as the hero; the main camera query keeps its string.
+    let player = ctx.strings.get("Player").copied();
+    let find = op_of("FindGameObject");
+    for ir in &mut irs {
+        let pool = ir.pool.clone();
+        for st in &mut ir.states {
+            for a in &mut st.actions {
+                let tag = a.operands.get(1).copied().unwrap_or(0);
+                let is_player = tag >> 13 == T_CONST && player.is_some_and(|id| pool.get((tag & 0x1fff) as usize) == Some(&id));
+                if Some((a.family, a.op)) == find && is_player {
+                    a.operands[1] = opd(T_INLINE, 1)?;
+                }
+            }
+        }
+    }
     check_contracts(&irs, &ctx)?;
     resolve_player_data(&mut irs, &ctx, fields)?;
     let senders = irs
@@ -177,9 +193,10 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                     }
                 }
                 if key == op_of("FindGameObject") {
-                    // [objectName, withTag, store]: only the camera query exists.
-                    if text(ir, a.operands[1]) != Some("MainCamera") || text(ir, a.operands[0]) != Some("") {
-                        return Err("FindGameObject query other than the main camera".into());
+                    // [objectName, withTag, store]: the camera query, or the hero (tag rewritten to INLINE 1 by `cook_tree`).
+                    let hero = a.operands[1] == opd(T_INLINE, 1)?;
+                    if (!hero && text(ir, a.operands[1]) != Some("MainCamera")) || text(ir, a.operands[0]) != Some("") {
+                        return Err(format!("FindGameObject query other than the main camera or the hero: {:?} {:?}", text(ir, a.operands[0]), text(ir, a.operands[1])).into());
                     }
                 }
                 if key == op_of("FaceDirection") {
@@ -190,10 +207,14 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                     }
                 }
                 if key == op_of("CheckCollisionSide") || key == op_of("CheckCollisionSideEnter") {
-                    // [4 stored outputs, 4 events, otherLayer, otherLayerNumber, ignoreTriggers]
+                    // [4 stored outputs, 4 events, otherLayer, otherLayerNumber, ignoreTriggers]: a side's event may be unset (the
+                    // Leaper listens for the bottom alone), and the handlers then go on to the next side.
                     let none = opd(T_NONE, 0)?;
-                    if a.operands[..4].iter().any(|o| *o != none) || a.operands[4..8].iter().any(|o| o >> 13 != T_EVENT) || a.operands[10] != opd(T_INLINE, 0)? {
-                        return Err("CheckCollisionSide with stored outputs, a missing event or trigger filtering".into());
+                    if a.operands[..4].iter().any(|o| *o != none)
+                        || a.operands[4..8].iter().any(|o| o >> 13 != T_EVENT && *o != none)
+                        || a.operands[10] != opd(T_INLINE, 0)?
+                    {
+                        return Err("CheckCollisionSide with stored outputs, an event that is not one, or trigger filtering".into());
                     }
                 }
                 if key == op_of("RandomFloat") {
@@ -317,16 +338,22 @@ pub fn cook_crawlers3(root: &std::path::Path) -> Result<()> {
 }
 
 /// Cook every row of `host/walker_families.json`: the original FSM of each admitted placement of the row's controller kind and
-/// attack (identical banks shared), for the Walker on the HKFSM03 kernel (shared/hk-sim walker.rs, walker_fsm.rs). Writes
-/// `data/<name>3.hkf3`, `data/<name>_fsm3.rs` (the banks, a row per placement, the tree's event and clip ids, the row's
-/// interpreter switch), `data/<name>3_names.txt` and `data/<name>3_families.txt`. Every bank must give its events and the
-/// row's clip names the ids the first does, so one set of ids serves them all.
+/// attack (identical banks shared), for the Walker on the HKFSM03 kernel (shared/hk-sim walker.rs, walker_fsm.rs). Writes one
+/// `data/walker3.hkf3` (every row's banks), one `data/walker_fsm3.rs` (a row per placement naming its family and bank, and per
+/// family its interpreter switch, its events and clip ids), and per family `data/<name>3_names.txt` and
+/// `data/<name>3_families.txt`. Every bank of a family must give its events and the family's clip names the ids the first
+/// does, so one set of ids serves the family. An event the tree does not have, or a clip the row leaves out, is 255 / NO_CLIP.
 pub fn cook_walker_families(root: &std::path::Path) -> Result<()> {
     use std::fmt::Write;
+    const CLIP_KEYS: [&str; 4] = ["idle", "anticipate", "lunge", "cooldown"];
     let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("host/walker_families.json"))?)?;
     let report: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("data/regions.json"))?)?;
     let source = hk_unity::Source::from_doctor(root)?;
-    for row in manifest["families"].as_array().ok_or("walker families")? {
+    let mut bundle: Vec<u8> = vec![];
+    let mut rows = String::new();
+    let mut families = String::new();
+    let mut runtime_max = 0;
+    for (family, row) in manifest["families"].as_array().ok_or("walker families")?.iter().enumerate() {
         let text = |k: &str| row[k].as_str().map(str::to_owned).ok_or_else(|| format!("walker family without {k}"));
         let (name, kind, attack, fsm_name) = (text("name")?, text("kind")?, text("attack")?, text("fsm")?);
         let interpreter = row["interpreter"].as_bool().ok_or("walker family interpreter switch")?;
@@ -351,10 +378,10 @@ pub fn cook_walker_families(root: &std::path::Path) -> Result<()> {
         if selected.is_empty() {
             return Err(format!("{name}: no admitted placement").into());
         }
+        let clip_names: Vec<Option<String>> =
+            CLIP_KEYS.iter().map(|k| row["clips"][*k].as_str().map(str::to_owned)).collect();
         let mut banks: Vec<Cooked> = vec![];
         let mut offsets: Vec<usize> = vec![];
-        let mut bundle = vec![];
-        let mut rows = String::new();
         for ((scene, id), (_, sids)) in &selected {
             let mut found = None;
             for sid in sids {
@@ -373,12 +400,7 @@ pub fn cook_walker_families(root: &std::path::Path) -> Result<()> {
             let cooked = cook_tree(&[(go, &fsm)]).map_err(|e| format!("{name} {scene}:{id}: {e}"))?;
             if let Some(first) = banks.first() {
                 // Object references are pooled per scene file, so only the events and the clip names must agree.
-                let clips_agree = row["clips"]
-                    .as_object()
-                    .ok_or("walker family clips")?
-                    .values()
-                    .filter_map(serde_json::Value::as_str)
-                    .all(|n| first.string_id(n) == cooked.string_id(n));
+                let clips_agree = clip_names.iter().flatten().all(|n| first.string_id(n) == cooked.string_id(n));
                 if first.events != cooked.events || !clips_agree {
                     return Err(format!("{name} {scene}:{id}: the tree's events or clip names differ from the first placement's").into());
                 }
@@ -386,54 +408,62 @@ pub fn cook_walker_families(root: &std::path::Path) -> Result<()> {
             let index = match banks.iter().position(|b| b.bank == cooked.bank) {
                 Some(i) => i,
                 None => {
+                    while bundle.len() % 4 != 0 {
+                        bundle.push(0);
+                    }
                     offsets.push(bundle.len());
                     bundle.extend_from_slice(&cooked.bank);
                     banks.push(cooked);
                     banks.len() - 1
                 }
             };
-            writeln!(rows, "({scene},{id},{},{}),", offsets[index], banks[index].bank.len())?;
+            writeln!(rows, "({family},{scene},{id},{},{}),", offsets[index], banks[index].bank.len())?;
         }
         let first = &banks[0];
         let event = |n: &str| first.event(n).unwrap_or(0xff);
-        let clip = |k: &str| -> Result<u32> {
-            let n = row["clips"][k].as_str().ok_or_else(|| format!("{name}: clip {k}"))?;
-            first.string_id(n).ok_or_else(|| format!("{name}: the tree never names clip {n}").into())
-        };
-        if event("TOOK DAMAGE") == 0xff || event("RECOIL HORIZONTAL") == 0xff {
-            return Err(format!("{name}: the tree has no TOOK DAMAGE or RECOIL HORIZONTAL").into());
+        let mut clips = vec![];
+        for n in &clip_names {
+            clips.push(match n {
+                Some(n) => first.string_id(n).ok_or_else(|| format!("{name}: the tree never names clip {n}"))?,
+                None => u32::MAX,
+            });
         }
+        let collide = match row["collide_state"].as_str() {
+            Some(s) => first.state(0, s).ok_or_else(|| format!("{name}: no state {s}"))?,
+            None => 0xff,
+        };
         let runtime = banks.iter().map(|b| Bank::parse(&b.bank).map(|x| x.runtime_bytes()).unwrap_or(0)).max().unwrap_or(0);
-        let label = format!("{name}3");
-        let table = format!(
-            "// Generated by host/hk-fsm cook3.rs cook_walker_families from host/walker_families.json; do not edit.\n\
-             pub static BANK:[u8;{}]=*include_bytes!(\"{label}.hkf3\");\n\
-             pub static GRAPHS:&[(u16,u32,u16,u16)]=&[\n{rows}];\n\
-             pub const RUNTIME_BYTES:usize={runtime};\n\
-             pub const INTERPRETER:bool={interpreter};\n\
-             pub const EV_TOOK_DAMAGE:u8={};\npub const EV_RECOIL_HORIZONTAL:u8={};\npub const EV_TURN_LEFT:u8={};\npub const EV_TURN_RIGHT:u8={};\n\
-             pub const STR_IDLE:u32={};\npub const STR_ANTICIPATE:u32={};\npub const STR_LUNGE:u32={};\npub const STR_COOLDOWN:u32={};\n",
-            bundle.len(),
+        runtime_max = runtime_max.max(runtime);
+        writeln!(
+            families,
+            "    WalkerFamily {{ name: \"{name}\", interpreter: {interpreter}, ev_took_damage: {}, ev_recoil_horizontal: {}, \
+             ev_turn_left: {}, ev_turn_right: {}, clips: {clips:?}, collide_state: {collide} }},",
             event("TOOK DAMAGE"),
             event("RECOIL HORIZONTAL"),
             event("TURN LEFT"),
             event("TURN RIGHT"),
-            clip("idle")?,
-            clip("anticipate")?,
-            clip("lunge")?,
-            clip("cooldown")?,
-        );
+        )?;
+        let label = format!("{name}3");
         write_names(root, &label, first)?;
         write_families(root, &label, &banks.iter().collect::<Vec<_>>())?;
-        std::fs::write(root.join(format!("data/{label}.hkf3")), &bundle)?;
-        std::fs::write(root.join(format!("data/{name}_fsm3.rs")), table)?;
         println!(
             "Walker family {name}: {} placements, {} distinct banks, {} bank bytes, {runtime} runtime bytes, interpreter {interpreter}",
             selected.len(),
             banks.len(),
-            bundle.len()
+            banks.iter().map(|b| b.bank.len()).sum::<usize>()
         );
     }
+    let table = format!(
+        "// Generated by host/hk-fsm cook3.rs cook_walker_families from host/walker_families.json; do not edit.\n\
+         pub static BANK:[u8;{}]=*include_bytes!(\"walker3.hkf3\");\n\
+         /// (family, scene, source id, bank offset, bank length) per placement.\n\
+         pub static GRAPHS:&[(u8,u16,u32,u16,u16)]=&[\n{rows}];\n\
+         pub static FAMILIES:&[WalkerFamily]=&[\n{families}];\n\
+         pub const RUNTIME_BYTES:usize={runtime_max};\n",
+        bundle.len(),
+    );
+    std::fs::write(root.join("data/walker3.hkf3"), &bundle)?;
+    std::fs::write(root.join("data/walker_fsm3.rs"), table)?;
     Ok(())
 }
 

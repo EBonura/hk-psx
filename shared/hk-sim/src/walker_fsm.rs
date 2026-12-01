@@ -1,6 +1,6 @@
-//! The Zombie Swipe family (Zombie Runner, Barger, Hornhead: host/walker_families.json) on the HKFSM03 kernel: each
-//! placement's original `Zombie Swipe` tree with the shared Walker (walker.rs), as an alternative to the hand-written
-//! controller (runner.rs) that a dev build selects by the cooked switch `INTERPRETER`.
+//! The Walker families (host/walker_families.json: the Zombie Runner, Barger and Hornhead's `Zombie Swipe`, the Zombie Leaper's
+//! `Zombie Leap`) on the HKFSM03 kernel: each placement's original tree with the shared Walker (walker.rs), as an alternative
+//! to the hand-written controller (runner.rs) that a dev build selects by the family's cooked switch (`WalkerFamily::interpreter`).
 //!
 //! The caller is the Runner's: it owns the body, the terrain queries, health, recoil and the corpse, and it reads the
 //! same `runner::Actions` back (clip plays, velocity writes, the walk loop's play and stop, the chase sound, the charge
@@ -9,13 +9,17 @@
 //!
 //! Order within a tick, as the controller's: the Walker's `Update`, then the tree's (`Start` first on the first tick). A
 //! clip finishes when the caller says so (`Senses::completed` names the clip last played), which is what the Walker's
-//! turn and the tree's `Tk2dWatchAnimationEvents` wait for. `TURN LEFT` / `TURN RIGHT` (the Walker's own event to its
-//! GameObject) is handed to the tree after its pass when the tree has the event; the Zombie Swipe tree has neither.
+//! turn and the tree's `Tk2dWatchAnimationEvents` wait for; the clip in the Anticipate slot comes to its trigger frame
+//! `trigger_ticks` after it starts (the Leaper's launch cue). Bottom contact (`Senses::grounded`) is the tree's
+//! CheckCollisionSide input; its collision phases are stepped only in the family's `collide_state`, where the listeners
+//! are. `TURN LEFT` / `TURN RIGHT` (the Walker's own event to its GameObject) is handed to the tree after its pass when the
+//! tree has the event; neither tree has. An event the family's tree does not have (the Leaper takes neither TOOK DAMAGE
+//! nor RECOIL HORIZONTAL) does nothing.
 //!
 //! Not presented yet: the chase sound's own pitch and clip pick (the caller draws them, as for the controller).
 use crate::fsm3::{
-    Block, Env, Tree, DIRTY_VEL_X, DIRTY_VEL_Y, FX_PARTICLES_PLAY, FX_PARTICLES_STOP, PH_UPDATE, SOUND_LOOP,
-    SOUND_LOOP_ON, SOUND_RANDOM,
+    Block, Env, Tree, DIRTY_VEL_X, DIRTY_VEL_Y, FX_PARTICLES_PLAY, FX_PARTICLES_STOP, PH_COLLISION_ENTER,
+    PH_COLLISION_STAY, PH_UPDATE, SOUND_LOOP, SOUND_LOOP_ON, SOUND_RANDOM,
 };
 use crate::runner::{Action, Actions, Animation, Clip, Senses};
 use crate::walker::{
@@ -23,7 +27,23 @@ use crate::walker::{
     WS_WALL_LEFT, WS_WALL_RIGHT,
 };
 use hk_format::fsm3::Bank;
-include!("../../../data/zombie_swipe_fsm3.rs");
+
+/// What the cooker (host/hk-fsm `cook_walker_families`) knows of one family.
+pub struct WalkerFamily {
+    pub name: &'static str,
+    /// The tree drives the family's placements in a dev build.
+    pub interpreter: bool,
+    /// Tree events (255: the tree has none).
+    pub ev_took_damage: u8,
+    pub ev_recoil_horizontal: u8,
+    pub ev_turn_left: u8,
+    pub ev_turn_right: u8,
+    /// The cooked string ids of the clips in the Runner's Idle, Anticipate, Lunge and Cooldown slots (u32::MAX: unused).
+    pub clips: [u32; 4],
+    /// The state whose CheckCollisionSide actions listen (255: none).
+    pub collide_state: u8,
+}
+include!("../../../data/walker_fsm3.rs");
 
 /// The Walker's Sweep probes for each facing, left then right.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -33,12 +53,19 @@ pub struct Probes {
 }
 
 fn bank(graph: u8) -> Bank<'static> {
-    let (_, _, start, len) = GRAPHS[graph as usize];
+    let (_, _, _, start, len) = GRAPHS[graph as usize];
     // SAFETY: the cooker parses every bank it emits and the module transport verifies its hash.
     unsafe { Bank::from_verified(&BANK[start as usize..start as usize + len as usize]) }
 }
 
-/// The Walker of a Zombie Swipe placement from the controller's parameters (`runner::Params`, cooked by host/runner.py): its
+/// The family of the placement (`scene`, `source`), if it is one of a Walker family's, and whether its tree drives it.
+#[inline(never)]
+pub fn family_of(scene: usize, source: u32) -> Option<(u8, bool)> {
+    let row = GRAPHS.iter().find(|(_, s, id, _, _)| *s as usize == scene && *id == source)?;
+    Some((row.0, FAMILIES[row.0 as usize].interpreter))
+}
+
+/// The Walker of a Walker family's placement from the controller's parameters (`runner::Params`, cooked by host/runner.py): its
 /// speeds and the two wait ranges (as the controller rounds them to ticks); every other field is the one host/runner.py
 /// requires of each placement (rightScale -1, turnPause 1 s, turnAfterIdlePercentage 0, pauses on, no wait for the hero's x,
 /// no ambush, turns and holes not ignored, the detector, the alert range and the audio source set). `start_inactive`: the
@@ -62,6 +89,15 @@ pub fn runner_walker(p: &crate::runner::Params, start_inactive: bool) -> WalkerP
     }
 }
 
+/// The ticks from the start of the Anticipate slot's clip to its trigger frame (0: no trigger), from the controller's
+/// parameters: the Leaper's `trigger_ticks`.
+pub fn trigger_ticks(p: &crate::runner::Params) -> u16 {
+    match p.attack {
+        crate::runner::Attack::Leap { trigger_ticks, .. } => trigger_ticks,
+        _ => 0,
+    }
+}
+
 /// One placement's tree and Walker.
 #[derive(Clone, Copy)]
 pub struct WalkerFsm {
@@ -71,9 +107,14 @@ pub struct WalkerFsm {
     scale_x: i32,
     animation: Option<Animation>,
     serial: u32,
+    /// Ticks since the clip last played started, and when its trigger frame comes (0: none).
+    since_play: u16,
+    trigger_ticks: u16,
     graph: u8,
+    family: u8,
     started: bool,
     dead: bool,
+    grounded: bool,
 }
 
 /// What a pass does to the tree.
@@ -86,22 +127,30 @@ enum Run {
 impl WalkerFsm {
     /// The placement's own tree (`scene`, `source`: the placement's cooked identity), facing `facing` as authored.
     #[inline(never)]
-    pub fn new(scene: usize, source: u32, params: WalkerParams, facing: i8, seed: u32) -> Option<Self> {
-        let graph = GRAPHS.iter().position(|(s, id, _, _)| *s as usize == scene && *id == source)? as u8;
+    pub fn new(scene: usize, source: u32, params: WalkerParams, facing: i8, trigger_ticks: u16, seed: u32) -> Option<Self> {
+        let graph = GRAPHS.iter().position(|(_, s, id, _, _)| *s as usize == scene && *id == source)? as u8;
         let mut me = Self {
             mem: [0; RUNTIME_BYTES.div_ceil(4)],
             walker: Walker::new(params, seed ^ 0x5741_4c4b),
             scale_x: facing as i32 * params.right_scale,
             animation: None,
             serial: 0,
+            since_play: 0,
+            trigger_ticks,
             graph,
+            family: GRAPHS[graph as usize].0,
             started: false,
             dead: false,
+            grounded: true,
         };
         let mut env = Env::new();
         // SAFETY: `mem` is the bank's runtime size, 4-aligned.
         unsafe { Tree::init(bank(graph), me.mem.as_mut_ptr().cast(), &mut env, seed) };
         Some(me)
+    }
+
+    fn family(&self) -> &'static WalkerFamily {
+        &FAMILIES[self.family as usize]
     }
 
     /// +1 right, -1 left: the transform's scale against `rightScale`, which is how the sprite is drawn. Inlined: resident
@@ -136,12 +185,12 @@ impl WalkerFsm {
     /// HealthManager's TOOK DAMAGE for an accepted hit that did not kill.
     #[inline(never)]
     pub fn took_damage(&mut self, senses: Senses, probes: Probes) -> Actions {
-        self.run(senses, probes, Run::Event(EV_TOOK_DAMAGE))
+        self.run(senses, probes, Run::Event(self.family().ev_took_damage))
     }
     /// Recoil's global RECOIL HORIZONTAL, after TOOK DAMAGE.
     #[inline(never)]
     pub fn horizontal_recoil(&mut self, senses: Senses, probes: Probes) -> Actions {
-        self.run(senses, probes, Run::Event(EV_RECOIL_HORIZONTAL))
+        self.run(senses, probes, Run::Event(self.family().ev_recoil_horizontal))
     }
     /// The object is destroyed: the tree and the Walker stop for good.
     #[inline(never)]
@@ -153,9 +202,10 @@ impl WalkerFsm {
 
     #[inline(never)]
     fn run(&mut self, senses: Senses, probes: Probes, what: Run) -> Actions {
-        if self.dead {
+        if self.dead || what == Run::Event(0xff) {
             return Actions::new();
         }
+        let family = self.family();
         let mut env = Env::new();
         env.pos = [senses.actor_x, 0, 0];
         env.hero = [senses.hero_x, 0, 0];
@@ -163,6 +213,14 @@ impl WalkerFsm {
         env.in_alert_range = senses.in_alert_range;
         env.scale_x = self.scale_x;
         env.anim_left = if self.animation.is_some() && senses.completed == self.animation { 0 } else { 0xffff };
+        // Up, right, down, left: the body's bottom contact.
+        env.contacts = if senses.grounded { 4 } else { 0 };
+        if what == Run::Tick {
+            self.since_play = self.since_play.saturating_add(1);
+            env.trigger_frame = self.trigger_ticks != 0
+                && self.since_play == self.trigger_ticks
+                && self.animation.is_some_and(|a| a.clip == Clip::Anticipate);
+        }
         let bit = |on: bool, b: u8| if on { b } else { 0 };
         env.walker_senses = bit(probes.wall[0], WS_WALL_LEFT)
             | bit(probes.wall[1], WS_WALL_RIGHT)
@@ -181,44 +239,56 @@ impl WalkerFsm {
             // SAFETY: laid out for this bank by `new`.
             let mut tree = unsafe { Tree::attach(bank(self.graph), self.mem.as_mut_ptr().cast(), &mut env) };
             match what {
-                Run::Tick => tree.step(PH_UPDATE),
+                Run::Tick => {
+                    tree.step(PH_UPDATE);
+                    // The collision callbacks, where the tree listens for them: the contact's first tick, then every tick of it.
+                    if senses.grounded && tree.state(0) == family.collide_state {
+                        if !self.grounded {
+                            tree.step(PH_COLLISION_ENTER);
+                        }
+                        tree.step(PH_COLLISION_STAY);
+                    }
+                }
                 Run::Event(e) => tree.event(0, e),
             }
             // SAFETY: `env.walker` is this Walker; nothing else holds it during the call.
             let turn = unsafe { (*tree.env.walker).take_turn_event() };
             let ev = match turn {
-                1 => EV_TURN_RIGHT,
-                -1 => EV_TURN_LEFT,
+                1 => family.ev_turn_right,
+                -1 => family.ev_turn_left,
                 _ => 0xff,
             };
             if ev != 0xff {
                 tree.event(0, ev);
             }
         }
+        if what == Run::Tick {
+            self.grounded = senses.grounded;
+        }
         env.walker = core::ptr::null_mut();
         self.harvest(&env)
     }
 
-    fn clip_of(id: u32) -> Option<Clip> {
+    fn clip_of(&self, id: u32) -> Option<Clip> {
         match id {
-            CLIP_IDLE | STR_IDLE => Some(Clip::Idle),
-            CLIP_WALK => Some(Clip::Walk),
-            CLIP_TURN => Some(Clip::Turn),
-            STR_ANTICIPATE => Some(Clip::Anticipate),
-            STR_LUNGE => Some(Clip::Lunge),
-            STR_COOLDOWN => Some(Clip::Cooldown),
-            _ => None,
+            CLIP_IDLE => return Some(Clip::Idle),
+            CLIP_WALK => return Some(Clip::Walk),
+            CLIP_TURN => return Some(Clip::Turn),
+            _ => {}
         }
+        let slot = self.family().clips.iter().position(|c| *c == id)?;
+        Some([Clip::Idle, Clip::Anticipate, Clip::Lunge, Clip::Cooldown][slot])
     }
 
     /// What the Walker and the tree did, as the controller's commands.
     fn harvest(&mut self, env: &Env) -> Actions {
         let mut out = Actions::new();
         for &(id, _) in &env.plays[..env.play_count as usize] {
-            if let Some(clip) = Self::clip_of(id) {
+            if let Some(clip) = self.clip_of(id) {
                 self.serial = self.serial.wrapping_add(1);
                 let token = Animation { clip, serial: self.serial };
                 self.animation = Some(token);
+                self.since_play = 0;
                 out.push(Action::Play(token));
             }
         }
@@ -253,8 +323,8 @@ mod tests {
     use crate::ONE;
 
     fn tree() -> WalkerFsm {
-        let (scene, id, _, _) = GRAPHS[0];
-        WalkerFsm::new(scene as usize, id, runner_walker(&Params::RUNNER, false), -1, 1).expect("graph")
+        let (_, scene, id, _, _) = *GRAPHS.iter().find(|g| FAMILIES[g.0 as usize].name == "zombie_swipe").expect("swipe");
+        WalkerFsm::new(scene as usize, id, runner_walker(&Params::RUNNER, false), -1, 0, 1).expect("graph")
     }
     const OPEN: Probes = Probes { wall: [false; 2], floor_ahead: [true; 2] };
     fn near() -> Senses {
@@ -378,4 +448,66 @@ mod tests {
         assert_eq!(t.step(near(), OPEN).iter().count(), 0);
         assert_eq!(t.took_damage(near(), OPEN).iter().count(), 0);
     }
+
+    fn leaper() -> WalkerFsm {
+        let (_, scene, id, _, _) = *GRAPHS.iter().find(|g| FAMILIES[g.0 as usize].name == "zombie_leap").expect("leap");
+        let p = Params::LEAPER;
+        WalkerFsm::new(scene as usize, id, runner_walker(&p, false), -1, trigger_ticks(&p), 1).expect("graph")
+    }
+
+    #[test]
+    fn the_leaper_anticipates_launches_on_its_trigger_frame_lands_and_walks_again() {
+        let mut t = leaper();
+        t.step(near(), OPEN);
+        assert_eq!(t.walker().state(), WALKING);
+        let seen = Senses { hero_x: 3 * ONE, actor_x: 0, can_see_hero: true, in_alert_range: true, ..near() };
+        let a = t.step(seen, OPEN);
+        // Left or Right?: Jump X Speed = (3 - 0) * 1.25; Face Right; Anticipate plays Attack (the Anticipate slot).
+        assert_eq!(plays(&a).last(), Some(Clip::Anticipate));
+        assert_eq!(t.facing(), 1);
+        assert!(a.iter().any(|x| x == Action::Velocity { x: Some(0), y: Some(0) }));
+        // The trigger frame 15 ticks after Attack starts: Launch sets (3.75, 20).
+        let mut launched = None;
+        for n in 1..=20 {
+            let a = t.step(near(), OPEN);
+            if a.iter().any(|x| x == Action::Velocity { x: Some(3 * ONE + 3 * ONE / 4), y: Some(20 * ONE) }) {
+                launched = Some(n);
+                break;
+            }
+        }
+        assert_eq!(launched, Some(15));
+        // In the air no landing; back on the ground, LAND: Cooldown plays Land with the dust and x zeroed.
+        let air = Senses { grounded: false, ..near() };
+        for _ in 0..5 {
+            let a = t.step(air, OPEN);
+            assert!(plays(&a).next().is_none());
+        }
+        let a = t.step(near(), OPEN);
+        assert_eq!(plays(&a).last(), Some(Clip::Cooldown));
+        assert!(a.iter().any(|x| x == Action::DustStart));
+        assert!(a.iter().any(|x| x == Action::Velocity { x: Some(0), y: None }));
+        // Land done: Idle for Idle Time 0.5 s, then Reset plays Idle and StartWalker walks.
+        let a = t.step(Senses { completed: t.animation(), ..near() }, OPEN);
+        assert_eq!(plays(&a).last(), Some(Clip::Idle));
+        let mut walked = None;
+        for n in 1..=40 {
+            let a = t.step(near(), OPEN);
+            if plays(&a).any(|c| c == Clip::Walk) {
+                walked = Some(n);
+                break;
+            }
+        }
+        assert_eq!(walked, Some(30));
+        assert_eq!(t.walker().state(), WALKING);
+    }
+
+    #[test]
+    fn the_leaper_ignores_damage_and_recoil_events_it_does_not_have() {
+        let mut t = leaper();
+        t.step(near(), OPEN);
+        assert_eq!(t.took_damage(Senses { hero_x: 2 * ONE, ..near() }, OPEN).iter().count(), 0);
+        assert_eq!(t.horizontal_recoil(near(), OPEN).iter().count(), 0);
+        assert_eq!(t.walker().state(), WALKING);
+    }
 }
+

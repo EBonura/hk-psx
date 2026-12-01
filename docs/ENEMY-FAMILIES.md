@@ -70,3 +70,14 @@ Differences from the original that remain: the chase sound's pitch and clip are 
 tree's own draw is in `Env::pitch` and `Env::sound_pick`); the Walker's Sweep probes take the body box at the facing they probe
 for; Unity's order between the Walker's and the FSM's Update in a frame is not known (the controller's order is used: Walker
 first); `TURN LEFT` / `TURN RIGHT` would reach the tree after its pass, not during it (the Zombie Swipe tree has neither event).
+
+### More Walker families (12-01)
+
+`host/walker_families.json` is now a list of rows cooked into one `data/walker_fsm3.rs` (a row per placement naming its
+family and bank; per family its switch, its events, which tree clips fill the Runner's Idle, Anticipate, Lunge and Cooldown
+slots, and the state whose CheckCollisionSide listens). Row `zombie_leap` (Crossroads_19, 21, 37, 40: six placements, one
+bank) runs the Zombie Leap tree: its Attack clip's trigger frame (`Params::Leap::trigger_ticks`) raises Tk2dWatchAnimationEvents'
+trigger event, bottom contact feeds CheckCollisionSide(Enter) in its Lunge state, and the tree has neither TOOK DAMAGE nor
+RECOIL HORIZONTAL (the hits do nothing to it, as in the original). FindGameObject by the tag "Player" is now the hero (the
+cooker writes the tag as INLINE 1), and CheckCollisionSide may leave a side's event unset. Walk `walk-zombie-leap-tree`.
+The Mossman_Runner is not a row: its placements are cooked by the Mossman postpass, not as ZombieSwipeWalker actors.

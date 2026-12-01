@@ -175,6 +175,8 @@ pub struct Env {
     pub hp: i32,
     /// The clip SetAudioClip put on the actor's AudioSource (a cooked string id), with `SOUND_CLIP`.
     pub audio_clip: u32,
+    /// The clip playing reached its trigger frame this step (tk2d's frame event, which Tk2dWatchAnimationEvents raises).
+    pub trigger_frame: bool,
     /// The FlingObjectsFromGlobalPool request of this step (fling.rs; `count` 0: none).
     pub fling: crate::fling::Fling,
     /// The room's terrain edges (Q16.16 segments, layer Terrain) that RayCast2d casts against; null with no terrain.
@@ -266,6 +268,7 @@ impl Env {
             sound_pick: 0,
             health: 0,
             hp: 0,
+            trigger_frame: false,
             fling: crate::fling::Fling { object: 0, count: 0, origin: [0; 2], speed: [0; 2], angle: [0; 2], variation: [0; 2], seed: 0 },
             audio_clip: 0,
             terrain: core::ptr::null(),

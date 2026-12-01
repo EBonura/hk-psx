@@ -667,3 +667,36 @@ fn fling_objects_from_global_pool_draws_its_count_and_leaves_a_replayable_reques
     let expected = psx_math::int32::mul_shr_i32((rng >> 8) as i32, 65536, 24);
     assert_eq!(run.tree().cell(0, 2), expected);
 }
+
+#[test]
+fn find_game_object_by_the_player_tag_is_the_hero_and_collision_sides_skip_unset_events() {
+    // FindGameObject [name "", tag INLINE 1 (the cooker's "Player"), obj0]; CheckCollisionSide in the collision-stay phase with
+    // only the bottom event set: a contact on the right (no event) and the bottom raises the bottom's.
+    let f = Fsm {
+        objs: 1,
+        ..fsm(vec![
+            state(
+                &[(1, 1)],
+                vec![
+                    act(8, ops::object::FIND_GAME_OBJECT, 0, vec![op(T_CONST, 0), lit(1), op(f3::T_OBJ, 0)]),
+                    act(
+                        5,
+                        ops::ai::CHECK_COLLISION_SIDE,
+                        0,
+                        vec![none(), none(), none(), none(), none(), none(), ev(1), none(), lit(0), lit(0), lit(0)],
+                    ),
+                ],
+            ),
+            state(&[], vec![]),
+        ])
+    };
+    let mut f = f;
+    f.pool = vec![0];
+    let mut run = Run::new(&[f], 2, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().obj(0, 0), f3::ENT_HERO);
+    assert_eq!(run.tree().state(0), 0);
+    run.env.contacts = 2 | 4;
+    run.tree().step(hk_sim::fsm3::PH_COLLISION_STAY);
+    assert_eq!(run.tree().state(0), 1);
+}

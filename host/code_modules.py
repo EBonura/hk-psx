@@ -322,8 +322,8 @@ FAMILY_TREE = {row['id']: row['name'] + '3' for row in enemy_family.MANIFEST}
 # `interpreter` switch, shared/hk-sim walker_fsm.rs): controller kind -> the cooked tree, whose action modules the kind's
 # rooms then carry. A retail build never runs them, so it carries nothing for them.
 WALKER_FAMILIES = json.loads((Path(__file__).resolve().parent / 'walker_families.json').read_text())['families']
-WALKER_TREE = {'Runner': row['name'] + '3' for row in WALKER_FAMILIES
-               if row['interpreter'] and row['kind'] == 'ZombieSwipeWalker'} if dev_ram.ON else {}
+WALKER_TREE = {'Runner': [row['name'] + '3' for row in WALKER_FAMILIES
+                          if row['interpreter'] and row['kind'] == 'ZombieSwipeWalker']} if dev_ram.ON else {}
 # Resident functions allowed to hold import sites (mangled fragments): the
 # per-actor dispatch in enemies.rs, and the Elder Baldur's Rollers
 # (blocker_roller.rs, inlined into frame::simulate), which exist only while a
@@ -418,7 +418,8 @@ def scene_modules(regions_rs, debris=()):
             mods |= fsm3_modules(FAMILY_TREE[int(family)])
             mods.add('art_fsm_state')
         for k in kinds & WALKER_TREE.keys():
-            mods |= fsm3_modules(WALKER_TREE[k])
+            for label in WALKER_TREE[k]:
+                mods |= fsm3_modules(label)
         for k in kinds & KIND_MODULE.keys():
             need = KIND_MODULE[k]
             mods |= {need} if isinstance(need, str) else set(need)
@@ -610,7 +611,10 @@ def manifest_rust(packed, regions_rs, props_rs=None):
     lines += [f'pub const {name.upper()}:usize={k};' for k, name in enumerate(all_names())]
     # The family modules each HKFSM03 tree needs, as module bitmasks: an actor runs only when all are resident.
     lines += [f'pub const FSM3_{label.upper()}:psx_math::Mask64={_mask(fsm3_modules(label))};'
-              for label in (*sorted(set(FSM3_TREE.values())), FSM3_SCRIPTS, *(row['name'] + '3' for row in WALKER_FAMILIES))]
+              for label in (*sorted(set(FSM3_TREE.values())), FSM3_SCRIPTS)]
+    # Every Walker family's action modules (they share the adapter, so one mask guards them all).
+    lines.append('pub const FSM3_WALKERS:psx_math::Mask64='
+                 + _mask(set().union(*(fsm3_modules(row['name'] + '3') for row in WALKER_FAMILIES))) + ';')
     # The action modules each enemy family's bank needs, by family id (hk_sim::ActorController::FsmActor `family`).
     lines += [f'pub const FSM_FAMILY_TREES:[psx_math::Mask64;{len(FAMILY_TREE)}]=['
               + ','.join(_mask(fsm3_modules(FAMILY_TREE[i])) for i in sorted(FAMILY_TREE)) + '];']

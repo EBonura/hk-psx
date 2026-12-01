@@ -15,8 +15,10 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         c.set_obj(0, hk_format::fsm3::ENT_HERO);
         crate::fsm3::R_FIN
     } else if op == object::FIND_GAME_OBJECT {
-        // FindGameObject [objectName, withTag, store]: the cook admits only the camera query.
-        c.set_obj(2, ENT_CAMERA);
+        // FindGameObject [objectName, withTag, store]: the cook admits the camera query and the hero's tag, "Player", which it
+        // writes as INLINE 1.
+        let hero = c.word(1) == hk_format::fsm3::operand(hk_format::fsm3::T_INLINE, 1);
+        c.set_obj(2, if hero { hk_format::fsm3::ENT_HERO } else { ENT_CAMERA });
         r_stateless(c.flags)
     } else if op == object::GET_PARENT {
         // GetParent [gameObject, store]: the parent of every child object this tier runs is the actor.
