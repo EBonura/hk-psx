@@ -873,9 +873,10 @@ def append_room_bank(raw, atlas, frames, clips, clip_base, what):
 def postpack_npc_bank(report, source, scenes):
     """Append each view's cooked NPC art to its own immutable base pack.
 
-    An NPC stands in one view of one scene, so its clips ride in that view's
-    bank rather than in the scene-wide actor bank every view of the scene
-    carries. This runs after postpack_actor_bank and re-reads the same immutable
+    An NPC rides in the views the Knight can talk to it from (npc_sources.knight_reach): usually one, two when its
+    talk trigger straddles a view boundary (the Hunter in Fungus1_08). Its clips ride in each such view's bank rather
+    than in the scene-wide actor bank every view of the scene carries; the guest draws one of the copies (frame.rs
+    keeps the Knight's view's and skips the same source from another view). This runs after postpack_actor_bank and re-reads the same immutable
     base, so a view that holds both is built on the actor-bank pack instead
     (its NPC clips follow the actor clips).
     """
@@ -884,7 +885,7 @@ def postpack_npc_bank(report, source, scenes):
     placed=[]
     for row in report['regions']:
         sc=scenes[row['scene_id']]
-        npcs=npc_sources(row['scene_name'],sc,row['interaction_bounds'])
+        npcs=npc_sources(row['scene_name'],sc,row['activation_bounds'])
         row['npcs']=npcs
         if not npcs:continue
         # The guest reserves one animation-cache slot for the view's NPC, and
@@ -930,7 +931,7 @@ def postpack_npc_bank(report, source, scenes):
         from npc_dialogue import cook as cook_npc_lines
         cook_npc_lines(source,scenes,placed)
     report['total_pack_bytes']=sum(row['bytes'] for row in report['regions'])
-    report['npc_bank_policy']='One NPC per view, cooked into that view alone, present under the same fresh-save gate answer as the rest of the world; its conversation chain links through data/npc_lines.rs'
+    report['npc_bank_policy']='At most one NPC per view, cooked into each view the Knight can reach its talk trigger from (a drawn-only NPC into the view it stands in), present under the same fresh-save gate answer as the rest of the world; its conversation chain links through data/npc_lines.rs'
     return placed
 
 

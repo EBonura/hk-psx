@@ -178,8 +178,35 @@ def _gates(sc, gid):
     return out
 
 
-def npc_sources(scene_name, sc, bounds):
-    """Every admitted NPC whose talk trigger touches this region's envelope."""
+@lru_cache(maxsize=1)
+def _knight_body():
+    """The Knight's body about his origin, (half width, bottom, top) in world units, from data/params.rs (cook.py
+    writes it from the hero's BoxCollider2D before the regions cook): the box the guest tests a talk trigger against
+    (frame.rs `interact`)."""
+    import re
+    from pathlib import Path
+    params = (Path(__file__).resolve().parents[1] / 'data/params.rs').read_text().split('};', 1)[0]
+    value = lambda name: int(re.search(r'\b' + name + r':\s*(-?\d+)', params)[1]) / 65536
+    return value('half_width'), value('bottom'), value('top')
+
+
+def knight_reach(activation):
+    """Every box the Knight's body can touch while the guest locates him in this view.
+
+    The guest's view of the Knight is the region whose activation bounds hold his origin (disc.rs `locate`), and only
+    that view's NPC answers UP (frame.rs `interact`), so a talk trigger belongs to each view from which his body can
+    reach it: the activation bounds grown by the body. The wider interaction envelope (two units each side) would also
+    seat an NPC in a neighbour from which no Knight can talk to it.
+    """
+    half, bottom, top = _knight_body()
+    return [activation[0] - half, activation[1] + bottom, activation[2] + half, activation[3] + top]
+
+
+def npc_sources(scene_name, sc, activation):
+    """Every admitted NPC this view holds: a talker whose trigger the Knight can reach from it (`knight_reach`), a
+    drawn-only NPC standing inside its activation bounds."""
+    bounds = activation
+    reach = knight_reach(activation)
     scene_file = sc.file.name.split('/')[-1]
     result = []
     for gid, go in sorted(sc.gos.items()):
@@ -219,8 +246,8 @@ def npc_sources(scene_name, sc, bounds):
         if not isinstance(prompt, str) or not prompt:
             raise ValueError(f'{go["m_Name"]} carries no npc_control Prompt Name')
         trigger = _trigger(sc, gid)
-        if not (trigger[0] <= bounds[2] and trigger[2] >= bounds[0]
-                and trigger[1] <= bounds[3] and trigger[3] >= bounds[1]):
+        if not (trigger[0] <= reach[2] and trigger[2] >= reach[0]
+                and trigger[1] <= reach[3] and trigger[3] >= reach[1]):
             continue
         art = _child(sc, gid, ART_CHILD[(scene_name, go['m_Name'])]) if (scene_name, go['m_Name']) in ART_CHILD else gid
         position = sc.point(art)
