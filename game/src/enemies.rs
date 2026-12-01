@@ -6885,12 +6885,14 @@ impl EnemyWorld {
             let mut row = [ACT_NONE, 0];
             let mut ranged = [0; 3];
             // A parked reserve (Gruz Mother's flies, the Vengefly King's summons) waits off the map, out of play. Hornet's
-            // Greenpath sightings are no foe: the nail passes through her, so a walk must not swing at her.
+            // Greenpath sightings are no foe: the nail passes through her, so a walk must not swing at her. Nor is a buried
+            // Moss Walker (invincible, harmless): a walk that swings at one never ends its fight.
             let live = entry.as_ref().filter(|a| {
                 a.scene == scene
                     && !a.health.dead
                     && !matches!(a.runtime, Runtime::Static { .. } | Runtime::HornetEncounter(_))
                     && !a.parked_reserve()
+                    && !a.buried()
             });
             if let Some(a) = live {
                 row = [a.x, a.y];
