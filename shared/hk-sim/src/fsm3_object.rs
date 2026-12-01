@@ -9,7 +9,27 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         c.set_obj(0, ENT_SELF);
         r_stateless(c.flags)
     } else if op == object::FLING_OBJECTS_FROM_GLOBAL_POOL {
-        fling(c)
+        fling(c, false)
+    } else if op == object::FLING_OBJECTS_FROM_GLOBAL_POOL_VEL {
+        fling(c, true)
+    } else if op == object::GET_CHILD_COUNT {
+        // GetChildCount [gameObject, storeResult]: the children the tree names on the actor (`Env::points`); another object
+        // has none this tier knows. It always finishes (an unset object stores nothing).
+        let b = c.skip();
+        let n = if c.target() == ENT_SELF { c.env().point_count as i32 } else { 0 };
+        c.set(b, n);
+        crate::fsm3::R_FIN
+    } else if op == object::GET_RANDOM_CHILD {
+        // GetRandomChild [gameObject, storeResult]: child `Random.Range(0, childCount)` of the actor, as the handle the tree
+        // names it by. With no child it draws nothing and stores nothing. It always finishes.
+        let b = c.skip();
+        let n = if c.target() == ENT_SELF { c.env().point_count as i32 } else { 0 };
+        if n > 0 {
+            let draw = (c.rand() >> 8) as i32;
+            let child = c.env().child(psx_math::int32::mul_shr_i32(draw, n, 24) as usize);
+            c.set_obj(b, child);
+        }
+        crate::fsm3::R_FIN
     } else if op == object::DESTROY_SELF {
         // DestroySelf [detachChildren]: the actor is destroyed (and its children detached first when asked). A request.
         let detach = c.bit(0);
@@ -74,8 +94,12 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
 /// moves past the objects' own draws. The pooled prefab is the cook's to name by the variable slot, as this tier keeps no
 /// prefab objects (so the original's null test of `gameObject` is the cook's: a family whose slot is empty flings nothing
 /// there). The FSM event sent to each spawned object is the adapter's. It always finishes.
+///
+/// FlingObjectsFromGlobalPoolVel [gameObject, spawnPoint, position, spawnMin, spawnMax, speedMinX, speedMaxX, speedMinY,
+/// speedMaxY, originVariationX, originVariationY] is the same action with the body's velocity drawn per axis instead of
+/// by heading (`cartesian`): operands 5 to 8 are the x range then the y range, and it has no FSM event.
 #[inline(never)]
-fn fling(c: &mut Ctx<'_, '_>) -> u16 {
+fn fling(c: &mut Ctx<'_, '_>, cartesian: bool) -> u16 {
     let (tag, slot) = hk_format::fsm3::split(c.word(0));
     if tag != hk_format::fsm3::T_OBJ {
         return crate::fsm3::R_FIN;
@@ -104,6 +128,7 @@ fn fling(c: &mut Ctx<'_, '_>) -> u16 {
         angle: [c.fixed(7), c.fixed(8)],
         variation: [c.fixed(9), c.fixed(10)],
         seed,
+        cartesian,
     };
     c.env().fling = request;
     crate::fsm3::R_FIN

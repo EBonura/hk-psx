@@ -157,3 +157,38 @@ Test: shared/hk-sim tests/fsm_actor.rs (the beat on the cooked bank: Fly at 3 to
 Turn at each end, 17.8 to 45.1 over a minute from a start at 31). Walk `walk-aluba-patrol` (card f26-from-25.mcd) watches the beat
 from the east shore (512 Fly, 513 Turn on `HK_FSM_ACTOR_PLAY`); over the acid the Knight of the first part cannot reach it, so no
 kill walk. Not run yet.
+
+## Acid Walker, 12-01
+
+Row `acid_walker` (8 placements: Fungus1_11, Fungus1_12, Fungus1_13 x6; Fungus3_39's has the same digests). Its `Acid Walker` tree
+(authored off, switched on by `FSMActivator`), `Detect Terrain` on the `Wall Range` child and the `FSM` on `Enemy Range` run on the
+compact tier as one bank; the Shell's three FSMs are dropped as inert, each with its reason in the row. Init copies Walk Speed, Check
+Dir picks Left (x scale 1, the speed negated) or Right (x scale -1), Start Walk sets the velocity and plays `Walk` for half a second,
+Walk tests the Wall Range and Enemy Range bools every frame and sends TURN, Turn stops and plays `Turn` to its end, Flip mirrors and
+negates the speed. BLOCKED DOWN (from either HealthManager) leads to Blocked Down: `BounceToWalk`, then Walk. What the row needed:
+
+* `gravity`: a moving body that is a dynamic Rigidbody2D (gravity scale 1, rotation frozen). The adapter moves it with the shared
+  terrain solver (`advance`'s), the horizontal speed the tree's, and resolves its spawn on the first step. `body: boxes`: the box
+  that bounds the root's two solid BoxCollider2Ds (`family_body` in the control record: the spec carries no box of its own).
+* `terrain_child`: `Wall Range`'s trigger box (layer Terrain Detector) against the room's edges, mirrored with the x scale
+  (`Senses::terrain_inside`, `fsm_actor::box_in_terrain`); its enter, stay and exit go to the FSM on that child
+  (`Env::terrain_fsm`), whose Trigger2dEventLayer on layer 8 reads them. No FSM reads the hero (`trigger_fsms` 0): `Enemy Range`
+  is on Enemy Detector, which meets only Enemies.
+* `shell_child`: the Shell's box (deparent_and_follow: at the object's position every frame, scale 1, so never mirrored). Its
+  HealthManager blocks every hit: the slash pass plays the reject sound, answers the nail as an enemy (a bounce from above) and,
+  for a down-slash, hands the object's tree BLOCKED DOWN (Block Bounce), as `FsmActor::blocked_down` does at the next tick.
+* `blocks_from: 4`: the body's HealthManager is invincible from direction 4, a down-slash only
+  (`HealthManager.IsBlockingByDirection`, `fsm_actor::blocks`); `invincible` is off in the spec and the guest tests the direction
+  (spells pass: the object is Spell Vulnerable). A blocked down-slash sends BLOCKED DOWN and, as the body carries `BigBouncer`,
+  bounces the hero high.
+
+The trigger actions now skip the entry pass: OnTriggerEnter2D and its siblings run before the frame's updates, so a state entered in
+this frame's pass missed them. Before this, Detect Terrain's `Enter` led straight back to `Detect`, which raised ENTER again until
+the transition budget stopped the FSM.
+
+Test: shared/hk-sim tests/fsm_actor.rs (4: walks the way it faces and turns at a wall, a blocked down-slash plays BounceToWalk,
+the direction table, the box-in-terrain test), on the cooked bank. Walk `walk-acid-walker-turn` (card f11-from-19.mcd) watches the
+Fungus1_11 walker turn twice from the ledge above its acid. Not run yet.
+
+Not presented: the corpse (it is gone when it dies), the walk loop sound, the Shell's Block Hit effect, FSMActivator's staggered start.
+Enemy Range never sees another enemy, so two walkers pass through each other.

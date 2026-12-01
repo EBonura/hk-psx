@@ -59,6 +59,15 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         e.audio_clip = clip;
         e.sound |= SOUND_CLIP;
         R_FIN
+    } else if op == audio::SET_AUDIO_VOLUME {
+        // SetAudioVolume [gameObject, volume] (every frame when asked): the AudioSource's volume, unless it is None. The
+        // actor's own source only; another object has none on this tier.
+        let b = c.skip();
+        if c.target() == hk_format::fsm3::ENT_SELF && !c.is_none(b) {
+            let volume = c.fixed(b);
+            c.env().volume = volume;
+        }
+        r_stateless(c.flags)
     } else if op == audio::SET_AUDIO_PITCH {
         // SetAudioPitch [gameObject, pitch]
         let pitch = c.fixed(c.skip());

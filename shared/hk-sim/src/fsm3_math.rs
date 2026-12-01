@@ -26,6 +26,32 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         c.set_bit(0, !v);
     } else if op == math::SET_VECTOR2_XY {
         set_vector2_xy(c);
+    } else if op == math::SET_FLOAT_VALUE_V2 {
+        // SetFloatValueV2 [floatVariable, floatValue, activeBool]: SetFloatValue while `activeBool` is None or true.
+        if c.is_none(2) || c.bit(2) {
+            let v = c.fixed(1);
+            c.set(0, v);
+        }
+    } else if op == math::GET_VECTOR3_XYZ {
+        // GetVector3XYZ [vector3Variable, storeX, storeY, storeZ]: each store that names a variable takes its component.
+        if !c.is_none(0) {
+            for k in 0..3u8 {
+                if !c.is_none(1 + k) {
+                    let v = c.comp(0, k);
+                    c.set(1 + k, v);
+                }
+            }
+        }
+    } else if op == math::GET_VECTOR2_XY {
+        // GetVector2XY [vector2Variable, storeX, storeY]: each store that names a variable takes its component.
+        if !c.is_none(0) {
+            for k in 0..2u8 {
+                if !c.is_none(1 + k) {
+                    let v = c.comp(0, k);
+                    c.set(1 + k, v);
+                }
+            }
+        }
     } else if op == math::VECTOR3_MULTIPLY {
         // Vector3Multiply [vector3Variable, multiplyBy]
         let k = c.fixed(1);

@@ -108,6 +108,7 @@ fn turret(ticks: u32, hero: impl Fn(u32) -> [i32; 2], terrain: &[[i32; 4]]) -> R
         terrain: terrain.as_ptr(),
         terrain_count: terrain.len() as u16,
         trigger_frame,
+        terrain_inside: false,
         vel: [0; 2],
         scale_x: ONE,
         fixed_steps: 0,
@@ -206,6 +207,7 @@ fn an_aluba_patrols_ten_units_either_side_of_its_start_and_turns() {
             terrain: core::ptr::null(),
             terrain_count: 0,
             trigger_frame: false,
+            terrain_inside: false,
             vel,
             scale_x,
             fixed_steps: steps,
@@ -238,4 +240,95 @@ fn an_aluba_patrols_ten_units_either_side_of_its_start_and_turns() {
     assert!(min_x > start[0] - 20 * ONE && max_x < start[0] + 20 * ONE, "it stays near its beat");
     assert!(max_x - min_x > 15 * ONE, "it covers its beat");
     assert_eq!(fa::death(ALUBA), None, "no death clip: it is gone when it dies");
+}
+
+const ACID_WALKER: u8 = 3;
+const W_WALK: u8 = 0;
+const W_TURN: u8 = 1;
+const W_BOUNCE: u8 = 2;
+
+/// One Acid Walker on its cooked tree: `wall(n)` says whether its Wall Range box is in terrain at tick `n`, `block(n)` whether
+/// a down-slash is blocked on it then. Returns each tick's (play, velocity x, x scale).
+fn acid_walker(ticks: u32, seed: u32, wall: impl Fn(u32) -> bool, block: impl Fn(u32) -> bool) -> Vec<(Option<u8>, i32, i32)> {
+    let mut mem = vec![0u32; fa::runtime_bytes(ACID_WALKER) / 4];
+    let (mut vel, mut scale_x, mut acc) = ([0, 0], ONE, 0u32);
+    // SAFETY: the block is the family's runtime size and outlives the actor.
+    let mut a = unsafe { FsmActor::seat(ACID_WALKER, mem.as_mut_ptr(), 0) };
+    let mut line = Vec::new();
+    for n in 0..ticks {
+        acc += 50;
+        let steps = (acc / 60) as u8;
+        acc %= 60;
+        if block(n) {
+            a.blocked_down();
+        }
+        let s = fa::Senses {
+            inside: false,
+            pos: [20 * ONE, 13 * ONE, 0],
+            hero: [0, 0, 0],
+            terrain: core::ptr::null(),
+            terrain_count: 0,
+            trigger_frame: false,
+            terrain_inside: wall(n),
+            vel,
+            scale_x,
+            fixed_steps: steps,
+        };
+        // SAFETY: seated above, started once.
+        let out = if n == 0 { unsafe { a.start(seed, 0, s, &[]) } } else { a.tick(s) };
+        (vel, scale_x) = (out.vel, out.scale_x);
+        line.push((out.play.map(|p| p.0), vel[0], scale_x));
+    }
+    line
+}
+
+#[test]
+fn an_acid_walker_walks_the_way_it_faces_and_turns_at_a_wall() {
+    for seed in [1, 2, 3, 4] {
+        let line = acid_walker(400, seed, |n| (100..103).contains(&n), |_| false);
+        assert_eq!(line[0].0, Some(W_WALK), "Start Walk plays Walk on the first step");
+        let (v0, s0) = (line[0].1, line[0].2);
+        assert!(v0 != 0 && s0.abs() == ONE, "{v0} {s0}");
+        // Left: x scale 1 and a negative speed; Right: x scale -1 and a positive one (the sprite faces left).
+        assert_eq!(v0 < 0, s0 > 0, "seed {seed}: the walk follows the facing");
+        // The Wall Range box meets terrain at tick 100: Detect Terrain sets Wall Range, Walk's BoolTest sends TURN.
+        let turn = line.iter().position(|l| l.0 == Some(W_TURN)).expect("it turns");
+        assert!((100..=102).contains(&turn), "seed {seed}: Turn at {turn}");
+        assert_eq!(line[turn].1, 0, "Turn stops it");
+        // Turn's clip (5 frames at 15 fps, 20 ticks) finishes, Flip mirrors and reverses, Start Walk plays Walk again.
+        let back = turn + line[turn..].iter().position(|l| l.0 == Some(W_WALK)).expect("it walks again");
+        assert!((turn + 19..=turn + 22).contains(&back), "seed {seed}: walks again at {back} after the turn at {turn}");
+        assert_eq!(line[back].1, -v0, "the other way at the same speed");
+        assert_eq!(line[back].2, -s0, "mirrored");
+        assert!(line[back..].iter().all(|l| l.0 != Some(W_TURN)), "no wall: no second turn");
+    }
+}
+
+#[test]
+fn a_blocked_down_slash_plays_bounce_to_walk_and_it_walks_on() {
+    let line = acid_walker(200, 1, |_| false, |n| n == 60);
+    // Start Walk waits half a second, then Walk; the block at tick 60 reaches the tree at the start of that tick.
+    assert_eq!(line[60].0, Some(W_BOUNCE), "Blocked Down plays BounceToWalk");
+    let v = line[0].1;
+    assert_eq!(line[61].1, v, "Walk keeps the speed Start Walk set");
+    assert!(line[61..].iter().all(|l| l.0.is_none()), "nothing else plays");
+}
+
+#[test]
+fn the_direction_table_blocks_the_down_slash_only_for_direction_four() {
+    assert!(fa::blocks(4, 3));
+    assert!(!fa::blocks(4, 0) && !fa::blocks(4, 1) && !fa::blocks(4, 2));
+    assert!((0..4).all(|c| fa::blocks(0, c)), "0 blocks every direction (the Shell)");
+    assert_eq!(fa::blocks_from(ACID_WALKER), 4);
+    assert!(fa::bounce_high(ACID_WALKER) && fa::gravity(ACID_WALKER) && fa::shell(ACID_WALKER).is_some());
+}
+
+#[test]
+fn a_box_meets_terrain_when_an_edge_crosses_or_lies_inside_it() {
+    let b = [0, 0, 2 * ONE, 2 * ONE];
+    assert!(fa::box_in_terrain(b, &[[ONE, -ONE, ONE, 3 * ONE]]), "crossing");
+    assert!(fa::box_in_terrain(b, &[[ONE / 2, ONE / 2, ONE, ONE]]), "inside");
+    assert!(!fa::box_in_terrain(b, &[[3 * ONE, -ONE, 3 * ONE, 3 * ONE]]), "beside");
+    assert!(!fa::box_in_terrain(b, &[[-ONE, 3 * ONE, 3 * ONE, 3 * ONE]]), "above");
+    assert!(fa::box_in_terrain(b, &[[-ONE, 3 * ONE, 3 * ONE, -ONE]]), "diagonal through");
 }

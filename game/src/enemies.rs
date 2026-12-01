@@ -2192,12 +2192,45 @@ impl Actor {
                 invincible: self.mega_moss_charger().is_none_or(|m| m.invincible()),
                 ..spec.health
             },
+            // A compact-tier family's `invincibleFromDirection` (the Acid Walker's 4: a down-slash is blocked).
+            _ if self.fsm_blocks_from() != 0 => hk_sim::EnemyParams {
+                invincible: hk_sim::fsm_actor::blocks(self.fsm_blocks_from(), cardinal),
+                ..spec.health
+            },
             // A compact-tier tree's SetInvincible, once it has written one (the Plant Turret's Hide and Wake).
             _ if matches!(self.runtime, Runtime::FsmActor(f) if f.invincible != 0) => hk_sim::EnemyParams {
                 invincible: matches!(self.runtime, Runtime::FsmActor(f) if f.invincible == 2),
                 ..spec.health
             },
             _ => spec.health,
+        }
+    }
+    /// A compact-tier family's `invincibleFromDirection` (0: none).
+    fn fsm_blocks_from(&self) -> u8 {
+        match &self.runtime {
+            Runtime::FsmActor(f) if self.fsm_ready() => hk_sim::fsm_actor::blocks_from(f.family),
+            _ => 0,
+        }
+    }
+    /// A compact-tier family's `Shell` (the Acid Walker's): its world box at the object's position, unmirrored, while the
+    /// object lives.
+    fn fsm_shell(&self) -> Option<[i32; 4]> {
+        let Runtime::FsmActor(f) = &self.runtime else { return None };
+        if !self.fsm_ready() || self.health.dead {
+            return None;
+        }
+        let b = hk_sim::fsm_actor::shell(f.family)?;
+        Some([self.x + b[0], self.y + b[1], self.x + b[2], self.y + b[3]])
+    }
+    /// The object carries `BigBouncer`: the Acid Flyer, or a compact-tier family that has it.
+    fn big_bouncer(&self, spec: &ActorSpec) -> bool {
+        self.acid_flyer_shell(spec).is_some()
+            || matches!(&self.runtime, Runtime::FsmActor(f) if self.fsm_ready() && hk_sim::fsm_actor::bounce_high(f.family))
+    }
+    /// A down-slash blocked on a compact-tier object or its Shell: its tree takes BLOCKED DOWN.
+    fn fsm_blocked_down(&mut self) {
+        if let Runtime::FsmActor(f) = &mut self.runtime {
+            f.fsm.blocked_down();
         }
     }
     /// The detached `Shell`'s world box: it follows the body and never mirrors.
@@ -3129,8 +3162,11 @@ impl Actor {
             return;
         }
         if self.fsm_ready() {
-            self.spawn_state = SpawnState::Ready;
-            self.advance_fsm_actor(spec, context, emit);
+            // A family under gravity resolves its spawn against the terrain on its first step (`advance_fsm_actor`).
+            if !matches!(&self.runtime, Runtime::FsmActor(f) if hk_sim::fsm_actor::gravity(f.family)) {
+                self.spawn_state = SpawnState::Ready;
+            }
+            self.advance_fsm_actor(spec, context, count, &edge, emit);
             return;
         }
         if let Some(mut fly) = self.gruzzer() {
@@ -3624,11 +3660,19 @@ impl Actor {
     /// turned by the placement's quarter), then the trees; an object they make (CreateObject, FireAtTarget) goes to the
     /// shot pool through `emit`.
     #[inline(never)]
-    fn advance_fsm_actor(&mut self, spec: &ActorSpec, context: RunnerContext, emit: &mut impl FnMut(RunnerEvent)) {
+    fn advance_fsm_actor(
+        &mut self,
+        spec: &ActorSpec,
+        context: RunnerContext,
+        count: usize,
+        edge: &impl Fn(usize) -> [i32; 4],
+        emit: &mut impl FnMut(RunnerEvent),
+    ) {
         let ActorController::FsmActor { trigger, vary, clips, .. } = spec.controller else {
             panic!("FsmActor runtime with other metadata")
         };
         let Runtime::FsmActor(f) = &mut self.runtime else { return };
+        let mirror = |b: [i32; 4], sx: i32| if sx < 0 { [-b[2], b[1], -b[0], b[3]] } else { b };
         let t = hk_sim::fsm_actor::turned(trigger, self.spawn_quarter as i32);
         let hb = context.hero_body;
         let inside = hb[0] <= self.x + t[2] && hb[2] >= self.x + t[0] && hb[1] <= self.y + t[3] && hb[3] >= self.y + t[1];
@@ -3644,6 +3688,11 @@ impl Actor {
                 fixed_steps += 1;
             }
         }
+        // The terrain child's trigger box (the Acid Walker's Wall Range), mirrored with the object's x scale.
+        let terrain_inside = hk_sim::fsm_actor::terrain_box(f.family).is_some_and(|b| {
+            let b = mirror(b, f.scale_x);
+            hk_sim::fsm_actor::box_in_terrain([self.x + b[0], self.y + b[1], self.x + b[2], self.y + b[3]], edges)
+        });
         let senses = hk_sim::fsm_actor::Senses {
             inside,
             pos: [self.x, self.y, 0],
@@ -3651,6 +3700,7 @@ impl Actor {
             terrain: edges.as_ptr(),
             terrain_count: edges.len().min(u16::MAX as usize) as u16,
             trigger_frame: hk_sim::fsm_actor::triggered(f.family, f.clip, f.animation_tick),
+            terrain_inside,
             vel: f.vel,
             scale_x: f.scale_x,
             fixed_steps,
@@ -3670,12 +3720,50 @@ impl Actor {
             unsafe { HK_FSM_ACTOR_PLAY = u32::from(f.family) << 8 | u32::from(clip) }
         }
         f.invincible = f.fsm.invincible().map_or(0, |on| 1 + u8::from(on));
-        if moves {
+        let gravity = hk_sim::fsm_actor::gravity(f.family);
+        if moves && !gravity {
             // A kinematic body: the velocity the tree left moves it each fixed step; nothing stops it (no terrain contact).
             (f.vel, f.scale_x) = (out.vel, out.scale_x);
             self.x += f.vel[0] / 50 * i32::from(fixed_steps);
             self.y += f.vel[1] / 50 * i32::from(fixed_steps);
+        } else if moves {
+            (f.vel, f.scale_x) = (out.vel, out.scale_x);
+            let vx = f.vel[0];
+            // A dynamic body under gravity (Rigidbody2D gravity scale 1, rotation frozen): the shared terrain solver
+            // with the tree's horizontal speed, as the walking enemies' body (`advance`), on the family's body box.
+            let b = self.local_bounds(spec);
+            let offset = b[0] + (b[2] - b[0]) / 2;
+            let foot_skin = 983;
+            let p = Params {
+                gravity: 60 * ONE,
+                fall: 100 * ONE,
+                half_width: (b[2] - b[0]) / 2,
+                bottom: b[1] - foot_skin,
+                top: b[3],
+                speed: vx.abs(),
+                ..Params::ZERO
+            };
+            let mut body = Player::spawn(self.x + offset, self.y);
+            body.vy = self.vy;
+            body.grounded = self.grounded;
+            if self.spawn_state == SpawnState::Pending {
+                if !hk_sim::resolve_actor_spawn(&mut body, p, count, edge) {
+                    self.spawn_state = SpawnState::Blocked;
+                    return;
+                }
+                self.spawn_state = SpawnState::Ready;
+            }
+            body.step(p, vx.signum(), false, count, edge);
+            self.vy = body.vy;
+            self.grounded = body.grounded;
+            self.x = body.x - offset;
+            self.y = body.y;
+            if let Runtime::FsmActor(f) = &mut self.runtime {
+                f.vel[1] = body.vy;
+            }
+            assert!(self.x.abs() < 512 * ONE && self.y.abs() < 512 * ONE, "enemy left validated Q16 scene bounds");
         }
+        let Runtime::FsmActor(f) = &mut self.runtime else { return };
         // A family with no shot art (255) makes nothing the pool can draw.
         if out.spawn.count != 0 && hk_sim::fsm_actor::shot_slot(f.family) != 255 {
             let s = out.spawn;
@@ -7930,6 +8018,9 @@ impl EnemyWorld {
             }
             events.dream_reaction(&mut actor.dream_taken, spec.dream_soul, attacks, bounds);
             let shell = actor.acid_flyer_shell(spec);
+            // A compact-tier family's Shell (the Acid Walker's): its own HealthManager blocks every hit; no DamageHero.
+            let fsm_shell = actor.fsm_shell();
+            let bouncer = actor.big_bouncer(spec);
             let tile = actor.mosquito_tile(spec);
             let slash = attacks.slash();
             if let Some(hit) =
@@ -7943,7 +8034,7 @@ impl EnemyWorld {
                 // NailSlash finds `BigBouncer` on the Acid Flyer's body and
                 // calls BounceHigh for a down-slash instead of Bounce.
                 if vitals.can_control() && !actor.buried() {
-                    if shell.is_some() && hit.pogo() {
+                    if bouncer && hit.pogo() {
                         response.bounce_high(crate::hero_params::nail_response(), player);
                     } else {
                         response.contact(crate::hero_params::nail_response(), hit.kind, hit.facing, player);
@@ -8244,11 +8335,26 @@ impl EnemyWorld {
                             crate::scene_sfx::nail_reject([actor.x, actor.y]);
                         }
                         // `Invincible` sets evasionByHitRemaining 0.15 s.
-                        if shell.is_some() {
+                        if shell.is_some() || fsm_shell.is_some() {
                             actor.health.evasion_ticks = hk_sim::acid_flyer::BLOCK_EVASION_TICKS;
+                        }
+                        // ...and sends BLOCKED DOWN to the object for a down-slash (the Acid Walker's `Blocked Down`).
+                        if cardinal == 3 {
+                            actor.fsm_blocked_down();
                         }
                     }
                     _ => {}
+                }
+            } else if let (Some(hit), Some(b)) = (slash, fsm_shell) {
+                // The Acid Walker's Shell: its HealthManager blocks every direction (`Invincible`: Block Hit and the
+                // reject sound, as preventInvincibleEffect is off), Block Bounce forwards a down-slash's BLOCKED DOWN to
+                // the object, and the nail answers it as any enemy (a bounce from above).
+                if hit.hits(b) && vitals.can_control() {
+                    crate::scene_sfx::nail_reject([actor.x, actor.y]);
+                    if hit.cardinal() == 3 {
+                        actor.fsm_blocked_down();
+                    }
+                    response.contact(crate::hero_params::nail_response(), hit.kind, hit.facing, player);
                 }
             } else if let (Some(hit), Some(shell)) = (slash, shell) {
                 // The detached `Shell` holds no HealthManager: a slash there

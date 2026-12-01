@@ -293,8 +293,13 @@ fn idle_buzz(c: &mut Ctx<'_, '_>) -> u16 {
     R_CONT
 }
 
-/// ChaseObject [gameObject, target, speedMax, acceleration, ...]: every fixed step, and on entry, push the
-/// velocity toward the target on each axis and clamp it. It never finishes.
+/// ChaseObject [gameObject, target, speedMax, acceleration, targetSpread, spreadResetTimeMin, spreadResetTimeMax, slot]: every
+/// fixed step, and on entry (`DoBuzz`): with a positive `targetSpread`, once the timer reaches the reset time a new spread is
+/// drawn in [-targetSpread, targetSpread] on each axis, the timer cleared and the reset time drawn between its ends, and
+/// otherwise the timer gains the 0.02 s step; then each axis's velocity gains `acceleration` toward the target plus its
+/// spread (less while the body is not short of it) and is held to `speedMax`. The scratch words are the action's own
+/// fields (spread x, y, timer, reset time; Q16.16 units and seconds), kept across visits and zero at the start, so the
+/// first step draws. It never finishes.
 #[inline(never)]
 fn chase_object(c: &mut Ctx<'_, '_>) -> u16 {
     if c.phase != PH_ENTER && c.phase != PH_FIXED {
@@ -302,13 +307,29 @@ fn chase_object(c: &mut Ctx<'_, '_>) -> u16 {
     }
     let b = c.skip();
     let target = c.obj(b);
-    let (speed_max, accel) = (c.fixed(b + 1), c.fixed(b + 2));
+    let (speed_max, accel, spread) = (c.fixed(b + 1), c.fixed(b + 2), c.fixed(b + 3));
+    let slot = c.int(b + 6) as u8;
+    if spread > 0 {
+        let (timer, reset) = (c.scratch32(slot + 8), c.scratch32(slot + 12));
+        if timer < reset {
+            c.set_scratch32(slot + 8, timer + 1311);
+        } else {
+            let sx = range(c, -spread, spread);
+            let sy = range(c, -spread, spread);
+            let (lo, hi) = (c.fixed(b + 4), c.fixed(b + 5));
+            let next = range(c, lo, hi);
+            c.set_scratch32(slot, sx);
+            c.set_scratch32(slot + 4, sy);
+            c.set_scratch32(slot + 8, 0);
+            c.set_scratch32(slot + 12, next);
+        }
+    }
+    let off = if spread > 0 { [c.scratch32(slot), c.scratch32(slot + 4)] } else { [0, 0] };
     let to = c.env().position_of(target);
-    let _ = ENT_SELF;
     let e = c.env();
     e.dirty |= crate::fsm3::DIRTY_VEL;
     for axis in 0..2 {
-        let step = if to[axis] > e.pos[axis] { accel } else { -accel };
+        let step = if e.pos[axis] < to[axis] + off[axis] { accel } else { -accel };
         e.vel[axis] = (e.vel[axis] + step).clamp(-speed_max, speed_max);
     }
     R_CONT

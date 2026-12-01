@@ -62,6 +62,13 @@ struct Row {
     unread_initials: Vec<String>,
     /// The row names a shot module (host/plant_turret.py): its art is the clip after the bound ones.
     shot: bool,
+    /// The moving body falls under gravity (a dynamic Rigidbody2D of gravity scale 1; `Family::gravity`).
+    gravity: bool,
+    /// The child whose trigger box the tree listens on (Trigger2dEvent), the child whose trigger box reads terrain
+    /// (Trigger2dEventLayer on Terrain), and the child that follows the object as its Shell.
+    trigger_child: Option<String>,
+    terrain_child: Option<String>,
+    shell_child: Option<String>,
 }
 
 fn manifest(root: &std::path::Path) -> Result<Vec<Row>> {
@@ -114,6 +121,10 @@ fn manifest(root: &std::path::Path) -> Result<Vec<Row>> {
                 None => Vec::new(),
             },
             shot: row.get("shot").is_some(),
+            gravity: row.get("gravity").and_then(serde_json::Value::as_bool).unwrap_or(false),
+            trigger_child: row.get("trigger_child").and_then(serde_json::Value::as_str).map(str::to_owned),
+            terrain_child: row.get("terrain_child").and_then(serde_json::Value::as_str).map(str::to_owned),
+            shell_child: row.get("shell_child").and_then(serde_json::Value::as_str).map(str::to_owned),
         });
     }
     for (i, r) in rows.iter().enumerate() {
@@ -160,6 +171,41 @@ struct Placement {
     points: Vec<(i64, [i32; 2])>,
     /// The root's CircleCollider2D as its 2r square (Q16), when the row asks for it.
     body: Option<[i32; 4]>,
+    /// The terrain child's trigger box and the Shell child's box, in the object's frame (Q16).
+    terrain_box: Option<[i32; 4]>,
+    shell: Option<[i32; 4]>,
+    /// The root carries an enabled `BigBouncer`, and its HealthManager's `invincibleFromDirection`.
+    bounce_high: bool,
+    blocks_from: u8,
+}
+
+/// The box of the one enabled BoxCollider2D of `kid` (a trigger or a solid one, as `trigger` says), seated on the object
+/// (no local offset, scale or turn), in the object's frame, Q16.
+fn child_box(sc: &Scene, kid: i64, trigger: bool, what: &str) -> Result<[i32; 4]> {
+    let tid = *sc.go_transform.get(&kid).ok_or("child transform")?;
+    let t = sc.transform(tid).ok_or("child transform")?;
+    let f = |v: Option<&Value>| v.and_then(Value::float).ok_or("child field");
+    let p = t.get("m_LocalPosition");
+    let sc_ = t.get("m_LocalScale");
+    let r = t.get("m_LocalRotation");
+    let seated = f(p.and_then(|v| v.get("x")))? == 0.0
+        && f(p.and_then(|v| v.get("y")))? == 0.0
+        && f(sc_.and_then(|v| v.get("x")))? == 1.0
+        && f(sc_.and_then(|v| v.get("y")))? == 1.0
+        && f(r.and_then(|v| v.get("z")))? == 0.0
+        && f(r.and_then(|v| v.get("w")))? == 1.0;
+    if !seated || !sc.active(kid) {
+        return Err(format!("the {what} child is not seated on the object").into());
+    }
+    let boxes: Vec<&Value> = records(sc, kid).into_iter().filter(|r| r.1 == "BoxCollider2D").map(|r| r.2).collect();
+    let [b] = boxes.as_slice() else { return Err(format!("the {what} child has not one BoxCollider2D").into()) };
+    if !b.get("m_Enabled").is_some_and(Value::truthy) || b.get("m_IsTrigger").is_some_and(Value::truthy) != trigger {
+        return Err(format!("unsupported {what} collider").into());
+    }
+    let (offset, size) = (b.get("m_Offset"), b.get("m_Size"));
+    let (ox, oy) = (f(offset.and_then(|o| o.get("x")))?, f(offset.and_then(|o| o.get("y")))?);
+    let (hx, hy) = (f(size.and_then(|o| o.get("x")))? / 2.0, f(size.and_then(|o| o.get("y")))? / 2.0);
+    Ok([q16(ox - hx), q16(oy - hy), q16(ox + hx), q16(oy + hy)])
 }
 
 /// Every placement of `row` in one scene.
@@ -212,7 +258,26 @@ fn scan(sc: &Scene, row: &Row, out: &mut Vec<Placement>) -> Result<()> {
             let c = |k: &str| p.get(k).and_then(Value::float).ok_or("point coordinate");
             points.push((kid, [q16(c("x")?), q16(c("y")?)]));
         }
-        let body = if row.body.as_deref() == Some("box") {
+        let body = if row.body.as_deref() == Some("boxes") {
+            // Every enabled solid BoxCollider2D of the root, as the box that bounds them (the terrain solver's and the
+            // hurt box; the compound shape is not kept). The placement's scale is 1.
+            let mut union: Option<[i32; 4]> = None;
+            for b in own.iter().filter(|r| r.1 == "BoxCollider2D").map(|r| r.2) {
+                if !b.get("m_Enabled").is_some_and(Value::truthy) || b.get("m_IsTrigger").is_some_and(Value::truthy) {
+                    return Err(format!("{name}: a root BoxCollider2D is off or a trigger").into());
+                }
+                let f = |v: Option<&Value>| v.and_then(Value::float).ok_or("box field");
+                let (offset, size) = (b.get("m_Offset"), b.get("m_Size"));
+                let (ox, oy) = (f(offset.and_then(|o| o.get("x")))?, f(offset.and_then(|o| o.get("y")))?);
+                let (hx, hy) = (f(size.and_then(|o| o.get("x")))? / 2.0, f(size.and_then(|o| o.get("y")))? / 2.0);
+                let one = [q16(ox - hx), q16(oy - hy), q16(ox + hx), q16(oy + hy)];
+                union = Some(match union {
+                    None => one,
+                    Some(u) => [u[0].min(one[0]), u[1].min(one[1]), u[2].max(one[2]), u[3].max(one[3])],
+                });
+            }
+            Some(union.ok_or(format!("{name}: no root BoxCollider2D"))?)
+        } else if row.body.as_deref() == Some("box") {
             let boxes: Vec<&Value> = own.iter().filter(|r| r.1 == "BoxCollider2D").map(|r| r.2).collect();
             let [b] = boxes.as_slice() else { return Err(format!("{name}: expected one BoxCollider2D").into()) };
             if !b.get("m_Enabled").is_some_and(Value::truthy) {
@@ -240,7 +305,28 @@ fn scan(sc: &Scene, row: &Row, out: &mut Vec<Placement>) -> Result<()> {
         } else {
             None
         };
-        out.push(Placement { scene: sc.base.name.clone(), source_id: o.id, fsms, library, points, body });
+        let child = |want: &Option<String>| -> Result<Option<i64>> {
+            match want {
+                None => Ok(None),
+                Some(w) => Ok(Some(kids.iter().find(|k| k.0 == *w).ok_or(format!("{name}: no child {w}"))?.1)),
+            }
+        };
+        let terrain_box = child(&row.terrain_child)?.map(|k| child_box(sc, k, true, "terrain")).transpose()?;
+        let shell = child(&row.shell_child)?.map(|k| child_box(sc, k, false, "Shell")).transpose()?;
+        let bounce_high = own.iter().any(|r| r.1 == "BigBouncer" && r.2.get("m_Enabled").is_some_and(Value::truthy));
+        let blocks_from = u8::try_from(o.tree.get("invincibleFromDirection").and_then(Value::int).unwrap_or(0))?;
+        out.push(Placement {
+            scene: sc.base.name.clone(),
+            source_id: o.id,
+            fsms,
+            library,
+            points,
+            body,
+            terrain_box,
+            shell,
+            bounce_high,
+            blocks_from,
+        });
     }
     Ok(())
 }
@@ -393,8 +479,14 @@ pub fn cook_families(root: &std::path::Path) -> Result<()> {
                 }
                 _ => {}
             }
-            if p.body != placements[0].body {
-                return Err(format!("{}: the body collider differs at {}:{}", row.name, p.scene, p.source_id).into());
+            let first = &placements[0];
+            if p.body != first.body
+                || p.terrain_box != first.terrain_box
+                || p.shell != first.shell
+                || p.bounce_high != first.bounce_high
+                || p.blocks_from != first.blocks_from
+            {
+                return Err(format!("{}: the colliders or the HealthManager differ at {}:{}", row.name, p.scene, p.source_id).into());
             }
             match &cooked {
                 None => cooked = Some(c),
@@ -493,16 +585,46 @@ pub fn cook_families(root: &std::path::Path) -> Result<()> {
             points.len(),
             points.iter().map(|(h, o)| format!("({h}, {o:?})")).collect::<Vec<_>>().join(", ")
         )?;
-        let body = placements[0].body.map_or("None".to_owned(), |b| format!("Some({b:?})"));
+        let opt = |b: Option<[i32; 4]>| b.map_or("None".to_owned(), |b| format!("Some({b:?})"));
+        let first = &placements[0];
+        let body = opt(first.body);
+        // The FSM (bank index) owned by a child: the bank holds the row's live FSMs in manifest order.
+        let live: Vec<&FsmRow> = row.fsms.iter().filter(|f| !f.inert).collect();
+        let owned_by = |child: &Option<String>| -> Vec<usize> {
+            child.as_ref().map_or(Vec::new(), |c| live.iter().enumerate().filter(|(_, f)| f.on == *c).map(|(i, _)| i).collect())
+        };
+        let trigger_fsms = match (&row.trigger_child, &row.terrain_child) {
+            // One trigger box, or none: every FSM reads it (the Plant Trap's).
+            (_, None) => 0xff,
+            (Some(_), Some(_)) => owned_by(&row.trigger_child).iter().fold(0u8, |m, i| m | 1 << i),
+            // Trigger boxes that only meet terrain or other enemies (the Acid Walker's Wall Range and Enemy Range): no FSM
+            // reads the hero.
+            (None, Some(_)) => 0,
+        };
+        let terrain_fsm = match owned_by(&row.terrain_child).as_slice() {
+            [] if row.terrain_child.is_none() => 0xff,
+            [one] => *one as u8,
+            _ => return Err(format!("{}: the terrain child must own one live FSM", row.name).into()),
+        };
+        let ev_blocked_down = bank.event("BLOCKED DOWN").unwrap_or(0xff);
+        if ev_blocked_down != 0xff && live.first().is_none_or(|f| !f.on.is_empty()) {
+            return Err(format!("{}: BLOCKED DOWN goes to the root's FSM, which must come first", row.name).into());
+        }
         writeln!(
             families,
             "    Family {{ name: \"{}\", bank: &BANK_{up}, clips: &CLIPS_{up}, boxes: &BOXES_{up}, body: {body}, slots: &SLOTS_{up}, \
              env_clips: {env:?}, death_slot: {death}, rest_slot: {rest}, runtime: RUNTIME_{up} as u16, points: &POINTS_{up}, \
-             turns: {}, vary: &VARY_{up}, shot_slot: {}, moves: {} }},",
+             turns: {}, vary: &VARY_{up}, shot_slot: {}, moves: {}, gravity: {}, shell: {}, bounce_high: {}, blocks_from: {}, \
+             ev_blocked_down: {ev_blocked_down}, terrain_box: {}, terrain_fsm: {terrain_fsm}, trigger_fsms: {trigger_fsms} }},",
             row.name,
             row.turns,
             if row.shot { row.clips.len() } else { 255 },
-            row.moves
+            row.moves,
+            row.gravity,
+            opt(first.shell),
+            first.bounce_high,
+            first.blocks_from,
+            opt(first.terrain_box),
         )?;
         runtimes.push(runtime);
         println!(

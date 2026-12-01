@@ -172,7 +172,16 @@ pub struct Env {
     pub sound_pick: u8,
     /// Writes to the actor's HealthManager this step (`HEALTH_*`) and the hp SetHP set.
     pub health: u8,
+    /// SetRecoilFreeze wrote the actor's `Recoil.freezeInPlace` this step (`RECOIL_*`).
+    pub recoil: u8,
     pub hp: i32,
+    /// InstaDeath's direction (the sign of its operand: 1 or -1) for `HEALTH_DIE`.
+    pub die_dir: i8,
+    /// SetGeoDrop's small, medium and large counts the actor's HealthManager takes; -1 = not written (a count above
+    /// `i16::MAX` is held there).
+    pub geo: [i16; 3],
+    /// SetAudioVolume's volume of the actor's AudioSource (Q16.16); -1 until it is written.
+    pub volume: i32,
     /// The clip SetAudioClip put on the actor's AudioSource (a cooked string id), with `SOUND_CLIP`.
     pub audio_clip: u32,
     /// The clip AudioPlay played as a one-shot (a cooked string id), with `SOUND_ONE_SHOT`.
@@ -202,6 +211,13 @@ pub struct Env {
     pub spawn: Spawn,
     /// The hero's contact with this script's trigger volume this tick: bit 0 entered, 1 inside, 2 left.
     pub trigger: u8,
+    /// The nail's slash against the same volume this tick: bit 0 entered, 1 inside, 2 left (Trigger2dEventLayer's
+    /// "Nail Attack").
+    pub nail: u8,
+    /// Terrain against the volume of the FSM `terrain_fsm` names this tick: bit 0 entered, 1 inside, 2 left
+    /// (Trigger2dEventLayer on layer 8).
+    pub terrain_touch: u8,
+    pub terrain_fsm: u8,
     /// The FSMs (bit per FSM index) whose Trigger2dEvent reads `trigger`; the others' volumes have no hero contact. All by
     /// default (a tree with one trigger volume).
     pub trigger_fsms: u8,
@@ -266,6 +282,11 @@ pub const FX_EMISSION_OFF: u8 = 8;
 /// `Env::health`: SetInvincible wrote `invincible` (its value in the next bit).
 pub const HEALTH_INVINCIBLE: u8 = 32;
 pub const HEALTH_INVINCIBLE_ON: u8 = 64;
+/// `Env::health`: InstaDeath asked for `HealthManager.Die` in `Env::die_dir` (the adapter skips it when the actor is dead).
+pub const HEALTH_DIE: u8 = 128;
+/// `Env::recoil`: SetRecoilFreeze wrote `freezeInPlace` (its value in the next bit).
+pub const RECOIL_FREEZE: u8 = 1;
+pub const RECOIL_FREEZE_ON: u8 = 2;
 /// `Env::fx`: ActivateGameObject switched one of the actor's children on (an effect sprite; the adapter presents what it
 /// has).
 pub const FX_CHILD_ON: u8 = 16;
@@ -324,12 +345,16 @@ impl Env {
             scale_x: crate::ONE,
             sound_pick: 0,
             health: 0,
+            recoil: 0,
             hp: 0,
+            die_dir: 1,
+            geo: [-1; 3],
+            volume: -1,
             one_shot: 0,
             collider: 0,
             sprite_scale: [crate::ONE; 2],
             trigger_frame: false,
-            fling: crate::fling::Fling { object: 0, count: 0, origin: [0; 2], speed: [0; 2], angle: [0; 2], variation: [0; 2], seed: 0 },
+            fling: crate::fling::Fling { object: 0, count: 0, origin: [0; 2], speed: [0; 2], angle: [0; 2], variation: [0; 2], seed: 0, cartesian: false },
             audio_clip: 0,
             terrain: core::ptr::null(),
             terrain_count: 0,
@@ -340,6 +365,9 @@ impl Env {
             point_count: 0,
             spawn: Spawn::NONE,
             trigger: 0,
+            nail: 0,
+            terrain_touch: 0,
+            terrain_fsm: 0xff,
             trigger_fsms: 0xff,
             #[cfg(feature = "boss")]
             world: core::ptr::null_mut(),
@@ -369,6 +397,14 @@ impl Env {
                 [self.pos[0] + t[0], self.pos[1] + t[1], self.pos[2]]
             }),
         }
+    }
+    /// The entity handle of the actor's child number `i` (in the order the tree names them), NONE8 past the last.
+    pub fn child(&self, i: usize) -> u8 {
+        if self.points.is_null() || i >= self.point_count as usize {
+            return NONE8;
+        }
+        // SAFETY: the adapter points `points` at `point_count` entries of its family's static table.
+        unsafe { (*self.points.add(i)).0 }
     }
     /// The local offset of child `handle`, if the tree's actor has it.
     pub fn point(&self, handle: u8) -> Option<[i32; 2]> {

@@ -142,6 +142,16 @@ def recognize(sc, actor):
     bindings = {'walk': row['rest'], 'turn': row['rest']}
     # A tree that sets the object's x scale as it starts draws at that scale (the Lazy Flyer's SetScale x = 1 or -1).
     extra = {'art_sx': row['scale_x']} if 'scale_x' in row else {}
+    # `blocks_from`: an invincible HealthManager that blocks from one direction (HealthManager.IsBlockingByDirection); the
+    # guest tests the direction (`fsm_actor::blocks`), so the spec's own flag is off.
+    if row.get('blocks_from', 0):
+        health = actor['health_manager']
+        if not health['invincible'] or health['invincibleFromDirection'] != row['blocks_from']:
+            raise ValueError(f'{row["name"]}: the HealthManager does not block from direction {row["blocks_from"]}')
+        extra.update({'invincible': False, 'invincible_from_direction': row['blocks_from']})
+    # `body: boxes`: the family table carries the body boxes, not the spec.
+    if row.get('body') == 'boxes':
+        extra['family_body'] = True
     bindings.update({f'f{i}': clip for i, clip in enumerate(row['clips'])})
     return {'kind': 'FsmActor', 'guest_enabled': True, 'family': row['name'], 'family_id': row['id'],
             'rotation_q16': rotation_q16, 'vary_q16': vary_q16, 'trigger_q16': trigger_q16, 'no_corpse': True, 'art_axes': 'basis',

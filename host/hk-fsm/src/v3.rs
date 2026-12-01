@@ -36,9 +36,11 @@ const ACTIVE: &[&str] = &[
     "Wait", "WaitRandom", "RandomWait", "WalkLeftRight", "NextFrameEvent", "Tk2dPlayAnimationWithEvents", "Tk2dWatchAnimationEvents",
     "iTweenMoveTo", "iTweenMoveBy", "iTweenScaleTo", "iTweenScaleBy", "iTweenRotateTo", "iTweenRotateBy", "EaseFloat", "EaseColor",
     "SpawnObjectFromGlobalPoolOverTime", "SpawnObjectFromGlobalPoolOverTimeV2", "FlingObjectsFromGlobalPoolTime", "FadeAudio",
-    "WaitForHeroInPosition", "AnimatorPlayStateWait", "Trigger2dEvent",
+    "WaitForHeroInPosition", "AnimatorPlayStateWait", "Trigger2dEvent", "Trigger2dEventLayer", "SendTrigger2DEventByName",
     // OnUpdate counts `repeatInterval` frames down and casts again; it finishes on entry only when the interval is 0.
-    "RayCast2d",
+    "RayCast2d", "RayCast2dV2",
+    // OnUpdate clamps the position to the last one and never finishes.
+    "ConstrainMovement",
 ];
 
 /// Action types that write a string variable: a tree holding one cannot treat its string variables as constants.
@@ -65,8 +67,13 @@ const SCRATCH: &[(&str, u8, bool)] = &[
     ("WaitRandom", 4, false),
     ("RandomWait", 4, false),
     ("FaceDirection", 1, true),
+    // ChaseObject's spread: spreadX, spreadY, the timer and the reset time, the action's own fields across visits.
+    ("ChaseObject", 16, true),
     // RayCast2d's `repeat` countdown (DoRaycast resets it, so a visit starts it over).
     ("RayCast2d", 2, false),
+    ("RayCast2dV2", 2, false),
+    // ConstrainMovement's xPrev and yPrev (OnEnter sets them).
+    ("ConstrainMovement", 8, false),
     ("IdleBuzz", 16, true),
     // iTween: the elapsed ticks, the total and the start x, y (boss trees).
     ("iTweenMoveTo", 24, false),
@@ -875,7 +882,13 @@ impl<'a> Enc<'a> {
             flags |= F_FIXED;
         }
         if let Some((_, n, persistent)) = SCRATCH.iter().find(|(t, _, _)| *t == short) {
-            if *persistent {
+            // A ChaseObject with no targetSpread (a literal 0, the fourth operand after the owner) never touches its spread
+            // fields, so it reserves none: the slot operand stays for the arity.
+            let b = (flags & F_OWNER == 0) as usize;
+            let unspread = short == "ChaseObject" && operands.get(b + 3) == Some(&opd(T_INLINE, 0)?);
+            if *persistent && unspread {
+                operands.push(opd(T_INLINE, 0)?);
+            } else if *persistent {
                 operands.push(opd(T_INLINE, self.persist as u32)?);
                 self.persist += n;
             } else {

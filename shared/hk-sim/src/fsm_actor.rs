@@ -52,6 +52,24 @@ pub struct Family {
     /// The object is a kinematic body its tree moves (SetVelocity2d, DecelerateV2): the caller keeps its velocity and x
     /// scale (`Senses`, `Out`) and moves it.
     pub moves: bool,
+    /// The moving body is dynamic under gravity (Rigidbody2D gravity scale 1): the caller moves it with the terrain solver,
+    /// its horizontal speed the tree's.
+    pub gravity: bool,
+    /// The `Shell` that follows the object (deparent_and_follow: its position each frame, its scale never), in the object's
+    /// unmirrored frame, Q16; None: no shell.
+    pub shell: Option<[i32; 4]>,
+    /// The object carries `BigBouncer`: a down-slash on it bounces the hero high.
+    pub bounce_high: bool,
+    /// The HealthManager's `invincibleFromDirection` (0: none; the authored `invincible` is then the guest's direction test).
+    pub blocks_from: u8,
+    /// The tree's `BLOCKED DOWN` event (255: none), which `HealthManager.Invincible` sends for a blocked down-slash.
+    pub ev_blocked_down: u8,
+    /// The trigger box of the child whose tree reads terrain (Trigger2dEventLayer on Terrain), in the object's own frame
+    /// (mirrored with its x scale), Q16; and that FSM.
+    pub terrain_box: Option<[i32; 4]>,
+    pub terrain_fsm: u8,
+    /// The FSMs whose Trigger2dEvent reads the trigger box (a bit per FSM).
+    pub trigger_fsms: u8,
 }
 include!("../../../data/enemy_families.rs");
 
@@ -79,6 +97,8 @@ pub struct Senses {
     pub terrain_count: u16,
     /// The playing clip's trigger frame came up this step (`triggered`).
     pub trigger_frame: bool,
+    /// The terrain child's box (`Family::terrain_box`) overlaps the room's terrain now.
+    pub terrain_inside: bool,
     /// A moving family's velocity and transform x scale (Q16) as the last step left them, and the 50 Hz fixed steps that fall
     /// in this 60 Hz tick (run before the update, as Unity runs FixedUpdate first).
     pub vel: [i32; 2],
@@ -95,6 +115,7 @@ impl Senses {
             terrain: core::ptr::null(),
             terrain_count: 0,
             trigger_frame: false,
+            terrain_inside: false,
             vel: [0; 2],
             scale_x: 1 << 16,
             fixed_steps: 0,
@@ -122,6 +143,10 @@ pub struct Out {
 const INSIDE: u8 = 1;
 const INVINCIBLE_SET: u8 = 2;
 const INVINCIBLE_ON: u8 = 4;
+/// The terrain child's box overlapped terrain last tick.
+const TERRAIN: u8 = 8;
+/// A blocked down-slash waits for the next tick (`blocked_down`).
+const BLOCKED: u8 = 16;
 
 /// One placement's trees.
 #[derive(Clone, Copy)]
@@ -134,7 +159,8 @@ pub struct FsmActor {
     rotation: i32,
     anim_left: u16,
     family: u8,
-    /// `INSIDE`: the hero was inside the trigger box last tick; `INVINCIBLE_*`: what the tree's SetInvincible last wrote.
+    /// `INSIDE`: the hero was inside the trigger box last tick; `INVINCIBLE_*`: what the tree's SetInvincible last wrote;
+    /// `TERRAIN`: the terrain child's box was in terrain last tick; `BLOCKED`: a BLOCKED DOWN to hand the tree.
     flags: u8,
 }
 const _: () = assert!(core::mem::size_of::<FsmActor>() <= 16, "an FsmActor must stay a handle: its tree memory is the room's state block");
@@ -196,6 +222,8 @@ impl FsmActor {
         env.rotation = self.rotation;
         env.points = f.points.as_ptr();
         env.point_count = f.points.len() as u8;
+        env.terrain_fsm = f.terrain_fsm;
+        env.trigger_fsms = f.trigger_fsms;
         env
     }
     /// Fold what the actions did back into the actor, and say what they asked for.
@@ -224,13 +252,31 @@ impl FsmActor {
             self.anim_left -= 1;
         }
         let mut env = self.env(u8::from(entered) | u8::from(senses.inside) << 1 | u8::from(left) << 2, &senses);
+        let was = self.flags & TERRAIN != 0;
+        let now = senses.terrain_inside;
+        env.terrain_touch = u8::from(now && !was) | u8::from(now) << 1 | u8::from(!now && was) << 2;
+        self.flags = self.flags & !TERRAIN | if now { TERRAIN } else { 0 };
+        let blocked = self.flags & BLOCKED != 0;
+        self.flags &= !BLOCKED;
         // SAFETY: `mem` was laid out for this bank by `new`.
         let mut tree = unsafe { Tree::attach(bank(self.family), self.block(), &mut env) };
+        // HealthManager.Invincible's SendEventToGameObject runs in the hit's physics callback, before this frame's
+        // updates: the root's FSM (the bank's first) takes it first.
+        let ev = family(self.family).ev_blocked_down;
+        if blocked && ev != 255 {
+            tree.event(0, ev);
+        }
         for _ in 0..senses.fixed_steps {
             tree.step(crate::fsm3::PH_FIXED);
         }
         tree.step(PH_UPDATE);
         self.harvest(&env)
+    }
+    /// A down-slash was blocked (`HealthManager.Invincible` on the object, or on its Shell, whose `Block Bounce` forwards it):
+    /// the tree takes `BLOCKED DOWN` at the start of the next tick.
+    #[inline(never)]
+    pub fn blocked_down(&mut self) {
+        self.flags |= BLOCKED;
     }
     /// The z rotation, Q16.16 degrees in [0, 360).
     #[inline(never)]
@@ -330,6 +376,91 @@ pub fn shot_slot(id: u8) -> u8 {
 #[inline(never)]
 pub fn moves(id: u8) -> bool {
     family(id).moves
+}
+
+/// Whether the family's moving body falls under gravity.
+#[inline(never)]
+pub fn gravity(id: u8) -> bool {
+    family(id).gravity
+}
+
+/// The family's Shell box (`Family::shell`).
+#[inline(never)]
+pub fn shell(id: u8) -> Option<[i32; 4]> {
+    family(id).shell
+}
+
+/// Whether the object carries `BigBouncer`.
+#[inline(never)]
+pub fn bounce_high(id: u8) -> bool {
+    family(id).bounce_high
+}
+
+/// The terrain child's box (`Family::terrain_box`).
+#[inline(never)]
+pub fn terrain_box(id: u8) -> Option<[i32; 4]> {
+    family(id).terrain_box
+}
+
+/// `HealthManager.IsBlockingByDirection` for a nail hit from `cardinal` (0 right, 1 up, 2 left, 3 down) on an object whose
+/// `invincible` is set: `invincibleFromDirection` 0 blocks every direction, the others their own table.
+#[inline(never)]
+pub fn blocks(from: u8, cardinal: u8) -> bool {
+    match (from, cardinal) {
+        (0, _) => true,
+        (1 | 5 | 8 | 10, 0) => true,
+        (2 | 5..=9, 1) => true,
+        (3 | 6 | 9 | 11, 2) => true,
+        (4 | 7..=11, 3) => true,
+        _ => false,
+    }
+}
+
+/// The family's `invincibleFromDirection` (`Family::blocks_from`).
+#[inline(never)]
+pub fn blocks_from(id: u8) -> u8 {
+    family(id).blocks_from
+}
+
+/// Whether a box overlaps any terrain edge (a segment crossing or lying inside it).
+#[inline(never)]
+pub fn box_in_terrain(b: [i32; 4], edges: &[[i32; 4]]) -> bool {
+    edges.iter().any(|e| segment_meets_box(*e, b))
+}
+
+/// Liang-Barsky clip of the segment against the closed box, exact in 64 bits.
+fn segment_meets_box(e: [i32; 4], b: [i32; 4]) -> bool {
+    let (x0, y0) = (i64::from(e[0]), i64::from(e[1]));
+    let (dx, dy) = (i64::from(e[2]) - x0, i64::from(e[3]) - y0);
+    // t in [0, 1] as the fraction num/den; keep [lo_n/lo_d, hi_n/hi_d].
+    let (mut lo, mut hi) = ((0i64, 1i64), (1i64, 1i64));
+    for (p, q) in [
+        (-dx, x0 - i64::from(b[0])),
+        (dx, i64::from(b[2]) - x0),
+        (-dy, y0 - i64::from(b[1])),
+        (dy, i64::from(b[3]) - y0),
+    ] {
+        if p == 0 {
+            if q < 0 {
+                return false;
+            }
+            continue;
+        }
+        // t = q / p; normalise the denominator positive.
+        let (n, d) = if p < 0 { (-q, -p) } else { (q, p) };
+        if p < 0 {
+            // entering: lo = max(lo, n/d)
+            if n * lo.1 > lo.0 * d {
+                lo = (n, d);
+            }
+        } else if n * hi.1 < hi.0 * d {
+            hi = (n, d);
+        }
+        if lo.0 * hi.1 > hi.0 * lo.1 {
+            return false;
+        }
+    }
+    true
 }
 
 /// Whether the family's tree turns its object.

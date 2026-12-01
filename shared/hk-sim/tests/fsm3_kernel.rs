@@ -979,3 +979,472 @@ fn bool_test_multi_and_wait_random() {
     }
     assert!((59..=61).contains(&ticks), "one second of ticks ({ticks})");
 }
+
+#[test]
+fn chase_object_draws_a_spread_and_redraws_it_after_the_reset_time() {
+    use hk_sim::fsm3 as k;
+    // ChaseObject (owner, fixed) [hero, speedMax 5, acceleration 1, targetSpread 2, reset 0.04 .. 0.04 s (pool), slot 0]:
+    // the first step draws a spread; with the hero 1 unit right of the body, the x push goes either way by the spread's
+    // side of -1 ... the reset time is two fixed steps, so the third step draws again.
+    let mut f = Fsm {
+        objs: 1,
+        scratch: 16,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(8, ops::object::GET_HERO, 0, vec![op(f3::T_OBJ, 0)]),
+                act(
+                    5,
+                    ops::ai::CHASE_OBJECT,
+                    f3::F_OWNER | f3::F_FIXED,
+                    vec![op(f3::T_OBJ, 0), lit(5), lit(1), lit(2), op(T_CONST, 0), op(T_CONST, 0), lit(0)],
+                ),
+            ],
+        )])
+    };
+    f.pool = vec![2622];
+    let mut run = Run::new(&[f], 1, 0);
+    run.env.hero = [65536, 0, 0];
+    run.tree().step(PH_UPDATE);
+    let spread = [run.tree().scratch_word(0, 0), run.tree().scratch_word(0, 4)];
+    assert!(spread.iter().all(|s| s.abs() <= 2 * 65536) && spread != [0, 0], "{spread:?}");
+    assert_eq!(run.tree().scratch_word(0, 12), 2622, "reset time drawn");
+    // x: the body (0) short of hero x + spread decides the sign of the push.
+    let expect_x = if 0 < 65536 + spread[0] { 65536 } else { -65536 };
+    assert_eq!(run.env.vel[0], expect_x);
+    run.tree().step(k::PH_FIXED);
+    assert_eq!(run.tree().scratch_word(0, 8), 1311, "the timer gains a step");
+    run.tree().step(k::PH_FIXED);
+    run.tree().step(k::PH_FIXED);
+    assert_eq!(run.tree().scratch_word(0, 8), 0, "reached the reset time: drawn again");
+}
+
+#[test]
+fn trigger2d_event_layer_tells_the_nail_from_the_hero() {
+    // Trigger2dEventLayer [enter, tag 2 (the cooker's "Nail Attack"), layer None, E1, None]: the hero walking in does nothing,
+    // the slash entering raises E1.
+    let f = fsm(vec![
+        state(&[(1, 1)], vec![act(2, ops::events::TRIGGER2D_EVENT_LAYER, F_UPDATE, vec![lit(0), lit(2), none(), ev(1), none()])]),
+        state(&[], vec![]),
+    ]);
+    let mut run = Run::new(&[f], 2, 0);
+    run.env.trigger = 3;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 0);
+    run.env.trigger = 0;
+    run.env.nail = 1;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1);
+}
+
+#[test]
+fn trigger2d_event_layer_on_terrain_reads_the_named_volume() {
+    // Wall Range's Detect Terrain: [enter, tag None, layer 8, E1, None] in FSM 0, whose volume is the terrain's.
+    let f = fsm(vec![
+        state(&[(1, 1)], vec![act(2, ops::events::TRIGGER2D_EVENT_LAYER, F_UPDATE, vec![lit(0), none(), lit(8), ev(1), none()])]),
+        state(&[], vec![]),
+    ]);
+    let mut run = Run::new(&[f], 2, 0);
+    run.env.trigger = 1;
+    run.env.terrain_fsm = 0;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 0, "the hero is not terrain");
+    run.env.terrain_touch = 1;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1);
+}
+
+// ---- round 4 greedy: ConstrainMovement, GetVector2XY, RayCast2dV2, SetParticleEmissionRate, SetRecoilFreeze ----
+
+#[test]
+fn ray_cast2d_v2_stores_the_fraction_as_hit_distance_and_the_distance_apart() {
+    // RayCast2dV2 (owner) [None, direction (1, 0), world, distance 10, None, None, None, None, None, None, None,
+    // storeHitDistance cell0, storeDistance cell1, repeatInterval 0, [8], false, None, false, slot 0]: a wall at x 6.
+    let mut f = Fsm {
+        cells: 2,
+        scratch: 2,
+        ..fsm(vec![state(
+            &[],
+            vec![act(
+                6,
+                ops::raycast::RAY_CAST2D_V2,
+                f3::F_OWNER,
+                vec![
+                    none(),
+                    op(T_CONST, 0),
+                    lit(0),
+                    lit(10),
+                    none(),
+                    none(),
+                    none(),
+                    none(),
+                    none(),
+                    none(),
+                    none(),
+                    cell(0),
+                    cell(1),
+                    lit(0),
+                    op(f3::T_ARRAY, 0),
+                    lit(0),
+                    none(),
+                    lit(0),
+                    lit(0),
+                ],
+            )],
+        )])
+    };
+    f.pool = vec![65536, 0];
+    f.arrays = vec![1, lit(8)];
+    let mut run = Run::new(&[f], 1, 0);
+    let wall = Box::leak(Box::new([[6 * 65536, -65536, 6 * 65536, 65536]]));
+    run.env.terrain = wall.as_ptr();
+    run.env.terrain_count = 1;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 0), 6 * 65536 / 10, "the fraction");
+    assert_eq!(run.tree().cell(0, 1), 6 * 65536, "the distance");
+}
+
+#[test]
+fn constrain_movement_clamps_each_step_to_the_last_position() {
+    // ConstrainMovement (owner, update) [xConstrain 1, yConstrain 2, slot 0].
+    let f = Fsm {
+        scratch: 8,
+        ..fsm(vec![state(&[], vec![act(4, ops::transform::CONSTRAIN_MOVEMENT, f3::F_OWNER | F_UPDATE, vec![lit(1), lit(2), lit(0)])])])
+    };
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    run.env.pos = [5 * 65536, -5 * 65536, 0];
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.env.pos, [65536, -2 * 65536, 0]);
+    // Inside the bounds of the new previous position: left as it is.
+    run.env.pos = [0, -65536, 0];
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.env.pos, [0, -65536, 0]);
+    run.env.pos = [-5 * 65536, 0, 0];
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.env.pos, [-65536, 0, 0]);
+}
+
+#[test]
+fn get_vector2_xy_stores_the_components_that_name_a_variable() {
+    // SetVector2XY [cell0..1, None, 3, 4]; GetVector2XY [cell0..1, cell2, None].
+    let f = Fsm {
+        cells: 4,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(1, ops::math::SET_VECTOR2_XY, 0, vec![cell(0), none(), lit(3), lit(4)]),
+                act(1, ops::math::GET_VECTOR2_XY, 0, vec![cell(0), cell(2), none()]),
+            ],
+        )])
+    };
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 2), 3 * 65536);
+    assert_eq!(run.tree().cell(0, 3), 0);
+}
+
+#[test]
+fn set_recoil_freeze_and_set_particle_emission_rate_finish_on_entry() {
+    // SetParticleEmissionRate (owner) [rate 0]; SetRecoilFreeze (owner) [true]; FINISHED -> S1.
+    let f = fsm(vec![
+        state(
+            &[(FINISHED, 1)],
+            vec![
+                act(10, ops::fx::SET_PARTICLE_EMISSION_RATE, f3::F_OWNER, vec![lit(0)]),
+                act(12, ops::combat::SET_RECOIL_FREEZE, f3::F_OWNER, vec![lit(1)]),
+            ],
+        ),
+        state(&[], vec![]),
+    ]);
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1);
+    assert_eq!(run.env.recoil, hk_sim::fsm3::RECOIL_FREEZE | hk_sim::fsm3::RECOIL_FREEZE_ON);
+}
+
+#[test]
+fn get_velocity_as_angle_set_float_value_v2_and_get_vector3_xyz() {
+    // GetVelocityAsAngle (owner) [cell0]; SetFloatValueV2 [cell1, 7, bit0 (false)] and [cell2, 8, None];
+    // SetVector2XY [cell3..5, None, 1, 2] (a vector3's x and y); GetVector3XYZ [cell3..5, cell6, None, cell7].
+    let f = Fsm {
+        cells: 8,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(4, ops::transform::GET_VELOCITY_AS_ANGLE, f3::F_OWNER, vec![cell(0)]),
+                act(1, ops::math::SET_FLOAT_VALUE_V2, 0, vec![cell(1), lit(7), bit(0)]),
+                act(1, ops::math::SET_FLOAT_VALUE_V2, 0, vec![cell(2), lit(8), none()]),
+                act(1, ops::math::SET_VECTOR2_XY, 0, vec![cell(3), none(), lit(1), lit(2)]),
+                act(1, ops::math::GET_VECTOR3_XYZ, 0, vec![cell(3), cell(6), none(), cell(7)]),
+            ],
+        )])
+    };
+    let mut run = Run::new(&[f], 1, 0);
+    // Straight up: Atan2(0, -1) is 180 degrees, less 90.
+    run.env.vel = [0, 65536];
+    run.tree().step(PH_UPDATE);
+    let t = run.tree();
+    assert!((t.cell(0, 0) - 90 * 65536).abs() < 65536 / 8, "{}", t.cell(0, 0));
+    assert_eq!(t.cell(0, 1), 0, "activeBool false: not set");
+    assert_eq!(t.cell(0, 2), 8 * 65536);
+    assert_eq!((t.cell(0, 6), t.cell(0, 7)), (65536, 0));
+}
+
+#[test]
+fn get_velocity_as_angle_wraps_below_zero() {
+    // Moving right: Atan2(1, 0) is 90, less 90 = 0; moving down: Atan2(0, 1) = 0, less 90 = -90 -> 270.
+    let f = Fsm { cells: 1, ..fsm(vec![state(&[], vec![act(4, ops::transform::GET_VELOCITY_AS_ANGLE, f3::F_OWNER | F_UPDATE, vec![cell(0)])])]) };
+    let mut run = Run::new(&[f], 1, 0);
+    run.env.vel = [65536, 0];
+    run.tree().step(PH_UPDATE);
+    assert!(run.tree().cell(0, 0).abs() < 65536 / 8, "{}", run.tree().cell(0, 0));
+    run.env.vel = [0, -65536];
+    run.tree().step(PH_UPDATE);
+    assert!((run.tree().cell(0, 0) - 270 * 65536).abs() < 65536 / 8, "{}", run.tree().cell(0, 0));
+}
+
+#[test]
+fn get_child_count_and_get_random_child_read_the_children_the_tree_names() {
+    // GetChildCount (owner) [cell0]; GetRandomChild (owner) [obj0]; both on an actor with three named children (handles 5, 6,
+    // 7). The random child is Random.Range(0, 3) from the tree's generator, as RandomInt draws it.
+    static CHILDREN: [(u8, [i32; 2]); 3] = [(5, [0, 0]), (6, [65536, 0]), (7, [0, 65536])];
+    let build = || Fsm {
+        objs: 1,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(8, ops::object::GET_CHILD_COUNT, f3::F_OWNER, vec![cell(0)]),
+                act(8, ops::object::GET_RANDOM_CHILD, f3::F_OWNER, vec![op(f3::T_OBJ, 0)]),
+            ],
+        )])
+    };
+    let mut run = Run::new(&[build()], 1, 0);
+    run.env.points = CHILDREN.as_ptr();
+    run.env.point_count = 3;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 0), 3);
+    let draw = (psx_fx::NrLcg::step(1) >> 8) as i32;
+    let want = CHILDREN[psx_math::int32::mul_shr_i32(draw, 3, 24) as usize].0;
+    assert_eq!(run.tree().obj(0, 0), want);
+    // With no children: a count of 0, nothing stored and no draw.
+    let mut run = Run::new(&[build()], 1, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 0), 0);
+    assert_eq!(run.tree().obj(0, 0), NONE8);
+    assert_eq!(run.tree().rng(), 1);
+}
+
+#[test]
+fn get_collision2d_info_stores_the_normal_of_the_first_side_touched() {
+    // GetCollision2dInfo [None x4, normal cell0..2, None, None] in the enter pass.
+    let build = || Fsm {
+        cells: 3,
+        ..fsm(vec![state(
+            &[],
+            vec![act(2, ops::events::GET_COLLISION2D_INFO, 0, vec![none(), none(), none(), none(), cell(0), none(), none()])],
+        )])
+    };
+    // The ground under the body (bit 2) pushes it up; the right wall (bit 1) sorts before it and pushes left.
+    let mut run = Run::new(&[build()], 1, 0);
+    run.env.contacts = 4;
+    run.tree().step(PH_UPDATE);
+    assert_eq!([run.tree().cell(0, 0), run.tree().cell(0, 1), run.tree().cell(0, 2)], [0, 65536, 0]);
+    let mut run = Run::new(&[build()], 1, 0);
+    run.env.contacts = 2 | 4;
+    run.tree().step(PH_UPDATE);
+    assert_eq!([run.tree().cell(0, 0), run.tree().cell(0, 1)], [-65536, 0]);
+    // No contact, no collision info: the variable is left alone.
+    let mut run = Run::new(&[build()], 1, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!([run.tree().cell(0, 0), run.tree().cell(0, 1)], [0, 0]);
+}
+
+#[test]
+fn insta_death_set_geo_drop_and_set_audio_volume_write_their_requests() {
+    use hk_sim::fsm3 as k;
+    // InstaDeath (owner) [direction -3]; SetGeoDrop (owner) [5, None, 9]; SetAudioVolume (owner) [0.5 (pool)].
+    let mut f = fsm(vec![state(
+        &[],
+        vec![
+            act(12, ops::combat::INSTA_DEATH, f3::F_OWNER, vec![lit(-3)]),
+            act(12, ops::combat::SET_GEO_DROP, f3::F_OWNER, vec![lit(5), none(), lit(9)]),
+            act(9, ops::audio::SET_AUDIO_VOLUME, f3::F_OWNER, vec![op(T_CONST, 0)]),
+        ],
+    )]);
+    f.pool = vec![32768];
+    let mut run = Run::new(&[f], 1, 0);
+    assert_eq!((run.env.geo, run.env.volume), ([-1; 3], -1));
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.env.health & k::HEALTH_DIE, k::HEALTH_DIE);
+    assert_eq!(run.env.die_dir, -1);
+    assert_eq!(run.env.geo, [5, -1, 9], "None leaves the count alone");
+    assert_eq!(run.env.volume, 32768);
+    // A zero or positive direction reads as +1 (Mathf.Sign(0) is 1).
+    let g = fsm(vec![state(&[], vec![act(12, ops::combat::INSTA_DEATH, f3::F_OWNER, vec![lit(0)])])]);
+    let mut run = Run::new(&[g], 1, 0);
+    run.env.die_dir = -1;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.env.die_dir, 1);
+}
+
+#[test]
+fn send_event_by_scale_picks_the_event_by_the_sign_of_the_scale() {
+    // SendEventByScale (owner) [target 0 (self), None, None, xScale true, E1 (+), E2 (-), space 0]; E1 -> S1, E2 -> S2.
+    let build = || {
+        fsm(vec![
+            state(
+                &[(1, 1), (2, 2)],
+                vec![act(0, ops::flow::SEND_EVENT_BY_SCALE, f3::F_OWNER, vec![lit(0), none(), none(), lit(1), ev(1), ev(2), lit(0)])],
+            ),
+            state(&[], vec![]),
+            state(&[], vec![]),
+        ])
+    };
+    let mut run = Run::new(&[build()], 3, 0);
+    run.env.scale_x = 65536;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1);
+    let mut run = Run::new(&[build()], 3, 0);
+    run.env.scale_x = -65536;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 2);
+    // A scale of 0 is not above zero: the negative event.
+    let mut run = Run::new(&[build()], 3, 0);
+    run.env.scale_x = 0;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 2);
+}
+
+#[test]
+fn string_compare_takes_equal_or_not_equal_by_the_interned_ids() {
+    // StringCompare [pool0, pool1, E1 (equal), E2 (not equal), bit0]: ids 4 and 4, then 4 and 5.
+    let build = |b: i32| {
+        let mut f = fsm(vec![
+            state(
+                &[(1, 1), (2, 2)],
+                vec![act(0, ops::flow::STRING_COMPARE, 0, vec![op(T_CONST, 0), op(T_CONST, 1), ev(1), ev(2), bit(0)])],
+            ),
+            state(&[], vec![]),
+            state(&[], vec![]),
+        ]);
+        f.pool = vec![4, b];
+        f
+    };
+    let mut run = Run::new(&[build(4)], 3, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1);
+    assert!(run.tree().bit_value(0, 0));
+    let mut run = Run::new(&[build(5)], 3, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 2);
+    assert!(!run.tree().bit_value(0, 0));
+}
+
+#[test]
+fn send_trigger2d_event_by_name_tells_the_tree_when_the_hero_enters_and_leaves() {
+    use hk_sim::fsm3 as k;
+    // Detector FSM 0 (the child's): SendTrigger2DEventByName [GameObject target (1, obj0), None, trigger 0 (enter), tag None,
+    // layer None, ALERT (E1), None] and the same for leaving (2) with event E2 ("" is None: nothing). FSM 1 (the actor's)
+    // takes E1 into S1. Entering the volume raises it through the queue.
+    let det = Fsm {
+        objs: 1,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(2, ops::events::SEND_TRIGGER2_DEVENT_BY_NAME, F_UPDATE, vec![lit(1), op(f3::T_OBJ, 0), none(), lit(0), none(), none(), ev(1), none()]),
+                act(2, ops::events::SEND_TRIGGER2_DEVENT_BY_NAME, F_UPDATE, vec![lit(1), op(f3::T_OBJ, 0), none(), lit(2), none(), none(), none(), none()]),
+            ],
+        )])
+    };
+    let actor = fsm(vec![state(&[(1, 1)], vec![]), state(&[], vec![])]);
+    let mut run = Run::new(&[det, actor], 2, 4);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(1), 0);
+    run.env.trigger = 2;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(1), 0, "inside is not entering");
+    run.env.trigger = 1;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(1), 1, "entering reached the actor's FSM");
+    // Leaving raises no event (the name is empty) and the sender stays active.
+    run.env.trigger = 4;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 0);
+    assert_eq!(k::PH_UPDATE, 1);
+}
+
+#[test]
+fn get_fsm_float_reads_a_float_of_another_fsm_of_the_tree() {
+    // FSM 0: GetFsmFloat (owner) [FSM 1, cell 1, store cell0]; a pair outside the tree (255) stores nothing; FSM 1's cell 1 holds 6.
+    let a = Fsm {
+        cells: 2,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(2, ops::events::GET_FSM_FLOAT, f3::F_OWNER, vec![lit(255), lit(0), cell(1)]),
+                act(2, ops::events::GET_FSM_FLOAT, f3::F_OWNER, vec![lit(1), lit(1), cell(0)]),
+            ],
+        )])
+    };
+    let b = Fsm { cells: 2, ..fsm(vec![state(&[], vec![])]) };
+    let mut run = Run::new(&[a, b], 1, 0);
+    run.tree().set_cell(1, 1, 6 * 65536);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 0), 6 * 65536);
+    assert_eq!(run.tree().cell(0, 1), 0);
+}
+
+#[test]
+fn fling_objects_from_global_pool_vel_draws_its_velocity_per_axis() {
+    // FlingObjectsFromGlobalPoolVel [obj0, None, None, 2, 2, x 1..4 (pool), y 15..20, variation 0, 0]: the same count draw and
+    // four draws an object as the heading form, the velocity as drawn.
+    let mut f = Fsm {
+        objs: 1,
+        ..fsm(vec![state(
+            &[],
+            vec![act(
+                8,
+                ops::object::FLING_OBJECTS_FROM_GLOBAL_POOL_VEL,
+                0,
+                vec![op(f3::T_OBJ, 0), none(), none(), lit(2), lit(2), op(T_CONST, 0), lit(4), lit(15), lit(20), lit(0), lit(0)],
+            )],
+        )])
+    };
+    f.pool = vec![65536];
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    let fl = run.env.fling;
+    assert!(fl.cartesian);
+    assert_eq!((fl.object, fl.count), (0, 2));
+    assert_eq!((fl.speed, fl.angle), ([65536, 4 * 65536], [15 * 65536, 20 * 65536]));
+    let o = fl.object(1);
+    assert!((65536..=4 * 65536).contains(&o.vel[0]) && (15 * 65536..=20 * 65536).contains(&o.vel[1]), "{o:?}");
+    // The tree's generator moved past the two objects' draws: the count draw plus eight.
+    let mut rng = 1;
+    for _ in 0..1 + 2 * 4 {
+        rng = psx_fx::NrLcg::step(rng);
+    }
+    assert_eq!(run.tree().rng(), rng);
+}
+
+#[test]
+fn the_round_five_action_types_have_arities() {
+    use hk_format::fsm3::ops::{arity, known};
+    for (family, op, n) in [
+        (0u8, ops::flow::SEND_EVENT_BY_SCALE, 8usize),
+        (0, ops::flow::STRING_COMPARE, 5),
+        (2, ops::events::GET_COLLISION2D_INFO, 7),
+        (2, ops::events::GET_FSM_FLOAT, 4),
+        (2, ops::events::SEND_TRIGGER2_DEVENT_BY_NAME, 8),
+        (8, ops::object::FLING_OBJECTS_FROM_GLOBAL_POOL_VEL, 11),
+        (8, ops::object::GET_CHILD_COUNT, 2),
+        (8, ops::object::GET_RANDOM_CHILD, 2),
+        (9, ops::audio::SET_AUDIO_VOLUME, 2),
+        (12, ops::combat::INSTA_DEATH, 2),
+        (12, ops::combat::SET_GEO_DROP, 4),
+    ] {
+        assert!(known(family, op), "family {family} op {op}");
+        assert_eq!(arity(family, op, 0), n);
+    }
+}
