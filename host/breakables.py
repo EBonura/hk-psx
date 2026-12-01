@@ -458,6 +458,42 @@ def battle_gate(sc, gid, fsm):
     }
 
 
+# A Ghost Warrior's arena gate (`Dream Gate`, FSM `Control`; Fungus1_35 holds three around No Eyes): `Init`, the start
+# state, runs `SetMeshRenderer` false, `SetCollider` false on itself and `ActivateAllChildren`, then waits for
+# `DREAM GATE CLOSE`, which only the warrior's NPC sends (Fungus1_35 `Ghost Warrior NPC` `Conversation Control`, state
+# `Ready`), and that NPC needs the Dream Nail. So on any save the port can make the gate is open: no terrain, no art.
+DREAM_GATE_FSM = 'Control'
+DREAM_GATE_SHA256 = 'cdfff4c2d823b4161eba057e54de0639d4218ec6902f9b5030d827db4dca20f5'
+DREAM_GATE_CLOSE_EVENT = 'DREAM GATE CLOSE'
+
+
+def dream_gates(sc):
+    """The game objects of the scene's Ghost Warrior arena gates, which load open and stay open in the port.
+
+    Pinned by digest and checked against the start state rather than trusted by name: another `Control` FSM on an
+    object called `Dream Gate` (the `Dream Gate Set Lock` objects every Crossroads room carries) is not one.
+    """
+    from false_knight import fsm_digest
+    found = set()
+    for typ, tree in sc.objects.values():
+        if typ != 'PlayMakerFSM' or tree['fsm']['name'] != DREAM_GATE_FSM:
+            continue
+        fsm = tree['fsm']
+        if fsm_digest(fsm, ()) != DREAM_GATE_SHA256:
+            continue
+        start = next(s for s in fsm['states'] if s['name'] == fsm['startState'])
+        if [(t['fsmEvent']['name'], t['toState']) for t in start['transitions']] != [(DREAM_GATE_CLOSE_EVENT, 'Close')]:
+            raise ValueError('Dream Gate start state no longer waits only for DREAM GATE CLOSE')
+        data = start['actionData']
+        setters = [i for i, n in enumerate(data['actionNames']) if n.rsplit('.', 1)[-1] == 'SetCollider']
+        if len(setters) != 1 or not data['actionEnabled'][setters[0]]:
+            raise ValueError('Dream Gate start state no longer turns its collider off once')
+        from focus import action_fields
+        _sets_own_collider('SetCollider', action_fields(data, setters[0]), False)
+        found.add(_local_id(tree['m_GameObject']))
+    return found
+
+
 def battle_gates(sc, errors=None):
     """Every active arena gate in the scene, each with its load-time collider.
 

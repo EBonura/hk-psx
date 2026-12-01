@@ -10,7 +10,7 @@ import blocker_terrain
 
 def report():
     blocker = {'name': 'Blocker', 'movement_supported': True, 'source': 'level50:4585',
-               'game_object': 729, 'spec_source_id': 4585}
+               'game_object': 729, 'spec_source_id': 4585, 'movement_control': {'kind': 'Blocker'}}
     return {'regions': [
         {'scene_id': 19, 'scene_file': 'level50', 'scene_name': 'X', 'actors': [blocker],
          'edge_sources': ['level50:1', 'level50:2936', 'level50:2936']},
@@ -30,6 +30,21 @@ class BlockerTerrainTests(unittest.TestCase):
         text = blocker_terrain.generate(rows, bindings)
         self.assertIn('pub static SOURCES:&[(u16,u32)]=&[(19,4585),];', text)
         self.assertIn('pub static REGIONS:&[(u16,u8,&[u16])]=&[(0,0,&[1,2]),];', text)
+
+    def test_rows_follow_the_recognizer_kind_not_the_object_name(self):
+        # Fungus1_28's Blockers are `Blocker 1` and `Blocker 2`: the admitted one is a row, the refused one is not, and
+        # an object named `Blocker` that another recognizer admitted is not a Blocker row either.
+        r = report()
+        named = {'name': 'Blocker 1', 'movement_supported': True, 'source': 'level155:8137', 'game_object': 1614,
+                 'spec_source_id': 8137, 'movement_control': {'kind': 'Blocker'}}
+        refused = {'name': 'Blocker 2', 'movement_supported': False, 'source': 'level155:8136', 'game_object': 566,
+                   'spec_source_id': 8136}
+        other = {'name': 'Blocker', 'movement_supported': True, 'source': 'level155:9', 'game_object': 9,
+                 'spec_source_id': 9, 'movement_control': {'kind': 'FsmActor'}}
+        r['regions'].append({'scene_id': 79, 'scene_file': 'level155', 'scene_name': 'Z',
+                             'actors': [named, refused, other], 'edge_sources': []})
+        self.assertEqual(blocker_terrain.blockers(r), [(19, 'level50', 'level50:4585', 729, 4585),
+                                                       (79, 'level155', 'level155:8137', 1614, 8137)])
 
     def test_a_slot_over_the_scratch_budget_is_refused(self):
         r = report()

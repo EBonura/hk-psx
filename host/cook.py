@@ -9,7 +9,7 @@ from scene import Scene
 from combat import grass_sources,nail_sources,transformed_box,generated_params
 from scenery_geometry import packet_bound, CHILD_CAPACITY
 import ramps
-from breakables import breakable_sources,bind_breakables,battle_gates as arena_gates,SOFT_TERRAIN_LAYER
+from breakables import breakable_sources,bind_breakables,battle_gates as arena_gates,dream_gates,SOFT_TERRAIN_LAYER
 from world_links import bit_enabled,tk2d_art
 from reveal_masks import reveal_mask_sources
 from materials import scenery_material
@@ -1076,11 +1076,15 @@ def cook(source=None,scene=None,region=None,output=None,shared_pixels=None,share
     # is the selector, not the layer), and the inactive object a persistent bit turns on (a vine
     # platform's Activated Plat, bound `inverted` so it is blank until the bit is set).
     soft_gates={g['gid'] for g in arena_gates(sc,[])}
+    # A Ghost Warrior's arena gate turns its own collider off in its start state and nothing the port runs closes it
+    # again (host/breakables.py `dream_gates`): Fungus1_35's three stood as walls across Stone Sanctuary.
+    open_gates=dream_gates(sc)
     for i,(typ,t) in sc.objects.items():
         if typ not in ('EdgeCollider2D','BoxCollider2D','PolygonCollider2D'):continue
         gid=t['m_GameObject']['m_PathID']
         layer=sc.gos[gid]['m_Layer']
         if not (sc.active(gid) or gid in bit_gids) or not t['m_Enabled'] or t['m_IsTrigger']:continue
+        if gid in open_gates:continue
         if layer!=8 and not (layer==SOFT_TERRAIN_LAYER and gid in soft_gates):continue
         off=t['m_Offset'];paths=[]
         if typ=='BoxCollider2D':

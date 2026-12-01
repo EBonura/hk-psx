@@ -1,0 +1,34 @@
+name walk-room-slug-shrine
+title The Lake of Unn shrine both ways and its bench: Fungus1_26's door_SlugShrine (UP) in, sit and save, get up, out by left1 to the door
+max_ticks 16000
+sync poll
+# PENDING (saved as .walk.pending so walk-compile skips it; rename to .walk once the card exists). NEEDS ITS CARD from the integration cook with the other helper's Fungus1_26 (scene 76) admitted: seed
+#   tools/seed_card.py --from-card fungus1-31-entry.mcd --output tools/cards/shrine-from-26.mcd --scene 76 \
+#     --region <chunk_id of the Fungus1_26 view holding (76.5, 15.40)> --x 76.5 --y 15.400625 --facing 1
+# door_SlugShrine is a `Door Control` door (side 5), strip x 76.92 to 79.05 at y 14.06 to 14.28: UP with the body on it.
+# Arrivals: Room_Slug_Shrine left1 at (12.5, 6.40) (the door entry stands the Knight at the gate's own x); back through
+# left1 (trigger x 11 to 12, y 5 to 9), Fungus1_26 door_SlugShrine at (77.98, 15.40). The RestBench (level36:25) is at
+# x 21.1, trigger x 19.7 to 22.5. Quirrel stands at x 26.5 (not cooked, see NOTES "f-rooms3"). Scene ids: Fungus1_26 76,
+# Room_Slug_Shrine 86.
+card shrine-from-26.mcd
+include title-continue.walk
+check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_AMBIENCE_SCENE == 76
+walk 77.98
+wait 10
+press up
+wait until HK_AMBIENCE_SCENE == 86 timeout 900
+wait until HK_GAME_MODE == 1 timeout 1800
+wait until HK_WALK_READY == 1 timeout 300
+check in-shrine x between 11.5 13.5 ; y between 6.2 6.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+probe gate-26-shrine HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+walk 21.1
+press up                                       # sit on the bench
+wait until HK_BENCH_RESTS ge 1 timeout 600
+check rested HK_BENCH_RESTS ge 1 ; HK_DEATHS == 0
+wait 120
+press cross                                    # get up
+wait until HK_WALK_READY == 1 timeout 600
+hold left until HK_AMBIENCE_SCENE == 76 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check back-at-door x between 77 79 ; y between 15.2 15.6 ; HK_DEATHS == 0
+probe gate-shrine-26 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS

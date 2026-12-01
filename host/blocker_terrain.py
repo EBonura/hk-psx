@@ -31,7 +31,8 @@ def blockers(report):
     found = {}
     for region in report['regions']:
         for actor in region['actors']:
-            if actor.get('name') != 'Blocker' or not actor.get('movement_supported'):
+            # By the recognizer's kind, not the object name: Fungus1_28's are `Blocker 1` and `Blocker 2`.
+            if not actor.get('movement_supported') or (actor.get('movement_control') or {}).get('kind') != 'Blocker':
                 continue
             key = (region['scene_id'], actor['source'])
             found.setdefault(key, (region['scene_id'], region['scene_file'], actor['source'],
