@@ -413,9 +413,10 @@ def encode_scene(scene, rows):
                          | bounded(place.get("state_offset", 0) // 4, 1024, "family actor state offset") << 10)
                 if any(abs(place[axis]) > MAX_Q16 for axis in "xy"):
                     raise ValueError("actor placement outside Q16 world bounds: " + record["source"])
-                # Word 0's second byte: the journal name its death records (host/journal.py `name_index`,
-                # 255 for none), which game/src/world.rs `actor_placement` reads back.
-                journal = name_index(record.get("journal_name"))
+                # Word 0's second byte: the journal name its death records plus one (host/journal.py
+                # `name_index`; 0 for none, so a bank without the byte records nothing), which game/src/world.rs
+                # `actor_placement` reads back.
+                journal = (name_index(record.get("journal_name")) + 1) & 0xFF
                 add_object("actor", record, bounded(place["source_id"], 1 << 32, "actor source id"),
                            flags, bounds, None,
                            (bounded(index, MAX_SCENE_ACTORS, "scene actor index") | bounded(journal, 256, "journal name") << 8,

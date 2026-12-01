@@ -141,7 +141,7 @@ def name_index(name):
     if name not in names:
         return NONE
     index = names.index(name)
-    if index >= NONE:
+    if index >= NONE - 1:
         raise ValueError('the journal lists more names than a bank byte holds')
     return index
 
@@ -336,7 +336,7 @@ def cook():
     glyphs = lambda lines_: sum(len(line.replace(' ', '')) for line in lines_)
     kill_glyphs = glyphs([kill_count[0], '999', kill_count[1]])
     titles = sorted((glyphs([r['title']]) for r in rows), reverse=True)
-    page_glyphs = (sum(titles[:LIST_ROWS]) + min(LIST_ROWS, len(rows)) + glyphs([HEADING, '<', '>'])
+    page_glyphs = (sum(titles[:LIST_ROWS]) + min(LIST_ROWS, len(rows)) + glyphs([HEADING, '<', '>']) + 1  # the portrait
                    + max((glyphs([r['title']]) + glyphs(r['desc']) + max(glyphs(r['notes']), kill_glyphs) for r in rows),
                          default=0))
     total = _count_journal_entries(source)
