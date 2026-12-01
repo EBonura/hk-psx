@@ -409,17 +409,19 @@ def encode_scene(scene, rows):
                          | (2 if place["random_start_direction"] else 0)
                          | (4 if place["start_alert"] else 0)
                          | (8 if place["start_right"] else 0)
-                         | bounded(place["rotation_quarter"], 4, "climber rotation quarter") << 8
-                         | bounded(place.get("state_offset", 0) // 4, 1024, "family actor state offset") << 10)
+                         | bounded(place["rotation_quarter"], 4, "climber rotation quarter") << 8)
                 if any(abs(place[axis]) > MAX_Q16 for axis in "xy"):
                     raise ValueError("actor placement outside Q16 world bounds: " + record["source"])
                 # Word 0's second byte: the journal name its death records plus one (host/journal.py
-                # `name_index`; 0 for none, so a bank without the byte records nothing), which game/src/world.rs
-                # `actor_placement` reads back.
+                # `name_index`; 0 for none, so a bank without the byte records nothing); its high half: the family
+                # actor's state offset in words (the flags' 16 bits could not hold it past 252 bytes: Fungus1_11's
+                # Plant Turrets). game/src/world.rs `actor_placement` reads both back.
                 journal = (name_index(record.get("journal_name")) + 1) & 0xFF
+                state_words = bounded(place.get("state_offset", 0) // 4, 1 << 16, "family actor state offset")
                 add_object("actor", record, bounded(place["source_id"], 1 << 32, "actor source id"),
                            flags, bounds, None,
-                           (bounded(index, MAX_SCENE_ACTORS, "scene actor index") | bounded(journal, 256, "journal name") << 8,
+                           (bounded(index, MAX_SCENE_ACTORS, "scene actor index") | bounded(journal, 256, "journal name") << 8
+                            | state_words << 16,
                             place["x"], place["y"]))
             else:
                 add_object("actor", record, 0xFFFFFFFF, 32, bounds)
@@ -609,6 +611,8 @@ def encode_scene(scene, rows):
                                            nf, nc, of, oc, pf, pc))
         elif section == 1:
             for source, state, kind, flags, bounds, pf, pc, extra in objects:
+                if not 0 <= flags <= 0xFFFF:
+                    raise ValueError(f"object {source} of kind {kind}: flags {flags:#x} do not fit 16 bits")
                 payload.extend(struct.pack("<IIHH4i2I3i", source, state, kind, flags,
                                            *bounds, pf, pc, *extra))
         elif section == 2:
