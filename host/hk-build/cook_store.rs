@@ -251,7 +251,7 @@ fn temp_sibling(path: &Path) -> PathBuf {
 }
 
 /// Copy `src` to the new path `dst` without writing data blocks where the volume allows it.
-fn clone_file(src: &Path, dst: &Path) -> Result<()> {
+pub(crate) fn clone_file(src: &Path, dst: &Path) -> Result<()> {
     let from = CString::new(src.as_os_str().as_bytes())?;
     let to = CString::new(dst.as_os_str().as_bytes())?;
     // SAFETY: both pointers are NUL-terminated strings that outlive the call.
@@ -272,7 +272,7 @@ fn clone_file(src: &Path, dst: &Path) -> Result<()> {
 }
 
 /// Atomically make `dst` a clone of `src`, writable by the lane (or read-only for the store).
-fn place_clone(src: &Path, dst: &Path, mode: u32) -> Result<()> {
+pub(crate) fn place_clone(src: &Path, dst: &Path, mode: u32) -> Result<()> {
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent)?;
     }
