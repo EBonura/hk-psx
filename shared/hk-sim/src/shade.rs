@@ -291,7 +291,7 @@ impl Shade {
             v[0] += psx_math::int32::mul_div_i32(dx, CHASE_FORCE, length as i32);
             v[1] += psx_math::int32::mul_div_i32(dy, CHASE_FORCE, length as i32);
         }
-        clamp_magnitude(&mut v, CHASE_SPEED_MAX);
+        crate::fixed::clamp_magnitude(&mut v, CHASE_SPEED_MAX);
         self.velocity = v;
     }
     /// Fly's ATTACK and Position's END: `Quake?` and `Scream?` fall through at
@@ -658,21 +658,6 @@ fn ease_in_out_cubic(t: i32) -> i32 {
     } else {
         ONE - cube(2 * (ONE - t)) / 2
     }
-}
-/// Vector2.ClampMagnitude: scale down only when longer than `max`.
-fn clamp_magnitude(v: &mut [i32; 2], max: i32) {
-    let (x, y) = (v[0] >> 8, v[1] >> 8);
-    let limit = max >> 8;
-    let square = crate::fixed::sum_sq(x, y);
-    if square <= crate::fixed::square(limit) {
-        return;
-    }
-    // The truncated >>8 magnitude underestimates, so bias the divisor up by one
-    // to keep the scaled result at or under `max` when it is measured again.
-    let length = square.isqrt().max(1) + 1;
-    // limit and length come from i32 values shifted by 8, so both fit i32.
-    v[0] = psx_math::int32::mul_div_i32(v[0], limit, length as i32);
-    v[1] = psx_math::int32::mul_div_i32(v[1], limit, length as i32);
 }
 
 #[cfg(test)]

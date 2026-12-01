@@ -740,6 +740,43 @@ def shaman_stone(source):
             'x': _ratio(x), 'y': _ratio(y)}
 
 
+def glowing_womb(source):
+    """Charm 22: the Knight's `Hatchling Spawn` (on `Charm Effects`) and the `Knight Hatchling` it spawns.
+
+    `Check Equipped` tests `equippedCharm_22`; `Equipped` waits `Hatch Time`; `Can Hatch?` compares `MPCharge` with
+    `Soul Cost`; `Check Count` compares the live count with `Hatchling Max`; `Hatch` sends `TakeMP(Soul Cost)` and spawns
+    the prefab, whose `KnightHatchling.normalDetails.damage` is what its `DamageEnemies` deals while it attacks. The
+    guest's hatchling machine (shared/hk-sim hatchling.rs) carries the script's own constants.
+    """
+    file = source.file('resources.assets')
+    _, fsm = _fsm_named(source, 'Hatchling Spawn')
+    states = _states(fsm)
+    gate = _actions(states['Check Equipped'], 'PlayerDataBoolTest')
+    assert len(gate) == 1 and _named(gate[0]['boolName']) == 'equippedCharm_22' and gate[0]['isTrue'] == 'EQUIPPED', \
+        'Hatchling Spawn no longer tests charm 22'
+    variables = {v['name']: v['value'] for kind in ('floatVariables', 'intVariables') for v in fsm['variables'][kind]}
+    wait = _actions(states['Equipped'], 'Wait')
+    assert len(wait) == 1 and _named(wait[0]['time']) == 'Hatch Time', 'Equipped no longer waits Hatch Time'
+    soul = _actions(states['Can Hatch?'], 'IntCompare')
+    assert len(soul) == 1 and _named(soul[0]['integer1']) == 'MP' and _named(soul[0]['integer2']) == 'Soul Cost' \
+        and soul[0]['lessThan'] == 'CANCEL', 'Can Hatch? no longer compares MPCharge with Soul Cost'
+    count = _actions(states['Check Count'], 'IntCompare')
+    assert len(count) == 1 and _named(count[0]['integer2']) == 'Hatchling Max' and count[0]['lessThan'] == 'FINISHED', \
+        'Check Count no longer compares with Hatchling Max'
+    hatch = states['Hatch']['actionData']
+    names = [_short(n) for n in hatch['actionNames']]
+    assert names[:1] == ['SendMessage'] and 'SpawnObjectFromGlobalPool' in names, f'Hatch is now {names}'
+    spawned = action_fields(hatch, names.index('SpawnObjectFromGlobalPool'), objects=True)['gameObject']['value']
+    prefab = source.read(source.ref(file, spawned))
+    assert prefab['m_Name'] == 'Knight Hatchling', prefab['m_Name']
+    script = next(source.read(c) for c in (source.ref(file, x['component']) for x in prefab['m_Component'])
+                  if c.type.name == 'MonoBehaviour' and source.typename(c) == 'KnightHatchling')
+    hatch_time = variables['Hatch Time']
+    return {'hatch_ticks': round(hatch_time * 60), 'hatch_time': hatch_time, 'soul_cost': variables['Soul Cost'],
+            'max': variables['Hatchling Max'], 'damage': script['normalDetails']['damage'],
+            'prefab': source.sid(source.ref(file, spawned))}
+
+
 # Why each charm the cook cannot express is left unequippable. Every entry names
 # the port system that is missing, not the charm's flavour.
 UNIMPLEMENTED = {
@@ -753,7 +790,6 @@ UNIMPLEMENTED = {
     15: 'enemy knockback is per-actor recoil in hk-sim, with no hero modifier',
     16: 'no dash shadow damage volume',
     17: 'no spore cloud actor',
-    22: 'no Hatchling minion actor',
     26: 'no nail art charge in the port',
     27: 'Joni’s Blessing converts every mask to Lifeblood, which the mask HUD '
         'and Focus healing rules do not model',
@@ -818,6 +854,10 @@ def _effect(charm_id, shell, bonuses, heart, nails, grub, numeric):
         # `Thorn Counter`: as a hit's recoil ends, `Thorn Hit` strikes around the Knight for PlayerData `nailDamage`
         # (`set_thorn_damage`), the nail before Fragile Strength. No freeze, art or sound here (frame.rs `thorns_due`).
         return 'Effect::Thorns'
+    if charm_id == 22:
+        w = numeric['glowing_womb']
+        return 'Effect::Womb{hatch_ticks:%d,soul_cost:%d,max:%d,damage:%d}' % (
+            w['hatch_ticks'], w['soul_cost'], w['max'], w['damage'])
     return None
 
 
@@ -1260,6 +1300,7 @@ def source_charm_values(source, assembly, scenes):
         'shaman_stone': shaman_stone(source),
         'slash_size': slash_size(source, bodies),
         'nail_pivots': nail_pivots(source, hero),
+        'glowing_womb': glowing_womb(source),
     }
     # CalculateNotchesUsed is the source's own notch sum, and RefreshOvercharm
     # its own overcharm predicate; both must agree with the FSM contract above.

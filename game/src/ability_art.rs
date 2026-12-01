@@ -21,15 +21,16 @@ static DATA: &[u8] = include_bytes!(concat!(
 ));
 /// The carried module of each streamed pack, in `STREAM_PACKS` order
 /// (host/ability_art.py): the Death clip, the respawn clips, the ability effects, Desolate Dive's
-/// and Howling Wraiths' art, then Thorns of Agony's counter.
+/// and Howling Wraiths' art, Thorns of Agony's counter, then Glowing Womb's hatchlings.
 #[cfg(not(test))]
-const STREAMS: [usize; 6] = [
+const STREAMS: [usize; 7] = [
     crate::modules::ART_DEATH,
     crate::modules::ART_WAKE,
     crate::modules::ART_FX,
     crate::modules::ART_FX_SPELL,
     crate::modules::ART_SPELL,
     crate::modules::ART_THORNS,
+    crate::modules::ART_WOMB,
 ];
 /// Bytes of one streamed frame record at the head of a pack: the guest `Frame` field for field
 /// (offset u32, width and height u16, palette u32, four bounds i32).
@@ -113,7 +114,10 @@ pub const SCREAM: usize = 49;
 pub const SCREAM_END: usize = 50;
 /// Thorns of Agony's counter (`Thorn Counter`'s `Counter Start`), the `art_thorns` pack.
 pub const THORN_ATTACK: usize = 51;
-const _: () = assert!(ABILITY_CLIPS.len() == THORN_ATTACK + 1 && STREAM_PACKS.len() == 6);
+/// Glowing Womb's hatchling (the `art_womb` pack): every distinct sprite of its clips once, which `WOMB_CLIPS` and
+/// `WOMB_SEQUENCE` play (game/src/womb.rs).
+pub const KNIGHT_HATCHLING: usize = 52;
+const _: () = assert!(ABILITY_CLIPS.len() == KNIGHT_HATCHLING + 1 && STREAM_PACKS.len() == 7);
 
 /// Above every Shade key, which are themselves above every room texture table.
 pub const KEY_BASE: u16 = crate::shade::KEY_BASE + crate::shade::SHADE_FRAMES.len() as u16;
@@ -162,6 +166,7 @@ fn pack(k: usize) -> Option<&'static [u8]> {
             &include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/art-fx-spell.hk"))[..],
             &include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/art-spell.hk"))[..],
             &include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/art-thorns.hk"))[..],
+            &include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/art-womb.hk"))[..],
         ]
         .get(k)
         .copied()

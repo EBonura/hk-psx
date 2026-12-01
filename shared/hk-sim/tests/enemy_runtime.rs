@@ -588,6 +588,10 @@ mod audio {
         crate::boss_effects::record("swing voice");
     }
 }
+/// Glowing Womb's target list: no hatchlings in these fixtures.
+mod womb {
+    pub fn note_target(_slot: usize, _source_id: u32, _origin: [i32; 2], _bounds: [i32; 4]) {}
+}
 /// The boss name cards; only the two titles the bosses ask for.
 mod title_card {
     pub const FALSE_KNIGHT: u8 = 0;

@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 mod disc;
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 /// Optional carried packs `HK_FX_FIT` holds a bit for in each of its three rows (game/src/modules.rs `fx_fit`).
-const FX_FIT_PACKS: usize = 4;
+const FX_FIT_PACKS: usize = 5;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn owner<'a>(symbols: &[Symbol<'a>], section: usize, site: u32) -> Result<Symbol<'a>> {
@@ -661,8 +661,8 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
     }
     // The guest decides which optional carried packages (the Knight's ability effects) it asks for into a
     // scene (`modules::fx_fit`): `HK_FX_FIT`, per manifest scene (a u16), one bit for each optional pack that fits
-    // beside the scene's own modules and the Death and respawn clips (bits 0 to 3) or beside those and the
-    // Shade's art too (bits 4 to 7), or beside the room less the modules its boss retires (bits 8 to 11; modules.rs `retire_boss`), filled in
+    // beside the scene's own modules and the Death and respawn clips (bits 0 to 4) or beside those and the
+    // Shade's art too (bits 5 to 9), or beside the room less the modules its boss retires (bits 10 to 14; modules.rs `retire_boss`), filled in
     // the order the packs are listed, so a later pack never takes the room of an earlier one.
     {
         let scenes = config["room_scenes"].as_array().ok_or("room_scenes")?;
@@ -691,7 +691,7 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
             })
             .collect::<std::result::Result<_, Box<dyn std::error::Error>>>()?;
         if optional.len() > FX_FIT_PACKS {
-            return Err("HK_FX_FIT holds four optional packs".into());
+            return Err("HK_FX_FIT holds five optional packs".into());
         }
         let retire: Vec<u64> = config["retire"]
             .as_array()

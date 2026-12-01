@@ -202,13 +202,19 @@ pub fn tick(
         facing: hit.facing,
         magnitude: crate::ONE,
     });
-    let thorns = attacks.iter().find(|h| h.source == hk_sim::hero_attack::Source::Thorns).map(|hit| Strike {
-        polygon: hit.points(),
-        kind: 0,
-        damage: hit.damage as i32,
-        facing: 0,
-        magnitude: THORN_MAGNITUDE,
-    });
+    // A Glowing Womb hatchling's `Damager` is Generic as well (its `magnitudeMult` 0: no recoil), and takes the same slot on
+    // a tick Thorns did not strike.
+    let thorns = attacks
+        .iter()
+        .find(|h| h.source == hk_sim::hero_attack::Source::Thorns)
+        .or_else(|| attacks.iter().find(|h| h.source == hk_sim::hero_attack::Source::Hatchling))
+        .map(|hit| Strike {
+            polygon: hit.points(),
+            kind: 0,
+            damage: hit.damage as i32,
+            facing: 0,
+            magnitude: if hit.source == hk_sim::hero_attack::Source::Thorns { THORN_MAGNITUDE } else { 0 },
+        });
     let ball = attacks.iter().find(|h| h.source == hk_sim::hero_attack::Source::Fireball).map(|hit| hit.outlined());
     let spell = ball.as_ref().map(|hit| Strike {
         polygon: hit.points(),
@@ -237,6 +243,10 @@ pub fn tick(
     // keeping it linked for her cost 1,768 bytes of resident code.
     let (edges, _) = super::actor_edges(world, region, room, region, room);
     let edge = |i: usize| edges.get(i).copied().unwrap_or([0; 4]);
+    // Her collider for a Glowing Womb hatchling's range and damager (game/src/womb.rs), as the actors publish theirs.
+    if let Some(b) = s.fight.hurt_box() {
+        crate::womb::note_target(usize::MAX, 0, [b[0] / 2 + b[2] / 2, b[1] / 2 + b[3] / 2], b);
+    }
     s.fight.step(&input, room.counts[5], &edge, &mut |e| {
         if let Effect::Persist { field, value } = e {
             if field == hf::field::HORNET1_DEFEATED && value != 0 {

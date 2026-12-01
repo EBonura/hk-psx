@@ -37,6 +37,8 @@ pub struct HeroParams {
     pub fury: (u16, u16, u16),
     /// Thorns of Agony's strike damage (PlayerData `nailDamage`); 0 is off.
     pub thorns: u16,
+    /// Glowing Womb's `Hatchling Spawn` and hatchling numbers; `WombParams::OFF` without the charm.
+    pub womb: crate::hatchling::WombParams,
 }
 impl HeroParams {
     /// A slash's damage at `health`: Fury of the Fallen's `RoundToInt(damage * multiplier)`

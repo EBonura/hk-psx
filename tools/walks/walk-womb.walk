@@ -1,0 +1,33 @@
+name walk-womb
+title Glowing Womb equipped, King's Pass: one nail hit on the Crawler fills the vessel past 8, Hatchling Spawn hatches one hatchling for 8 SOUL, it flies at the Crawler, bursts on it for 9 and kills it
+max_ticks 12000
+sync poll
+# charms-kp-womb.mcd is charms-kp-fury.mcd's seeded record (tools/seed_card.py from secret-kp.mcd: Tutorial_01, scene 0, region 17, the pit's
+# far rim at (120.0, 11.39) beside the Crawler there, HK_CRAWLER_*), then hks6 with Glowing Womb (charm 22) owned and equipped
+# (port.gotCharm_1to32 = port.equippedCharm_1to32 = 2097152). The Crawler has 8 masks of health: the nail's 5 leaves it 3, the hatchling's 9 kills it.
+# HK_WOMB_HATCHED counts `Hatch` (each spends `Soul Cost` 8, HK_WOMB_SOUL_SPENT), HK_WOMB_LIVE the hatchlings alive, HK_WOMB_ATTACKS the
+# targets taken, HK_WOMB_HITS the bursts, HK_WOMB_ENEMY_HITS and HK_WOMB_KILLS the hits and kills the shared enemy path took from them.
+card charms-kp-womb.mcd
+include title-continue.walk
+check start HK_HEALTH == 5 ; HK_CHARMS_EQUIPPED == 1 ; HK_SOUL == 0 ; HK_WOMB_LIVE == 0 ; HK_WOMB_HATCHED == 0 ; HK_ENEMY_HITS == 0 ; HK_CHEATS == 0
+# No SOUL, no hatch: `Can Hatch?` cancels back to `Equipped` every 4 s.
+wait 300
+check no-soul HK_WOMB_HATCHED == 0 ; HK_WOMB_LIVE == 0
+# One nail hit on the Crawler: up to it from whichever side it is on, then a swing that way.
+loop strike until expr u32(HK_ENEMY_HITS) >= 1 max 60 timeout 4000
+hold right until expr i32(HK_CRAWLER_X) < i32(HK_PLAYER_X) + 98304 || u32(HK_ENEMY_HITS) >= 1 timeout 90
+hold left until expr i32(HK_CRAWLER_X) > i32(HK_PLAYER_X) - 98304 || u32(HK_ENEMY_HITS) >= 1 timeout 90
+press square for 2 rest 24
+end
+check struck HK_ENEMY_HITS == 1 ; HK_ENEMY_KILLS == 0 ; HK_SOUL >= 8 ; HK_WOMB_HATCHED == 0
+# The next `Hatch Time` (at most 4 s) hatches one at the Knight for 8 SOUL.
+wait until HK_WOMB_HATCHED == 1 timeout 300
+wait 12
+check hatching HK_WOMB_LIVE == 1 ; HK_WOMB_SOUL_SPENT == 8 ; HK_WOMB_DRAWN >= 1
+# It follows, sees the Crawler within 10.99, attacks and bursts on it.
+wait until HK_WOMB_HITS >= 1 timeout 900
+check burst HK_WOMB_HITS == 1 ; HK_WOMB_ATTACKS >= 1 ; HK_WOMB_HATCHED == 1
+wait 6
+check killed HK_WOMB_KILLS == 1 ; HK_WOMB_ENEMY_HITS == 1 ; HK_ENEMY_KILLS == 1 ; expr u32(HK_ENEMY_HITS) == 2 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+wait 24
+check gone HK_WOMB_LIVE == 0 ; HK_WOMB_HATCHED == 1 ; HK_DEATHS == 0

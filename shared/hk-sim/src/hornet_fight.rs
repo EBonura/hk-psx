@@ -330,6 +330,13 @@ impl Fight {
         e.pos[0] = e.pos[0].clamp(lo, hi);
     }
 
+    /// The box a hit must reach on her (her HealthManager's collider), while one can land: the box `receive` tests.
+    pub fn hurt_box(&self) -> Option<[i32; 4]> {
+        let e = self.boss.world.ent[0];
+        (self.phase == Phase::Fighting && e.on(flag::COLLIDER) && self.boss.world.active_in_hierarchy(0))
+            .then(|| world_box(&self.boss.world, 0))
+    }
+
     #[cfg_attr(target_arch = "mips", optimize(size))]
     /// A nail strike against the boss's collider (the HealthManager) and the Encounter's box (`ATTACKED`).
     fn strike(&mut self, s: &Strike<'_>, sink: &mut impl FnMut(Effect)) {
