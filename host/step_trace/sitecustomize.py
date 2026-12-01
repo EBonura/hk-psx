@@ -257,6 +257,13 @@ def _install(trace_dir):
                 a.startswith('-') or os.path.realpath(a).rstrip(sep) + sep in ignored
                 or os.path.realpath(a).startswith(ignored) for a in argv[1:]):
             return {'kind': 'interpreter-query', 'argv': argv}
+        # archspec (imported with the packages) reads the CPU's identity: the same machine
+        # answers the same, and no step's bytes depend on it.
+        if program == 'sysctl' and all(a in ('-i', '-n') or (a.startswith(('machdep.', 'hw.')) and '=' not in a)
+                                       for a in argv[1:]):
+            return {'kind': 'interpreter-query', 'argv': argv}
+        if program == 'uname' and all(a.startswith('-') for a in argv[1:]):
+            return {'kind': 'interpreter-query', 'argv': argv}
         if program == 'cargo' and argv[1:2] == ['run']:
             return {'kind': 'cargo-run', 'argv': argv}
         return None
