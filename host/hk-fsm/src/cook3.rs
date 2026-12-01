@@ -728,6 +728,7 @@ pub fn cook_all(root: &std::path::Path) -> Result<()> {
     cook_vengeflies3(root)?;
     crate::enemy_family::cook_families(root)?;
     cook_walker_families(root)?;
+    crate::critter::cook_critters(root)?;
     cook_hornet3(root)?;
     cook_scripts3(root)
 }

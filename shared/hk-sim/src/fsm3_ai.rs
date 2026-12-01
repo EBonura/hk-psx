@@ -46,6 +46,12 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         let v = set && c.env().can_see_hero;
         c.set_bit(1, v);
         r_stateless(c.flags)
+    } else if op == ai::CHECK_TARGET_DIRECTION {
+        check_target_direction(c)
+    } else if op == ai::FACE_ANGLE {
+        // FaceAngle [gameObject, angleOffset]: the transform turned to the velocity's angle. The port draws its sprites unrotated,
+        // so the angle goes nowhere. Finished unless every frame.
+        r_stateless(c.flags)
     } else if op == ai::DISTANCE_BETWEEN_POINTS2_D {
         // DistanceBetweenPoints2D [distanceResult, point1, point2]: Vector2.Distance.
         let (a, b) = ([c.comp(1, 0), c.comp(1, 1), 0], [c.comp(2, 0), c.comp(2, 1), 0]);
@@ -300,4 +306,30 @@ fn chase_object(c: &mut Ctx<'_, '_>) -> u16 {
         e.vel[axis] = (e.vel[axis] + step).clamp(-speed_max, speed_max);
     }
     R_CONT
+}
+
+/// CheckTargetDirection [gameObject, target, aboveEvent, belowEvent, rightEvent, leftEvent, aboveBool, belowBool, rightBool,
+/// leftBool]: in the IL's order right, left, above, below, each bool takes whether the target is that way (strictly) and the
+/// side's event is raised; the first raised is this action's, any later one is queued after the pass.
+#[inline(never)]
+fn check_target_direction(c: &mut Ctx<'_, '_>) -> u16 {
+    let b = c.skip();
+    let (me, you) = (c.target(), c.obj(b));
+    let (a, t) = (c.env().position_of(me), c.env().position_of(you));
+    // Operand offsets of (event, bool) from `b`, in the order the original tests them.
+    let sides = [(3u8, t[0] > a[0]), (4, t[0] < a[0]), (1, t[1] > a[1]), (2, t[1] < a[1])];
+    let mut first = NONE8;
+    for (k, on) in sides {
+        c.set_bit(b + 4 + k, on);
+        let e = c.event(b + k);
+        if on && e != NONE8 {
+            if first == NONE8 {
+                first = e;
+            } else {
+                let f = c.f;
+                c.send(e, f, 0);
+            }
+        }
+    }
+    crate::fsm3::r_with(r_stateless(c.flags) & crate::fsm3::R_FIN != 0, first)
 }

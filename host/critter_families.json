@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "note": "Critter families on the HKFSM03 kernel (shared/hk-sim pigeon_fsm.rs; host/hk-fsm critter.rs). A row names the controller kind whose placements it takes, the FSMs of the placement's tree (`on`: the child GameObject, empty for the root) in bank order, which tree clips stand for the controller's clips, the child whose trigger volume is the hero's (`trigger_on`), and the switch: with `interpreter` true a dev build (feature dev-ram-8m) runs the tree instead of the hand-written controller.",
+  "families": [
+    {
+      "name": "pigeon",
+      "kind": "Pigeon",
+      "fsms": [
+        {"on": "", "name": "Pigeon"},
+        {"on": "Hero Range", "name": "FSM"},
+        {"on": "Enemy Range", "name": "FSM"},
+        {"on": "Waker", "name": "Activate"}
+      ],
+      "clips": {"idle1": "Idle 01", "idle2": "Idle 02", "idle3": "Idle 03", "fly": "Fly"},
+      "trigger_on": "Hero Range",
+      "interpreter": false
+    }
+  ]
+}

@@ -35,7 +35,9 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         // Trigger2dEvent [triggerType, gameObject, collideTag, sendEvent, store]: the hero entering (0),
         // inside (1) or leaving (2) the owner's trigger volume, as the actor says this tick. It stays active.
         let kind = c.int(0) as u8 & 3;
-        if c.env().trigger & (1 << kind) != 0 {
+        let f = c.f;
+        let e = c.env();
+        if (f >= 8 || (e.trigger_fsms >> f) & 1 != 0) && e.trigger & (1 << kind) != 0 {
             return r_event(c.event(3));
         }
         R_CONT

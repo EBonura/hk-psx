@@ -59,6 +59,7 @@ pub mod moss_charger;
 pub mod moss_knight;
 pub mod moss_walker;
 pub mod pigeon;
+pub mod pigeon_fsm;
 pub mod runner;
 pub mod runner_audio;
 pub mod runner_senses;

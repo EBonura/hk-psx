@@ -1287,17 +1287,70 @@ struct PigeonRuntime {
     /// Ticks until the generic range `FSM`'s one `Check` (`Pause` waits a frame), 0 for a bird without one
     /// (the placement's start-alert flag says it carries one; host/pigeon.py).
     near_gone: u8,
+    /// The placement's original trees (hk_sim::pigeon_fsm), which drive the bird instead of `controller` when
+    /// host/critter_families.json switches the family on (dev builds only): a handle on `walker_trees`.
+    #[cfg(feature = "dev-ram-8m")]
+    tree: Option<walker_trees::Handle>,
 }
 impl PigeonRuntime {
     fn clip(&self, spec: &ActorSpec) -> u16 {
         let ActorController::Pigeon { clips } = spec.controller else {
             panic!("Pigeon runtime with other metadata")
         };
-        match self.controller.clip().slot() {
+        let clip = self.bird_clip();
+        match clip.slot() {
             Some(slot) => clips[slot],
-            None if self.controller.clip() == hk_sim::pigeon::Clip::Fly => spec.turn_clip,
+            None if clip == hk_sim::pigeon::Clip::Fly => spec.turn_clip,
             None => spec.walk_clip,
         }
+    }
+    /// The clip, phase and mirror the bird shows: its trees' when they drive it, else the controller's.
+    fn bird_clip(&self) -> hk_sim::pigeon::Clip {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(h) = self.tree {
+            return walker_trees::get_pigeon(h).map_or(hk_sim::pigeon::Clip::Idle1, |t| t.clip());
+        }
+        self.controller.clip()
+    }
+    fn phase(&self) -> hk_sim::pigeon::Phase {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(h) = self.tree {
+            return walker_trees::get_pigeon(h).map_or(hk_sim::pigeon::Phase::Gone, |t| t.phase());
+        }
+        self.controller.phase()
+    }
+    fn facing(&self) -> i32 {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(h) = self.tree {
+            return walker_trees::get_pigeon(h).map_or(-1, |t| t.facing());
+        }
+        self.controller.facing()
+    }
+    fn velocity(&self) -> [i32; 2] {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(h) = self.tree {
+            return walker_trees::get_pigeon(h).map_or([0; 2], |t| t.velocity());
+        }
+        self.controller.velocity()
+    }
+    fn leave(&mut self) {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(t) = self.tree.and_then(walker_trees::get_pigeon) {
+            // hk_sim::pigeon_fsm rides the `pigeon` module.
+            if crate::modules::require(crate::modules::PIGEON) {
+                t.leave();
+            }
+        }
+        self.controller.leave();
+    }
+    fn die(&mut self) {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(t) = self.tree.and_then(walker_trees::get_pigeon) {
+            if crate::modules::require(crate::modules::PIGEON) {
+                t.die();
+            }
+        }
+        self.controller.die();
     }
 }
 /// One member of a Hatcher's cage. `Inert` is the parked state and costs one
@@ -1710,6 +1763,10 @@ fn fsm3_ready(family: usize, tree: psx_math::Mask64) -> bool {
 #[cfg(feature = "dev-ram-8m")]
 #[no_mangle]
 pub static mut HK_WALKER_TREE_TICKS: u32 = 0;
+/// Birds a critter family's tree sent flying (dev builds; tools/walks/walk-pigeon-tree.walk).
+#[cfg(feature = "dev-ram-8m")]
+#[no_mangle]
+pub static mut HK_CRITTER_TREE_FLIGHTS: u32 = 0;
 /// A Walker family placement's original tree with the shared Walker, when host/walker_families.json switches its family on
 /// (dev builds); None leaves the controller in charge. The room carries the tree's action modules whenever the switch is on
 /// (host/code_modules.py WALKER_TREE), so a missing one is counted (HK_MODULE_MISSING) and the controller is left in charge.
@@ -1731,61 +1788,111 @@ fn walker_tree(
     let trigger = hk_sim::walker_fsm::trigger_ticks(&params);
     hk_sim::walker_fsm::WalkerFsm::new(scene, source, walker, facing, trigger, seed).map(walker_trees::put)
 }
-/// The dev build's Walker family trees (hk_sim::walker_fsm::WalkerFsm, about 150 bytes each), outside the actors: a runtime slot
-/// is held to the widest controller's size (the assertion on `Runtime`), so a Runner keeps a handle. One entry per live tree;
+/// A Pigeon placement's original trees, when host/critter_families.json switches its family on (dev builds); None leaves the
+/// controller in charge. The room carries the trees' action modules whenever the switch is on (host/code_modules.py
+/// CRITTER_TREE), so a missing one is counted (HK_MODULE_MISSING) and the controller is left in charge.
+#[cfg(feature = "dev-ram-8m")]
+fn pigeon_tree(scene: usize, source: u32, facing: i8, seed: u32) -> Option<walker_trees::Handle> {
+    if !crate::modules::require(crate::modules::PIGEON)
+        || !matches!(hk_sim::pigeon_fsm::family_of(scene, source), Some((_, true)))
+        || !crate::modules::require_all(crate::modules::FSM3_CRITTERS)
+    {
+        return None;
+    }
+    hk_sim::pigeon_fsm::PigeonFsm::new(scene, source, facing, seed).map(walker_trees::put_pigeon)
+}
+/// The dev build's Walker and critter family trees (hk_sim::walker_fsm::WalkerFsm, about 150 bytes each; hk_sim::pigeon_fsm::
+/// PigeonFsm, about 280), outside the actors: a runtime slot is held to the widest controller's size (the assertion on
+/// `Runtime`), so a Runner or a Pigeon keeps a handle. One entry per live tree;
 /// a new tree takes a free entry or the one stepped longest ago, and bumps its generation, so an actor whose entry was taken
 /// finds nothing (and its Runner stands still) rather than another actor's tree. The table has room for every actor slot
 /// and half as many again, so a scene's Runners never compete with each other. Dev builds only: retail Runners run their
 /// controller, and a family switched over for good moves its trees to the room's state block like the compact families'.
 #[cfg(feature = "dev-ram-8m")]
 mod walker_trees {
+    use hk_sim::pigeon_fsm::PigeonFsm;
     use hk_sim::walker_fsm::WalkerFsm;
-    const ENTRIES: usize = hk_sim::MAX_ACTORS + hk_sim::MAX_ACTORS / 2;
     /// An entry and the generation it had when the tree was put there.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct Handle {
         entry: u8,
         generation: u16,
     }
-    struct Entry {
+    struct Entry<T> {
         generation: u16,
         /// The step clock when the tree was last reached (0: free).
         stamp: u32,
-        tree: Option<WalkerFsm>,
+        tree: Option<T>,
     }
-    static mut TABLE: [Entry; ENTRIES] = [const { Entry { generation: 0, stamp: 0, tree: None } }; ENTRIES];
+    /// One table of trees of one kind.
+    struct Table<T, const N: usize>([Entry<T>; N]);
+    impl<T, const N: usize> Table<T, N> {
+        const fn new() -> Self {
+            Self([const { Entry { generation: 0, stamp: 0, tree: None } }; N])
+        }
+        fn put(&mut self, tree: T) -> Handle {
+            let now = tick();
+            let entry = (0..N).min_by_key(|&i| if self.0[i].tree.is_none() { 0 } else { self.0[i].stamp }).unwrap_or(0);
+            let e = &mut self.0[entry];
+            e.generation = e.generation.wrapping_add(1);
+            e.stamp = now;
+            e.tree = Some(tree);
+            Handle { entry: entry as u8, generation: e.generation }
+        }
+        fn get(&mut self, h: Handle) -> Option<&mut T> {
+            let now = tick();
+            let e = &mut self.0[h.entry as usize];
+            if e.generation != h.generation {
+                return None;
+            }
+            e.stamp = now;
+            e.tree.as_mut()
+        }
+    }
+    static mut WALKERS: Table<WalkerFsm, { hk_sim::MAX_ACTORS + hk_sim::MAX_ACTORS / 2 }> = Table::new();
+    static mut PIGEONS: Table<PigeonFsm, { hk_sim::MAX_ACTORS }> = Table::new();
     static mut CLOCK: u32 = 0;
-    fn table() -> &'static mut [Entry; ENTRIES] {
-        // SAFETY: the simulation is single-threaded and no reference outlives the call that took it.
-        unsafe { &mut *core::ptr::addr_of_mut!(TABLE) }
+    /// The edges of the room the actor being advanced is in (`advance_in_view` sets them before each actor).
+    static mut TERRAIN: (*const [i32; 4], usize) = (core::ptr::null(), 0);
+    pub fn set_terrain(edges: &'static [[i32; 4]]) {
+        // SAFETY: single-threaded.
+        unsafe { TERRAIN = (edges.as_ptr(), edges.len()) }
+    }
+    pub fn terrain() -> &'static [[i32; 4]] {
+        // SAFETY: the pointer came from a 'static slice in `set_terrain` (the actor edge cache, read before its next fill).
+        unsafe {
+            if TERRAIN.0.is_null() {
+                &[]
+            } else {
+                core::slice::from_raw_parts(TERRAIN.0, TERRAIN.1)
+            }
+        }
     }
     fn tick() -> u32 {
-        // SAFETY: as above.
+        // SAFETY: the simulation is single-threaded.
         unsafe {
             CLOCK = CLOCK.wrapping_add(1).max(1);
             CLOCK
         }
     }
-    /// Keep `tree` and hand back its handle.
+    /// Keep a Walker family tree and hand back its handle.
     pub fn put(tree: WalkerFsm) -> Handle {
-        let now = tick();
-        let t = table();
-        let entry = (0..ENTRIES).min_by_key(|&i| if t[i].tree.is_none() { 0 } else { t[i].stamp }).unwrap_or(0);
-        let e = &mut t[entry];
-        e.generation = e.generation.wrapping_add(1);
-        e.stamp = now;
-        e.tree = Some(tree);
-        Handle { entry: entry as u8, generation: e.generation }
+        // SAFETY: single-threaded, and no reference into the table outlives the call that took it.
+        unsafe { (*core::ptr::addr_of_mut!(WALKERS)).put(tree) }
     }
-    /// The tree behind `h`, if no newer tree has taken its entry.
+    /// The Walker family tree behind `h`, if no newer tree has taken its entry.
     pub fn get(h: Handle) -> Option<&'static mut WalkerFsm> {
-        let now = tick();
-        let e = &mut table()[h.entry as usize];
-        if e.generation != h.generation {
-            return None;
-        }
-        e.stamp = now;
-        e.tree.as_mut()
+        // SAFETY: as above.
+        unsafe { (*core::ptr::addr_of_mut!(WALKERS)).get(h) }
+    }
+    /// The same for the critter families' trees (hk_sim::pigeon_fsm).
+    pub fn put_pigeon(tree: PigeonFsm) -> Handle {
+        // SAFETY: as above.
+        unsafe { (*core::ptr::addr_of_mut!(PIGEONS)).put(tree) }
+    }
+    pub fn get_pigeon(h: Handle) -> Option<&'static mut PigeonFsm> {
+        // SAFETY: as above.
+        unsafe { (*core::ptr::addr_of_mut!(PIGEONS)).get(h) }
     }
 }
 /// One controller runtime per actor; Crawler retains its original graph state.
@@ -2506,6 +2613,8 @@ impl Actor {
                     ),
                     animation_tick: 0,
                     near_gone: if placement.start_alert { 2 } else { 0 },
+                    #[cfg(feature = "dev-ram-8m")]
+                    tree: pigeon_tree(scene, placement.source_id, placement.initial_direction as i8, seed),
                 }),
                 ActorController::HornetEncounter { sighting, .. } => {
                     Runtime::HornetEncounter(hornet_encounter::Sighted::new(sighting, spec.walk_clip))
@@ -2813,6 +2922,9 @@ impl Actor {
         unsafe {
             ACTOR_SLOT = slot;
         }
+        // The light tier's RayCast2d reads the room's edges as a slice (dev builds' trees, `walker_trees::terrain`).
+        #[cfg(feature = "dev-ram-8m")]
+        walker_trees::set_terrain(edges);
         self.advance_body(spec, active_room, count, terrain(edges), context, emit);
         unsafe {
             ACTOR_SLOT = EDGE_SLOTS;
@@ -4028,7 +4140,7 @@ impl Actor {
         context: RunnerContext,
     ) {
         use hk_sim::pigeon::{Action, Phase, WORLD_EDGE};
-        if matches!(bird.controller.phase(), Phase::Gone | Phase::Dead) {
+        if matches!(bird.phase(), Phase::Gone | Phase::Dead) {
             return;
         }
         // `Check`: DestroySelf with the hero within `Distance`, compared once (not everyFrame).
@@ -4041,13 +4153,18 @@ impl Actor {
                     hk_sim::pigeon::NEAR_GONE,
                 )
             {
-                bird.controller.leave();
+                bird.leave();
                 return;
             }
         }
         bird.animation_tick = bird.animation_tick.saturating_add(1);
         let senses = self.pigeon_senses(context, count, edge);
-        for action in bird.controller.tick(senses).iter() {
+        #[cfg(feature = "dev-ram-8m")]
+        let tree = bird.tree.is_some();
+        #[cfg(not(feature = "dev-ram-8m"))]
+        let tree = false;
+        let actions = if tree { self.pigeon_tree_tick(bird, count, edge, context) } else { bird.controller.tick(senses) };
+        for action in actions.iter() {
             match action {
                 Action::Play(_, tick) => bird.animation_tick = tick,
                 Action::Rise(dy) => self.y += dy,
@@ -4055,8 +4172,8 @@ impl Actor {
         }
         // `Invert Scale` and the flight direction are the same mirror the
         // cooked box is measured against, so the hurt box follows the sprite.
-        self.walk.direction = bird.controller.facing();
-        let v = bird.controller.velocity();
+        self.walk.direction = bird.facing();
+        let v = bird.velocity();
         self.x += v[0] / 60;
         self.y += v[1] / 60;
         // The source keeps the object for five seconds, by which point it is
@@ -4065,8 +4182,60 @@ impl Actor {
         if self.x.abs() > WORLD_EDGE || self.y.abs() > WORLD_EDGE {
             self.x = self.x.clamp(-WORLD_EDGE, WORLD_EDGE);
             self.y = self.y.clamp(-WORLD_EDGE, WORLD_EDGE);
-            bird.controller.leave();
+            bird.leave();
         }
+    }
+    /// One tick of the Pigeon's original trees in place of the controller (dev builds, host/critter_families.json): the
+    /// `Hero Range` circle overlap, the room's terrain for its child's raycast, and the hero's spell. Nothing happens while
+    /// the room's action modules are not resident.
+    #[cfg(feature = "dev-ram-8m")]
+    fn pigeon_tree_tick(
+        &self,
+        bird: &mut PigeonRuntime,
+        count: usize,
+        edge: &impl Fn(usize) -> [i32; 4],
+        context: RunnerContext,
+    ) -> hk_sim::pigeon::Actions {
+        use hk_sim::pigeon as p;
+        let Some(t) = bird.tree.and_then(walker_trees::get_pigeon) else { return p::Actions::default() };
+        if !crate::modules::require_all(crate::modules::FSM3_CRITTERS) {
+            return p::Actions::default();
+        }
+        let eye = [self.x + p::HERO_RANGE_CENTER[0], self.y + p::HERO_RANGE_CENTER[1]];
+        let hb = context.hero_body;
+        let dx = eye[0].clamp(hb[0], hb[2]) - eye[0];
+        let dy = eye[1].clamp(hb[1], hb[3]) - eye[1];
+        let in_range = hk_sim::fixed::within(dx, dy, p::HERO_RANGE_RADIUS);
+        let _ = (count, edge);
+        // SAFETY: the simulation is single-threaded; nothing else writes the counter.
+        unsafe {
+            HK_WALKER_TREE_TICKS = HK_WALKER_TREE_TICKS.wrapping_add(1);
+        }
+        let perched = t.phase() != p::Phase::Flying;
+        let actions = t.tick(hk_sim::pigeon_fsm::Senses {
+            pos: [self.x, self.y],
+            hero: context.hero,
+            hero_in_range: in_range,
+            spell_cast: context.spell_cast,
+            terrain: walker_trees::terrain(),
+        });
+        if perched && t.phase() == p::Phase::Flying {
+            // SAFETY: as above.
+            unsafe {
+                HK_CRITTER_TREE_FLIGHTS = HK_CRITTER_TREE_FLIGHTS.wrapping_add(1);
+            }
+        }
+        actions
+    }
+    #[cfg(not(feature = "dev-ram-8m"))]
+    fn pigeon_tree_tick(
+        &self,
+        _: &mut PigeonRuntime,
+        _: usize,
+        _: &impl Fn(usize) -> [i32; 4],
+        _: RunnerContext,
+    ) -> hk_sim::pigeon::Actions {
+        hk_sim::pigeon::Actions::default()
     }
     /// `Battle Control`'s own actions. The camera lock is the one this port
     /// already answers, because `CameraLockArea B` is an authored lock area the
@@ -7156,7 +7325,7 @@ impl EnemyWorld {
             // would otherwise keep hitting a body nothing can see.
             if actor
                 .pigeon()
-                .is_some_and(|b| b.controller.phase() == hk_sim::pigeon::Phase::Gone)
+                .is_some_and(|b| b.phase() == hk_sim::pigeon::Phase::Gone)
             {
                 continue;
             }
@@ -7563,7 +7732,7 @@ impl EnemyWorld {
                                     b.controller.die();
                                     crate::blocker_terrain::killed(actor.scene, actor.source_id);
                                 }
-                                Runtime::Pigeon(p) => p.controller.die(),
+                                Runtime::Pigeon(p) => p.die(),
                                 // Never struck: the pass above skips her.
                                 Runtime::HornetEncounter(_) => {}
                                 // The False Knight answers the nail through its
@@ -8183,14 +8352,14 @@ impl EnemyWorld {
             } else if let Some(bird) = actor.pigeon() {
                 // `Destroy` removes the GameObject, so a flown bird draws
                 // nothing rather than hanging wherever its last tick left it.
-                if bird.controller.phase() == hk_sim::pigeon::Phase::Gone {
+                if bird.phase() == hk_sim::pigeon::Phase::Gone {
                     continue;
                 }
                 (
                     bird.clip(spec),
                     bird.animation_tick,
                     (actor.x, actor.y),
-                    bird.controller.facing(),
+                    bird.facing(),
                 )
             } else if let Some(sighted) = actor.hornet_encounter() {
                 if sighted.controller.gone() {

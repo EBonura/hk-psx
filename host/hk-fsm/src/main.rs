@@ -14,6 +14,7 @@ fn main() -> Res {
             "cook-vengeflies3" => Some(cook3::cook_vengeflies3(root)),
             "cook-families" => Some(hk_fsm_cook::enemy_family::cook_families(root)),
             "cook-walkers3" => Some(cook3::cook_walker_families(root)),
+            "cook-critters3" => Some(hk_fsm_cook::critter::cook_critters(root)),
             "cook-scripts3" => Some(cook3::cook_scripts3(root)),
             _ => None,
         };

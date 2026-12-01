@@ -1,0 +1,27 @@
+name walk-pigeon-tree
+title Fungus1_01's Pigeons on their original trees (dev build, host/critter_families.json pigeon switched on): the flock by the east entry sees the Knight through its Hero Range child's raycast and flies away from him, closed loop, no cheat
+max_ticks 60000
+sync poll
+# Needs a dev build (HK_DEV_RAM=8) with the pigeon row's "interpreter" set true; with it off the birds run their controller
+# and the two tree checks refuse the walk (run it so to compare: only those change). walk-greenpath-west's opening (the Elder
+# Baldur from the seeded card, then out west through Crossroads_11_alt) and its planned crossing of Fungus1_01, which passes the
+# flocks at x 89 to 93 (y 16.9) and x 141 to 146 (y 19.9). Its fights may strike a bird that has not flown yet (one hit point).
+card crossroads-11-alt-east.mcd
+wait 300
+press cross
+wait 40
+press cross
+wait until HK_GAME_MODE == 1 timeout 1200
+include baldur-defs.walk
+include crossroads-11-alt.walk
+loop baldur until expr u32(HK_BLOCKERS_DEAD) != 0 max 400 timeout 9000
+include baldur-round.walk
+end
+heal
+heal
+wait until HK_WALK_READY == 1 timeout 300
+include crossroads-11-alt-west-chain.walk
+show f01-in HK_WALKER_TREE_TICKS HK_CRITTER_TREE_FLIGHTS
+include fungus1-01-chain.walk
+show f01-birds HK_WALKER_TREE_TICKS HK_CRITTER_TREE_FLIGHTS
+check flock-flew HK_CRITTER_TREE_FLIGHTS ge 1 ; HK_WALKER_TREE_TICKS ge 60 ; HK_DEATHS == 0 ; HK_CHEATS == 0

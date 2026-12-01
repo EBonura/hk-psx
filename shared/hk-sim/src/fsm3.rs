@@ -193,6 +193,9 @@ pub struct Env {
     pub pd_writes: u16,
     /// The hero's contact with this script's trigger volume this tick: bit 0 entered, 1 inside, 2 left.
     pub trigger: u8,
+    /// The FSMs (bit per FSM index) whose Trigger2dEvent reads `trigger`; the others' volumes have no hero contact. All by
+    /// default (a tree with one trigger volume).
+    pub trigger_fsms: u8,
     /// A boss tree's scene objects and native requests (fsm3_world.rs); null for a light tree.
     #[cfg(feature = "boss")]
     pub world: *mut crate::fsm3_world::World,
@@ -225,6 +228,8 @@ pub const DIRTY_SCALE: u8 = 16;
 pub const DIRTY_SPRITE_SCALE: u8 = 32;
 /// DetachChildren unparented the actor's children.
 pub const DIRTY_DETACH_CHILDREN: u8 = 64;
+/// DestroySelf destroyed the actor.
+pub const DIRTY_DESTROY: u8 = 128;
 /// `Env::collider`: SetCircleCollider wrote the collider's `enabled` (its value in the next bit).
 pub const COLLIDER_CIRCLE: u8 = 1;
 pub const COLLIDER_CIRCLE_ON: u8 = 2;
@@ -295,6 +300,7 @@ impl Env {
             pd: core::ptr::null_mut(),
             pd_writes: 0,
             trigger: 0,
+            trigger_fsms: 0xff,
             #[cfg(feature = "boss")]
             world: core::ptr::null_mut(),
             #[cfg(feature = "trace")]
