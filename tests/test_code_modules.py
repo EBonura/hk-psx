@@ -59,8 +59,12 @@ class SceneTableTest(unittest.TestCase):
         packed = {'scenes': [{'scene_id': 9}, {'scene_id': 3}, {'scene_id': 7}]}
         names = list(cm.MODULES)
         # The arena controller (hk_sim::boss) is inlined into its callers: no module of its own, so the boss room needs only the boss.
+        # A dev build (HK_DEV_RAM=8) runs the Runner's interpreter families on their cooked trees (WALKER_TREE), so the
+        # Runner's room also carries those trees' action modules; a retail build carries none.
+        runner = set().union(*(cm.fsm3_modules(label) for label in cm.WALKER_TREE.get('Runner', ())))
+        self.assertEqual(bool(runner), cm.dev_ram.ON)
         self.assertEqual(cm.scene_table(packed, self.REGIONS),
-                         {0: [names.index('husks')], 2: [names.index('false_knight')]})
+                         {0: sorted(names.index(m) for m in runner | {'husks'}), 2: [names.index('false_knight')]})
         # The resident set is two words: the modules and packages together must not pass 64.
         self.assertLessEqual(len(cm.all_names()), 64)
 
