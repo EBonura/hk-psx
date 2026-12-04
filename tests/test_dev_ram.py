@@ -63,6 +63,13 @@ class DevRam(unittest.TestCase):
         sector = int(re.search(r'const SECTOR: usize = (\d+);', src)[1])
         self.assertEqual(dict(dev_ram.high_buffers())['HK_MUSIC_FIFO'], sectors * sector)
 
+    def test_the_tree_tables_reservation_matches_the_guest(self):
+        dev_ram = load('8')
+        src = (ROOT / 'game/src/enemies.rs').read_text()
+        self.assertIn('#[link_name = "HK_DEV_TREES"]', src)
+        self.assertEqual(int(re.search(r'const TREES_BYTES: usize = ([\d_]+);', src)[1].replace('_', '')), dev_ram.TREES_BYTES)
+        self.assertEqual(dict(dev_ram.high_buffers())['HK_DEV_TREES'], dev_ram.TREES_BYTES)
+
     def test_the_scissor_cache_size_matches_the_guest(self):
         dev_ram = load('8')
         render = (ROOT / 'game/src/render.rs').read_text()

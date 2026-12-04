@@ -2307,6 +2307,11 @@ fn mosquito_tree_tick(_: &MosquitoRuntime, _: hk_sim::mosquito::Senses, _: bool)
 /// finds nothing (and its Runner stands still) rather than another actor's tree. The table has room for every actor slot
 /// and half as many again, so a scene's Runners never compete with each other. Dev builds only: retail Runners run their
 /// controller, and a family switched over for good moves its trees to the room's state block like the compact families'.
+/// Every dev tree table free (main, once at boot, dev builds): see `walker_trees::clear`.
+#[cfg(feature = "dev-ram-8m")]
+pub fn clear_dev_trees() {
+    walker_trees::clear();
+}
 #[cfg(feature = "dev-ram-8m")]
 mod walker_trees {
     use hk_sim::acid_flyer_fsm::AcidFlyerFsm;
@@ -2322,59 +2327,82 @@ mod walker_trees {
         entry: u8,
         generation: u16,
     }
+    /// An entry of a table. Every field is valid as zeros (a free entry), so the tables may sit in RAM nothing clears:
+    /// `stamp` 0 marks the entry free and `tree` is written before an entry is first handed out.
     struct Entry<T> {
         generation: u16,
-        /// The step clock when the tree was last reached (0: free).
+        /// The step clock when the tree was last reached (0: free; `tick` never returns 0).
         stamp: u32,
-        tree: Option<T>,
+        tree: core::mem::MaybeUninit<T>,
     }
     /// One table of trees of one kind.
     struct Table<T, const N: usize>([Entry<T>; N]);
     impl<T, const N: usize> Table<T, N> {
-        const fn new() -> Self {
-            Self([const { Entry { generation: 0, stamp: 0, tree: None } }; N])
-        }
         fn put(&mut self, tree: T) -> Handle {
             let now = tick();
-            let entry = (0..N).min_by_key(|&i| if self.0[i].tree.is_none() { 0 } else { self.0[i].stamp }).unwrap_or(0);
+            let entry = (0..N).min_by_key(|&i| self.0[i].stamp).unwrap_or(0);
             let e = &mut self.0[entry];
             e.generation = e.generation.wrapping_add(1);
             e.stamp = now;
-            e.tree = Some(tree);
+            e.tree = core::mem::MaybeUninit::new(tree);
             Handle { entry: entry as u8, generation: e.generation }
         }
         fn get(&mut self, h: Handle) -> Option<&mut T> {
             let now = tick();
             let e = &mut self.0[h.entry as usize];
-            if e.generation != h.generation {
+            if e.generation != h.generation || e.stamp == 0 {
                 return None;
             }
             e.stamp = now;
-            e.tree.as_mut()
+            // SAFETY: a stamped entry had its tree written by `put`; the trees are plain data (no drop).
+            Some(unsafe { e.tree.assume_init_mut() })
         }
     }
-    static mut WALKERS: Table<WalkerFsm, { hk_sim::MAX_ACTORS + hk_sim::MAX_ACTORS / 2 }> = Table::new();
-    static mut PIGEONS: Table<PigeonFsm, { hk_sim::MAX_ACTORS }> = Table::new();
-    // A scene holds at most four Hatchers (host/hatcher.py MAX_HATCHERS_PER_SCENE) and its cage fits the actor pool.
-    static mut HATCHERS: Table<HatcherFsm, 8> = Table::new();
-    static mut BABIES: Table<BabyFsm, { hk_sim::MAX_ACTORS }> = Table::new();
-    /// The light critter families' trees share one table (the resident image's room is short): a scene holds at most five
-    /// Spitters, four Fat Flies, five Mosquitoes, and eighteen Acid Flyers (Fungus1_09, data/acid_flyer_fsm3.rs, with no
-    /// other of these). An actor whose entry is taken goes back to its controller.
+    /// The light critter families' trees share one table: a scene holds at most five Spitters, four Fat Flies, five
+    /// Mosquitoes, and eighteen Acid Flyers (Fungus1_09, data/acid_flyer_fsm3.rs, with no other of these). An actor whose
+    /// entry is taken goes back to its controller.
     enum Critter {
         Aspid(AspidFsm),
         FatFly(FatFlyFsm),
         AcidFlyer(AcidFlyerFsm),
         Mosquito(MosquitoFsm),
     }
-    static mut CRITTERS: Table<Critter, 20> = Table::new();
+    /// Every tree table. It is linked above the retail 2 MiB (host/dev_ram.py `HK_DEV_TREES`, at most `TREES_BYTES`), out
+    /// of the resident image, and cleared once at boot (`clear`), since nothing else clears that RAM.
+    struct Tables {
+        walkers: Table<WalkerFsm, { hk_sim::MAX_ACTORS + hk_sim::MAX_ACTORS / 2 }>,
+        pigeons: Table<PigeonFsm, { hk_sim::MAX_ACTORS }>,
+        // A scene holds at most four Hatchers (host/hatcher.py MAX_HATCHERS_PER_SCENE) and its cage fits the actor pool.
+        hatchers: Table<HatcherFsm, 8>,
+        babies: Table<BabyFsm, { hk_sim::MAX_ACTORS }>,
+        critters: Table<Critter, 20>,
+    }
+    /// The bytes host/dev_ram.py reserves for `HK_DEV_TREES`.
+    const TREES_BYTES: usize = 32_768;
+    const _: () = assert!(core::mem::size_of::<Tables>() <= TREES_BYTES, "host/dev_ram.py reserves TREES_BYTES for the tree tables");
+    unsafe extern "C" {
+        #[link_name = "HK_DEV_TREES"]
+        static mut TREES: Tables;
+    }
+    /// The tables, through a resident call: module code may not name an address above 2 MiB (the shared publisher bounds
+    /// every module relocation by a section), as for render.rs `templates`.
+    #[inline(never)]
+    fn tables() -> &'static mut Tables {
+        // SAFETY: single-threaded guest; the linker gives HK_DEV_TREES its own range (host/dev_ram.py), and no reference
+        // into it outlives the call that took it.
+        unsafe { &mut *(&raw mut TREES) }
+    }
+    /// Every entry free: once at boot, before any actor is placed (the RAM above 2 MiB is not cleared by `_start`, and
+    /// a reset keeps what was there).
+    pub fn clear() {
+        // SAFETY: `Tables` is valid as zeros (`Entry`).
+        unsafe { core::ptr::write_bytes(tables() as *mut Tables, 0, 1) }
+    }
     fn put_critter(tree: Critter) -> Handle {
-        // SAFETY: single-threaded, and no reference into the table outlives the call that took it.
-        unsafe { (*core::ptr::addr_of_mut!(CRITTERS)).put(tree) }
+        tables().critters.put(tree)
     }
     fn get_critter(h: Handle) -> Option<&'static mut Critter> {
-        // SAFETY: as above.
-        unsafe { (*core::ptr::addr_of_mut!(CRITTERS)).get(h) }
+        tables().critters.get(h)
     }
     static mut CLOCK: u32 = 0;
     /// The edges of the room the actor being advanced is in (`advance_in_view` sets them before each actor).
@@ -2403,38 +2431,38 @@ mod walker_trees {
     /// Keep a Walker family tree and hand back its handle.
     pub fn put(tree: WalkerFsm) -> Handle {
         // SAFETY: single-threaded, and no reference into the table outlives the call that took it.
-        unsafe { (*core::ptr::addr_of_mut!(WALKERS)).put(tree) }
+        tables().walkers.put(tree)
     }
     /// The Walker family tree behind `h`, if no newer tree has taken its entry.
     pub fn get(h: Handle) -> Option<&'static mut WalkerFsm> {
         // SAFETY: as above.
-        unsafe { (*core::ptr::addr_of_mut!(WALKERS)).get(h) }
+        tables().walkers.get(h)
     }
     /// The same for the critter families' trees (hk_sim::pigeon_fsm).
     pub fn put_pigeon(tree: PigeonFsm) -> Handle {
         // SAFETY: as above.
-        unsafe { (*core::ptr::addr_of_mut!(PIGEONS)).put(tree) }
+        tables().pigeons.put(tree)
     }
     pub fn get_pigeon(h: Handle) -> Option<&'static mut PigeonFsm> {
         // SAFETY: as above.
-        unsafe { (*core::ptr::addr_of_mut!(PIGEONS)).get(h) }
+        tables().pigeons.get(h)
     }
     /// The same for the Hatchers' and their babies' trees (hk_sim::hatcher_fsm).
     pub fn put_hatcher(tree: HatcherFsm) -> Handle {
         // SAFETY: as above.
-        unsafe { (*core::ptr::addr_of_mut!(HATCHERS)).put(tree) }
+        tables().hatchers.put(tree)
     }
     pub fn get_hatcher(h: Handle) -> Option<&'static mut HatcherFsm> {
         // SAFETY: as above.
-        unsafe { (*core::ptr::addr_of_mut!(HATCHERS)).get(h) }
+        tables().hatchers.get(h)
     }
     pub fn put_baby(tree: BabyFsm) -> Handle {
         // SAFETY: as above.
-        unsafe { (*core::ptr::addr_of_mut!(BABIES)).put(tree) }
+        tables().babies.put(tree)
     }
     pub fn get_baby(h: Handle) -> Option<&'static mut BabyFsm> {
         // SAFETY: as above.
-        unsafe { (*core::ptr::addr_of_mut!(BABIES)).get(h) }
+        tables().babies.get(h)
     }
     /// The same for the Spitters' trees (hk_sim::aspid_fsm), the Fat Flies' (hk_sim::fat_fly_fsm), the Acid Flyers'
     /// (hk_sim::acid_flyer_fsm) and the Mosquitoes' (hk_sim::mosquito_fsm), in `CRITTERS`.

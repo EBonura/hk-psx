@@ -51,8 +51,13 @@ HIGH_END = 0x80800000
 #   power-on zeros are its ZERO; SCENE_TEXTURE_CAPACITY (data/scene_manifest.rs) quads of 40 bytes.
 # * the alpha scissor cache (render.rs SCISSOR_CACHE): a CPU table whose power-on zeros are Entry::EMPTY (count
 #   UNPREPARED), invalidated at every scene change including the first; SCENE_DRAW_CAPACITY entries of 40 bytes.
+# * the dev tree tables (enemies.rs walker_trees `TREES`, the Walker and critter family trees a dev build runs): every
+#   entry is valid as zeros (free), and main clears them once at boot (`enemies::clear_dev_trees`) since nothing else
+#   clears this RAM; `TREES_BYTES` there is this reservation, and a const assertion holds the tables to it.
 # Another buffer joins the list only when the overrun outgrows these.
-FIXED_BUFFERS = (('HK_MUSIC_FIFO', 90_112),)
+TREES_SYMBOL = 'HK_DEV_TREES'
+TREES_BYTES = 32_768
+FIXED_BUFFERS = (('HK_MUSIC_FIFO', 90_112), (TREES_SYMBOL, TREES_BYTES))
 COVERAGE_SYMBOL = 'HK_COVERAGE_BUFFER'
 
 
