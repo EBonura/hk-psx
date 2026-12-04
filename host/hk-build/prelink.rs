@@ -28,7 +28,8 @@ use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Arc, Mutex, Once};
 use std::time::Instant;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -123,6 +124,7 @@ pub(crate) fn start(root: &Path, intro: bool) -> Option<Prelink> {
         note("skipped (no finished build to link against)");
         return None;
     }
+    stop_on_signals();
     let dir = root.join(DIR);
     let run = format!("{}-{}", now(), std::process::id());
     let log = dir.join(format!("log-{run}.txt"));
@@ -145,6 +147,7 @@ pub(crate) fn start(root: &Path, intro: bool) -> Option<Prelink> {
                 }
                 match spawn_low(&mut command) {
                     Ok(child) => {
+                        track(child.id() as i32);
                         let _ = std::fs::write(thread_root.join(DIR).join("run.pid"), child.id().to_string());
                         note(&format!(
                             "started ({copied} files refreshed in {:.1}s), log {}",
@@ -327,6 +330,9 @@ impl Prelink {
             }
             Ok(None) => {}
             Ok(Some(status)) => {
+                if let Slot::Running(child) = &*slot {
+                    untrack(child.id() as i32);
+                }
                 *slot = Slot::Abandoned;
                 drop(slot);
                 self.forget_pid();
@@ -577,6 +583,89 @@ fn stop_group(mut child: Child) {
         }
     }
     let _ = child.wait();
+    untrack(-group);
+}
+
+/// The process group of the prelink running now, 0 for none: what a signal that ends the driver
+/// stops first. Its own group never sees the terminal's SIGINT, and a driver ended by a signal runs
+/// no `Drop`.
+static RUNNING: AtomicI32 = AtomicI32::new(0);
+
+fn track(group: i32) {
+    RUNNING.store(group, Ordering::SeqCst);
+}
+
+/// Forget `group`, and only `group`: a later prelink's stays tracked.
+fn untrack(group: i32) {
+    let _ = RUNNING.compare_exchange(group, 0, Ordering::SeqCst, Ordering::SeqCst);
+}
+
+/// On SIGINT, SIGTERM or SIGHUP, stop the running prelink's group before the driver ends as the
+/// signal would have ended it. A signal the driver was started ignoring stays ignored.
+fn stop_on_signals() {
+    static INSTALLED: Once = Once::new();
+    INSTALLED.call_once(|| {
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            // SAFETY: sigaction(2) with zeroed (valid) structs; `on_signal` does only what is
+            // async-signal-safe.
+            unsafe {
+                let mut action: libc::sigaction = std::mem::zeroed();
+                action.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+                libc::sigemptyset(&mut action.sa_mask);
+                let mut old: libc::sigaction = std::mem::zeroed();
+                if libc::sigaction(signal, &action, &mut old) == 0 && old.sa_sigaction == libc::SIG_IGN {
+                    libc::sigaction(signal, &old, std::ptr::null_mut());
+                }
+            }
+        }
+    });
+}
+
+extern "C" fn on_signal(signal: libc::c_int) {
+    stop_tracked();
+    // SAFETY: signal(2) and raise(2) are async-signal-safe; the signal is blocked in its handler,
+    // so the default action ends the driver as soon as the handler returns.
+    unsafe {
+        libc::signal(signal, libc::SIG_DFL);
+        libc::raise(signal);
+    }
+}
+
+/// Stop the tracked group, if any (async-signal-safe: an atomic, kill, waitpid and nanosleep).
+fn stop_tracked() {
+    let group = RUNNING.swap(0, Ordering::SeqCst);
+    if group > 0 {
+        drain(group);
+    }
+}
+
+/// Signal process group `group` until it is empty: SIGTERM, up to five seconds, SIGKILL, up to two
+/// more. The leader is reaped if it is this process's child, so a zombie never keeps the group
+/// alive. Async-signal-safe.
+fn drain(group: i32) {
+    let empty = || {
+        // SAFETY: waitpid(2) with WNOHANG reaps the leader only if it is this process's exited
+        // child; kill(2) with signal 0 only asks whether the group still has a process.
+        unsafe {
+            libc::waitpid(group, std::ptr::null_mut(), libc::WNOHANG);
+            libc::kill(-group, 0) != 0
+        }
+    };
+    let pause = || {
+        let tenth = libc::timespec { tv_sec: 0, tv_nsec: 100_000_000 };
+        // SAFETY: nanosleep(2) reads a valid timespec.
+        unsafe { libc::nanosleep(&tenth, std::ptr::null_mut()) };
+    };
+    for (signal, tenths) in [(libc::SIGTERM, 50), (libc::SIGKILL, 20)] {
+        // SAFETY: kill(2) on a process group the caller has checked is the prelink's.
+        unsafe { libc::kill(-group, signal) };
+        for _ in 0..tenths {
+            if empty() {
+                return;
+            }
+            pause();
+        }
+    }
 }
 
 /// Stop the group of an earlier run (`run.pid`) still building this tree, after checking that the
@@ -984,6 +1073,42 @@ mod tests {
         assert!(!root.join("run.pid").exists());
         stop_group(unrelated);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Run by `a_signal_stops_the_running_prelink_first` in a process of its own: track a group,
+    /// then end by SIGINT. Does nothing in an ordinary test run.
+    #[test]
+    fn signalled_driver() {
+        if std::env::var_os("HK_PRELINK_SIGNAL_TEST").is_none() {
+            return;
+        }
+        let child = spawn_low(Command::new("sh").args(["-c", "sleep 60 & sleep 60"])).unwrap();
+        track(child.id() as i32);
+        stop_on_signals();
+        println!("group {}", child.id());
+        std::io::stdout().flush().unwrap();
+        // SAFETY: raise(2) on this test process, which the handler ends.
+        unsafe { libc::raise(libc::SIGINT) };
+        // Not reached when the handler ends the process as it should.
+        stop_group(child);
+    }
+
+    #[test]
+    fn a_signal_stops_the_running_prelink_first() {
+        use std::os::unix::process::ExitStatusExt;
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "prelink::tests::signalled_driver", "--nocapture", "--test-threads=1"])
+            .env("HK_PRELINK_SIGNAL_TEST", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let group: i32 = stdout
+            .lines()
+            .find_map(|l| l.rsplit_once("group ").map(|(_, g)| g))
+            .and_then(|g| g.trim().parse().ok())
+            .unwrap_or_else(|| panic!("no group in {stdout}"));
+        assert_eq!(out.status.signal(), Some(libc::SIGINT), "the driver still ends by the signal");
+        assert!(group_gone(group), "the prelink's group, both sleeps, is gone");
     }
 
     #[test]
