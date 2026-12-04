@@ -84,6 +84,17 @@ const CLEAR_ROUNDS: u32 = 10;
 /// Waits for a volley to pass a `clear` makes at most (each ends with the volley, a shot's line crossing the
 /// Knight, or a multiple of 128 pad polls).
 const VOLLEY_WAITS: u32 = 6;
+/// Passes of the take-off guard a hop after a `clear` makes at most (each ends with the corridor clear, a foe in reach,
+/// or a multiple of 128 pad polls), so a foe that idles in the corridor holds the hop at most this many of those. One:
+/// holding longer let the flier the guard waits for reach the Knight where he stands (4 passes: new-game died on both
+/// layouts, 12-04), while one pass carried walk-new-game-to-hornet to the end on both.
+const GUARD_PASSES: u32 = 1;
+/// The most a take-off guard can hold one pass of its hop loop, in ticks: each pass waits 2, strikes (each strike's wait
+/// is at most 90) and waits out the corridor up to a 128-poll boundary. A hop loop after a `clear` gets this much more
+/// timeout for each pass it may make, so the guard can never time the loop out.
+const GUARD_TICKS: u64 = GUARD_PASSES as u64 * (2 + 3 * 90 + 130);
+/// Rounds of `fight` a `refill` makes at most.
+const REFILL_ROUNDS: u32 = 8;
 /// How far before its take-off a leap lets go of the walk (see `macros`).
 const LEAP_EARLY: f64 = 0.3;
 
@@ -612,6 +623,33 @@ fn strike_one(out: &mut String, label: &str, side: &str) {
     let _ = writeln!(out, "wait until HK_NAIL_BUSY == 0 timeout 90");
 }
 
+/// The take-off guard, before the take-off walk of a hop a `clear` named: while a live actor is in the corridor the
+/// Knight is about to fly (from where he stands to the landing (TX, TY), 2 units either side, 1 below and 5 above), he
+/// stays on the take-off floor, strikes whatever comes into reach and waits for the corridor to clear. The `clear` before
+/// it looks from where the Knight stood then, often far back on the floor, and a flier that idles until he comes near
+/// (an Obble) wakes during the run-up and drifts across the flight: there a hit by two ticks this way or that (a load
+/// a few ticks faster) cost three masks. Bounded like the `clear`: each pass also ends at the next multiple of 128 pad
+/// polls, and a foe still there after the last pass is left to the hop and its retries. A volley due or a shot near holds
+/// it the same way.
+fn take_off_guard(out: &mut String, name: &str, tx: i64, ty: i64) {
+    let corridor = format!(
+        "any(i in 0..33: let ax = i32($row), ay = i32($row + 4), x0 = (i32(HK_PLAYER_X) < {tx} ? i32(HK_PLAYER_X) : {tx}) - 131072, x1 = (i32(HK_PLAYER_X) > {tx} ? i32(HK_PLAYER_X) : {tx}) + 131072, y0 = (i32(HK_PLAYER_Y) < {ty} ? i32(HK_PLAYER_Y) : {ty}) - 65536, y1 = (i32(HK_PLAYER_Y) > {ty} ? i32(HK_PLAYER_Y) : {ty}) + 327680 in $live && ax != 2147483647 && ax >= x0 && ax <= x1 && ay >= y0 && ay <= y1)"
+    );
+    // A volley is the same hazard from further off (an Obble throws across a room): one due within 90 ticks or a
+    // shot within 8 units holds the take-off too, as the `clear` does where it stood.
+    let threat = format!("({corridor} || $volley_near || $shot_near)");
+    let label = format!("{name}: take-off guard");
+    for pass in 1..=GUARD_PASSES {
+        let _ = writeln!(out, "if expr {threat} # {label}, pass {pass}");
+        // Off the poll boundary the last pass ended on: without this every later pass starts on that same tick, sees
+        // the same boundary and ends at once, so the passes collapse into one (a d31b hop went with an Obble on its landing).
+        let _ = writeln!(out, "wait 2");
+        strike_both(out, &label);
+        let _ = writeln!(out, "wait until expr !{threat} || $strike_left || $strike_right || $strike_up || (u32(HK_INPUT_POLLS) & 127) == 0 timeout 300");
+        let _ = writeln!(out, "end");
+    }
+}
+
 fn strike_both(out: &mut String, label: &str) {
     // Overhead first: a hit above gives no sideways recoil, which on a small platform is the difference.
     let _ = writeln!(out, "hold up+square until expr !$strike_up timeout 90 # {label}: strike up");
@@ -757,6 +795,9 @@ pub fn macros(text: &str) -> Result<String> {
     // The floor under the Knight (its x ends) as the last `fight N LO HI`, `retreat LO HI` or `clear ... LO HI`
     // named it, for the macros that stay on it (`guard`, `heal`, `snipe`); any other line may move him off it.
     let mut floor: Option<(f64, f64)> = None;
+    // The hop the last `clear` stands before (its name and landing, Q16), for the take-off guard: set by `clear`,
+    // dropped by the next `at` or `fight` (the floor after the hop).
+    let mut hop: Option<(String, i64, i64)> = None;
     for (index, line) in text.lines().enumerate() {
         let located = |e: String| format!("line {}: {e}", index + 1);
         let (code, comment) = match line.split_once('#') {
@@ -788,11 +829,12 @@ pub fn macros(text: &str) -> Result<String> {
                 units(to + tol)
             );
         };
-        if !matches!(tokens.first(), Some(&("fight" | "snipe" | "guard" | "retreat" | "heal" | "clear" | "strike")) | None) {
+        if !matches!(tokens.first(), Some(&("fight" | "snipe" | "guard" | "retreat" | "heal" | "clear" | "strike" | "refill")) | None) {
             floor = None;
         }
         match tokens.as_slice() {
             ["at", x, y] => {
+                hop = None;
                 at_x = Some(number(Some(x))?);
                 at_y = Some(number(Some(y))?);
                 // A gate entry owns the pad until it has run its settle, its fade and its walk: nothing
@@ -807,6 +849,11 @@ pub fn macros(text: &str) -> Result<String> {
                     _ => return Err(located("walk X [tol T]".into())),
                 };
                 let from = at_x.unwrap_or(to);
+                if comment.contains("take-off") {
+                    if let Some((name, tx, ty)) = &hop {
+                        take_off_guard(&mut out, name, *tx, *ty);
+                    }
+                }
                 walk_to(&mut out, from, to, tol, label);
                 at_x = Some(to);
             }
@@ -993,6 +1040,7 @@ pub fn macros(text: &str) -> Result<String> {
             // remain the judge.
             ["clear", name, tx, ty, rest @ ..] => {
                 let (tx, ty) = ((number(Some(tx))? * ONE as f64).round() as i64, (number(Some(ty))? * ONE as f64).round() as i64);
+                hop = Some((name.to_string(), tx, ty));
                 let round = match rest {
                     [] => {
                         floor = None;
@@ -1038,6 +1086,22 @@ pub fn macros(text: &str) -> Result<String> {
                 }
             }
             ["strike"] => strike_both(&mut out, label),
+            // `refill LO HI`: before a hard room, SOUL for the masks that are down. While SOUL is short of a heal per
+            // missing mask and a foe is near, a round of `fight 1 LO HI noheal` (the foes on this floor pay 11 a hit),
+            // at most REFILL_ROUNDS rounds; then the heals it bought. Nothing at all with masks full or SOUL to spare.
+            ["refill", lo, hi] => {
+                let (lo, hi) = (number(Some(lo))?, number(Some(hi))?);
+                let rounds = macros(&format!("fight 1 {lo} {hi} noheal\n"))?;
+                for pass in 1..=REFILL_ROUNDS {
+                    let _ = writeln!(out, "if expr u32(HK_SOUL) < 33 * (u32(HK_HEALTH_MAX) - u32(HK_HEALTH)) && $foe_near # {label}: round {pass}");
+                    out.push_str(&rounds);
+                    let _ = writeln!(out, "end");
+                }
+                floor = Some((lo, hi));
+                for _ in 0..3 {
+                    heal(&mut out, label, floor);
+                }
+            }
             ["snipe"] => snipe(&mut out, label),
             ["heal"] => heal(&mut out, label, floor),
             ["guard", rest @ ..] => {
@@ -1063,6 +1127,7 @@ pub fn macros(text: &str) -> Result<String> {
                 }
             }
             ["fight", rest @ ..] => {
+                hop = None;
                 // `fight [N] [LO HI] [noheal]`: N rounds (3); with LO and HI the Knight never closes on a foe past
                 // those x (the floor under him), so a foe across a gap or on another ledge is left alone;
                 // `noheal` leaves SOUL alone (a proof that counts it).
@@ -1108,6 +1173,23 @@ pub fn macros(text: &str) -> Result<String> {
                         heal(&mut out, label, bounds);
                     }
                 }
+            }
+            ["loop", _, "until", ..] if hop.is_some() => {
+                // A hop's retry loop after a `clear`: each pass may hold at the take-off guard, so its timeout grows by
+                // GUARD_TICKS a pass (a guard that waited out an idle Obble timed the loop out at 900).
+                let mut words: Vec<String> = code.split_whitespace().map(str::to_string).collect();
+                let max = words.iter().position(|w| w == "max").and_then(|i| words.get(i + 1)).and_then(|w| w.parse::<u64>().ok());
+                let at = words.iter().position(|w| w == "timeout");
+                if let (Some(max), Some(at)) = (max, at) {
+                    if let Some(t) = words.get(at + 1).and_then(|w| w.parse::<u64>().ok()) {
+                        words[at + 1] = (t + max * GUARD_TICKS).to_string();
+                    }
+                }
+                out.push_str(&words.join(" "));
+                if !comment.is_empty() {
+                    let _ = write!(out, " # {comment}");
+                }
+                out.push('\n');
             }
             _ => {
                 out.push_str(line);

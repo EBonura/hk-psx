@@ -63,7 +63,8 @@ def duel_calm $foe_near && !any(i in 0..33: let ax = i32($row), dx = ax - i32(HK
 # (`Wake` tags him Spell Vulnerable), so a player casts at it while SOUL keeps a heal in reserve and he has masks to spare.
 def shield_left any(i in 0..32: let dx = i32($arow) - i32(HK_PLAYER_X), dy = i32($arow + 4) - i32(HK_PLAYER_Y) in i32($arow) != 2147483647 && u8(HK_ACT_GUARD + i) == 2 && dx < 0 && dx >= -(10 * 65536) && abs(dy) <= 98304)
 def shield_right any(i in 0..32: let dx = i32($arow) - i32(HK_PLAYER_X), dy = i32($arow + 4) - i32(HK_PLAYER_Y) in i32($arow) != 2147483647 && u8(HK_ACT_GUARD + i) == 2 && dx >= 0 && dx <= 10 * 65536 && abs(dy) <= 98304)
-def cast_ok $ready && u32(HK_SOUL) >= 66 && u32(HK_HEALTH) > 2 && u32(HK_WALK_READY) == 1
+# A cast leaves SOUL for a heal (33), and for two once two or more masks are down, so the next quiet moment can still focus.
+def cast_ok $ready && u32(HK_SOUL) >= 66 + (u32(HK_HEALTH_MAX) - u32(HK_HEALTH) >= 2 ? 33 : 0) && u32(HK_HEALTH) > 2 && u32(HK_WALK_READY) == 1
 def cast_left $cast_ok && $shield_left
 def cast_right $cast_ok && $shield_right
 def focus u32(HK_HEALTH) < u32(HK_HEALTH_MAX) && (u32(HK_SOUL) >= 33 || u32(HK_FOCUS_LOCKED) == 1) && (u32(HK_WALK_READY) == 1 || u32(HK_FOCUS_LOCKED) == 1) && (!$foe_near || $duel_calm)

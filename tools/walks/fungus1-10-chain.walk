@@ -252,6 +252,8 @@ snipe
 guard 2
 retreat 21.34 52.71
 heal
+# Last floor with foes before Fungus1_30 and the Fungus1_31 climb: SOUL for the masks that are down, on the Moss Charger here.
+refill 21.34 52.71
 clear d10-h021-arc 27.760 12.740 21.34 52.71
 loop d10-h021 until expr (abs(i32(HK_PLAYER_X) - 1819279) <= 58982 || (i32(HK_PLAYER_X) >= 1739981 && i32(HK_PLAYER_X) <= 1934623)) && abs(i32(HK_PLAYER_Y) - 834929) <= 19661 max 3 timeout 900
 walk 34.55   # run-up
