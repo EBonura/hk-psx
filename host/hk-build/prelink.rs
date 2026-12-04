@@ -490,14 +490,12 @@ fn write_inputs(dir: &Path, tree: &Path, trace: &Path) -> Result<()> {
     if traced == 0 {
         return Err("no trace was recorded".into());
     }
-    let prefix = format!("{}/", tree.display());
     let mut depinfo = Vec::new();
     find_depinfo(&dir.join("target"), &mut depinfo);
     for path in depinfo {
         for token in std::fs::read_to_string(&path)?.split_whitespace() {
-            let token = token.trim_end_matches(':');
-            if let Some(rel) = token.strip_prefix(&prefix) {
-                inputs.insert(rel.to_owned());
+            if let Some(rel) = tree_relative(tree, token.trim_end_matches(':')) {
+                inputs.insert(rel);
             }
         }
     }
@@ -506,6 +504,24 @@ fn write_inputs(dir: &Path, tree: &Path, trace: &Path) -> Result<()> {
     let text: String = inputs.iter().map(|rel| format!("{rel}\n")).collect();
     std::fs::write(dir.join("inputs.txt"), text)?;
     Ok(())
+}
+
+/// A dep-info path as a path under `tree`, its `..` resolved (hk-sim includes
+/// `src/../../../data/x.rs`); relative ones are relative to the tree.
+fn tree_relative(tree: &Path, token: &str) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    let joined = tree.join(token);
+    for part in joined.to_str()?.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    let path = format!("/{}", parts.join("/"));
+    path.strip_prefix(&format!("{}/", tree.display())).map(str::to_owned)
 }
 
 /// Every `.d` dep-info file of the guest builds under the prelink's cargo target.
@@ -720,6 +736,15 @@ mod tests {
         assert!(!classify(&edge.replace("render::draw", "/work/hk/data/x.rs"), &known()).0);
         // Not the checkout's data/: a path that merely contains it is still code.
         assert!(classify(&edge.replace("render::draw", "/work/hk/game/data/x.rs"), &known()).0);
+    }
+
+    #[test]
+    fn dep_info_paths_resolve_into_the_tree() {
+        let tree = Path::new("/w/tree");
+        let up = "/w/tree/shared/hk-sim/src/../../../data/crawler_fsm3.rs";
+        assert_eq!(tree_relative(tree, up).as_deref(), Some("data/crawler_fsm3.rs"));
+        assert_eq!(tree_relative(tree, "game/../data/a.rs").as_deref(), Some("data/a.rs"));
+        assert_eq!(tree_relative(tree, "/elsewhere/data/a.rs"), None);
     }
 
     #[test]
