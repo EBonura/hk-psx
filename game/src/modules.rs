@@ -1091,6 +1091,7 @@ pub fn admit(scene: usize, chunk: impl FnOnce() -> Option<&'static [u8]>) -> boo
     // Code only: the room's art is read at the end of the gate (admit_art).
     unsafe {
         RETIRED = Mods::EMPTY;
+        DISPLACED = false;
     }
     let want = scene_modules(scene).and(CODE_MASK);
     unsafe {
@@ -1235,6 +1236,9 @@ static mut PF: PoolFetch = PoolFetch {
 /// The last (kind, scene) a fetch gave up on, so it is not tried again until
 /// the next admission, or until the room's boss retires (`retire_boss`).
 static mut PF_GAVE_UP: (u8, usize) = (0, usize::MAX);
+/// The gate's room art took the place of carried packs (`plan`): the gate does not wait for them, the pool fetch reads them
+/// back once the room runs (`pool_service`), so a load is no slower for the room art it had to fit.
+static mut DISPLACED: bool = false;
 const POOL_WORDS: usize = 1024;
 fn pf() -> &'static mut PoolFetch {
     unsafe { &mut *(&raw mut PF) }
@@ -1284,6 +1288,7 @@ fn plan(kind: Kind, scene: usize, c: usize, gate: bool) {
     // never started.
     if at.is_none() && gate && kind == Kind::Art && art_chunk(scene) == Some(c) {
         at = allocate_in(bytes, scene_modules(scene), false);
+        unsafe { DISPLACED = at.is_some() };
     }
     match at {
         Some(at) => {
@@ -1628,9 +1633,9 @@ pub fn admit_art(scene: usize) -> bool {
         return true;
     }
     let t0 = hblanks();
-    // The room's art chunk, then each carried package, one fetch at a time.
+    // The room's art chunk, then each carried package, one fetch at a time; not the packs the room's art displaced.
     for _ in 0..1 + CARRY_SLOTS {
-        if !art_missing(scene) {
+        if !art_missing(scene) || (unsafe { DISPLACED } && !room_art_missing(scene)) {
             break;
         }
         let mine = pf().kind == Kind::Art && pf().scene == scene && pf().state != Pf::Idle;
@@ -1647,5 +1652,9 @@ pub fn admit_art(scene: usize) -> bool {
         HK_MODULE_GATE_ART_READS = HK_MODULE_GATE_ART_READS.saturating_add(1);
         HK_MODULE_GATE_ART_HBLANKS = hblanks().wrapping_sub(t0) as u32;
     }
-    !art_missing(scene)
+    !art_missing(scene) || (unsafe { DISPLACED } && !room_art_missing(scene))
+}
+/// The room's own data modules are not all resident (carried packs aside).
+fn room_art_missing(scene: usize) -> bool {
+    !data_of(scene_modules(scene)).and_not(resident()).is_empty()
 }
