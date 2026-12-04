@@ -63,7 +63,7 @@
         "Fire"
       ],
       "trigger_on": "Alert Range New",
-      "interpreter": false
+      "interpreter": true
     },
     {
       "name": "hatcher_baby",
@@ -87,7 +87,7 @@
         "Death"
       ],
       "trigger_on": null,
-      "interpreter": false
+      "interpreter": true
     },
     {
       "name": "aspid",
@@ -120,7 +120,7 @@
         "Fire Dribble"
       ],
       "trigger_on": "Unalert Range",
-      "interpreter": false
+      "interpreter": true
     },
     {
       "name": "fat_fly",
@@ -148,7 +148,7 @@
         "Stopped"
       ],
       "trigger_on": null,
-      "interpreter": false
+      "interpreter": true
     }
   ]
 }

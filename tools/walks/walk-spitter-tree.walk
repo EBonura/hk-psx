@@ -1,0 +1,35 @@
+name walk-spitter-tree
+title a Crossroads_08 Spitter on its original spitter tree with its Unalert Range child (dev build, host/critter_families.json aspid switched on): seeded on the floor under it, it keeps its distance and spits while the Knight fights, closed loop, no cheat
+max_ticks 12000
+sync poll
+# Needs a dev build (HK_DEV_RAM=8) with the row's "interpreter" set true in host/critter_families.json; on any other build the
+# family runs its controller and the tree-ticks check refuses the walk. spitter-c08.mcd is a seeded record (tools/seed_card.py, Vengeful Spirit given): it proves
+# the room's fight, not the way to it. Seated on the ledge (x 34.3 to 37.3, y 13.34) under the Spitter that hovers at about (32, 15.8): let it act, wait for a foe in reach, then rounds until a kill.
+card spitter-c08.mcd
+wait 300
+press cross
+wait 40
+press cross
+wait until HK_GAME_MODE == 1 timeout 1200
+wait until HK_WALK_READY == 1 timeout 600
+check seated HK_DEATHS == 0 ; HK_CHEATS == 0
+wait 240
+show idle HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_FSM_ACTOR_SHOTS
+# Alerted, it flies off to keep its distance above him and spits: wait for a spit to land.
+wait until HK_HEALTH le 4 timeout 2400
+show spat HK_WALKER_TREE_TICKS HK_HEALTH HK_INPUT_POLLS
+# Then down to the floor under its ledge (y 8.39, x 34 to 42.7) and rounds of walking under it and jumping at it, for
+# a fixed time (it may stay out of reach: a kill is not asked for).
+drop 37.4 8.39
+loop spitter-round until expr u32(HK_ENEMY_KILLS) >= 1 || u32(HK_HEALTH) <= 2 || u32(HK_INPUT_POLLS) >= 4200 max 400 timeout 6000
+  hold left until expr !any(i in 0..32: let ax = i32($arow) in ax != 2147483647 && abs(ax - i32(HK_PLAYER_X)) < 1048576 && ax < i32(HK_PLAYER_X) - 65536) || i32(HK_PLAYER_X) <= 2241331 timeout 60
+  hold right until expr !any(i in 0..32: let ax = i32($arow) in ax != 2147483647 && abs(ax - i32(HK_PLAYER_X)) < 1048576 && ax > i32(HK_PLAYER_X) + 65536) || i32(HK_PLAYER_X) >= 2772173 timeout 60
+  wait until HK_WALK_READY == 1 timeout 300
+  snipe
+  wait until HK_WALK_READY == 1 timeout 300
+  strike
+  wait 4
+end
+wait 60
+show fought HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_ENEMY_KILLS HK_INPUT_POLLS
+check spitter-tree HK_WALKER_TREE_TICKS ge 300 ; HK_DEATHS == 0 ; HK_CHEATS == 0 

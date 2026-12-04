@@ -1,0 +1,29 @@
+name walk-fat-fly-tree
+title a Fungus1_31 Fat Fly on its original fat fly bounce and Fatty Fly Attack trees (dev build, host/critter_families.json fat_fly switched on): seeded on the ledge beside it, it bounces, charges and fires its four shots while the Knight fights, closed loop, no cheat
+max_ticks 12000
+sync poll
+# Needs a dev build (HK_DEV_RAM=8) with the row's "interpreter" set true in host/critter_families.json; on any other build the
+# family runs its controller and the tree-ticks check refuses the walk. fatfly-f31.mcd is a seeded record (tools/seed_card.py, from
+# fungus1-31-entry.mcd): it proves the room's fight, not the way to it. Seated on the small ledge (x 8.8 to 11.4, y 24.34) beside
+# Fat Fly (6) (spawn 11.45, 25.33). (Fungus1_19's Fat Flies were tried first: on its floor at y 0 the camera sits at its
+# scene-bottom clamp and the Knight stands at the screen's bottom edge, behind the foreground, so a clip there does not show him.)
+card fatfly-f31.mcd
+wait 300
+press cross
+wait 40
+press cross
+wait until HK_GAME_MODE == 1 timeout 1200
+wait until HK_WALK_READY == 1 timeout 600
+check seated HK_DEATHS == 0 ; HK_CHEATS == 0
+wait 240
+show idle HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_INPUT_POLLS
+# Rounds of strikes where he stands and jumps at it, for a fixed time: the loop ends on a kill, two masks or the time.
+loop fat-fly-round until expr u32(HK_ENEMY_KILLS) >= 1 || u32(HK_HEALTH) <= 2 || u32(HK_INPUT_POLLS) >= 2000 max 600 timeout 6000
+  guard 1
+  snipe
+  wait until HK_WALK_READY == 1 timeout 300
+  wait 4
+end
+wait 60
+show fought HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_ENEMY_KILLS HK_INPUT_POLLS
+check fat-fly-tree HK_WALKER_TREE_TICKS ge 300 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ENEMY_HITS ge 1
