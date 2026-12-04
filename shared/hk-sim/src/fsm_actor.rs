@@ -428,39 +428,19 @@ pub fn box_in_terrain(b: [i32; 4], edges: &[[i32; 4]]) -> bool {
     edges.iter().any(|e| segment_meets_box(*e, b))
 }
 
-/// Liang-Barsky clip of the segment against the closed box, exact in 64 bits.
+/// Whether the segment meets the closed box, by separating axes, exact in 32-bit words.
 fn segment_meets_box(e: [i32; 4], b: [i32; 4]) -> bool {
-    let (x0, y0) = (i64::from(e[0]), i64::from(e[1]));
-    let (dx, dy) = (i64::from(e[2]) - x0, i64::from(e[3]) - y0);
-    // t in [0, 1] as the fraction num/den; keep [lo_n/lo_d, hi_n/hi_d].
-    let (mut lo, mut hi) = ((0i64, 1i64), (1i64, 1i64));
-    for (p, q) in [
-        (-dx, x0 - i64::from(b[0])),
-        (dx, i64::from(b[2]) - x0),
-        (-dy, y0 - i64::from(b[1])),
-        (dy, i64::from(b[3]) - y0),
-    ] {
-        if p == 0 {
-            if q < 0 {
-                return false;
-            }
-            continue;
-        }
-        // t = q / p; normalise the denominator positive.
-        let (n, d) = if p < 0 { (-q, -p) } else { (q, p) };
-        if p < 0 {
-            // entering: lo = max(lo, n/d)
-            if n * lo.1 > lo.0 * d {
-                lo = (n, d);
-            }
-        } else if n * hi.1 < hi.0 * d {
-            hi = (n, d);
-        }
-        if lo.0 * hi.1 > hi.0 * lo.1 {
-            return false;
-        }
+    // Separating axes: the box's own two axes (the segment's bounds against the box),
+    // then the segment's normal (all four corners strictly on one side of its line).
+    let (lx, hx) = (e[0].min(e[2]), e[0].max(e[2]));
+    let (ly, hy) = (e[1].min(e[3]), e[1].max(e[3]));
+    if hx < b[0] || lx > b[2] || hy < b[1] || ly > b[3] {
+        return false;
     }
-    true
+    let (p, q) = ([e[0], e[1]], [e[2], e[3]]);
+    let side = |x: i32, y: i32| crate::fixed::cross_sign(p, q, [x, y]);
+    let s = [side(b[0], b[1]), side(b[2], b[1]), side(b[0], b[3]), side(b[2], b[3])];
+    !(s.iter().all(|&v| v > 0) || s.iter().all(|&v| v < 0))
 }
 
 /// Whether the family's tree turns its object.
