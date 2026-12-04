@@ -1031,6 +1031,8 @@ struct AcidFlyerRuntime {
 }
 impl AcidFlyerRuntime {
     /// Its trees when they drive it (dev builds), else None.
+    // One copy for its many callers: the resident image is short.
+    #[inline(never)]
     fn tree(&self) -> Option<&'static mut hk_sim::acid_flyer_fsm::AcidFlyerFsm> {
         #[cfg(feature = "dev-ram-8m")]
         if let Some(h) = self.tree.filter(|_| hk_sim::acid_flyer_fsm::switched_on()) {
@@ -1066,6 +1068,8 @@ struct MosquitoRuntime {
 }
 impl MosquitoRuntime {
     /// Its tree when it drives it (dev builds), else None.
+    // One copy for its many callers: the resident image is short.
+    #[inline(never)]
     fn tree(&self) -> Option<&'static mut hk_sim::mosquito_fsm::MosquitoFsm> {
         #[cfg(feature = "dev-ram-8m")]
         if let Some(h) = self.tree.filter(|_| hk_sim::mosquito_fsm::switched_on()) {
