@@ -117,11 +117,11 @@ pub(crate) enum At {
 /// Start the snapshot and the guest build in the background. `None` on a tree with no cook to link
 /// or with `HK_PRELINK=0`. `intro` is whether the real build links the intro feature (HK_INTRO).
 pub(crate) fn start(root: &Path, intro: bool) -> Option<Prelink> {
-    if std::env::var("HK_PRELINK").is_ok_and(|v| v == "0") {
-        return None;
-    }
-    if !root.join(".hkpsx/build-normal.json").is_file() || !root.join("data/regions.rs").is_file() {
-        note("skipped (no finished build to link against)");
+    if let Some(why) = skip_reason(root) {
+        // HK_PRELINK=0 is the user's own choice: a build says nothing of it.
+        if why != OFF {
+            note(&format!("skipped ({why})"));
+        }
         return None;
     }
     stop_on_signals();
@@ -169,6 +169,20 @@ pub(crate) fn start(root: &Path, intro: bool) -> Option<Prelink> {
         verdict: None,
         done: false,
     })
+}
+
+const OFF: &str = "HK_PRELINK=0";
+const NO_BUILD: &str = "no finished build to link against: .hkpsx/build-normal.json or data/regions.rs is missing";
+
+/// Why `start` would not start a prelink in `root`, if it would not.
+pub(crate) fn skip_reason(root: &Path) -> Option<&'static str> {
+    if std::env::var("HK_PRELINK").is_ok_and(|v| v == "0") {
+        return Some(OFF);
+    }
+    if !root.join(".hkpsx/build-normal.json").is_file() || !root.join("data/regions.rs").is_file() {
+        return Some(NO_BUILD);
+    }
+    None
 }
 
 fn note(text: &str) {
@@ -1184,6 +1198,20 @@ mod tests {
             .unwrap_or_else(|| panic!("no group in {stdout}"));
         assert_eq!(out.status.signal(), Some(libc::SIGINT), "the driver still ends by the signal");
         assert!(group_gone(group), "the prelink's group, both sleeps, is gone");
+    }
+
+    #[test]
+    fn a_tree_without_a_finished_build_is_skipped_with_a_reason() {
+        let root = temp("skip");
+        assert!(skip_reason(&root).is_some());
+        write(&root.join(".hkpsx/build-normal.json"), "{}");
+        assert!(skip_reason(&root).is_some(), "data/regions.rs is missing");
+        write(&root.join("data/regions.rs"), "r");
+        // Absent HK_PRELINK=0 in the environment the tests run in, the tree is ready.
+        if std::env::var("HK_PRELINK").map_or(true, |v| v != "0") {
+            assert_eq!(skip_reason(&root), None);
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
