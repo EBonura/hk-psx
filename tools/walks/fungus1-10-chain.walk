@@ -125,6 +125,18 @@ snipe
 guard 2
 retreat 90.36 103.75
 heal
+# A Moss Walker lies buried at x 99 on this floor and is not a foe to the walk until it surfaces, which it does under the Knight as he
+# walks west past it (new-game on d1d6f0898cb9: a mask). Jump the spot from 101.5 and fight it on this floor once it is up.
+walk 101.48
+hold left+cross for 20
+hold left for 12
+wait until HK_WALK_READY == 1 timeout 300
+wait 40
+fight 4 90.36 103.75
+snipe
+guard 2
+retreat 90.36 103.75
+heal
 clear d10-h013-arc 82.260 8.390 90.36 103.75
 loop d10-h013 until expr (abs(i32(HK_PLAYER_X) - 5390991) <= 58982 || (i32(HK_PLAYER_X) >= 3716547 && i32(HK_PLAYER_X) <= 5587599)) && abs(i32(HK_PLAYER_Y) - 549847) <= 19661 max 3 timeout 900
 walk 92.78   # run-up
