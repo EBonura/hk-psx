@@ -98,9 +98,13 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         // FloatMultiply [floatVariable, multiplyBy]
         let v = mul_shr_i32(c.fixed(0), c.fixed(1), 16);
         c.set(0, v);
-    } else if op == math::INT_ADD {
-        // IntAdd [intVariable, add]
+    } else if op == math::INT_ADD || op == math::INT_ADD_V2 {
+        // IntAdd / IntAddV2 [intVariable, add]: IntAddV2's everyFrame runs in the fixed pass (OnFixedUpdate, IL).
         let v = c.int(0).wrapping_add(c.int(1));
+        c.set(0, v);
+    } else if op == math::SET_INT_VALUE {
+        // SetIntValue [intVariable, intValue]
+        let v = c.int(1);
         c.set(0, v);
     } else if op == math::SET_GAME_OBJECT {
         // SetGameObject [variable, gameObject]

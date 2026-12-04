@@ -276,6 +276,14 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                     // by layer only Terrain (8, the layer the Walker's Sweep masks with 256).
                     return Err("Trigger2dEventLayer with a collideLayer other than Terrain".into());
                 }
+                if key == op_of("AudioPlayerOneShotSingle") {
+                    // [audioPlayer, spawnPoint, audioClip, pitchMin, pitchMax, volume, delay, store]: the light tier plays on
+                    // entry, so no delay (OnUpdate's timer) and no stored player.
+                    let none = opd(T_NONE, 0)?;
+                    if (a.operands[6] != opd(T_INLINE, 0)? && a.operands[6] != none) || a.operands[7] != none {
+                        return Err("AudioPlayerOneShotSingle with a delay or a stored player".into());
+                    }
+                }
                 if key == op_of("StringCompare") {
                     // [stringVariable, compareTo, equalEvent, notEqualEvent, storeResult]: texts folded to constants (the cook
                     // refuses a written string variable beside folded ones), so the handler compares interned ids.

@@ -4,7 +4,11 @@ use hk_format::fsm3::{ops::animation, NONE8};
 
 #[inline(never)]
 pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
-    if op == animation::TK2D_SPRITE_SET_COLOR {
+    if op == animation::SET_MESH_RENDERER {
+        // SetMeshRenderer [gameObject, active]: the MeshRenderer's `enabled` (OnEnter, IL).
+        let on = c.bit(c.skip());
+        c.switch(crate::fsm3::SW_MESH, on)
+    } else if op == animation::TK2D_SPRITE_SET_COLOR {
         // Tk2dSpriteSetColor [gameObject, color, everyframe]: the tint is not drawn here. The lower-case `everyframe` is an
         // operand, not the update flag: when set the action stays active, as its OnUpdate keeps it (IL).
         let b = c.skip();

@@ -61,6 +61,17 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             }
         }
         r_stateless(c.flags)
+    } else if op == transform::SET_IS_KINEMATIC2D {
+        // SetIsKinematic2d [gameObject, isKinematic]: the Rigidbody2D's `isKinematic` (DoSetIsKinematic, IL).
+        let on = c.bit(c.skip());
+        c.switch(crate::fsm3::SW_KINEMATIC, on)
+    } else if op == transform::SET_GRAVITY2D_SCALE {
+        // SetGravity2dScale [gameObject, gravityScale]: the Rigidbody2D's `gravityScale` (DoSetGravityScale, IL).
+        let g = c.fixed(c.skip());
+        if c.target() == ENT_SELF {
+            c.env().gravity = g;
+        }
+        crate::fsm3::R_FIN
     } else if op == transform::ACCELERATE_VELOCITY {
         accelerate_velocity(c)
     } else if op == transform::GET_VELOCITY2D {

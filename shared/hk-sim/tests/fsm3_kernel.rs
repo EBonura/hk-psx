@@ -1573,3 +1573,62 @@ fn accelerate_velocity_float_divide_bounds_box_collider_and_sprite_color() {
     assert_ne!(run.env.dirty & k::DIRTY_VEL_X, 0);
     assert_eq!(run.env.dirty & k::DIRTY_VEL_Y, 0);
 }
+
+#[test]
+fn renderer_collider_body_audio_stop_recoil_and_message_requests() {
+    use hk_sim::fsm3 as k;
+    // All on the owner: SetMeshRenderer [false]; SetCollider [true]; SetIsKinematic2d [true]; SetGravity2dScale [1.5];
+    // AudioStop []; SetRecoilSpeed [0]; SendMessage [0, 1, "SetActive" (string 9), 0]; SetIntValue [cell0, 4];
+    // IntAddV2 [cell0, -1]; and on another object SetMeshRenderer [true], which this tier drops.
+    let mut f = fsm(vec![state(
+        &[],
+        vec![
+            act(7, ops::animation::SET_MESH_RENDERER, f3::F_OWNER, vec![lit(0)]),
+            act(11, ops::collider::SET_COLLIDER, f3::F_OWNER, vec![lit(1)]),
+            act(4, ops::transform::SET_IS_KINEMATIC2D, f3::F_OWNER, vec![lit(1)]),
+            act(4, ops::transform::SET_GRAVITY2D_SCALE, f3::F_OWNER, vec![op(T_CONST, 0)]),
+            act(9, ops::audio::AUDIO_STOP, f3::F_OWNER, vec![]),
+            act(12, ops::combat::SET_RECOIL_SPEED, f3::F_OWNER, vec![lit(0)]),
+            act(2, ops::events::SEND_MESSAGE, f3::F_OWNER, vec![lit(0), lit(1), lit(9), lit(0)]),
+            act(1, ops::math::SET_INT_VALUE, 0, vec![cell(0), lit(4)]),
+            act(1, ops::math::INT_ADD_V2, 0, vec![cell(0), lit(-1)]),
+            act(7, ops::animation::SET_MESH_RENDERER, 0, vec![op(f3::T_OBJ, 0), lit(1)]),
+        ],
+    )]);
+    f.objs = 1;
+    f.pool = vec![98304];
+    let mut run = Run::new(&[f], 1, 0);
+    assert_eq!(run.env.gravity, k::UNWRITTEN);
+    run.env.recoil_speed = 7;
+    run.tree().step(PH_UPDATE);
+    let sw = run.env.switches;
+    assert_eq!(sw & (k::SW_MESH | k::SW_MESH_ON), k::SW_MESH, "renderer off; the other object's is not the actor's");
+    assert_eq!(sw & (k::SW_COLLIDER | k::SW_COLLIDER_ON), k::SW_COLLIDER | k::SW_COLLIDER_ON);
+    assert_eq!(sw & (k::SW_KINEMATIC | k::SW_KINEMATIC_ON), k::SW_KINEMATIC | k::SW_KINEMATIC_ON);
+    assert_ne!(sw & k::SW_AUDIO_STOP, 0);
+    assert_eq!(run.env.gravity, 98304);
+    assert_eq!((run.env.recoil & k::RECOIL_SPEED, run.env.recoil_speed), (k::RECOIL_SPEED, 0));
+    assert_eq!(run.env.message, (9, 0));
+    assert_eq!(run.tree().cell(0, 0), 3);
+}
+
+#[test]
+fn audio_player_one_shot_single_draws_its_pitch_only_when_it_plays() {
+    use hk_sim::fsm3 as k;
+    // [audioPlayer obj0, spawnPoint obj1, clip 5, pitch 0.9..1.1, volume 1, delay 0, store None]: obj1 unset plays nothing
+    // and draws nothing; set (GetOwner), the clip plays and one draw is taken.
+    let shot = || act(9, ops::audio::AUDIO_PLAYER_ONE_SHOT_SINGLE, 0, vec![op(f3::T_OBJ, 0), op(f3::T_OBJ, 1), lit(5), op(T_CONST, 0), op(T_CONST, 1), lit(1), lit(0), none()]);
+    let mut f = fsm(vec![
+        state(&[(FINISHED, 1)], vec![shot()]),
+        state(&[], vec![act(8, ops::object::GET_OWNER, 0, vec![op(f3::T_OBJ, 1)]), shot()]),
+    ]);
+    f.objs = 2;
+    f.pool = vec![58982, 72090];
+    let mut run = Run::new(&[f], 1, 0);
+    let before = run.tree().rng();
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1);
+    assert_eq!(run.env.one_shot, 5);
+    assert_ne!(run.env.sound & k::SOUND_ONE_SHOT, 0);
+    assert_eq!(run.tree().rng(), psx_fx::NrLcg::step(before), "one draw, by the second state's action only");
+}

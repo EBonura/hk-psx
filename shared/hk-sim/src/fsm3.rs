@@ -194,6 +194,16 @@ pub struct Env {
     pub one_shot: u32,
     /// SetCircleCollider switched the actor's circle collider (`COLLIDER_*`).
     pub collider: u8,
+    /// Switches the actions threw on the actor this step (`SW_*`): its MeshRenderer, its Collider2D, its Rigidbody2D's
+    /// isKinematic (each with its value in the next bit), and an AudioStop of its AudioSource.
+    pub switches: u8,
+    /// SetGravity2dScale's `Rigidbody2D.gravityScale` (Q16.16); `UNWRITTEN` until it is written.
+    pub gravity: i32,
+    /// SetRecoilSpeed's `Recoil` speed (Q16.16), with `RECOIL_SPEED`.
+    pub recoil_speed: i32,
+    /// SendMessage to the actor this step: the method (a cooked string id, `NO_PLAY`: none) and its int argument. The adapter
+    /// does what the method does for the scripts it models.
+    pub message: (u32, i32),
     /// Tk2dSpriteSetScale's sprite scale (x, y; Q16.16), with `DIRTY_SPRITE_SCALE`.
     pub sprite_scale: [i32; 2],
     /// The clip playing reached its trigger frame this step (tk2d's frame event, which Tk2dWatchAnimationEvents raises).
@@ -298,6 +308,18 @@ pub const HEALTH_DIE: u8 = 128;
 /// `Env::recoil`: SetRecoilFreeze wrote `freezeInPlace` (its value in the next bit).
 pub const RECOIL_FREEZE: u8 = 1;
 pub const RECOIL_FREEZE_ON: u8 = 2;
+/// `Env::recoil`: SetRecoilSpeed wrote the speed (`Env::recoil_speed`).
+pub const RECOIL_SPEED: u8 = 4;
+/// `Env::switches`.
+pub const SW_MESH: u8 = 1;
+pub const SW_MESH_ON: u8 = 2;
+pub const SW_COLLIDER: u8 = 4;
+pub const SW_COLLIDER_ON: u8 = 8;
+pub const SW_KINEMATIC: u8 = 16;
+pub const SW_KINEMATIC_ON: u8 = 32;
+pub const SW_AUDIO_STOP: u8 = 64;
+/// An Env value no action has written.
+pub const UNWRITTEN: i32 = i32::MIN;
 /// `Env::fx`: ActivateGameObject switched one of the actor's children on (an effect sprite; the adapter presents what it
 /// has).
 pub const FX_CHILD_ON: u8 = 16;
@@ -376,6 +398,10 @@ impl Env {
             in_alert_range: false,
             alert_range: 0,
             bounds: [0; 2],
+            switches: 0,
+            gravity: UNWRITTEN,
+            recoil_speed: 0,
+            message: (NO_PLAY, 0),
             anim_left: 0xffff,
             plays: [(NO_PLAY, 0); 3],
             play_count: 0,
@@ -803,6 +829,7 @@ impl<'a> Tree<'a> {
     /// Returns false when the step's transition budget is spent, which kills the FSM.
     #[inline(never)]
     unsafe fn jump(&mut self, f: u8, target: u8, event: u8) -> bool {
+        let _ = event; // the trace's alone
         let h = self.fh(f);
         if self.budget == 0 {
             *h.add(2) |= DEAD;
@@ -1160,6 +1187,16 @@ impl<'t, 'a> Ctx<'t, 'a> {
         if tag == f3::T_CELL {
             unsafe { self.reg(0).cast::<i32>().add(p as usize + k as usize).write_unaligned(v) }
         }
+    }
+    /// Throw switch `sw` (`SW_*`, its value in the next bit) on the actor, when the action's target is the actor: another
+    /// object's renderer, collider or body is not modelled on this tier. It always finishes.
+    #[inline(never)]
+    pub fn switch(&mut self, sw: u8, on: bool) -> u16 {
+        if self.target() == f3::ENT_SELF {
+            let e = self.env();
+            e.switches = e.switches & !(sw << 1) | sw | if on { sw << 1 } else { 0 };
+        }
+        R_FIN
     }
     /// The world the boss tier's actions act on. A boss bank always runs with one.
     #[cfg(feature = "boss")]

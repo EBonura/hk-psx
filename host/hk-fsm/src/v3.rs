@@ -47,7 +47,7 @@ const ACTIVE: &[&str] = &[
 const STRING_WRITERS: &[&str] = &["SetStringValue", "BuildString", "ConvertIntToString", "ConvertFloatToString", "ConvertBoolToString", "GetPlayerDataString", "GetFsmString", "GetNextChild", "GetName"];
 
 /// Types whose `everyFrame` runs in `OnFixedUpdate`, not `OnUpdate`, on every tree (read from the original's methods).
-const FIXED_EVERY: &[&str] = &["AddForce2d"];
+const FIXED_EVERY: &[&str] = &["AddForce2d", "IntAddV2"];
 
 /// Action types whose callbacks run in the fixed-step pass whatever their parameters say.
 const FIXED_ALWAYS: &[&str] = &["IdleBuzz", "ChaseObject", "Decelerate", "DistanceFly", "DecelerateV2", "AccelerateVelocity"];

@@ -15,6 +15,10 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             e.collider = (e.collider | COLLIDER_CIRCLE) & !COLLIDER_CIRCLE_ON | if on { COLLIDER_CIRCLE_ON } else { 0 };
         }
         R_FIN
+    } else if op == collider::SET_COLLIDER {
+        // SetCollider [gameObject, active]: the Collider2D's `enabled` (OnEnter, IL).
+        let on = c.bit(c.skip());
+        c.switch(crate::fsm3::SW_COLLIDER, on)
     } else {
         R_CONT
     }
