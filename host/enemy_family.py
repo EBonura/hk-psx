@@ -106,7 +106,8 @@ def recognize(sc, actor):
     if trigger is not None:
         kid, tid = children[trigger]
         local = sc.transforms[tid]
-        if not sc.active(kid) or local['m_LocalPosition'] != {'x': 0., 'y': 0., 'z': 0.} \
+        # Seated: unit scale and no turn. A child moved off the origin (the Prayer Slug's Wake Region) carries its box with it.
+        if not sc.active(kid) \
                 or local['m_LocalScale'] != {'x': 1., 'y': 1., 'z': 1.} \
                 or local['m_LocalRotation'] != {'x': 0., 'y': 0., 'z': 0., 'w': 1.}:
             raise ValueError(f'{row["name"]}: the {trigger} child is not seated on the actor')
@@ -114,7 +115,8 @@ def recognize(sc, actor):
         if len(boxes) != 1 or not boxes[0]['m_Enabled'] or not boxes[0]['m_IsTrigger']:
             raise ValueError(f'{row["name"]}: unsupported {trigger} trigger')
         box = boxes[0]
-        offset, size = box['m_Offset'], box['m_Size']
+        at, size = local['m_LocalPosition'], box['m_Size']
+        offset = {'x': box['m_Offset']['x'] + at['x'], 'y': box['m_Offset']['y'] + at['y']}
         # The trigger's box in the actor's own frame (the guest turns it with the placement), Q16.
         trigger_q16 = [round((offset['x'] - size['x'] / 2) * 65536), round((offset['y'] - size['y'] / 2) * 65536),
                        round((offset['x'] + size['x'] / 2) * 65536), round((offset['y'] + size['y'] / 2) * 65536)]
@@ -152,6 +154,12 @@ def recognize(sc, actor):
     # `body: boxes`: the family table carries the body boxes, not the spec.
     if row.get('body') == 'boxes':
         extra['family_body'] = True
+    # `after_flag`: the placements come from a loader's alternative scene, merged under HK_POST_BOSS_SCENES (host/scene.py);
+    # the guest seats them only once the bool is set (`fsm_actor::after_flag`).
+    if row.get('after_flag'):
+        if sc.after_flag(gid) != row['after_flag']:
+            raise ValueError(f'{row["name"]}: not a placement of an alternative scene loaded after {row["after_flag"]}')
+        extra['admit_from_additive_scene'] = True
     bindings.update({f'f{i}': clip for i, clip in enumerate(row['clips'])})
     return {'kind': 'FsmActor', 'guest_enabled': True, 'family': row['name'], 'family_id': row['id'],
             'rotation_q16': rotation_q16, 'vary_q16': vary_q16, 'trigger_q16': trigger_q16, 'no_corpse': True, 'art_axes': 'basis',

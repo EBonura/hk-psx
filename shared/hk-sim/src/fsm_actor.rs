@@ -70,6 +70,9 @@ pub struct Family {
     pub terrain_fsm: u8,
     /// The FSMs whose Trigger2dEvent reads the trigger box (a bit per FSM).
     pub trigger_fsms: u8,
+    /// The PlayerData bool (`player_data` field id) the placements wait for, 255: none. They come from the alternative
+    /// scene a loader picks once the bool is set, so the guest spawns them only then.
+    pub after_flag: u8,
 }
 include!("../../../data/enemy_families.rs");
 
@@ -104,6 +107,8 @@ pub struct Senses {
     pub vel: [i32; 2],
     pub scale_x: i32,
     pub fixed_steps: u8,
+    /// The sides (up, right, down, left bits, CheckCollisionSide's order) the caller's last move stopped the body on.
+    pub contacts: u8,
 }
 impl Senses {
     /// A tree that only listens on its trigger box (the Plant Trap).
@@ -119,6 +124,7 @@ impl Senses {
             vel: [0; 2],
             scale_x: 1 << 16,
             fixed_steps: 0,
+            contacts: 0,
         }
     }
 }
@@ -266,6 +272,12 @@ impl FsmActor {
         if blocked && ev != 255 {
             tree.event(0, ev);
         }
+        // The last move's contact reaches OnCollisionStay2D first, then the frame's fixed steps and its update.
+        if senses.contacts != 0 {
+            tree.env.contacts = senses.contacts;
+            tree.step(crate::fsm3::PH_COLLISION_STAY);
+            tree.env.contacts = 0;
+        }
         for _ in 0..senses.fixed_steps {
             tree.step(crate::fsm3::PH_FIXED);
         }
@@ -376,6 +388,17 @@ pub fn shot_slot(id: u8) -> u8 {
 #[inline(never)]
 pub fn moves(id: u8) -> bool {
     family(id).moves
+}
+
+/// How many families the cooked table holds (rows left out by the `HK_POST_BOSS_SCENES` switch are not counted).
+pub fn family_count() -> usize {
+    FAMILIES.len()
+}
+
+/// The `player_data` field id a family's placements wait for (`Family::after_flag`).
+#[inline(never)]
+pub fn after_flag(id: u8) -> Option<u32> {
+    Some(u32::from(family(id).after_flag)).filter(|f| *f != 255)
 }
 
 /// Whether the family's moving body falls under gravity.

@@ -942,6 +942,8 @@ struct FsmRuntime {
     vel: [i32; 2],
     scale_x: i32,
     fixed_acc: u8,
+    /// The sides (CheckCollisionSide bits) the last move of a body under gravity stopped on.
+    contacts: u8,
 }
 impl FsmRuntime {
     fn clip_id(&self, spec: &ActorSpec) -> u16 {
@@ -3942,6 +3944,7 @@ impl Actor {
                 vel: [0; 2],
                 scale_x: ONE,
                 fixed_acc: 0,
+                contacts: 0,
             });
         }
         // SAFETY: as above.
@@ -3962,6 +3965,7 @@ impl Actor {
             vel: [0; 2],
             scale_x: ONE,
             fixed_acc: 0,
+            contacts: 0,
         })
     }
     /// One 60 Hz step of a compact-tier family: whether the hero's body is in the trigger box (the actor's own frame,
@@ -4012,6 +4016,7 @@ impl Actor {
             vel: f.vel,
             scale_x: f.scale_x,
             fixed_steps,
+            contacts: f.contacts,
         };
         let out = if f.started {
             f.fsm.tick(senses)
@@ -4035,6 +4040,7 @@ impl Actor {
             self.x += f.vel[0] / 50 * i32::from(fixed_steps);
             self.y += f.vel[1] / 50 * i32::from(fixed_steps);
         } else if moves {
+            let fed_vy = f.vel[1];
             (f.vel, f.scale_x) = (out.vel, out.scale_x);
             let vx = f.vel[0];
             // A dynamic body under gravity (Rigidbody2D gravity scale 1, rotation frozen): the shared terrain solver
@@ -4052,8 +4058,10 @@ impl Actor {
                 ..Params::ZERO
             };
             let mut body = Player::spawn(self.x + offset, self.y);
-            body.vy = self.vy;
-            body.grounded = self.grounded;
+            // A vertical speed the tree wrote this tick (the Prayer Slug's bump hop) replaces the body's; otherwise the tree
+            // hands back the one it was given.
+            body.vy = if out.vel[1] != fed_vy { out.vel[1] } else { self.vy };
+            body.grounded = self.grounded && body.vy <= 0;
             if self.spawn_state == SpawnState::Pending {
                 if !hk_sim::resolve_actor_spawn(&mut body, p, count, edge) {
                     self.spawn_state = SpawnState::Blocked;
@@ -4061,13 +4069,18 @@ impl Actor {
                 }
                 self.spawn_state = SpawnState::Ready;
             }
+            let before = body.x;
             body.step(p, vx.signum(), false, count, edge);
+            // CheckCollisionSide: a horizontal move the terrain cut short touched the wall on that side (right 2, left 8).
+            let want = vx.signum() * (vx.abs() / 60);
+            let contacts = if want != 0 && body.x - before != want { if want > 0 { 2 } else { 8 } } else { 0 };
             self.vy = body.vy;
             self.grounded = body.grounded;
             self.x = body.x - offset;
             self.y = body.y;
             if let Runtime::FsmActor(f) = &mut self.runtime {
                 f.vel[1] = body.vy;
+                f.contacts = contacts;
             }
             assert!(self.x.abs() < 512 * ONE && self.y.abs() < 512 * ONE, "enemy left validated Q16 scene bounds");
         }
@@ -7509,7 +7522,11 @@ impl EnemyWorld {
                     b.controller.die();
                 }
             }
-            if crate::actor_persistence::dead(region.scene, placement.source_id) {
+            // A placement of a loader's alternative scene (merged under HK_POST_BOSS_SCENES) waits for its PlayerData bool:
+            // until the bool is set the room loads the other scene, so the actor is seated as absent as a killed one.
+            let waits = matches!(spec.controller, ActorController::FsmActor { family, .. }
+                if hk_sim::fsm_actor::after_flag(family).is_some_and(|f| !crate::persist::player(f)));
+            if waits || crate::actor_persistence::dead(region.scene, placement.source_id) {
                 let a = slot.as_mut().expect("the actor just seated");
                 a.health.hp = 0;
                 a.health.dead = true;
