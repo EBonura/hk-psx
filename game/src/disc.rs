@@ -542,8 +542,8 @@ enum Stage {
     /// which come first, decode.
     Tail { base: usize, pre: usize },
     /// A group staged in two windows (`Cache::split_fits`): the first `a`
-    /// sectors as `Tail` stages a whole group, then, once the scene chunk is
-    /// asked for, the rest read into the tail over the spent first window
+    /// sectors as `Tail` stages a whole group, then, once a chunk of the second
+    /// window is asked for, the rest read into the tail over the spent first window
     /// (`Cache::split_b` says where, once that read has started).
     Split { base: usize, pre: usize, a: usize },
 }
@@ -854,6 +854,31 @@ const fn word_hashed(index: usize) -> bool {
         || (index >= ATLAS_INDEX && index < FOCUS_INDEX)
         || (index >= METADATA_INDEX && index < EFFECT_INDEX)
         || (index >= TAIL_INDEX && index < TOTAL_CHUNKS)
+}
+/// How chunk `index` of manifest scene `scene`'s group decodes in place where it is staged: its raw
+/// length and the lowest arena offset its output starts at (raw 0: used as it lies, never decoded).
+/// None for a chunk no gate stages.
+fn in_place(scene: usize, index: usize) -> Option<(usize, usize)> {
+    Some(if index < SCENE_COUNT {
+        (head_len(index), SCENE_MANIFEST[index].ram_offset)
+    } else if (ATLAS_INDEX..FOCUS_INDEX).contains(&index) {
+        (atlas(index - ATLAS_INDEX).raw_len, 0)
+    } else if (COVERAGE_INDEX..METADATA_INDEX).contains(&index) {
+        (COVERAGE_MANIFEST[index - COVERAGE_INDEX].raw_len, 0)
+    } else if (METADATA_INDEX..EFFECT_INDEX).contains(&index) {
+        (
+            WORLD_META_MANIFEST[index - METADATA_INDEX].raw_len,
+            (SCENE_MANIFEST[scene].raw_len + 3) & !3,
+        )
+    } else if (EFFECT_INDEX..BANK_INDEX).contains(&index) {
+        (EFFECT_ART_MANIFEST[index - EFFECT_INDEX].raw_len, 0)
+    }
+    // The scene's one-shot bank is uploaded as it lies, never decoded; so is its spec chunk.
+    else if (SCENE_SFX_INDEX..PACK_CHUNKS).contains(&index) || self_checked(index) {
+        (0, 0)
+    } else {
+        return None;
+    })
 }
 /// Stored byte length, payload checksum and staging capacity of one pack chunk,
 /// by chunk index. Every field of that chunk's directory entry except its
@@ -1401,34 +1426,13 @@ impl Cache {
         if total == 0 || base % 4 != 0 || base + total * SECTOR_BYTES > ARENA_TOTAL {
             return false;
         }
-        let scene_tail = (SCENE_MANIFEST[scene].raw_len + 3) & !3;
         let mut first = 0usize;
         for j in j0..j1 {
             let index = member(g, j);
             let Some((stored, _, _)) = chunk_spec(index) else {
                 return false;
             };
-            let (raw, lo) = if index < SCENE_COUNT {
-                (
-                    head_len(index),
-                    SCENE_MANIFEST[index].ram_offset,
-                )
-            } else if (ATLAS_INDEX..FOCUS_INDEX).contains(&index) {
-                (atlas(index - ATLAS_INDEX).raw_len, 0)
-            } else if (COVERAGE_INDEX..METADATA_INDEX).contains(&index) {
-                (COVERAGE_MANIFEST[index - COVERAGE_INDEX].raw_len, 0)
-            } else if (METADATA_INDEX..EFFECT_INDEX).contains(&index) {
-                (
-                    WORLD_META_MANIFEST[index - METADATA_INDEX].raw_len,
-                    scene_tail,
-                )
-            } else if (EFFECT_INDEX..BANK_INDEX).contains(&index) {
-                (EFFECT_ART_MANIFEST[index - EFFECT_INDEX].raw_len, 0)
-            }
-            // The scene's one-shot bank is uploaded as it lies, never decoded; so is its spec chunk.
-            else if (SCENE_SFX_INDEX..PACK_CHUNKS).contains(&index) || self_checked(index) {
-                (0, 0)
-            } else {
+            let Some((raw, lo)) = in_place(scene, index) else {
                 return false;
             };
             let end = base + first * SECTOR_BYTES + stored;
@@ -1451,44 +1455,60 @@ impl Cache {
     /// second. Crossroads_10's group is 252 sectors against a 209-sector arena
     /// since the False Knight's pages and parts joined it; its first window is
     /// 151 and its second 101.
-    fn split_fits(&self, scene: usize) -> bool {
+    ///
+    /// When that first window is itself too large, the second starts earlier:
+    /// the first member it can start at with both windows fitting, so a group
+    /// whose first window outgrows the arena by a sector still stages in two
+    /// rather than chunk by chunk. Fungus1_06's first window (its code chunk,
+    /// a 79-sector SFX bank, 15 atlases) grew from 204 to 208 sectors against
+    /// a 207-sector arena when its code chunk grew from 34 to 38 sectors;
+    /// read chunk by chunk with no prefetch, its gate from Fungus1_02 went
+    /// from 89 to 414 ticks. Returns where the second window starts, None
+    /// when the group stages whole or not at all.
+    #[inline(never)]
+    fn split_at(&self, scene: usize) -> Option<usize> {
+        if self.tail_fits(scene) {
+            return None;
+        }
         let n = staged_len(1 + scene);
-        !self.tail_fits(scene)
-            && self.window_fits(scene, 0, n - 2)
-            && self.window_fits(scene, n - 2, n)
+        let mut k = n - 2;
+        while k > 0 {
+            if self.window_fits(scene, 0, k) && self.window_fits(scene, k, n) {
+                return Some(k);
+            }
+            k -= 1;
+        }
+        None
     }
-    /// Where a split group's second window goes: as low as the scene chunk's
-    /// in-place decode allows, so the first window's highest chunks, which
-    /// the gate decodes last, lie above it and decode while it is read.
+    fn split_fits(&self, scene: usize) -> bool {
+        self.split_at(scene).is_some()
+    }
+    /// Where a split group's second window goes: as low as its members'
+    /// in-place decodes allow (the scene chunk's, in practice), so the first
+    /// window's highest chunks, which the gate decodes last, lie above it and
+    /// decode while it is read.
     #[inline(never)]
     fn split_b_base(&self, scene: usize) -> usize {
         let g = 1 + scene;
         let n = staged_len(g);
-        let b = self.window_sectors(scene, n - 2, n) * SECTOR_BYTES;
-        let scene_tail = (SCENE_MANIFEST[scene].raw_len + 3) & !3;
+        let k = self.split_at(scene).unwrap_or(n - 2);
+        let b = self.window_sectors(scene, k, n) * SECTOR_BYTES;
         // Each member needs its stored end at least raw+margin past its output
         // base; the lowest window start that gives every member that.
         let mut low = 0usize;
         let mut first = 0usize;
-        for j in n - 2..n {
+        for j in k..n {
             let index = member(g, j);
-            let Some((stored, _, _)) = chunk_spec(index) else {
+            let (Some((stored, _, _)), Some((raw, lo))) = (chunk_spec(index), in_place(scene, index))
+            else {
                 return ARENA_TOTAL - b;
-            };
-            let (raw, lo) = if index < SCENE_COUNT {
-                (
-                    head_len(index),
-                    SCENE_MANIFEST[index].ram_offset,
-                )
-            } else {
-                (WORLD_META_MANIFEST[scene].raw_len, scene_tail)
             };
             low = low
                 .max((lo + raw + (stored >> 8) + 32).saturating_sub(stored + first * SECTOR_BYTES));
             first += stored.div_ceil(SECTOR_BYTES);
         }
         let low = low.next_multiple_of(4);
-        if self.window_fits_at(scene, n - 2, n, low) {
+        if self.window_fits_at(scene, k, n, low) {
             low
         } else {
             ARENA_TOTAL - b
@@ -1500,8 +1520,8 @@ impl Cache {
     fn staged_prefix(&self, scene: usize) -> usize {
         if self.tail_fits(scene) {
             self.group_sectors(scene)
-        } else if self.split_fits(scene) {
-            self.window_sectors(scene, 0, staged_len(1 + scene) - 2)
+        } else if let Some(k) = self.split_at(scene) {
+            self.window_sectors(scene, 0, k)
         } else {
             0
         }
