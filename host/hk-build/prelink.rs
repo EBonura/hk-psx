@@ -124,6 +124,14 @@ fn try_start(root: &Path) -> Result<Prelink> {
         .ok()
         .map(|text| text.lines().map(str::to_owned).collect::<BTreeSet<_>>());
     let copied = snapshot(root, &tree, inputs.as_ref())?;
+    // An empty repository of its own: the SDK's gate reads its root and the paths under it from
+    // `git rev-parse --show-toplevel`, which would otherwise find the checkout around the snapshot.
+    if !tree.join(".git").is_dir() {
+        let status = Command::new("git").args(["init", "-q"]).current_dir(&tree).status()?;
+        if !status.success() {
+            return Err(format!("git init in the snapshot failed with {status}").into());
+        }
+    }
     for rel in LINKED {
         let link = tree.join(rel);
         if std::fs::read_link(&link).ok().as_deref() != Some(root.join(rel).as_path()) {
@@ -537,8 +545,10 @@ fn snapshot(root: &Path, tree: &Path, inputs: Option<&BTreeSet<String>>) -> Resu
     for entry in std::fs::read_dir(tree)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        // The snapshot's own build output stays; a copied `.git` or a removed entry goes.
-        if !seen.contains(&name) && !LINKED.contains(&name.as_str()) && name != "build" {
+        // The snapshot's own build output and git repository stay; a copied `.git` link or a
+        // removed entry goes.
+        let own = name == "build" || (name == ".git" && entry.file_type()?.is_dir());
+        if !seen.contains(&name) && !LINKED.contains(&name.as_str()) && !own {
             remove(&entry.path())?;
         }
     }
@@ -820,6 +830,9 @@ mod tests {
         assert!(tree.join("newdir/x.txt").is_file(), "a new top-level directory comes");
         assert_eq!(std::fs::read_to_string(tree.join("game/src/link")).unwrap(), "now a file");
         assert!(tree.join("build/out.bin").is_file(), "the snapshot's build output stays");
+        std::fs::create_dir_all(tree.join(".git")).unwrap();
+        snapshot(&root, &tree, None).unwrap();
+        assert!(tree.join(".git").is_dir(), "the snapshot's own repository stays");
         let _ = std::fs::remove_dir_all(&base);
     }
 
