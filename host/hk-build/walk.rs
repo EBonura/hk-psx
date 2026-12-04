@@ -67,6 +67,11 @@ const WALK_PER_TICK: f64 = 0.138;
 /// ticks of `WALK_PER_TICK`, so a stop exactly at the bound lets one more step carry the Knight off the ledge (hk-walk
 /// 2026-11-15: a landing 0.00006 inside the bound, one step, a 13 unit fall).
 const EDGE_BAND: f64 = 0.15;
+/// A fight's close on a foe (`fight LO HI`) stops this far inside the floor's end: the hold is let go when the Knight
+/// reaches it, and a held walk runs on after that, four steps and more on the catch-up ticks of a busy room (Fungus1_31,
+/// 2026-12-04: let go at x 25.80 against a bound of 25.57, he stopped at 26.35, off the ledge that ends at 26.27, and fell
+/// eleven units). The same room a step off a volley's line keeps (`DODGE_BAND`).
+const CLOSE_BAND: f64 = 0.5;
 /// How far short of a floor's end a step off a volley's line stops (a held walk overshoots by up to 0.41).
 const DODGE_BAND: f64 = 0.5;
 /// `stand X` walks in to this far short of X before it taps: a held walk's overshoot (a poll late, plus a catch-up step) is
@@ -1074,8 +1079,8 @@ pub fn macros(text: &str) -> Result<String> {
                 }
                 let (stop_right, stop_left) = match bounds {
                     Some((lo, hi)) => (
-                        format!(" || i32(HK_PLAYER_X) >= {}", ((hi - EDGE_BAND) * ONE as f64).round() as i64),
-                        format!(" || i32(HK_PLAYER_X) <= {}", ((lo + EDGE_BAND) * ONE as f64).round() as i64),
+                        format!(" || i32(HK_PLAYER_X) >= {}", ((hi - CLOSE_BAND) * ONE as f64).round() as i64),
+                        format!(" || i32(HK_PLAYER_X) <= {}", ((lo + CLOSE_BAND) * ONE as f64).round() as i64),
                     ),
                     None => (String::new(), String::new()),
                 };
