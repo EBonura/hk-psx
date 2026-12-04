@@ -5,8 +5,9 @@
 //! <scope file> lists scene names, one per line (build it from the database's scope table).
 //! A placement (an object row with no owner, category enemy, npc or battle) runs from its
 //! original data when every enabled action of every FSM on it and below it is an action type
-//! the port's interpreter implements: the cooker accepts it (ops.rs ARITY) and a guest tier
-//! handles it.
+//! the port's interpreter implements: the cooker accepts it (ops.rs ARITY) and the light tier
+//! (hk-sim fsm3_*.rs) handles it. The boss tier (fsm3b) runs only the boss banks the port cooks
+//! as such, so a type it alone handles does not count: a boss placement shows as blocked by them.
 //!
 //! Only placements the scope's route can meet are counted. The route sets a PlayerData value
 //! when a scene it reaches writes it (any write, any condition: an over-estimate). A scene in
@@ -44,10 +45,10 @@ pub fn run(inv: &Path, port: &Path, rev: &str, scope: &Path, out: &Path) -> Res<
     let scenes: BTreeSet<String> = std::fs::read_to_string(scope)?.lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect();
     // Implemented types.
     let (h, rows) = read_tsv(&port.join("port_fsm_ops.tsv"))?;
-    let (cr, ca, cl, cb, cn) = (col(&h, "ref")?, col(&h, "cooker_accepts")?, col(&h, "light_tier")?, col(&h, "boss_tier")?, col(&h, "action_type")?);
+    let (cr, ca, cl, cn) = (col(&h, "ref")?, col(&h, "cooker_accepts")?, col(&h, "light_tier")?, col(&h, "action_type")?);
     let implemented: BTreeSet<String> = rows
         .iter()
-        .filter(|r| r[cr] == rev && r[ca] == "1" && (r[cl] == "1" || r[cb] == "1"))
+        .filter(|r| r[cr] == rev && r[ca] == "1" && r[cl] == "1")
         .map(|r| r[cn].clone())
         .collect();
     // Types per definition.
