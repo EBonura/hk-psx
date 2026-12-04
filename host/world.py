@@ -328,7 +328,7 @@ def _entry_terrain_key(source, scene_file):
     receipt): the scene file, the retail install's stamp, the locked packages, the Python version
     and the HK_/PSOXIDE_ environment. Not in it: PATH, PYTHONHASHSEED and the venv's contents
     beyond host/requirements.lock."""
-    import hashlib, os
+    import hashlib
     from cook_receipt import ROOT as checkout, memo_environment
     from scene import _retail_stamp
     digest = hashlib.sha256(ENTRY_TERRAIN_MEMO_FORMAT)
@@ -354,7 +354,7 @@ def entry_terrain_prefetch(scene_files):
     or check is a miss; a worker that fails leaves its scene to entry_terrain, unrecorded.
     HK_COOK_MEMO=off does nothing here; HK_COOK_MEMO_VERIFY=1 recomputes every hit and fails on a
     difference."""
-    import hashlib, os, pickle, time, zlib
+    import os, pickle, time
     from quantize import memo_root
     root = memo_root()
     if root is None:
@@ -371,11 +371,7 @@ def entry_terrain_prefetch(scene_files):
     for scene_file in files:
         keys[scene_file] = key = _entry_terrain_key(source, scene_file)
         try:
-            blob = (root / key[:2] / key).read_bytes()
-            payload = zlib.decompress(blob[32:])
-            if hashlib.sha256(payload).digest() != blob[:32]:
-                raise ValueError('damaged')
-            entry = pickle.loads(payload)
+            entry = pickle.loads(cook_receipt.unseal((root / key[:2] / key).read_bytes()))
             if entry['format'] == ENTRY_TERRAIN_MEMO_FORMAT and deps.hold(entry['deps']):
                 hits[scene_file] = entry
         except Exception:
@@ -403,9 +399,10 @@ def entry_terrain_prefetch(scene_files):
         path = root / keys[scene_file][:2] / keys[scene_file]
         path.parent.mkdir(parents=True, exist_ok=True)
         temp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
-        temp.write_bytes(hashlib.sha256(payload).digest() + zlib.compress(payload, 1)); temp.replace(path)
-    print(f'Entry terrain: {len(hits)} from the memo, {len(files) - len(hits)} computed'
-          f'{" (hits verified)" if verify and hits else ""} in {time.monotonic() - started:.1f}s'
+        temp.write_bytes(cook_receipt.seal(payload)); temp.replace(path)
+    misses = sum(f not in hits for f in files)
+    print(f'Entry terrain: {len(hits)} from the memo, {misses} computed'
+          f'{f" ({len(hits)} hits recomputed and verified)" if verify and hits else ""} in {time.monotonic() - started:.1f}s'
           f'{"; not recorded: " + ", ".join(unrecorded) if unrecorded else ""}', flush=True)
 
 

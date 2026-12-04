@@ -1124,7 +1124,7 @@ def postpack_actor_bank(report, source, scenes=None):
     return scenes
 
 
-ACTOR_BANK_MEMO_FORMAT=b'HKAB2'
+ACTOR_BANK_MEMO_FORMAT=b'HKAB3'
 
 
 def _actor_bank_key(info,rows_blob):
@@ -1176,22 +1176,29 @@ def actor_bank_memo(report):
         data=zlib.decompress(object_path(sha).read_bytes())
         if hashlib.sha256(data).hexdigest()!=sha:raise ValueError(f'actor bank memo object {sha} is damaged')
         return data
+    verified=set()
     def intact(sha):
-        try:load_object(sha);return True
+        if sha in verified:return True
+        try:load_object(sha)
         except Exception:return False
+        verified.add(sha);return True
     def put(path,blob):
         path.parent.mkdir(parents=True,exist_ok=True)
         temp=path.with_name(f'{path.name}.{os.getpid()}.tmp');temp.write_bytes(blob);temp.replace(path)
-    scene_rows={};blobs={};keys={};entries={};unrecorded=[]
+    scene_rows={};blobs={};keys={};entries={};replay={};unrecorded=[]
     for index,info in enumerate(SCENES):
         rows=[row for row in report['regions'] if row['scene_id']==info['scene_id']]
         scene_rows[index]=rows;blobs[index]=pickle.dumps(rows,protocol=5)
         keys[index]=_actor_bank_key(info,blobs[index])
-        try:entry=pickle.loads(zlib.decompress((root/keys[index][:2]/keys[index]).read_bytes()))
+        try:entry=pickle.loads(cook_receipt.unseal((root/keys[index][:2]/keys[index]).read_bytes()))
         except Exception:entry=None
-        if (isinstance(entry,dict) and entry.get('format')==ACTOR_BANK_MEMO_FORMAT
-                and deps.hold(entry['deps']) and all(intact(sha) for sha in entry['written'].values())):
-            entries[index]=entry
+        if not (isinstance(entry,dict) and entry.get('format')==ACTOR_BANK_MEMO_FORMAT and deps.hold(entry['deps'])):continue
+        # The objects are checked here, and their bytes kept for the replay below.
+        try:files={rel:load_object(sha) for rel,sha in entry['written'].items()}
+        except Exception:continue
+        verified.update(entry['written'].values())
+        entries[index]=entry
+        if not verify:replay[index]=files
     misses=[index for index in scene_rows if index not in entries]
     # Longest first, by the seconds each scene took last time (actor-bank/times.json); a scene not
     # timed yet that has a compact art bank (host/actor_banks.json) runs hk-cook, the longest by far.
@@ -1202,10 +1209,10 @@ def actor_bank_memo(report):
         name=SCENES[index]['scene_name']
         return times.get(name,1e6 if actor_bank.entry(name) else 0.0)
     run=sorted(set(misses)|(set(entries) if verify else set()),key=lambda index:(-expected(index),index))
-    if not verify:
-        # No two scenes share a view, so no two write one file.
-        for index,entry in entries.items():
-            for rel,sha in entry['written'].items():(ROOT/rel).write_bytes(load_object(sha))
+    # No two scenes share a view, so no two write one file.
+    for files in replay.values():
+        for rel,data in files.items():(ROOT/rel).write_bytes(data)
+    replay.clear()
     receipts=cook_receipt.run({index:('regions:_actor_bank_scene_alone',(index,blobs[index])) for index in run},cook_jobs())
     results={}
     for index in run:
@@ -1234,7 +1241,7 @@ def actor_bank_memo(report):
         for rel,sha in result['written'].items():
             if not intact(sha):put(object_path(sha),zlib.compress((ROOT/rel).read_bytes(),1))
         entry={'format':ACTOR_BANK_MEMO_FORMAT,**{name:result[name] for name in ('rows','refused','provenance','written','deps')}}
-        put(root/keys[index][:2]/keys[index],zlib.compress(pickle.dumps(entry,protocol=5),1))
+        put(root/keys[index][:2]/keys[index],cook_receipt.seal(pickle.dumps(entry,protocol=5)))
     if results:
         times.update({SCENES[index]['scene_name']:result['seconds'] for index,result in results.items() if 'seconds' in result})
         put(root/'times.json',json.dumps(times,indent=0,sort_keys=True).encode())
@@ -1256,7 +1263,7 @@ def actor_bank_memo(report):
                 except OSError:pass
     if provenance is not None:_update_provenance(provenance)
     print(f'Actor banks: {len(entries)} from the memo, {len(misses)} computed'
-          f'{" (hits verified)" if verify and entries else ""} in {time.monotonic()-started:.1f}s'
+          f'{f" ({len(entries)} hits recomputed and verified)" if verify and entries else ""} in {time.monotonic()-started:.1f}s'
           f'{"; not recorded: "+", ".join(unrecorded) if unrecorded else ""}',flush=True)
 
 
