@@ -1343,7 +1343,9 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     // clone does not have; on a warm checkout the cook is a cache hit, so this
     // still runs before anything slow. HK_PRE_BUILD skips what can only be
     // checked against this build's own report (docs/BUDGET.md), which runs
-    // after build_report below.
+    // after build_report below. The modules that read none of it ran before the
+    // cook (tests/before_cook.txt); these are the rest.
+    //
     // The simulation's own suite: the charm board landed with four hk-sim test targets failing to
     // compile, and nothing here ran them, so it shipped. These path-include the guest modules (and so
     // their generated data), so they are the only check that the guest's own logic still holds before
