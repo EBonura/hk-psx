@@ -8,6 +8,10 @@
 //! the port's interpreter implements: the cooker accepts it (ops.rs ARITY) and the light tier
 //! (hk-sim fsm3_*.rs) handles it. The boss tier (fsm3b) runs only the boss banks the port cooks
 //! as such, so a type it alone handles does not count: a boss placement shows as blocked by them.
+//! An FSM the port's family table marks inert (port_inert.tsv) is not wanted on that family's
+//! placements. When the port directory holds port_cook.tsv (the port's fsm3-cookcheck over
+//! cook_input.tsv, which this writes), a placement whose tree the cooker refuses is blocked by
+//! that refusal ("cook: ...").
 //!
 //! Only placements the scope's route can meet are counted. The route sets a PlayerData value
 //! when a scene it reaches writes it (any write, any condition: an over-estimate). A scene in
@@ -112,7 +116,9 @@ pub fn run(inv: &Path, port: &Path, rev: &str, scope: &Path, out: &Path) -> Res<
     };
     // FSM definitions per placement (instances owned by it).
     let (h, rows) = read_tsv(&inv.join("raw/fsm_instances.tsv"))?;
-    let (is, iown, idef, igo, iname) = (col(&h, "scene")?, col(&h, "owner_sid")?, col(&h, "def")?, col(&h, "go_sid")?, col(&h, "fsm_name")?);
+    let (is, iown, idef, igo, iname, icomp) =
+        (col(&h, "scene")?, col(&h, "owner_sid")?, col(&h, "def")?, col(&h, "go_sid")?, col(&h, "fsm_name")?, col(&h, "component_sid")?);
+    let mut trees: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     let mut defs_of: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
     let mut inst_of_def: HashMap<String, usize> = HashMap::new();
     for r in &rows {
@@ -122,9 +128,18 @@ pub fn run(inv: &Path, port: &Path, rev: &str, scope: &Path, out: &Path) -> Res<
         *inst_of_def.entry(r[idef].clone()).or_default() += 1;
         let key = (r[is].clone(), r[iown].clone());
         if placements.contains_key(&key) && !dropped(&r[iown], &r[igo], &r[iname]) {
+            trees.entry(key.clone()).or_default().push(r[icomp].clone());
             defs_of.entry(key).or_default().insert(r[idef].clone());
         }
     }
+    // The port's cook of each placement's tree (written by the port's fsm3-cookcheck from cook_input.tsv), when present.
+    let refused: HashMap<(String, String), String> = match read_tsv(&port.join("port_cook.tsv")) {
+        Ok((h, rows)) => {
+            let (cs, ci, cr) = (col(&h, "scene")?, col(&h, "sid")?, col(&h, "result")?);
+            rows.iter().filter(|r| r[cr] != "ok").map(|r| ((r[cs].clone(), r[ci].clone()), r[cr].clone())).collect()
+        }
+        Err(_) => HashMap::new(),
+    };
     // Missing types per placement.
     let mut missing: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
     for k in placements.keys() {
@@ -136,7 +151,20 @@ pub fn run(inv: &Path, port: &Path, rev: &str, scope: &Path, out: &Path) -> Res<
                 }
             }
         }
+        // The port's cooker refused the placement's tree (port_cook.tsv): a blocker of its own, named by the refusal. A
+        // refusal for a type with no measured operand count, or one the census does not map, is the type's, already listed.
+        if let Some(why) = refused.get(k) {
+            if !why.contains("without a measured operand count") && !why.starts_with("unmapped action") {
+                m.insert(format!("cook: {why}"));
+            }
+        }
         missing.insert(k.clone(), m);
+    }
+    // The trees to cook (cook_input.tsv), for the port's fsm3-cookcheck: each placement's wanted FSM components.
+    let mut ci = std::io::BufWriter::new(std::fs::File::create(out.join("cook_input.tsv"))?);
+    writeln!(ci, "scene\tsid\tcomponents")?;
+    for (k, c) in &trees {
+        writeln!(ci, "{}\t{}\t{}", k.0, k.1, c.join(","))?;
     }
     // Blockers.
     let scope_defs: BTreeSet<&String> = inst_of_def.keys().collect();
