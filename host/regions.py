@@ -1043,16 +1043,11 @@ def postpack_art_bank(report, source, sc, info, entry, bank_actors, bank_views, 
           f'{bank["bytes"]} bytes ({bank["package_bytes"]} in the package)',flush=True)
 
 
-def postpack_actor_bank(report, source, scenes=None):
-    """Append a shared scene actor bank from immutable pre-append base packs.
-
-    Base region files stay unchanged, making repeated postpasses byte-identical.
-    Existing palette/page contents and texture IDs do not move. Appended texture
-    descriptors explicitly offset their own palettes, stream data and frame IDs.
-    """
-    scenes=scenes if scenes is not None else {}
-    report['refused_pickups']=[]
-    for info in SCENES:
+def _actor_bank_scenes(report, source, scenes, infos, provenance_update):
+    """The scene actor bank of each scene of `infos`, in order (postpack_actor_bank): rewrites the
+    scene's views and rows, appends to report['refused_pickups'] and hands view 1's pack figures
+    to `provenance_update`."""
+    for info in infos:
         if info['scene_id'] not in scenes:scenes[info['scene_id']]=Scene(source,info['file'])
         sc=scenes[info['scene_id']]
         # A scene that opts in by data (host/actor_banks.json) draws some actors from a compact art bank: they are admitted
@@ -1173,15 +1168,11 @@ def postpack_actor_bank(report, source, scenes=None):
                   row['drip_art']=bind_drip_art(drip_record,row,nf)
                   if row['chunk_id']==1:
                       (ROOT/'data/room.hk').write_bytes(pack)
-                      provenance_path=ROOT/'.hkpsx/provenance.json'
-                      if provenance_path.exists():
-                          provenance=json.loads(provenance_path.read_text())
-                          stream_textures=sum(struct.unpack_from('<H',pack,40+i*16)[0]==65535 for i in range(row['textures']))
-                          provenance.update(pack_sha256=row['sha256'],pack_bytes=len(pack),textures=row['textures'],
-                                            palette_bytes=row['textures']*32,stream_bytes=row['stream_bytes'],
-                                            alpha_cover_bytes=row['alpha_cover_bytes'],animation_bytes=row['animation_bytes'],
-                                            stream_textures=stream_textures,pages=row['pages'])
-                          dump(provenance_path,provenance)
+                      stream_textures=sum(struct.unpack_from('<H',pack,40+i*16)[0]==65535 for i in range(row['textures']))
+                      provenance_update(dict(pack_sha256=row['sha256'],pack_bytes=len(pack),textures=row['textures'],
+                                             palette_bytes=row['textures']*32,stream_bytes=row['stream_bytes'],
+                                             alpha_cover_bytes=row['alpha_cover_bytes'],animation_bytes=row['animation_bytes'],
+                                             stream_textures=stream_textures,pages=row['pages']))
               break
           except ValueError as error:
             if not level or 'texture table exceeded' not in str(error) or not pickups.present(sc):raise
@@ -1196,9 +1187,183 @@ def postpack_actor_bank(report, source, scenes=None):
             if level==pickups.LEVEL_BASIC and not actors:break
         if bank_actors:postpack_art_bank(report,source,sc,info,bank_entry,bank_actors,bank_views,scene_rows,atlas,clips,clip_base)
         print(f'Scene actor bank {info["scene_name"]}: {len(actors)} actors, {len(atlas.entries)} images, {len(atlas.stream)} texel bytes',flush=True)
+
+
+def _update_provenance(update):
+    """Fold the view-1 pack figures into .hkpsx/provenance.json, when there is one."""
+    provenance_path=ROOT/'.hkpsx/provenance.json'
+    if provenance_path.exists():
+        provenance=json.loads(provenance_path.read_text())
+        provenance.update(update)
+        dump(provenance_path,provenance)
+
+
+def postpack_actor_bank(report, source, scenes=None):
+    """Append a shared scene actor bank from immutable pre-append base packs.
+
+    Base region files stay unchanged, making repeated postpasses byte-identical.
+    Existing palette/page contents and texture IDs do not move. Appended texture
+    descriptors explicitly offset their own palettes, stream data and frame IDs.
+
+    Each scene's bank is answered from the cook memo when its inputs are unchanged, and the
+    others are computed in worker processes (actor_bank_memo); HK_COOK_MEMO=off runs every
+    scene here, in order.
+    """
+    scenes=scenes if scenes is not None else {}
+    report['refused_pickups']=[]
+    from quantize import memo_root
+    if memo_root() is None:
+        _actor_bank_scenes(report,source,scenes,SCENES,_update_provenance)
+    else:
+        actor_bank_memo(report)
+        for info in SCENES:
+            if info['scene_id'] not in scenes:scenes[info['scene_id']]=Scene(source,info['file'])
     report['total_pack_bytes']=sum(row['bytes'] for row in report['regions'])
     report['actor_bank_policy']='All supported scene actors available in every region; inactive simulation must be bounded by resident collision coverage'
     return scenes
+
+
+ACTOR_BANK_MEMO_FORMAT=b'HKAB3'
+
+
+def _actor_bank_key(info,rows_blob):
+    """What a scene's bank is computed from besides checkout code and files (the entry's receipt):
+    the scene, its own region rows as the region loop left them (exactly, pickled), the retail
+    install's stamp, the locked packages, the Python version and the HK_/PSOXIDE_ environment.
+    Not in it: PATH, PYTHONHASHSEED and the venv's contents beyond host/requirements.lock."""
+    from scene import _retail_stamp
+    digest=hashlib.sha256(ACTOR_BANK_MEMO_FORMAT)
+    digest.update(json.dumps([info['scene_id'],info['scene_name'],info['file'],sys.version]).encode())
+    digest.update(hashlib.sha256(rows_blob).digest())
+    digest.update(_retail_stamp(Source().directory).encode())
+    digest.update((ROOT/'host/requirements.lock').read_bytes())
+    from cook_receipt import memo_environment
+    digest.update(json.dumps(memo_environment()).encode())
+    return digest.hexdigest()
+
+
+def _actor_bank_scene_alone(scene_index,rows_blob):
+    """One scene's bank over a report that holds only that scene's rows."""
+    import pickle
+    rows=pickle.loads(rows_blob)
+    mini={'regions':rows,'refused_pickups':[]}
+    provenance=[]
+    _actor_bank_scenes(mini,Source(),{},[SCENES[scene_index]],provenance.append)
+    return {'rows':pickle.dumps(rows,protocol=5),'refused':mini['refused_pickups'],
+            'provenance':provenance[-1] if provenance else None}
+
+
+def actor_bank_memo(report):
+    """Every scene's actor bank (_actor_bank_scenes), answered from the cook memo (actor-bank/
+    under host/quantize.py memo_root) when the scene's rows and environment are unchanged
+    (_actor_bank_key) and every module and file its computation read is unchanged (a receipt,
+    host/cook_receipt.py); the other scenes run in HK_COOK_JOBS fresh worker processes, longest
+    first. A hit replays what the bank did: the rows it left, the files it wrote (stored by
+    content under actor-bank/objects), the pickups it refused and the provenance figures of
+    view 1. An entry that does not load or whose objects are missing or damaged is a miss.
+    HK_COOK_MEMO_VERIFY=1 recomputes every hit and fails on any difference."""
+    import pickle,zlib,time
+    import cook_receipt
+    from concurrent.futures.process import BrokenProcessPool
+    from quantize import memo_root
+    started=time.monotonic()
+    root=memo_root()/'actor-bank'
+    verify=os.environ.get('HK_COOK_MEMO_VERIFY')=='1'
+    deps=cook_receipt.Deps()
+    def object_path(sha):return root/'objects'/sha[:2]/sha
+    def load_object(sha):
+        data=zlib.decompress(object_path(sha).read_bytes())
+        if hashlib.sha256(data).hexdigest()!=sha:raise ValueError(f'actor bank memo object {sha} is damaged')
+        return data
+    verified=set()
+    def intact(sha):
+        if sha in verified:return True
+        try:load_object(sha)
+        except Exception:return False
+        verified.add(sha);return True
+    def put(path,blob):
+        path.parent.mkdir(parents=True,exist_ok=True)
+        temp=path.with_name(f'{path.name}.{os.getpid()}.tmp');temp.write_bytes(blob);temp.replace(path)
+    scene_rows={};blobs={};keys={};entries={};replay={};unrecorded=[]
+    for index,info in enumerate(SCENES):
+        rows=[row for row in report['regions'] if row['scene_id']==info['scene_id']]
+        scene_rows[index]=rows;blobs[index]=pickle.dumps(rows,protocol=5)
+        keys[index]=_actor_bank_key(info,blobs[index])
+        try:entry=pickle.loads(cook_receipt.unseal((root/keys[index][:2]/keys[index]).read_bytes()))
+        except Exception:entry=None
+        if not (isinstance(entry,dict) and entry.get('format')==ACTOR_BANK_MEMO_FORMAT and deps.hold(entry['deps'])):continue
+        # The objects are checked here, and their bytes kept for the replay below.
+        try:files={rel:load_object(sha) for rel,sha in entry['written'].items()}
+        except Exception:continue
+        verified.update(entry['written'].values())
+        entries[index]=entry
+        if not verify:replay[index]=files
+    misses=[index for index in scene_rows if index not in entries]
+    # Longest first, by the seconds each scene took last time (actor-bank/times.json); a scene not
+    # timed yet that has a compact art bank (host/actor_banks.json) runs hk-cook, the longest by far.
+    import actor_bank
+    try:times=json.loads((root/'times.json').read_text())
+    except (OSError,ValueError):times={}
+    def expected(index):
+        name=SCENES[index]['scene_name']
+        return times.get(name,1e6 if actor_bank.entry(name) else 0.0)
+    run=sorted(set(misses)|(set(entries) if verify else set()),key=lambda index:(-expected(index),index))
+    # No two scenes share a view, so no two write one file.
+    for files in replay.values():
+        for rel,data in files.items():(ROOT/rel).write_bytes(data)
+    replay.clear()
+    receipts=cook_receipt.run({index:('regions:_actor_bank_scene_alone',(index,blobs[index])) for index in run},cook_jobs())
+    results={}
+    for index in run:
+        receipt=receipts[index]
+        if isinstance(receipt,BrokenProcessPool):
+            # A worker killed by a signal takes the pool with it: those scenes run here, from their
+            # region-loop state again, and are not recorded.
+            print(f'Actor bank worker for {SCENES[index]["scene_name"]} was lost; running it here',flush=True)
+            for row in scene_rows[index]:
+                shutil.copy2(ROOT/'data/regions'/f'region-{row["chunk_id"]:03}'/'room.hk',ROOT/row['path'])
+                if row['chunk_id']==1:shutil.copy2(ROOT/row['path'],ROOT/'data/room.hk')
+            results[index]=dict(_actor_bank_scene_alone(index,blobs[index]),written={},deps={},unclean='lost')
+        elif isinstance(receipt,BaseException):raise receipt
+        else:
+            results[index]=dict(receipt['result'],**{name:receipt[name] for name in ('written','deps','unclean','seconds')})
+    for index,result in results.items():
+        if index in entries:
+            entry=entries[index]
+            if result['unclean']=='lost':continue
+            for name in ('rows','refused','provenance','written'):
+                if result[name]!=entry[name]:
+                    raise ValueError(f'actor bank memo entry {keys[index]} ({SCENES[index]["scene_name"]}) differs from a fresh bank in {name}')
+            continue
+        if result['unclean']:
+            unrecorded.append(f'{SCENES[index]["scene_name"]} ({result["unclean"]})');continue
+        for rel,sha in result['written'].items():
+            if not intact(sha):put(object_path(sha),zlib.compress((ROOT/rel).read_bytes(),1))
+        entry={'format':ACTOR_BANK_MEMO_FORMAT,**{name:result[name] for name in ('rows','refused','provenance','written','deps')}}
+        put(root/keys[index][:2]/keys[index],cook_receipt.seal(pickle.dumps(entry,protocol=5)))
+    if results:
+        times.update({SCENES[index]['scene_name']:result['seconds'] for index,result in results.items() if 'seconds' in result})
+        put(root/'times.json',json.dumps(times,indent=0,sort_keys=True).encode())
+    seen={}
+    provenance=None
+    for index,rows in scene_rows.items():
+        done=entries[index] if index in entries else results[index]
+        for rel in done['written']:
+            if rel in seen:raise ValueError(f'{rel} written by the actor banks of scenes {seen[rel]} and {index}')
+            seen[rel]=index
+        for row,after in zip(rows,pickle.loads(done['rows'])):
+            if row['chunk_id']!=after['chunk_id']:raise ValueError('actor bank rows out of order')
+            row.clear();row.update(after)
+        report['refused_pickups'].extend(done['refused'])
+        if done['provenance'] is not None:provenance=done['provenance']
+        if index in entries:
+            for path in [root/keys[index][:2]/keys[index]]+[object_path(sha) for sha in done['written'].values()]:
+                try:os.utime(path)
+                except OSError:pass
+    if provenance is not None:_update_provenance(provenance)
+    print(f'Actor banks: {len(entries)} from the memo, {len(misses)} computed'
+          f'{f" ({len(entries)} hits recomputed and verified)" if verify and entries else ""} in {time.monotonic()-started:.1f}s'
+          f'{"; not recorded: "+", ".join(unrecorded) if unrecorded else ""}',flush=True)
 
 
 def refresh_actors():

@@ -320,32 +320,141 @@ def hero_ground_elevation():
     return _HERO_ELEVATION[0]
 
 
+ENTRY_TERRAIN_MEMO_FORMAT = b'HKET2'
+
+
+def _entry_terrain_key(source, scene_file):
+    """What one scene's terrain is computed from besides checkout code and files (the entry's
+    receipt): the scene file, the retail install's stamp, the locked packages, the Python version
+    and the HK_/PSOXIDE_ environment. Not in it: PATH, PYTHONHASHSEED and the venv's contents
+    beyond host/requirements.lock."""
+    import hashlib
+    from cook_receipt import ROOT as checkout, memo_environment
+    from scene import _retail_stamp
+    digest = hashlib.sha256(ENTRY_TERRAIN_MEMO_FORMAT)
+    digest.update(json.dumps([scene_file, sys.version]).encode())
+    digest.update(_retail_stamp(source.directory).encode())
+    digest.update((checkout / 'host/requirements.lock').read_bytes())
+    digest.update(json.dumps(memo_environment()).encode())
+    return digest.hexdigest()
+
+
+def _entry_terrain_alone(scene_file):
+    """entry_terrain_cooked in a receipt worker."""
+    from source import Source
+    return entry_terrain_cooked(Source(), scene_file)
+
+
+def entry_terrain_prefetch(scene_files):
+    """Load the terrain of `scene_files` for entry_terrain: from the cook memo (entry-terrain/
+    under host/quantize.py memo_root) when the scene's key (_entry_terrain_key) and every module
+    and file its computation read are unchanged (a receipt, host/cook_receipt.py), the others
+    computed in fresh worker processes, which record that receipt. Reading the 59 scenes was about
+    20 s of both the region cook's world.generate and the prepass. An entry that does not load
+    or check is a miss; a worker that fails leaves its scene to entry_terrain, unrecorded.
+    HK_COOK_MEMO=off does nothing here; HK_COOK_MEMO_VERIFY=1 recomputes every hit and fails on a
+    difference."""
+    import os, pickle, time
+    from quantize import memo_root
+    root = memo_root()
+    if root is None:
+        return
+    import cook_receipt
+    from source import Source
+    started = time.monotonic()
+    root = root / 'entry-terrain'
+    verify = os.environ.get('HK_COOK_MEMO_VERIFY') == '1'
+    source = Source()
+    deps = cook_receipt.Deps()
+    files = sorted(set(scene_files) - set(_ENTRY_TERRAIN))
+    keys, hits = {}, {}
+    for scene_file in files:
+        keys[scene_file] = key = _entry_terrain_key(source, scene_file)
+        try:
+            entry = pickle.loads(cook_receipt.unseal((root / key[:2] / key).read_bytes()))
+            if entry['format'] == ENTRY_TERRAIN_MEMO_FORMAT and deps.hold(entry['deps']):
+                hits[scene_file] = entry
+        except Exception:
+            pass
+    run = [f for f in files if verify or f not in hits]
+    receipts = cook_receipt.run({f: ('world:_entry_terrain_alone', (f,)) for f in run})
+    unrecorded = []
+    for scene_file in files:
+        receipt = receipts.get(scene_file)
+        if scene_file in hits:
+            if isinstance(receipt, BaseException):
+                raise receipt
+            if receipt is not None and receipt['result'] != hits[scene_file]['edges']:
+                raise ValueError(f'entry terrain memo entry {keys[scene_file]} ({scene_file}) differs from a fresh read')
+            _ENTRY_TERRAIN[scene_file] = hits[scene_file]['edges']
+            continue
+        if isinstance(receipt, BaseException):
+            unrecorded.append(f'{scene_file} ({type(receipt).__name__})')
+            continue
+        _ENTRY_TERRAIN[scene_file] = receipt['result']
+        if receipt['unclean'] or receipt['written']:
+            unrecorded.append(f'{scene_file} ({receipt["unclean"] or "wrote files"})')
+            continue
+        payload = pickle.dumps({'format': ENTRY_TERRAIN_MEMO_FORMAT, 'edges': receipt['result'], 'deps': receipt['deps']}, protocol=5)
+        path = root / keys[scene_file][:2] / keys[scene_file]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
+        temp.write_bytes(cook_receipt.seal(payload)); temp.replace(path)
+    misses = sum(f not in hits for f in files)
+    print(f'Entry terrain: {len(hits)} from the memo, {misses} computed'
+          f'{f" ({len(hits)} hits recomputed and verified)" if verify and hits else ""} in {time.monotonic() - started:.1f}s'
+          f'{"; not recorded: " + ", ".join(unrecorded) if unrecorded else ""}', flush=True)
+
+
+def entry_terrain_targets(report):
+    """The scene files resolve_gates will ask entry_terrain for: the targets of enabled gates with
+    trigger bounds whose entry point is one left, right or door gate with a position. Only what
+    is loaded ahead depends on this; a file it misses is read when asked."""
+    by_name = {scene['scene_name']: scene for scene in report['scenes']}
+    files = set()
+    for scene in report['scenes']:
+        for gate in scene['gates']:
+            target = by_name.get(gate['target_scene'])
+            if not gate['enabled'] or 'trigger_bounds' not in gate or target is None:
+                continue
+            matches = [g for g in target['gates'] if g['name'] == gate['entry_point']]
+            if len(matches) == 1 and matches[0]['name'].startswith(('left', 'right', 'door')) and 'position' in matches[0]:
+                files.add(target['file'])
+    return files
+
+
 def entry_terrain(scene_file):
-    """The solid terrain edges (layer 8, enabled, not a trigger) of one source scene, as world segments."""
+    """The solid terrain edges (layer 8, enabled, not a trigger) of one source scene, as world
+    segments: as entry_terrain_prefetch loaded them, else read here."""
     if scene_file not in _ENTRY_TERRAIN:
         from source import Source
-        from scene import Scene
-        sc = Scene(Source(), scene_file)
-        edges = []
-        for kind, tree in sc.objects.values():
-            if kind not in ('BoxCollider2D', 'PolygonCollider2D', 'EdgeCollider2D'):
-                continue
-            gid = tree['m_GameObject']['m_PathID']
-            if not tree['m_Enabled'] or tree['m_IsTrigger'] or not sc.active(gid) or sc.gos[gid]['m_Layer'] != 8:
-                continue
-            offset = tree['m_Offset']
-            if kind == 'BoxCollider2D':
-                x, y = tree['m_Size']['x'] / 2, tree['m_Size']['y'] / 2
-                paths = [[{'x': u, 'y': v} for u, v in [(-x, -y), (x, -y), (x, y), (-x, y), (-x, -y)]]]
-            elif kind == 'EdgeCollider2D':
-                paths = [tree['m_Points']]
-            else:
-                paths = [path + path[:1] for path in tree['m_Points']['m_Paths']]
-            for path in paths:
-                points = [sc.point(gid, p['x'] + offset['x'], p['y'] + offset['y']) for p in path]
-                edges.extend(zip(points, points[1:]))
-        _ENTRY_TERRAIN[scene_file] = edges
+        _ENTRY_TERRAIN[scene_file] = entry_terrain_cooked(Source(), scene_file)
     return _ENTRY_TERRAIN[scene_file]
+
+
+def entry_terrain_cooked(source, scene_file):
+    """entry_terrain without the memo."""
+    from scene import Scene
+    sc = Scene(source, scene_file)
+    edges = []
+    for kind, tree in sc.objects.values():
+        if kind not in ('BoxCollider2D', 'PolygonCollider2D', 'EdgeCollider2D'):
+            continue
+        gid = tree['m_GameObject']['m_PathID']
+        if not tree['m_Enabled'] or tree['m_IsTrigger'] or not sc.active(gid) or sc.gos[gid]['m_Layer'] != 8:
+            continue
+        offset = tree['m_Offset']
+        if kind == 'BoxCollider2D':
+            x, y = tree['m_Size']['x'] / 2, tree['m_Size']['y'] / 2
+            paths = [[{'x': u, 'y': v} for u, v in [(-x, -y), (x, -y), (x, y), (-x, y), (-x, -y)]]]
+        elif kind == 'EdgeCollider2D':
+            paths = [tree['m_Points']]
+        else:
+            paths = [path + path[:1] for path in tree['m_Points']['m_Paths']]
+        for path in paths:
+            points = [sc.point(gid, p['x'] + offset['x'], p['y'] + offset['y']) for p in path]
+            edges.extend(zip(points, points[1:]))
+    return edges
 
 
 FIND_GROUND_POINT_DISTANCE = 10
@@ -638,6 +747,7 @@ def generate(report, out_path=None):
     # Gates ride in each scene's metadata bank rather than a linked table; the
     # resolution is attached to the scene here because it needs every scene and
     # every region at once, which the per-scene encoder never sees.
+    entry_terrain_prefetch(entry_terrain_targets(report))
     for scene in report['scenes']:
         scene['resolved_gates'] = resolve_gates(report, regions, scene)
     print(census_line(report['scenes']))
