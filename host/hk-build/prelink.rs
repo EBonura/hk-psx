@@ -507,20 +507,26 @@ fn classify(log: &str, known: &Known) -> Verdict {
     let (pattern, rule) = STOP;
     if let Some(at) = lines.iter().position(|l| l.contains(pattern)) {
         let detail = text_at(at);
-        if detail.split(|c: char| c.is_whitespace() || "\"'(),:".contains(c)).any(|token| {
+        // Only the `caller -> [module] callee` lines are the refusal's subject: the rest is the
+        // publisher's fixed advice and the edge list's path, whose words say nothing of the cook.
+        let edges = detail.lines().filter(|l| l.contains(" -> [")).collect::<Vec<_>>().join("\n");
+        if edges.is_empty() {
+            return pass(format!("{rule}, with no edge line to read"), detail);
+        }
+        if edges.split(|c: char| c.is_whitespace() || "\"'(),:".contains(c)).any(|token| {
             token.starts_with("data/") || known.data_dirs.iter().any(|dir| token.starts_with(dir.as_str()))
         }) {
             return pass(format!("{rule}, naming a cooked file"), detail);
         }
-        // A refusal naming an item a cooked data/*.rs defines may be the cook's to fix, which the
-        // old data cannot show: it passes.
-        let words = identifiers(&detail);
+        // An edge naming an item a cooked data/*.rs defines may be the cook's to fix, which the old
+        // data cannot show: it passes.
+        let words = identifiers(&edges);
         if let Some(name) = words.iter().find(|w| w.len() > 3 && known.data_items.contains(**w)) {
             return pass(format!("{rule}, naming the generated item {name}"), detail);
         }
         // `[module]` in an edge line: a module the source does not declare by name is assigned
         // from cooked tables.
-        let computed = detail
+        let computed = edges
             .split('[')
             .skip(1)
             .filter_map(|rest| rest.split(']').next())
@@ -904,6 +910,28 @@ mod tests {
         assert_eq!(outcome(&edge.replace("render::draw", "/work/hk/data/x.rs")), Outcome::Pass);
         // Not the checkout's data/: a path that merely contains it is still code.
         assert_eq!(outcome(&edge.replace("render::draw", "/work/hk/game/data/x.rs")), Outcome::Stop);
+    }
+
+    #[test]
+    fn only_the_edge_lines_are_read_for_generated_names() {
+        // The publisher's own text, as module_publish.rs writes it, around one declared edge.
+        let refusal = "Error: 1 resident call(s) into a code module that /work/hk/.hkpsx/prelink/tree/host/\
+                       module_edges.json does not approve:\n  hk_psx::render::draw -> [dialogue] hk_psx::dialogue::tick\n\
+                       A resident function that calls into a module traps (a frozen game) in every room that does \
+                       not carry the module. Either make the callee resident (drop it from the module in \
+                       host/code_modules.py), or guard the call with `modules::require` and approve the edge with \
+                       HK_MODULE_EDGES=update after checking each one.";
+        let mut known = known();
+        // Cooked items named like the advice's common words, and a data path in the edge file's.
+        known.data_items.extend(["require", "module", "approve", "resident", "frozen", "checking"].map(String::from));
+        known.data_dirs.push("/work/hk/.hkpsx/prelink/tree/".into());
+        let verdict = classify(refusal, &known);
+        assert_eq!(verdict.outcome, Outcome::Stop, "{}", verdict.rule);
+        // The same names in the edge itself still pass.
+        let verdict = classify(&refusal.replace("dialogue::tick", "dialogue::require"), &known);
+        assert!(verdict.outcome == Outcome::Pass && verdict.rule.contains("require"), "{}", verdict.rule);
+        // A refusal with no edge line to read passes.
+        assert_eq!(outcome("Error: 1 resident call(s) into a code module that x does not approve:\n"), Outcome::Pass);
     }
 
     #[test]
