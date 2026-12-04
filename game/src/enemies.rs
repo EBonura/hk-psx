@@ -2309,6 +2309,7 @@ fn mosquito_tree_tick(_: &MosquitoRuntime, _: hk_sim::mosquito::Senses, _: bool)
 /// controller, and a family switched over for good moves its trees to the room's state block like the compact families'.
 /// Every dev tree table free (main, once at boot, dev builds): see `walker_trees::clear`.
 #[cfg(feature = "dev-ram-8m")]
+#[inline(never)]
 pub fn clear_dev_trees() {
     walker_trees::clear();
 }
@@ -2384,19 +2385,25 @@ mod walker_trees {
         #[link_name = "HK_DEV_TREES"]
         static mut TREES: Tables;
     }
-    /// The tables, through a resident call: module code may not name an address above 2 MiB (the shared publisher bounds
-    /// every module relocation by a section), as for render.rs `templates`.
-    #[inline(never)]
+    /// Where `TREES` is, kept in a resident static: module code may not name an address above 2 MiB (the shared publisher
+    /// bounds every module relocation by a section), and the tree calls are inlined into the family modules, so they read
+    /// the pointer instead of the symbol. `clear` sets it at boot.
+    static mut TREES_AT: *mut Tables = core::ptr::null_mut();
     fn tables() -> &'static mut Tables {
-        // SAFETY: single-threaded guest; the linker gives HK_DEV_TREES its own range (host/dev_ram.py), and no reference
-        // into it outlives the call that took it.
-        unsafe { &mut *(&raw mut TREES) }
+        // SAFETY: single-threaded guest; `clear` pointed TREES_AT at HK_DEV_TREES (host/dev_ram.py) before any actor was
+        // placed, and no reference into it outlives the call that took it.
+        unsafe { &mut *TREES_AT }
     }
-    /// Every entry free: once at boot, before any actor is placed (the RAM above 2 MiB is not cleared by `_start`, and
-    /// a reset keeps what was there).
+    /// Every entry free, and `TREES_AT` set: once at boot (main), before any actor is placed. The RAM above 2 MiB is not
+    /// cleared by `_start`, and a reset keeps what was there. Resident (main's own code), the one place that names
+    /// HK_DEV_TREES.
+    #[inline(never)]
     pub fn clear() {
-        // SAFETY: `Tables` is valid as zeros (`Entry`).
-        unsafe { core::ptr::write_bytes(tables() as *mut Tables, 0, 1) }
+        // SAFETY: single-threaded; `Tables` is valid as zeros (`Entry`).
+        unsafe {
+            TREES_AT = &raw mut TREES;
+            core::ptr::write_bytes(TREES_AT, 0, 1);
+        }
     }
     fn put_critter(tree: Critter) -> Handle {
         tables().critters.put(tree)
