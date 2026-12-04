@@ -14,7 +14,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LIST = ROOT / 'tests/before_cook.txt'
 
-READS = re.compile(r'\binclude(_str|_bytes)?!|\bstd::fs\b|\bfs::(read|File|open)|\bFile::open\b|\benv!\s*\(')
+# What Rust source can read files with: include!-family macros, std::fs (also through `use std::{fs, ..}`
+# and a bare `fs::`), File::open, path probes (exists, is_file, is_dir, metadata), env! (a build-time
+# path), and other programs (std::process, Command).
+FILE_READS = r'\binclude(_str|_bytes)?!|\bstd::fs\b|\bstd::\{[^}]*\bfs\b|\bfs::\w|\bFile::open\b|\bstd::process\b|\bCommand::new\b'
+READS = re.compile(FILE_READS + r'|\benv!\s*\(|\.(exists|is_file|is_dir|try_exists|metadata)\s*\(')
+# A string literal, or literals joined by `/` (ROOT/'game'/'src'/'x.rs'), that ends in .rs.
+RUST_PATH = re.compile(r"""((?:['"][\w./-]+['"]\s*/\s*)*['"][\w./-]*\.rs['"])""")
 PATH_MOD = re.compile(r'#\[path\s*=\s*"([^"]+)"\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;')
 PLAIN_MOD = re.compile(r'^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;', re.M)
 
@@ -65,7 +71,11 @@ class BeforeCookTests(unittest.TestCase):
             self.assertNotRegex(source, r"""['"]cargo['"]""", f'{name} runs cargo')
             if not re.search(r"""['"]rustc['"]""", source):
                 continue  # Reading a Rust file's text is a Python read, which the build traces.
-            for literal in sorted(set(re.findall(r"""['"]([\w./-]+\.rs)['"]""", source))):
+            # Rust the module writes out itself (a probe source in a string) is checked in place.
+            hit = re.search(FILE_READS, source)
+            self.assertIsNone(hit, f'{name} carries Rust that reads files ({hit and hit.group(0)})')
+            for joined in sorted(set(RUST_PATH.findall(source))):
+                literal = '/'.join(re.findall(r"""['"]([\w./-]+)['"]""", joined))
                 start = ROOT / literal
                 if not start.is_file():
                     continue
@@ -73,6 +83,18 @@ class BeforeCookTests(unittest.TestCase):
                     hit = READS.search(path.read_text())
                     self.assertIsNone(hit, f'{name} compiles {path.relative_to(ROOT)}, which reads files '
                                            f'({hit and hit.group(0)}): take {name} out of tests/before_cook.txt')
+
+    def test_paths_joined_with_slashes_are_found(self):
+        source = "x = ROOT/'tests'/'npc_state_runtime.rs'; y = 'game/src/trim_policy.rs'"
+        found = {'/'.join(re.findall(r"""['"]([\w./-]+)['"]""", j)) for j in RUST_PATH.findall(source)}
+        self.assertEqual(found, {'tests/npc_state_runtime.rs', 'game/src/trim_policy.rs'})
+
+    def test_reads_pattern_sees_every_spelling(self):
+        for text in ('include!("x")', 'include_bytes!("x")', 'std::fs::read', 'use std::{fs, io};',
+                     'fs::metadata(p)', 'fs::exists(p)', 'File::open(p)', 'Path::new(p).exists()', 'p.is_file()',
+                     'env!("CARGO_MANIFEST_DIR")', 'std::process::Command::new("git")'):
+            self.assertIsNotNone(READS.search(text), text)
+        self.assertIsNone(READS.search('let fsm = 1; transform::fsx(2);'))
 
     def test_closure_follows_path_attributes(self):
         files = {p.relative_to(ROOT).as_posix() for p in rust_closure(ROOT / 'tests/scenery_occlusion_runtime.rs')}
