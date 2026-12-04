@@ -60,6 +60,8 @@ const LANE_STATE: &[&str] = &[
     // The cook memos (host/quantize.py memo_root): caches of their own, shareable between lanes
     // through HK_COOK_MEMO and pruned with `cargo hk-build cook-memo prune`.
     ".hkpsx/cook-memo",
+    // Stat keys of this machine's retail files (retail_hash.rs), not cook output.
+    ".hkpsx/retail-hash-cache.json",
     ".hkpsx/doctor.json",
     ".hkpsx/sdk.json",
     // Stamps the lane's own `.venv` / `.psoxide`: copied to a lane without them they make the

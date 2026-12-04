@@ -21,6 +21,7 @@ mod pacing;
 mod phase_sweep;
 mod region_cache;
 mod repin;
+mod retail_hash;
 mod routes;
 mod scene_gate;
 mod scene_specs;
@@ -423,11 +424,18 @@ fn selected_source(root: &Path) -> Result<PathBuf> {
     ))
 }
 
-fn inputs_unchanged(source: &Path, provenance: &Value) -> bool {
+/// A file `fingerprints` (this build's `source_input_fingerprints`, or null) holds is not read again:
+/// its sha is trusted as that walk computed it, which may be a hash reused from the retail hash cache
+/// on an unchanged stat key (retail_hash.rs), not a read of the file now.
+fn inputs_unchanged(source: &Path, provenance: &Value, fingerprints: &Value) -> bool {
     provenance["inputs"].as_object().is_some_and(|inputs| {
         inputs.iter().all(|(p, meta)| {
             let path = source.join(p);
-            path.is_file() && sha256_file(&path).ok().as_deref() == meta["sha256"].as_str()
+            let sha = match fingerprints["inputs"][p.as_str()].as_str() {
+                Some(sha) => Some(sha.to_string()),
+                None => sha256_file(&path).ok(),
+            };
+            path.is_file() && sha.as_deref() == meta["sha256"].as_str()
         })
     })
 }
@@ -449,35 +457,54 @@ fn code_fingerprint(root: &Path) -> Result<Value> {
 
 /// Bind an interrupted region cook to every file in the selected retail data
 /// directory before any region is reused. The final provenance remains a
-/// separate completion record and is never synthesised here.
-fn source_input_fingerprints(source: &Path) -> Result<Value> {
-    fn visit(root: &Path, dir: &Path, inputs: &mut BTreeMap<String, String>) -> Result<()> {
+/// separate completion record and is never synthesised here. A file whose stat
+/// is unchanged reuses its hash from `root`'s `retail_hash::CACHE`.
+fn source_input_fingerprints(root: &Path, source: &Path) -> Result<Value> {
+    fn visit(
+        root: &Path,
+        dir: &Path,
+        inputs: &mut BTreeMap<String, String>,
+        cache: &mut retail_hash::Cache,
+    ) -> Result<()> {
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
             let path = entry.path();
             let kind = entry.file_type()?;
             if kind.is_dir() {
-                visit(root, &path, inputs)?;
+                visit(root, &path, inputs, cache)?;
             } else if kind.is_file() {
                 let relative = path
                     .strip_prefix(root)?
                     .to_string_lossy()
                     .replace('\\', "/");
-                inputs.insert(relative, sha256_file(&path)?);
+                inputs.insert(relative, cache.sha256(&path)?);
             } else {
                 return Err(format!("unsupported source entry: {}", path.display()).into());
             }
         }
         Ok(())
     }
+    let started = std::time::Instant::now();
     let source = source.canonicalize()?;
+    let mut cache = retail_hash::Cache::open(&root.join(retail_hash::CACHE));
     let mut inputs = BTreeMap::new();
-    visit(&source, &source, &mut inputs)?;
+    visit(&source, &source, &mut inputs, &mut cache)?;
+    // The cache only saves time: failing to write it (read-only .hkpsx, full disk) is not a failed cook.
+    if let Err(error) = cache.save() {
+        println!("warning: retail hash cache not saved: {error}");
+    }
+    println!(
+        "Retail fingerprints: {} files, {} from the stat cache, {} read, {:.1} s",
+        inputs.len(),
+        cache.reused,
+        cache.hashed,
+        started.elapsed().as_secs_f64()
+    );
     Ok(serde_json::json!({"source": source, "inputs": inputs}))
 }
 
 fn write_source_input_fingerprints(root: &Path, source: &Path) -> Result<Value> {
-    let value = source_input_fingerprints(source)?;
+    let value = source_input_fingerprints(root, source)?;
     let path = root.join(".hkpsx/regions-source-inputs.json");
     let temp = path.with_extension("json.tmp");
     std::fs::write(&temp, serde_json::to_vec(&value)?)?;
@@ -554,7 +581,7 @@ fn cook_cached(root: &Path, force: bool) -> Result<()> {
             && old["code"] == code
             && imported_modules_unchanged(root, &old["imported"])
             && old["source_manifest_sha256"].as_str() == Some(&source_manifest_sha256)
-            && inputs_unchanged(&source, &prov)
+            && inputs_unchanged(&source, &prov, &source_inputs)
             && stale.as_ref().is_some_and(Vec::is_empty)
         {
             println!("Cook cache hit: source hashes and generated outputs match.");
@@ -582,7 +609,8 @@ fn cook_cached(root: &Path, force: bool) -> Result<()> {
     hk_cook::shaman_runner_scene::cook(root)?;
     // Hornet's sprite clips join Fungus1_04's banks once the scene is admitted (host/hk-cook hornet_scene.rs).
     hk_cook::hornet_scene::cook(root)?;
-    if source_input_fingerprints(&source)? != source_inputs || code_fingerprint(root)? != code {
+    if source_input_fingerprints(root, &source)? != source_inputs || code_fingerprint(root)? != code
+    {
         return Err("retail source or cooker code changed during region cook".into());
     }
     // The asset stage rewrites data/regions.json (the arena waves, see
@@ -665,7 +693,7 @@ fn menu_cached(root: &Path, force: bool) -> Result<()> {
             && output.is_file()
             && root.join("data/menu.rs").is_file()
             && sha256_file(&output).ok().as_deref() == prov["output"]["sha256"].as_str()
-            && inputs_unchanged(&source, &prov)
+            && inputs_unchanged(&source, &prov, &Value::Null)
         {
             println!("Menu cache hit: source hashes and generated output match.");
             return Ok(());
@@ -3386,19 +3414,43 @@ mod tests {
     }
 
     #[test]
+    fn inputs_unchanged_trusts_the_walk_s_fingerprints() {
+        let dir = tree("inputs-unchanged");
+        let source = dir.join("retail");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("data"), b"now").unwrap();
+        let recorded = "1".repeat(64);
+        let prov = serde_json::json!({"inputs": {"data": {"sha256": recorded}}});
+        // The walk's sha is taken as is, without reading the file again.
+        let walked = serde_json::json!({"inputs": {"data": recorded}});
+        assert!(inputs_unchanged(&source, &prov, &walked));
+        // A file the walk does not hold is read.
+        assert!(!inputs_unchanged(&source, &prov, &Value::Null));
+        let actual = sha256_file(&source.join("data")).unwrap();
+        let prov = serde_json::json!({"inputs": {"data": {"sha256": actual}}});
+        assert!(inputs_unchanged(&source, &prov, &Value::Null));
+        std::fs::remove_file(source.join("data")).unwrap();
+        assert!(
+            !inputs_unchanged(&source, &prov, &walked),
+            "a missing file is never unchanged"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn source_fingerprints_change_with_content_and_reject_symlinks() {
         let dir = tree("source-inputs");
         let source = dir.join("retail");
         std::fs::create_dir_all(source.join("sub")).unwrap();
         std::fs::write(source.join("sub/data"), b"first").unwrap();
-        let first = source_input_fingerprints(&source).unwrap();
+        let first = source_input_fingerprints(&dir, &source).unwrap();
         assert_eq!(first["inputs"].as_object().unwrap().len(), 1);
         std::fs::write(source.join("sub/data"), b"other").unwrap();
-        assert_ne!(source_input_fingerprints(&source).unwrap(), first);
+        assert_ne!(source_input_fingerprints(&dir, &source).unwrap(), first);
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(source.join("sub/data"), source.join("alias")).unwrap();
-            assert!(source_input_fingerprints(&source).is_err());
+            assert!(source_input_fingerprints(&dir, &source).is_err());
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
