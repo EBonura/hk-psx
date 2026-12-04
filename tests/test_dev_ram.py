@@ -63,6 +63,20 @@ class DevRam(unittest.TestCase):
         sector = int(re.search(r'const SECTOR: usize = (\d+);', src)[1])
         self.assertEqual(dict(dev_ram.high_buffers())['HK_MUSIC_FIFO'], sectors * sector)
 
+    def test_the_scissor_cache_size_matches_the_guest(self):
+        dev_ram = load('8')
+        render = (ROOT / 'game/src/render.rs').read_text()
+        self.assertIn('static mut SCISSOR_CACHE: [alpha_scissor_cache::Entry; MAX_DRAWS]', render)
+        self.assertIn('#[link_name = "HK_SCISSOR_CACHE"]', render)
+        self.assertIn('const MAX_DRAWS: usize = crate::disc::SCENE_DRAW_CAPACITY;', render)
+        cache = (ROOT / 'game/src/alpha_scissor_cache.rs').read_text()
+        entry = int(re.search(r'size_of::<Entry>\(\) == (\d+)', cache)[1])
+        self.assertEqual(entry, dev_ram.SCISSOR_ENTRY_BYTES)
+        self.assertEqual(int(re.search(r'const UNPREPARED: u8 = (\d+);', cache)[1]), 0)
+        manifest = (ROOT / 'data/scene_manifest.rs').read_text()
+        draws = int(re.search(r'pub const SCENE_DRAW_CAPACITY:\s*usize\s*=\s*(\d+);', manifest)[1])
+        self.assertEqual(dict(dev_ram.high_buffers())['HK_SCISSOR_CACHE'], draws * entry)
+
     def test_other_values_are_refused(self):
         with self.assertRaises(ValueError):
             load('4')
