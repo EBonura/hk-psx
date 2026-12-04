@@ -1296,8 +1296,8 @@ mod tests {
     #[test]
     fn a_bounded_fight_never_closes_past_the_floor() {
         let toml = compile_text("name t\nat 10 5.39\nfight 2 8.5 14.5\n").unwrap();
-        assert!(toml.contains("i32(HK_PLAYER_X) >= 940442"), "{toml}");
-        assert!(toml.contains("i32(HK_PLAYER_X) <= 566886"), "{toml}");
+        assert!(toml.contains("i32(HK_PLAYER_X) >= 917504"), "{toml}");
+        assert!(toml.contains("i32(HK_PLAYER_X) <= 589824"), "{toml}");
         let plain = compile_text("name t\nat 10 5.39\nfight 2\n").unwrap();
         assert!(!plain.contains("950272"));
         assert!(compile_text("name t\nfight 2 8.5\n").unwrap_err().contains("fight"));

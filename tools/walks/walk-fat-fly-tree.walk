@@ -1,0 +1,24 @@
+name walk-fat-fly-tree
+title Fungus1_19's Fat Flies on their original fat fly bounce and Fatty Fly Attack trees (dev build, host/critter_families.json fat_fly switched on): seeded on the floor under two of them, they bounce and charge while the Knight fights, closed loop, no cheat
+max_ticks 12000
+sync poll
+# Needs a dev build (HK_DEV_RAM=8) with the row's "interpreter" set true in host/critter_families.json; on any other build the
+# family runs its controller and the tree-ticks check refuses the walk. fatfly-f19.mcd is a seeded record (tools/seed_card.py): it proves
+# the room's fight, not the way to it. Stand on the floor under the foe and let it act, then nail rounds bounded to that floor.
+card fatfly-f19.mcd
+wait 300
+press cross
+wait 40
+press cross
+wait until HK_GAME_MODE == 1 timeout 1200
+wait until HK_WALK_READY == 1 timeout 600
+check seated HK_DEATHS == 0 ; HK_CHEATS == 0
+wait 240
+show idle HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_FSM_ACTOR_SHOTS
+loop fat-fly-round until HK_ENEMY_KILLS ge 1 max 10 timeout 8000
+  fight 1 52.5 63.3
+  snipe
+end
+wait 60
+show fought HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_ENEMY_KILLS HK_FSM_ACTOR_SHOTS
+check fat-fly-tree HK_WALKER_TREE_TICKS ge 300 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ENEMY_HITS ge 1
