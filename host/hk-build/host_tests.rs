@@ -9,8 +9,11 @@
 //! (`host/step_trace/sitecustomize.py`), and the build stops if one of their Python processes read,
 //! listed, probed or wrote anything under the cook's output directories (`data/`, `build/`, `dist/`,
 //! `.hkpsx/` apart from the pre-cook files in `PRE_COOK`), or if one of them skipped a test (the
-//! suite's way of saying "this output is not there yet"). `cargo hk-build test-split`, run on a
-//! checkout that has never cooked, classifies every module the same way and prints the list.
+//! suite's way of saying "this output is not there yet"). The tracer cannot see what a non-Python
+//! subprocess reads, so a before-cook module may run only rustc and the test binaries rustc built for
+//! it (tests/test_before_cook.py checks that the Rust it compiles reads no files); anything else
+//! (cargo, git, another tool, an untraced Python) stops the build too. `cargo hk-build test-split`,
+//! run on a checkout that has never cooked, classifies every module the same way and prints the list.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -20,7 +23,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 /// Which modules to run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Suite {
+pub(crate) enum Suite {
     /// The modules `tests/before_cook.txt` lists, traced and checked.
     BeforeCook,
     /// Every other module.
@@ -41,7 +44,16 @@ const PRE_COOK: &[&str] = &[
 /// The directories the cook and the guest build write into.
 const OUTPUT_DIRS: &[&str] = &["data", "build", "dist", ".hkpsx"];
 
-pub fn before_cook_list(root: &Path) -> Result<BTreeSet<String>> {
+/// HK_COOK_JOBS (default 6): how many modules run at once.
+fn jobs() -> usize {
+    std::env::var("HK_COOK_JOBS").ok().and_then(|v| v.parse().ok()).unwrap_or(6).max(1)
+}
+
+fn is_module_name(name: &str) -> bool {
+    name.starts_with("test_") && name.ends_with(".py") && !name.contains('/')
+}
+
+fn before_cook_list(root: &Path) -> Result<BTreeSet<String>> {
     let path = root.join("tests/before_cook.txt");
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut listed = BTreeSet::new();
@@ -49,6 +61,9 @@ pub fn before_cook_list(root: &Path) -> Result<BTreeSet<String>> {
         let line = line.split('#').next().unwrap_or("").trim();
         if line.is_empty() {
             continue;
+        }
+        if !is_module_name(line) {
+            return Err(format!("tests/before_cook.txt lists {line}, which is not a tests/test_*.py module name").into());
         }
         if !root.join("tests").join(line).is_file() {
             return Err(format!("tests/before_cook.txt lists {line}, which is not in tests/").into());
@@ -62,28 +77,29 @@ fn all_modules(root: &Path) -> Result<Vec<String>> {
     let mut modules: Vec<String> = std::fs::read_dir(root.join("tests"))?
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().to_string())
-        .filter(|n| n.starts_with("test_") && n.ends_with(".py"))
+        .filter(|n| is_module_name(n))
         .collect();
     modules.sort();
     Ok(modules)
 }
 
 /// One module's run.
-pub struct Outcome {
-    pub module: String,
-    pub status: std::process::ExitStatus,
-    pub seconds: f64,
+struct Outcome {
+    module: String,
+    status: std::process::ExitStatus,
+    seconds: f64,
     /// `OK (skipped=N)` / `FAILED (..., skipped=N)` in its output.
-    pub skipped: usize,
+    skipped: usize,
     /// Output-directory paths its Python processes touched (traced runs only).
-    pub touched: Vec<String>,
-    /// Subprocesses the tracer cannot follow (cargo, rustc, test binaries), traced runs only.
-    pub untraced: Vec<String>,
+    touched: Vec<String>,
+    /// What it ran that the tracer cannot follow, other than rustc and the binaries rustc built
+    /// (traced runs only).
+    untraced: Vec<String>,
 }
 
 impl Outcome {
     /// 5: the module holds no tests (unittest's "NO TESTS RAN").
-    pub fn passed(&self) -> bool {
+    fn passed(&self) -> bool {
         self.status.success() || self.status.code() == Some(5)
     }
 }
@@ -103,7 +119,8 @@ fn skipped_count(log: &str) -> usize {
         .unwrap_or(0)
 }
 
-/// Output-directory paths one module's traced processes touched, and its untraced subprocesses.
+/// Output-directory paths one module's traced processes touched, and what it ran that the tracer
+/// cannot follow, apart from rustc and the binaries those rustc runs wrote (`-o`).
 fn read_trace(root: &Path, trace: &Path) -> Result<(Vec<String>, Vec<String>)> {
     let prefixes: Vec<String> = OUTPUT_DIRS.iter().map(|d| format!("{}/{d}/", root.display())).collect();
     let dirs: Vec<String> = OUTPUT_DIRS.iter().map(|d| format!("{}/{d}", root.display())).collect();
@@ -120,6 +137,8 @@ fn read_trace(root: &Path, trace: &Path) -> Result<(Vec<String>, Vec<String>)> {
     // cook writes stays, and a probe that found nothing ("absent") is a dependency on the cook.
     let scratch = |path: &str, state: Option<&str>| state != Some("absent") && !Path::new(path).exists();
     let (mut touched, mut untraced) = (BTreeSet::new(), BTreeSet::new());
+    // rustc's outputs, and every untraced launch with its resolved program and its command line.
+    let (mut built, mut launched) = (BTreeSet::new(), Vec::new());
     let mut starts = BTreeSet::new();
     let mut ends = BTreeSet::new();
     for entry in std::fs::read_dir(trace)? {
@@ -149,18 +168,53 @@ fn read_trace(root: &Path, trace: &Path) -> Result<(Vec<String>, Vec<String>)> {
                     }
                 }
             }
+            // Descriptor-relative renames and listings, os.system/exec/fork and trace errors: not
+            // subprocess launches, which come whole in "untraced" below.
             if let Some(list) = record["unskippable"].as_array() {
-                untraced.extend(list.iter().filter_map(|p| p.as_str()).map(str::to_string));
+                untraced.extend(
+                    list.iter()
+                        .filter_map(|p| p.as_str())
+                        .filter(|p| !p.starts_with("subprocess "))
+                        .map(str::to_string),
+                );
+            }
+            if let Some(list) = record["untraced"].as_array() {
+                for spawn in list {
+                    let argv: Vec<&str> = spawn["argv"].as_array().into_iter().flatten().filter_map(|a| a.as_str()).collect();
+                    let cwd = Path::new(spawn["cwd"].as_str().unwrap_or(""));
+                    if argv.first() == Some(&"rustc") {
+                        if let Some(at) = argv.iter().position(|a| *a == "-o") {
+                            if let Some(out) = argv.get(at + 1) {
+                                built.insert(cwd.join(out));
+                            }
+                        }
+                    }
+                    launched.push((cwd.join(argv.first().copied().unwrap_or("")), argv.join(" ")));
+                }
+            }
+            // `cargo run` (accounted for by the step cache through cargo's dep-info) builds and runs a
+            // program whose reads nothing here sees.
+            if let Some(list) = record["spawns"].as_array() {
+                for spawn in list.iter().filter(|s| s["kind"] == "cargo-run") {
+                    let argv: Vec<&str> = spawn["argv"].as_array().into_iter().flatten().filter_map(|a| a.as_str()).collect();
+                    untraced.insert(format!("runs {}", argv.join(" ")));
+                }
             }
         }
     }
     for pid in starts.difference(&ends) {
         touched.insert(format!("process {pid} left no trace (it crashed or was killed)"));
     }
+    for (program, line) in launched {
+        if program.file_name().is_some_and(|n| n == "rustc") && line.starts_with("rustc ") || built.contains(&program) {
+            continue;
+        }
+        untraced.insert(format!("runs {line}"));
+    }
     Ok((touched.into_iter().collect(), untraced.into_iter().collect()))
 }
 
-/// Run `modules`, HK_COOK_JOBS (default 6) at a time, longest first by the last run's times
+/// Run `modules`, `jobs` at a time, longest first by the last run's times
 /// (`.hkpsx/host-tests/times.json`), traced when `trace` is set.
 ///
 /// The modules share no scratch paths: every test writes into its own temporary directory, the
@@ -169,7 +223,7 @@ fn read_trace(root: &Path, trace: &Path) -> Result<(Vec<String>, Vec<String>)> {
 /// modules wanting one wait for each other. Each module runs as `unittest discover -s tests -p
 /// <file>`, which imports it exactly as the whole-suite discovery did. A module's output is kept
 /// in `.hkpsx/host-tests/<module>.log`.
-pub fn run_modules(root: &Path, mut modules: Vec<String>, trace: bool) -> Result<Vec<Outcome>> {
+fn run_modules(root: &Path, mut modules: Vec<String>, trace: bool, jobs: usize) -> Result<Vec<Outcome>> {
     let dir = root.join(".hkpsx/host-tests");
     std::fs::create_dir_all(&dir)?;
     let times_path = dir.join("times.json");
@@ -182,7 +236,6 @@ pub fn run_modules(root: &Path, mut modules: Vec<String>, trace: bool) -> Result
         let t = |m: &String| times.get(m).copied().unwrap_or(f64::INFINITY);
         t(b).partial_cmp(&t(a)).unwrap_or(std::cmp::Ordering::Equal)
     });
-    let jobs: usize = std::env::var("HK_COOK_JOBS").ok().and_then(|v| v.parse().ok()).unwrap_or(6).max(1);
     let trace_root = dir.join("trace");
     let python_path = match std::env::var("PYTHONPATH") {
         Ok(old) if !old.is_empty() => format!("{}:{old}", root.join("host/step_trace").display()),
@@ -249,20 +302,20 @@ pub fn run_modules(root: &Path, mut modules: Vec<String>, trace: bool) -> Result
 
 /// Run one half of the suite and fail the build on any failure; the before-cook half also fails
 /// on a module that touched the cook's outputs or skipped a test.
-pub fn run(root: &Path, suite: Suite) -> Result<()> {
+pub(crate) fn run(root: &Path, suite: Suite) -> Result<()> {
     let start = std::time::Instant::now();
     let listed = before_cook_list(root)?;
     let modules: Vec<String> = all_modules(root)?
         .into_iter()
         .filter(|m| listed.contains(m) == (suite == Suite::BeforeCook))
         .collect();
-    let jobs: usize = std::env::var("HK_COOK_JOBS").ok().and_then(|v| v.parse().ok()).unwrap_or(6).max(1);
+    let jobs = jobs();
     let label = match suite {
         Suite::BeforeCook => "python unittest, before the cook",
         Suite::AfterCook => "python unittest, after the cook",
     };
     println!("[t+{:7.1}s] + {label}: {} modules, {jobs} at a time", crate::build_clock(), modules.len());
-    let outcomes = run_modules(root, modules, suite == Suite::BeforeCook)?;
+    let outcomes = run_modules(root, modules, suite == Suite::BeforeCook, jobs)?;
     crate::step_done(label, start);
     let mut failed = 0;
     for outcome in &outcomes {
@@ -277,12 +330,12 @@ pub fn run(root: &Path, suite: Suite) -> Result<()> {
     }
     let mut misplaced = Vec::new();
     for outcome in outcomes.iter().filter(|_| suite == Suite::BeforeCook) {
-        if !outcome.touched.is_empty() || outcome.skipped > 0 {
-            println!("--- {} is listed in tests/before_cook.txt but depends on the cook:", outcome.module);
+        if !outcome.touched.is_empty() || !outcome.untraced.is_empty() || outcome.skipped > 0 {
+            println!("--- {} is listed in tests/before_cook.txt but depends on the cook or runs untraced programs:", outcome.module);
             if outcome.skipped > 0 {
                 println!("  skipped {} test(s) (see {})", outcome.skipped, log_path(root, &outcome.module).display());
             }
-            for path in outcome.touched.iter().take(20) {
+            for path in outcome.touched.iter().chain(&outcome.untraced).take(20) {
                 println!("  {path}");
             }
             misplaced.push(outcome.module.clone());
@@ -290,7 +343,8 @@ pub fn run(root: &Path, suite: Suite) -> Result<()> {
     }
     if !misplaced.is_empty() {
         return Err(format!(
-            "{} before-cook test module(s) read the cook's outputs; take them out of tests/before_cook.txt: {}",
+            "{} before-cook test module(s) depend on the cook or run what the trace cannot follow; \
+             take them out of tests/before_cook.txt: {}",
             misplaced.len(),
             misplaced.join(", ")
         )
@@ -301,10 +355,10 @@ pub fn run(root: &Path, suite: Suite) -> Result<()> {
 
 /// `cargo hk-build test-split`: on a checkout with no cook outputs, run every module traced and
 /// print which ones belong before the cook (passed, skipped nothing, touched no output path).
-pub fn classify(root: &Path) -> Result<()> {
+pub(crate) fn classify(root: &Path) -> Result<()> {
     for dir in ["data", "build", "dist"] {
         // prepare_tools creates the directories; a checkout that has cooked has something in them.
-        if std::fs::read_dir(root.join(dir)).map_or(false, |mut entries| entries.next().is_some()) {
+        if std::fs::read_dir(root.join(dir)).is_ok_and(|mut entries| entries.next().is_some()) {
             return Err(format!(
                 "{dir}/ is not empty: classify on a checkout that has never cooked (a fresh worktree), \
                  or every module would see outputs a fresh clone lacks"
@@ -312,11 +366,11 @@ pub fn classify(root: &Path) -> Result<()> {
             .into());
         }
     }
-    let outcomes = run_modules(root, all_modules(root)?, true)?;
+    let outcomes = run_modules(root, all_modules(root)?, true, jobs())?;
     let mut report = serde_json::Map::new();
     let mut before = Vec::new();
     for outcome in &outcomes {
-        let fits = outcome.passed() && outcome.skipped == 0 && outcome.touched.is_empty();
+        let fits = outcome.passed() && outcome.skipped == 0 && outcome.touched.is_empty() && outcome.untraced.is_empty();
         if fits {
             before.push(outcome.module.clone());
         }
@@ -343,7 +397,31 @@ pub fn classify(root: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::skipped_count;
+    use super::{read_trace, skipped_count};
+
+    #[test]
+    fn allows_rustc_and_what_it_built_and_nothing_else_untraced() {
+        let dir = std::env::temp_dir().join(format!("hk-host-tests-trace-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let record = serde_json::json!({
+            "unskippable": ["subprocess ['rustc', ...]"],
+            "untraced": [
+                {"argv": ["rustc", "--test", "tests/x_runtime.rs", "-o", "/tmp/hk-x/test"], "cwd": "/repo"},
+                {"argv": ["/tmp/hk-x/test"], "cwd": "/repo"},
+                {"argv": ["rustc", "--test", "y.rs", "-o", "scratch/probe"], "cwd": "/repo"},
+                {"argv": ["scratch/probe", "--test-threads=1"], "cwd": "/repo"},
+                {"argv": ["git", "rev-parse", "HEAD"], "cwd": "/repo"},
+                {"argv": ["/tmp/other/test"], "cwd": "/repo"},
+            ],
+            "spawns": [{"kind": "cargo-run", "argv": ["cargo", "run", "--example", "e"]}, {"kind": "interpreter-query", "argv": ["file"]}],
+        });
+        std::fs::write(dir.join("1.start"), "").unwrap();
+        std::fs::write(dir.join("1.json"), serde_json::to_vec(&record).unwrap()).unwrap();
+        let (touched, untraced) = read_trace(std::path::Path::new("/repo"), &dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(touched.is_empty());
+        assert_eq!(untraced, ["runs /tmp/other/test", "runs cargo run --example e", "runs git rev-parse HEAD"]);
+    }
 
     #[test]
     fn reads_the_skip_count_from_the_summary() {
