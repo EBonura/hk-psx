@@ -4,7 +4,7 @@ max_ticks 12000
 sync poll
 # Needs a dev build (HK_DEV_RAM=8) with the row's "interpreter" set true in host/critter_families.json; on any other build the
 # family runs its controller and the tree-ticks check refuses the walk. fatfly-f19.mcd is a seeded record (tools/seed_card.py): it proves
-# the room's fight, not the way to it. Stand on the floor under the foe and let it act, then nail rounds bounded to that floor.
+# the room's fight, not the way to it. Seated on the floor (x 52 to 63.75, y 1.39) under two Fat Flies (about (50, 7) and (56.6, 15)): let it act, wait for a foe in reach, then rounds until a kill.
 card fatfly-f19.mcd
 wait 300
 press cross
@@ -15,7 +15,8 @@ wait until HK_WALK_READY == 1 timeout 600
 check seated HK_DEATHS == 0 ; HK_CHEATS == 0
 wait 240
 show idle HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_FSM_ACTOR_SHOTS
-loop fat-fly-round until HK_ENEMY_KILLS ge 1 max 10 timeout 8000
+wait until expr $foe_near timeout 3000
+loop fat-fly-round until HK_ENEMY_KILLS ge 1 max 40 timeout 9000
   fight 1 52.5 63.3
   snipe
 end

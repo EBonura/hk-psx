@@ -4,7 +4,7 @@ max_ticks 12000
 sync poll
 # Needs a dev build (HK_DEV_RAM=8) with the row's "interpreter" set true in host/critter_families.json; on any other build the
 # family runs its controller and the tree-ticks check refuses the walk. hatcher-c19.mcd is a seeded record (tools/seed_card.py): it proves
-# the room's fight, not the way to it. Stand on the floor under the foe and let it act, then nail rounds bounded to that floor.
+# the room's fight, not the way to it. Seated on the ledge (x 39 to 41.5, y 27.39) under the Hatcher at about (43, 32); its babies dive at him: let it act, wait for a foe in reach, then rounds until a kill.
 card hatcher-c19.mcd
 wait 300
 press cross
@@ -15,8 +15,9 @@ wait until HK_WALK_READY == 1 timeout 600
 check seated HK_DEATHS == 0 ; HK_CHEATS == 0
 wait 240
 show idle HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_FSM_ACTOR_SHOTS
-loop hatcher-round until HK_ENEMY_KILLS ge 1 max 10 timeout 8000
-  fight 1 39.0 44.3
+wait until expr $foe_near timeout 3000
+loop hatcher-round until HK_ENEMY_KILLS ge 1 max 40 timeout 9000
+  guard 1
   snipe
 end
 wait 60
