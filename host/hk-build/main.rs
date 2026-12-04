@@ -1322,7 +1322,7 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     // The guest link and publication from the last cook's data, beside everything up to the guest
     // step (host/hk-build/prelink.rs): a refusal of code stops the build at the next phase boundary.
     let mut prelink =
-        if mode == BuildMode::Normal && !options.telemetry { prelink::start(root)? } else { None };
+        if mode == BuildMode::Normal && !options.telemetry { prelink::start(root) } else { None };
     if mode.runs_guest() {
         // The host test modules that read nothing the cook writes (tests/before_cook.txt), so a
         // code regression fails the build here rather than after the cook; the rest run below.
@@ -1330,12 +1330,12 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
         preflight(root)?;
         host_tests::run(root, host_tests::Suite::BeforeCook)?;
     }
-    prelink::boundary(&mut prelink, root, prelink::At::Boundary)?;
+    prelink::boundary(&mut prelink, prelink::At::Boundary)?;
     prepare_cook(root, options)?;
     if !mode.runs_guest() {
         return Ok(());
     }
-    prelink::boundary(&mut prelink, root, prelink::At::Boundary)?;
+    prelink::boundary(&mut prelink, prelink::At::Boundary)?;
     // `--intro`: the player compiled into data/intro.exe and HK_INTRO set before
     // the guest build reads them; the movies go onto the disc packed below.
     // The glyph strip and its advances (data/font-metrics.json) and the poem's cells (data/poem-font.hk, which
@@ -1351,7 +1351,7 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     let asset_hit = assets_cached(root, options.recook)?;
     phase("cook store publish");
     cook_store_publish(root, asset_hit);
-    prelink::boundary(&mut prelink, root, prelink::At::Boundary)?;
+    prelink::boundary(&mut prelink, prelink::At::Boundary)?;
     phase("FSM banks, boot art, module tables, scene specs");
     // Every HKFSM03 bank the guest links: the enemies' original graphs and the scene scripts.
     hk_fsm_cook::cook3::cook_all(root).map_err(|e| e.to_string())?;
@@ -1370,7 +1370,7 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     scene_specs::test(root)?;
     guest_manifest::pack(root)?;
     restamp_assets(root)?;
-    prelink::boundary(&mut prelink, root, prelink::At::Boundary)?;
+    prelink::boundary(&mut prelink, prelink::At::Boundary)?;
     phase("host tests");
     // The host suite is cheap and nothing else ran it, so a cooker regression
     // used to survive whole builds: adding a required constant to
@@ -1433,7 +1433,7 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     if pgo {
         profile_guided_guest(root, options, &guest_args)?;
     } else {
-        prelink::boundary(&mut prelink, root, prelink::At::GuestStep)?;
+        prelink::boundary(&mut prelink, prelink::At::GuestStep)?;
         let guest = python_step(root, "host/build_guest.py", &guest_args);
         if prelink.is_some() {
             prelink::record_guest(root, guest.is_ok());
@@ -3129,7 +3129,7 @@ fn main() {
         "cook" => build(&root, &options, BuildMode::CookOnly),
         "build" => build(&root, &options, BuildMode::Normal),
         // The guest link before the cook on its own: a code change against the last cook, in minutes.
-        "prelink" => prelink::start(&root).and_then(|mut p| prelink::boundary(&mut p, &root, prelink::At::Wait)),
+        "prelink" => prelink::boundary(&mut prelink::start(&root), prelink::At::Wait),
         "test-split" => prepare_tools(&root, &options).and_then(|()| host_tests::classify(&root)),
         "pgo" => build(&root, &options, BuildMode::Pgo),
         "validate" => validate(&root, &options),
