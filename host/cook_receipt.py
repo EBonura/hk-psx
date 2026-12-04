@@ -43,8 +43,8 @@ PRELOAD = ['numpy', 'PIL.Image', 'UnityPy', 'UnityPy.export.Texture2DConverter',
 IGNORED = {str(ROOT / '.hkpsx' / name) for name in
            ('typetree-cache.json', 'typetree-cache.json.lock', 'provenance.json')}
 _STATE = {'reads': {}, 'writes': set(), 'unclean': None, 'busy': False}
-# Environment that never changes a memoised answer: the memo's own switches, the worker count,
-# build bookkeeping, and the build's step cache and tracer (HK_STEP_*).
+# Environment that never changes a memoised answer: the memo's own switches, the worker count and
+# build bookkeeping. memo_environment also leaves out the step cache's HK_STEP_* by prefix.
 ENV_SKIP = {'HK_COOK_MEMO', 'HK_COOK_MEMO_VERIFY', 'HK_COOK_JOBS', 'HK_REGION_CACHE_HELPER',
             'HK_SOURCE_FINGERPRINT_CHECKED'}
 
@@ -53,6 +53,21 @@ def memo_environment():
     """The HK_ and PSOXIDE_ environment a memo key holds, as sorted (name, value) pairs."""
     return sorted((k, v) for k, v in os.environ.items()
                   if k.startswith(('HK_', 'PSOXIDE_')) and k not in ENV_SKIP and not k.startswith('HK_STEP_'))
+
+
+def seal(payload):
+    """A memo entry file: the sha256 of the payload, then the payload zlib-compressed."""
+    import zlib
+    return hashlib.sha256(payload).digest() + zlib.compress(payload, 1)
+
+
+def unseal(blob):
+    """The payload of a seal()ed entry; ValueError when it is damaged."""
+    import zlib
+    payload = zlib.decompress(blob[32:])
+    if hashlib.sha256(payload).digest() != blob[:32]:
+        raise ValueError('damaged memo entry')
+    return payload
 
 
 def _venvs():
@@ -125,11 +140,21 @@ def _spawn(event, args):
     if exe is None:
         return name
     exe = os.path.realpath(exe)
-    if exe.startswith(str(ROOT) + os.sep) or exe.startswith(_venvs()) or os.path.basename(exe) != name:
+    if exe.startswith((str(ROOT) + os.sep, os.path.realpath(ROOT) + os.sep)) or exe.startswith(_venvs()) or os.path.basename(exe) != name:
         return name
     if any(_names_checkout_file(a, cwd) for a in argv[1:]):
         return name
     return None
+
+
+def open_kind(mode, flags):
+    """(whether the file's content before this open is an input, whether the open writes) for an
+    open audit event. Any open that does not truncate or create the file counts its content as
+    read first: an append (or an O_WRONLY|O_CREAT open without O_TRUNC) keeps the old bytes, and a
+    later read sees them."""
+    if isinstance(mode, str):
+        return not any(c in mode for c in 'wx'), any(c in mode for c in 'wax+')
+    return not flags & os.O_TRUNC, bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND))
 
 
 def _hook(event, args):
@@ -152,15 +177,8 @@ def _hook(event, args):
             if isinstance(path, (str, bytes, os.PathLike)):
                 full = os.path.abspath(os.fsdecode(path))
                 if _track(full):
-                    if isinstance(mode, str):
-                        writing = any(c in mode for c in 'wax+'); replacing = any(c in mode for c in 'wx')
-                        reading = 'r' in mode or '+' in mode
-                    else:
-                        writing = bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND)); replacing = bool(flags & os.O_TRUNC)
-                        reading = (flags & os.O_ACCMODE) in (os.O_RDONLY, os.O_RDWR)
-                    # An input is a file's content as this process first saw it, before any write;
-                    # a file it first truncates or creates, or only appends to, is only an output.
-                    if reading and full not in _STATE['reads'] and full not in _STATE['writes'] and not replacing:
+                    input_first, writing = open_kind(mode, flags)
+                    if input_first and full not in _STATE['reads'] and full not in _STATE['writes']:
                         _STATE['reads'][full] = file_sha(full)
                     if writing:
                         _STATE['writes'].add(full)
