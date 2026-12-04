@@ -1033,7 +1033,7 @@ impl AcidFlyerRuntime {
     /// Its trees when they drive it (dev builds), else None.
     fn tree(&self) -> Option<&'static mut hk_sim::acid_flyer_fsm::AcidFlyerFsm> {
         #[cfg(feature = "dev-ram-8m")]
-        if let Some(h) = self.tree {
+        if let Some(h) = self.tree.filter(|_| hk_sim::acid_flyer_fsm::switched_on()) {
             return walker_trees::get_acid_flyer(h);
         }
         None
@@ -1059,14 +1059,55 @@ struct MosquitoRuntime {
     controller: hk_sim::mosquito::Mosquito,
     animation_tick: u32,
     hit_terrain: bool,
+    /// The placement's original tree (hk_sim::mosquito_fsm), which drives it instead of `controller` when
+    /// host/critter_families.json switches the `mosquito` row on (dev builds only): a handle on `walker_trees`.
+    #[cfg(feature = "dev-ram-8m")]
+    tree: Option<walker_trees::Handle>,
 }
 impl MosquitoRuntime {
+    /// Its tree when it drives it (dev builds), else None.
+    fn tree(&self) -> Option<&'static mut hk_sim::mosquito_fsm::MosquitoFsm> {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(h) = self.tree.filter(|_| hk_sim::mosquito_fsm::switched_on()) {
+            return walker_trees::get_mosquito(h);
+        }
+        None
+    }
+    fn velocity(&self) -> [i32; 2] {
+        self.tree().map_or_else(|| self.controller.velocity(), |t| t.velocity())
+    }
+    fn facing(&self) -> i32 {
+        self.tree().map_or_else(|| self.controller.facing(), |t| t.facing())
+    }
+    fn rotation(&self) -> [i32; 2] {
+        self.tree().map_or_else(|| self.controller.rotation(), |t| t.rotation())
+    }
+    fn tile_detector(&self) -> bool {
+        self.tree().map_or_else(|| self.controller.tile_detector(), |t| t.tile_detector())
+    }
+    fn recoil_speed(&self) -> i32 {
+        self.tree().map_or_else(|| self.controller.recoil_speed(), |t| t.recoil_speed())
+    }
+    /// Its AudioSource's `mosquito_fly_loop` plays: stopped from `Attack Antic` until `Recover` plays it again.
+    fn fly_loop(&self) -> bool {
+        use hk_sim::mosquito::Phase;
+        self.tree().map_or_else(
+            || !matches!(self.controller.phase(), Phase::Antic | Phase::Lunge | Phase::PullOut | Phase::Dead),
+            |t| t.fly_loop(),
+        )
+    }
+    fn die(&mut self) {
+        if let Some(t) = self.tree() {
+            t.die();
+        }
+        self.controller.die();
+    }
     fn clip(&self, spec: &ActorSpec) -> u16 {
         use hk_sim::mosquito::Clip;
         let ActorController::Mosquito { clips, .. } = spec.controller else {
             panic!("Mosquito runtime with other metadata")
         };
-        match self.controller.clip() {
+        match self.tree().map_or_else(|| self.controller.clip(), |t| t.clip()) {
             Clip::Idle => spec.walk_clip,
             Clip::TurnToIdle => spec.turn_clip,
             Clip::Startle => clips[0],
@@ -2174,13 +2215,42 @@ fn fat_fly_tree_tick(_: &FatFlyRuntime, _: [i32; 2], _: RunnerContext) -> Option
 /// leaves the controller in charge, as does a room without the trees' action modules.
 #[cfg(feature = "dev-ram-8m")]
 fn acid_flyer_tree(scene: usize, source: u32, seed: u32) -> Option<walker_trees::Handle> {
-    if !crate::modules::require(crate::modules::MOSQUITO)
-        || hk_sim::acid_flyer_fsm::family_of(scene, source) != Some(true)
+    if !hk_sim::acid_flyer_fsm::switched_on() || !crate::modules::require(crate::modules::MOSQUITO) {
+        return None;
+    }
+    acid_flyer_tree_new(scene, source, seed)
+}
+/// The rest of `acid_flyer_tree`, in the `mosquito` module (host/code_modules.py) so the tree's copy stays out of the
+/// resident image: its caller has checked that the module is in.
+#[cfg(feature = "dev-ram-8m")]
+#[inline(never)]
+fn acid_flyer_tree_new(scene: usize, source: u32, seed: u32) -> Option<walker_trees::Handle> {
+    if hk_sim::acid_flyer_fsm::family_of(scene, source) != Some(true)
         || !crate::modules::require_all(crate::modules::FSM3_ACID_FLYERS)
     {
         return None;
     }
     hk_sim::acid_flyer_fsm::AcidFlyerFsm::new(scene, source, seed).map(walker_trees::put_acid_flyer)
+}
+/// A Mosquito's original tree, when host/critter_families.json switches the `mosquito` row on (dev builds); None leaves the
+/// controller in charge, as does a room without the tree's action modules.
+#[cfg(feature = "dev-ram-8m")]
+fn mosquito_tree(scene: usize, source: u32, seed: u32) -> Option<walker_trees::Handle> {
+    if !hk_sim::mosquito_fsm::switched_on() || !crate::modules::require(crate::modules::MOSQUITO) {
+        return None;
+    }
+    mosquito_tree_new(scene, source, seed)
+}
+/// The rest of `mosquito_tree`, in the `mosquito` module as `acid_flyer_tree_new` is.
+#[cfg(feature = "dev-ram-8m")]
+#[inline(never)]
+fn mosquito_tree_new(scene: usize, source: u32, seed: u32) -> Option<walker_trees::Handle> {
+    if hk_sim::mosquito_fsm::family_of(scene, source) != Some(true)
+        || !crate::modules::require_all(crate::modules::FSM3_MOSQUITOS)
+    {
+        return None;
+    }
+    hk_sim::mosquito_fsm::MosquitoFsm::new(scene, source, seed).map(walker_trees::put_mosquito)
 }
 /// One tick of an Acid Flyer's original trees in place of its controller (dev builds): where they leave the body and the
 /// clip that starts, or None when the controller drives it. Counted in HK_WALKER_TREE_TICKS.
@@ -2208,6 +2278,24 @@ fn acid_flyer_tree_tick(
 ) -> Option<([i32; 2], Option<hk_sim::acid_flyer::Clip>)> {
     None
 }
+/// One tick of a Mosquito's original tree in place of its controller (dev builds), or None when the controller drives it.
+/// Counted in HK_WALKER_TREE_TICKS.
+#[cfg(feature = "dev-ram-8m")]
+fn mosquito_tree_tick(m: &MosquitoRuntime, senses: hk_sim::mosquito::Senses, in_range: bool) -> Option<hk_sim::mosquito::Step> {
+    let t = m.tree()?;
+    if !crate::modules::require_all(crate::modules::FSM3_MOSQUITOS) {
+        return None;
+    }
+    // SAFETY: the simulation is single-threaded; nothing else writes the counter.
+    unsafe {
+        HK_WALKER_TREE_TICKS = HK_WALKER_TREE_TICKS.wrapping_add(1);
+    }
+    Some(t.tick(senses, in_range))
+}
+#[cfg(not(feature = "dev-ram-8m"))]
+fn mosquito_tree_tick(_: &MosquitoRuntime, _: hk_sim::mosquito::Senses, _: bool) -> Option<hk_sim::mosquito::Step> {
+    None
+}
 /// The dev build's Walker and critter family trees (hk_sim::walker_fsm::WalkerFsm, about 150 bytes each; hk_sim::pigeon_fsm::
 /// PigeonFsm, about 280), outside the actors: a runtime slot is held to the widest controller's size (the assertion on
 /// `Runtime`), so a Runner or a Pigeon keeps a handle. One entry per live tree;
@@ -2221,6 +2309,7 @@ mod walker_trees {
     use hk_sim::aspid_fsm::AspidFsm;
     use hk_sim::fat_fly_fsm::FatFlyFsm;
     use hk_sim::hatcher_fsm::{BabyFsm, HatcherFsm};
+    use hk_sim::mosquito_fsm::MosquitoFsm;
     use hk_sim::pigeon_fsm::PigeonFsm;
     use hk_sim::walker_fsm::WalkerFsm;
     /// An entry and the generation it had when the tree was put there.
@@ -2265,12 +2354,24 @@ mod walker_trees {
     // A scene holds at most four Hatchers (host/hatcher.py MAX_HATCHERS_PER_SCENE) and its cage fits the actor pool.
     static mut HATCHERS: Table<HatcherFsm, 8> = Table::new();
     static mut BABIES: Table<BabyFsm, { hk_sim::MAX_ACTORS }> = Table::new();
-    // A scene holds at most five Spitters and four Fat Flies; an actor whose entry is taken goes back to its controller.
-    static mut ASPIDS: Table<AspidFsm, 8> = Table::new();
-    static mut FAT_FLIES: Table<FatFlyFsm, 8> = Table::new();
-    // Every admitted Acid Flyer is in Fungus1_09 (18, data/acid_flyer_fsm3.rs); an actor whose entry is taken goes back to
-    // its controller.
-    static mut ACID_FLYERS: Table<AcidFlyerFsm, 20> = Table::new();
+    /// The light critter families' trees share one table (the resident image's room is short): a scene holds at most five
+    /// Spitters, four Fat Flies, five Mosquitoes, and eighteen Acid Flyers (Fungus1_09, data/acid_flyer_fsm3.rs, with no
+    /// other of these). An actor whose entry is taken goes back to its controller.
+    enum Critter {
+        Aspid(AspidFsm),
+        FatFly(FatFlyFsm),
+        AcidFlyer(AcidFlyerFsm),
+        Mosquito(MosquitoFsm),
+    }
+    static mut CRITTERS: Table<Critter, 20> = Table::new();
+    fn put_critter(tree: Critter) -> Handle {
+        // SAFETY: single-threaded, and no reference into the table outlives the call that took it.
+        unsafe { (*core::ptr::addr_of_mut!(CRITTERS)).put(tree) }
+    }
+    fn get_critter(h: Handle) -> Option<&'static mut Critter> {
+        // SAFETY: as above.
+        unsafe { (*core::ptr::addr_of_mut!(CRITTERS)).get(h) }
+    }
     static mut CLOCK: u32 = 0;
     /// The edges of the room the actor being advanced is in (`advance_in_view` sets them before each actor).
     static mut TERRAIN: (*const [i32; 4], usize) = (core::ptr::null(), 0);
@@ -2331,31 +2432,43 @@ mod walker_trees {
         // SAFETY: as above.
         unsafe { (*core::ptr::addr_of_mut!(BABIES)).get(h) }
     }
-    /// The same for the Spitters' trees (hk_sim::aspid_fsm) and the Fat Flies' (hk_sim::fat_fly_fsm).
+    /// The same for the Spitters' trees (hk_sim::aspid_fsm), the Fat Flies' (hk_sim::fat_fly_fsm), the Acid Flyers'
+    /// (hk_sim::acid_flyer_fsm) and the Mosquitoes' (hk_sim::mosquito_fsm), in `CRITTERS`.
     pub fn put_aspid(tree: AspidFsm) -> Handle {
-        // SAFETY: as above.
-        unsafe { (*core::ptr::addr_of_mut!(ASPIDS)).put(tree) }
+        put_critter(Critter::Aspid(tree))
     }
     pub fn get_aspid(h: Handle) -> Option<&'static mut AspidFsm> {
-        // SAFETY: as above.
-        unsafe { (*core::ptr::addr_of_mut!(ASPIDS)).get(h) }
+        match get_critter(h) {
+            Some(Critter::Aspid(t)) => Some(t),
+            _ => None,
+        }
     }
     pub fn put_fat_fly(tree: FatFlyFsm) -> Handle {
-        // SAFETY: as above.
-        unsafe { (*core::ptr::addr_of_mut!(FAT_FLIES)).put(tree) }
+        put_critter(Critter::FatFly(tree))
     }
     pub fn get_fat_fly(h: Handle) -> Option<&'static mut FatFlyFsm> {
-        // SAFETY: as above.
-        unsafe { (*core::ptr::addr_of_mut!(FAT_FLIES)).get(h) }
+        match get_critter(h) {
+            Some(Critter::FatFly(t)) => Some(t),
+            _ => None,
+        }
     }
-    /// The same for the Acid Flyers' trees (hk_sim::acid_flyer_fsm).
     pub fn put_acid_flyer(tree: AcidFlyerFsm) -> Handle {
-        // SAFETY: as above.
-        unsafe { (*core::ptr::addr_of_mut!(ACID_FLYERS)).put(tree) }
+        put_critter(Critter::AcidFlyer(tree))
     }
     pub fn get_acid_flyer(h: Handle) -> Option<&'static mut AcidFlyerFsm> {
-        // SAFETY: as above.
-        unsafe { (*core::ptr::addr_of_mut!(ACID_FLYERS)).get(h) }
+        match get_critter(h) {
+            Some(Critter::AcidFlyer(t)) => Some(t),
+            _ => None,
+        }
+    }
+    pub fn put_mosquito(tree: MosquitoFsm) -> Handle {
+        put_critter(Critter::Mosquito(tree))
+    }
+    pub fn get_mosquito(h: Handle) -> Option<&'static mut MosquitoFsm> {
+        match get_critter(h) {
+            Some(Critter::Mosquito(t)) => Some(t),
+            _ => None,
+        }
     }
 }
 /// One controller runtime per actor; Crawler retains its original graph state.
@@ -2488,7 +2601,7 @@ impl Actor {
         let Runtime::Mosquito(m) = self.runtime else {
             return None;
         };
-        if !m.controller.tile_detector() {
+        if !m.tile_detector() {
             return None;
         }
         let b = if self.walk.direction < 0 {
@@ -3051,6 +3164,8 @@ impl Actor {
                     controller: hk_sim::mosquito::Mosquito::new([placement.x, placement.y], seed),
                     animation_tick: 0,
                     hit_terrain: false,
+                    #[cfg(feature = "dev-ram-8m")]
+                    tree: mosquito_tree(scene, placement.source_id, seed),
                 }),
                 ActorController::Baldur { .. } => Runtime::Baldur(BaldurRuntime {
                     controller: hk_sim::baldur::Baldur::new(seed),
@@ -4757,10 +4872,13 @@ impl Actor {
             can_see_hero,
             hit_terrain: m.hit_terrain,
         };
-        let step = m.controller.tick(senses);
+        let step = match mosquito_tree_tick(m, senses, in_range) {
+            Some(step) => step,
+            None => m.controller.tick(senses),
+        };
         {
             use crate::scene_sfx as sfx;
-            use hk_sim::mosquito::{Phase, Sound};
+            use hk_sim::mosquito::Sound;
             for sound in step.sounds.iter().flatten() {
                 let event = if *sound == Sound::Call {
                     sfx::FLUKE_FAIRY_CALL
@@ -4774,7 +4892,7 @@ impl Actor {
                 sfx::play_at(event, pos);
             }
             // Its AudioSource loops `mosquito_fly_loop`, stopped from `Attack Antic` until `Recover` plays it again.
-            if !matches!(m.controller.phase(), Phase::Antic | Phase::Lunge | Phase::PullOut | Phase::Dead) {
+            if m.fly_loop() {
                 sfx::loop_near(sfx::MOSQUITO_FLY_LOOP, pos, 4096, 4096);
             }
         }
@@ -4783,7 +4901,7 @@ impl Actor {
         } else {
             m.animation_tick.saturating_add(1)
         };
-        self.walk.direction = m.controller.facing();
+        self.walk.direction = m.facing();
         let mut b = self.local_bounds(spec);
         if let Some(t) = self.mosquito_tile(spec) {
             b = [
@@ -4794,7 +4912,7 @@ impl Actor {
             ];
         }
         let offset = b[0] + (b[2] - b[0]) / 2;
-        let v = m.controller.velocity();
+        let v = m.velocity();
         let mut body = Player::spawn(self.x + offset, self.y);
         let mut p = Params {
             speed: v[0].abs(),
@@ -8573,7 +8691,7 @@ impl EnemyWorld {
                                 Runtime::Vengefly(f) => f.controller.die(),
                                 Runtime::Gruzzer(f) => f.controller.die(),
                                 Runtime::AcidFlyer(f) => f.die(),
-                                Runtime::Mosquito(m) => m.controller.die(),
+                                Runtime::Mosquito(m) => m.die(),
                                 Runtime::MossWalker(m) => m.controller.die(),
                                 Runtime::MossCharger(m) => m.controller.die(),
                                 Runtime::FatFly(f) => f.die(),
@@ -8790,7 +8908,7 @@ impl EnemyWorld {
                             // it recoils at the cooked speed, which carries the 50 Hz step
                             // quantisation of its duration.
                             let recoil_speed = actor.mosquito().map_or(spec.recoil_speed, |m| {
-                                if m.controller.recoil_speed() == 0 {
+                                if m.recoil_speed() == 0 {
                                     0
                                 } else {
                                     spec.recoil_speed
@@ -9199,7 +9317,7 @@ impl EnemyWorld {
                     m.clip(spec),
                     m.animation_tick,
                     (actor.x, actor.y),
-                    m.controller.facing(),
+                    m.facing(),
                 )
             } else if let Some(fly) = actor.acid_flyer() {
                 (
@@ -9351,7 +9469,7 @@ impl EnemyWorld {
                 // transform's z angle, negated (Q12 turns to Q16 degrees).
                 .or_else(|| {
                     actor.mosquito().filter(|_| !actor.health.dead).map(|m| {
-                        let [c, s] = m.controller.rotation();
+                        let [c, s] = m.rotation();
                         -(psx_math::sincos::atan2_q12(s, c) as i32 * 5760)
                     })
                 })

@@ -127,8 +127,9 @@ MODULES = {
     'gruz_mother': _sim('gruz_mother', 'vengefly_king') + _actor('apply_gruz', 'advance_gruz', 'advance_gruz_dead',
                                                 'strike_gruz') + ('*7enemies13vengefly_king*',),
     # The Mosquito's module also holds the Acid Flyer (one room, 1.6 KB): the resident mask has 32 bits.
-    'mosquito': _sim('mosquito', 'acid_flyer', 'acid_flyer_fsm') + _actor('advance_mosquito', 'advance_acid_flyer')
-                + ('*7enemies20acid_flyer_tree_tick*',),
+    'mosquito': _sim('mosquito', 'acid_flyer', 'acid_flyer_fsm', 'mosquito_fsm') + _actor('advance_mosquito', 'advance_acid_flyer')
+                + ('*7enemies20acid_flyer_tree_tick*', '*7enemies19acid_flyer_tree_new*', '*7enemies18mosquito_tree_tick*',
+                   '*7enemies17mosquito_tree_new*'),
     # The Moss Walker's module also holds the Moss Knight (game/src/enemies/moss_knight.rs, its controller and its
     # bank's tables): Fungus1_21 and Fungus1_32 carry it for their knights, and the resident set has no code id to
     # spare for a module of its own (31 of 31).
@@ -645,7 +646,7 @@ def manifest_rust(packed, regions_rs, props_rs=None):
                  + _mask(set().union(*(fsm3_modules(row['name'] + '3') for row in WALKER_FAMILIES))) + ';')
     # Every critter family's action modules, one mask per generated table (host/critter_families.json `table`): the Pigeon's
     # (FSM3_CRITTERS), the Hatcher's with its baby (FSM3_HATCHERS), the Spitter's (FSM3_ASPIDS), the Fat Fly's (FSM3_FAT_FLYS),
-    # the Acid Flyer's (FSM3_ACID_FLYERS).
+    # the Acid Flyer's (FSM3_ACID_FLYERS), the Mosquito's (FSM3_MOSQUITOS).
     for table in sorted({row.get('table', 'critter') for row in CRITTER_FAMILIES}):
         rows = [row for row in CRITTER_FAMILIES if row.get('table', 'critter') == table]
         lines.append(f'pub const FSM3_{table.upper()}S:psx_math::Mask64='

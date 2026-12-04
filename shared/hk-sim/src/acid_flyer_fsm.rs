@@ -30,6 +30,13 @@ fn bank(graph: u8) -> Bank<'static> {
     unsafe { Bank::from_verified(&BANK[start as usize..start as usize + len as usize]) }
 }
 
+/// Whether the row's switch is on: a constant of the cooked table, so a build with it off (the default) drops the adapter
+/// and its bank from the family's module when the caller checks it first.
+#[inline(always)]
+pub fn switched_on() -> bool {
+    FAMILIES[ACID_FLYER as usize].interpreter
+}
+
 /// Whether the placement (`scene`, `source`) has a tree in the `acid_flyer` table, and whether its tree drives it.
 #[inline(never)]
 pub fn family_of(scene: usize, source: u32) -> Option<bool> {

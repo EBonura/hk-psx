@@ -46,6 +46,7 @@ pub mod hatcher_fsm;
 pub mod aspid_fsm;
 pub mod fat_fly_fsm;
 pub mod acid_flyer_fsm;
+pub mod mosquito_fsm;
 pub mod hatchling;
 pub mod hornet_encounter;
 pub mod lift;

@@ -196,7 +196,22 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     } else if op == transform::ROTATE_TO {
         rotate_to(c)
     } else if op == transform::SET_ROTATION {
-        // SetRotation [gameObject, quaternion, x, y, z, space...]: the sprite body is not rotated in the port.
+        // SetRotation [gameObject, quaternion, vector, xAngle, yAngle, zAngle, space]: the actor's z angle (`Env::rotation`)
+        // from the vector, then zAngle, when set (DoSetRotation, IL: the quaternion and x, y are not kept; the actor turns
+        // about z only). Other objects are not turned on this tier.
+        let b = c.skip();
+        if c.target() == ENT_SELF {
+            let mut z = None;
+            if !c.is_none(b + 1) {
+                z = Some(c.comp(b + 1, 2));
+            }
+            if !c.is_none(b + 4) {
+                z = Some(c.fixed(b + 4));
+            }
+            if let Some(z) = z {
+                c.env().rotation = euler(z);
+            }
+        }
         r_stateless(c.flags)
     } else if op == transform::ADD_FORCE2D {
         add_force2d(c)
