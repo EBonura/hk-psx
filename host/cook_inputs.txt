@@ -71,6 +71,9 @@ host/hk-build/region_cache.rs
 # budget constants a region actually depends on are hashed by value.
 host/regions.py
 host/world.py
+# Receipts for the cook memo's actor bank and entry terrain entries (postpasses).
+host/cook_receipt.py
+host/cook_receipt_boot.py
 # The HKWMTA metadata banks are encoded from the finished report by the
 # prepass (host/pack_scenes.py); no region cook imports this.
 tools/world_metadata.py

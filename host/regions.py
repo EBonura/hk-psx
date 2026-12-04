@@ -1124,7 +1124,7 @@ def postpack_actor_bank(report, source, scenes=None):
     return scenes
 
 
-ACTOR_BANK_MEMO_FORMAT=b'HKAB1'
+ACTOR_BANK_MEMO_FORMAT=b'HKAB2'
 # Environment that never changes what a bank is: the memo's own switches and the worker count.
 _ACTOR_BANK_ENV_SKIP={'HK_COOK_MEMO','HK_COOK_MEMO_VERIFY','HK_COOK_JOBS','HK_REGION_CACHE_HELPER',
                       'HK_SOURCE_FINGERPRINT_CHECKED'}
@@ -1133,7 +1133,8 @@ _ACTOR_BANK_ENV_SKIP={'HK_COOK_MEMO','HK_COOK_MEMO_VERIFY','HK_COOK_JOBS','HK_RE
 def _actor_bank_key(info,rows_blob):
     """What a scene's bank is computed from besides checkout code and files (the entry's receipt):
     the scene, its own region rows as the region loop left them (exactly, pickled), the retail
-    install's stamp, the locked packages, the Python version and the HK_/PSOXIDE_ environment."""
+    install's stamp, the locked packages, the Python version and the HK_/PSOXIDE_ environment.
+    Not in it: PATH, PYTHONHASHSEED and the venv's contents beyond host/requirements.lock."""
     from scene import _retail_stamp
     digest=hashlib.sha256(ACTOR_BANK_MEMO_FORMAT)
     digest.update(json.dumps([info['scene_id'],info['scene_name'],info['file'],sys.version]).encode())
@@ -1143,101 +1144,6 @@ def _actor_bank_key(info,rows_blob):
     digest.update(json.dumps(sorted((k,v) for k,v in os.environ.items()
                                     if k.startswith(('HK_','PSOXIDE_')) and k not in _ACTOR_BANK_ENV_SKIP)).encode())
     return digest.hexdigest()
-
-
-# Programs a scene's bank starts that read nothing of the checkout: library probes run at import
-# (platform's `file`, archspec's `sysctl`) and openssl, which decrypts the game text from stdin.
-_ACTOR_BANK_PURE_TOOLS={'file','sysctl','openssl'}
-_ACTOR_BANK_COOK='host/target/release/hk-cook'
-# Third-party modules the bank workers import, loaded once in the forkserver the workers fork
-# from: none is a checkout file, so a worker still sees every checkout module and file it uses.
-_ACTOR_BANK_PRELOAD=['numpy','PIL.Image','UnityPy','UnityPy.export.Texture2DConverter','fmod_toolkit',
-                     'etcpak','astc_encoder','texture2ddecoder','lz4.block','brotli']
-
-
-def _actor_bank_worker(scene_index,rows_blob):
-    """One scene's actor bank in a fresh process (one task per process), with a receipt: every
-    checkout module the process imported, every checkout file it read (with its content as
-    first read, before any write), every file it wrote, and whether it started a program it cannot
-    account for (then nothing is recorded). _ACTOR_BANK_PURE_TOOLS read no checkout file; hk-cook
-    actor-bank reads its ents file, .hkpsx/doctor.json and the retail install, so it counts the
-    binary and doctor.json as read. The report it sees holds the scene's own rows and nothing else."""
-    import pickle
-    info=SCENES[scene_index]
-    memo=os.environ.get('HK_COOK_MEMO')
-    skipped=tuple(str(ROOT/d)+os.sep for d in ('.venv','.git'))+(str(ROOT/'.hkpsx'/'cook-memo')+os.sep,)
-    if memo and memo!='off':skipped+=(os.path.abspath(memo)+os.sep,)
-    # Caches of retail facts, and the provenance file the parent updates itself.
-    ignored={str(ROOT/'.hkpsx'/name) for name in ('typetree-cache.json','typetree-cache.json.lock','provenance.json')}
-    reads={};writes=set();state={'busy':False,'spawned':None}
-    def digest(full):
-        try:
-            with open(full,'rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
-        except OSError:return None
-    def track(full):
-        return (full.startswith(str(ROOT)+os.sep) and not full.startswith(skipped) and full not in ignored
-                and '__pycache__' not in full and not full.endswith('.tmp'))
-    def hook(event,args):
-        if state['busy']:return
-        try:
-            if event in ('subprocess.Popen','os.posix_spawn'):
-                # Popen: (executable, args, cwd, env); posix_spawn: (path, argv, env).
-                argv=args[1]
-                if isinstance(argv,(str,bytes,os.PathLike)) or not argv:
-                    state['spawned']=state['spawned'] or 'shell';return
-                argv=[os.fsdecode(a) for a in argv]
-                cwd=os.fsdecode(args[2]) if event=='subprocess.Popen' and args[2] is not None else os.getcwd()
-                name=os.path.basename(argv[0])
-                if os.path.abspath(os.path.join(cwd,argv[0]))==str(ROOT/_ACTOR_BANK_COOK) and argv[1:2]==['actor-bank']:
-                    state['busy']=True
-                    try:
-                        for full in (str(ROOT/_ACTOR_BANK_COOK),str(ROOT/'.hkpsx'/'doctor.json')):
-                            if full not in reads and full not in writes:reads[full]=digest(full)
-                    finally:state['busy']=False
-                    return
-                if name in _ACTOR_BANK_PURE_TOOLS and not any(
-                        track(os.path.abspath(os.path.join(cwd,a))) and os.path.exists(os.path.join(cwd,a))
-                        for a in argv[1:] if not a.startswith('-')):
-                    return
-                state['spawned']=state['spawned'] or name;return
-            if event in ('os.system','os.exec','os.spawn','os.fork'):
-                state['spawned']=state['spawned'] or event;return
-            if event in ('os.rename','os.replace'):
-                full=os.path.abspath(os.fsdecode(args[1]))
-                if track(full):writes.add(full)
-                return
-            if event!='open':return
-            path,mode,flags=args
-            if not isinstance(path,(str,bytes,os.PathLike)):return
-            full=os.path.abspath(os.fsdecode(path))
-            if not track(full):return
-            if isinstance(mode,str):
-                writing=any(c in mode for c in 'wax+');replacing=any(c in mode for c in 'wx')
-            else:
-                writing=bool(flags&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_APPEND));replacing=bool(flags&os.O_TRUNC)
-            # An input is a file's content as this process first saw it, before any write; a file it
-            # first truncates or creates is only an output.
-            if full not in reads and full not in writes and not replacing:
-                state['busy']=True
-                try:reads[full]=digest(full)
-                finally:state['busy']=False
-            if writing:writes.add(full)
-        except Exception:
-            pass
-    sys.addaudithook(hook)
-    import time
-    began=time.monotonic()
-    result=_actor_bank_scene_alone(scene_index,rows_blob)
-    result['seconds']=round(time.monotonic()-began,2)
-    state['busy']=True
-    deps=dict(loaded_repo_modules());deps.update(read_repo_files())
-    for full,sha in reads.items():
-        rel=str(Path(full).relative_to(ROOT))
-        # Read-then-written files count with their content before the write; files this process
-        # created count as absent.
-        deps[rel]=sha
-    written={str(Path(full).relative_to(ROOT)) for full in writes if Path(full).is_file()}
-    return dict(result,written={rel:digest(str(ROOT/rel)) for rel in sorted(written)},deps=deps,clean=not state['spawned'],spawned=state['spawned'])
 
 
 def _actor_bank_scene_alone(scene_index,rows_blob):
@@ -1254,28 +1160,28 @@ def _actor_bank_scene_alone(scene_index,rows_blob):
 def actor_bank_memo(report):
     """Every scene's actor bank (_actor_bank_scenes), answered from the cook memo (actor-bank/
     under host/quantize.py memo_root) when the scene's rows and environment are unchanged
-    (_actor_bank_key) and every module and file its computation read is unchanged; the other
-    scenes run in HK_COOK_JOBS fresh worker processes. A hit replays what the bank did: the rows
-    it left, the files it wrote (stored by content under actor-bank/objects), the pickups it
-    refused and the provenance figures of view 1. HK_COOK_MEMO_VERIFY=1 recomputes every hit
-    and fails on any difference."""
+    (_actor_bank_key) and every module and file its computation read is unchanged (a receipt,
+    host/cook_receipt.py); the other scenes run in HK_COOK_JOBS fresh worker processes, longest
+    first. A hit replays what the bank did: the rows it left, the files it wrote (stored by
+    content under actor-bank/objects), the pickups it refused and the provenance figures of
+    view 1. An entry that does not load or whose objects are missing or damaged is a miss.
+    HK_COOK_MEMO_VERIFY=1 recomputes every hit and fails on any difference."""
     import pickle,zlib,time
-    import multiprocessing
-    from concurrent.futures import ProcessPoolExecutor
+    import cook_receipt
+    from concurrent.futures.process import BrokenProcessPool
     from quantize import memo_root
     started=time.monotonic()
     root=memo_root()/'actor-bank'
     verify=os.environ.get('HK_COOK_MEMO_VERIFY')=='1'
-    stable={}
-    def current(rel):
-        # Checkout sources do not change during a build; data/ and .hkpsx/ files may.
-        if rel.split('/')[0] in ('host','tools','shared','game') and not rel.startswith('host/target/'):
-            if rel not in stable:stable[rel]=_module_sha(rel)
-            return stable[rel]
-        path=ROOT/rel
-        if not path.is_file():return None
-        with path.open('rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
+    deps=cook_receipt.Deps()
     def object_path(sha):return root/'objects'/sha[:2]/sha
+    def load_object(sha):
+        data=zlib.decompress(object_path(sha).read_bytes())
+        if hashlib.sha256(data).hexdigest()!=sha:raise ValueError(f'actor bank memo object {sha} is damaged')
+        return data
+    def intact(sha):
+        try:load_object(sha);return True
+        except Exception:return False
     def put(path,blob):
         path.parent.mkdir(parents=True,exist_ok=True)
         temp=path.with_name(f'{path.name}.{os.getpid()}.tmp');temp.write_bytes(blob);temp.replace(path)
@@ -1285,10 +1191,9 @@ def actor_bank_memo(report):
         scene_rows[index]=rows;blobs[index]=pickle.dumps(rows,protocol=5)
         keys[index]=_actor_bank_key(info,blobs[index])
         try:entry=pickle.loads(zlib.decompress((root/keys[index][:2]/keys[index]).read_bytes()))
-        except (OSError,zlib.error,pickle.UnpicklingError,EOFError):entry=None
+        except Exception:entry=None
         if (isinstance(entry,dict) and entry.get('format')==ACTOR_BANK_MEMO_FORMAT
-                and all(current(rel)==sha for rel,sha in entry['deps'].items())
-                and all(object_path(sha).is_file() for sha in entry['written'].values())):
+                and deps.hold(entry['deps']) and all(intact(sha) for sha in entry['written'].values())):
             entries[index]=entry
     misses=[index for index in scene_rows if index not in entries]
     # Longest first, by the seconds each scene took last time (actor-bank/times.json); a scene not
@@ -1300,55 +1205,41 @@ def actor_bank_memo(report):
         name=SCENES[index]['scene_name']
         return times.get(name,1e6 if actor_bank.entry(name) else 0.0)
     run=sorted(set(misses)|(set(entries) if verify else set()),key=lambda index:(-expected(index),index))
-    from concurrent.futures.process import BrokenProcessPool
-    results={};broken=[]
-    if run:
-        jobs=min(cook_jobs(),len(run))
-        context=multiprocessing.get_context('forkserver')
-        context.set_forkserver_preload(_ACTOR_BANK_PRELOAD)
-        with ProcessPoolExecutor(max_workers=jobs,mp_context=context,max_tasks_per_child=1) as pool:
-            futures={index:pool.submit(_actor_bank_worker,index,blobs[index]) for index in run}
-            # The hits' files are written meanwhile: no two scenes share a view, so no two write one file.
-            for index,entry in entries.items():
-                if verify:continue
-                for rel,sha in entry['written'].items():
-                    data=zlib.decompress(object_path(sha).read_bytes())
-                    if hashlib.sha256(data).hexdigest()!=sha:raise ValueError(f'actor bank memo object {sha} is damaged')
-                    (ROOT/rel).write_bytes(data)
-            for index in run:
-                try:results[index]=futures[index].result()
-                except BrokenProcessPool:broken.append(index)
-        for index in broken:
+    if not verify:
+        # No two scenes share a view, so no two write one file.
+        for index,entry in entries.items():
+            for rel,sha in entry['written'].items():(ROOT/rel).write_bytes(load_object(sha))
+    receipts=cook_receipt.run({index:('regions:_actor_bank_scene_alone',(index,blobs[index])) for index in run},cook_jobs())
+    results={}
+    for index in run:
+        receipt=receipts[index]
+        if isinstance(receipt,BrokenProcessPool):
             # A worker killed by a signal takes the pool with it: those scenes run here, from their
             # region-loop state again, and are not recorded.
             print(f'Actor bank worker for {SCENES[index]["scene_name"]} was lost; running it here',flush=True)
             for row in scene_rows[index]:
                 shutil.copy2(ROOT/'data/regions'/f'region-{row["chunk_id"]:03}'/'room.hk',ROOT/row['path'])
                 if row['chunk_id']==1:shutil.copy2(ROOT/row['path'],ROOT/'data/room.hk')
-            results[index]=dict(_actor_bank_scene_alone(index,blobs[index]),written={},deps={},clean=False,lost=True)
-    else:
-        for index,entry in entries.items():
-            for rel,sha in entry['written'].items():
-                data=zlib.decompress(object_path(sha).read_bytes())
-                if hashlib.sha256(data).hexdigest()!=sha:raise ValueError(f'actor bank memo object {sha} is damaged')
-                (ROOT/rel).write_bytes(data)
+            results[index]=dict(_actor_bank_scene_alone(index,blobs[index]),written={},deps={},unclean='lost')
+        elif isinstance(receipt,BaseException):raise receipt
+        else:
+            results[index]=dict(receipt['result'],**{name:receipt[name] for name in ('written','deps','unclean','seconds')})
     for index,result in results.items():
         if index in entries:
             entry=entries[index]
-            if result.get('lost'):continue
+            if result['unclean']=='lost':continue
             for name in ('rows','refused','provenance','written'):
                 if result[name]!=entry[name]:
                     raise ValueError(f'actor bank memo entry {keys[index]} ({SCENES[index]["scene_name"]}) differs from a fresh bank in {name}')
             continue
-        if not result['clean']:
-            unrecorded.append(f'{SCENES[index]["scene_name"]} ({result.get("spawned") or "lost"})');continue
+        if result['unclean']:
+            unrecorded.append(f'{SCENES[index]["scene_name"]} ({result["unclean"]})');continue
         for rel,sha in result['written'].items():
-            if not object_path(sha).is_file():put(object_path(sha),zlib.compress((ROOT/rel).read_bytes(),1))
+            if not intact(sha):put(object_path(sha),zlib.compress((ROOT/rel).read_bytes(),1))
         entry={'format':ACTOR_BANK_MEMO_FORMAT,**{name:result[name] for name in ('rows','refused','provenance','written','deps')}}
         put(root/keys[index][:2]/keys[index],zlib.compress(pickle.dumps(entry,protocol=5),1))
     if results:
         times.update({SCENES[index]['scene_name']:result['seconds'] for index,result in results.items() if 'seconds' in result})
-        root.mkdir(parents=True,exist_ok=True)
         put(root/'times.json',json.dumps(times,indent=0,sort_keys=True).encode())
     seen={}
     provenance=None
