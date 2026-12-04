@@ -210,11 +210,14 @@ fn face_object(c: &mut Ctx<'_, '_>) -> u16 {
     r_stateless(c.flags)
 }
 
-/// CheckCollisionSide and its Enter form [up, right, down, left outputs, up, right, down, left events, ...]:
-/// the first contacted side, in that order, that has an event raises it. They never finish.
+/// CheckCollisionSide and its Enter form [up, right, down, left outputs, up, right, down, left events, otherLayer,
+/// otherLayerNumber, ignoreTriggers]: the first contacted side, in that order, that has an event raises it. They never finish.
+/// The sides are probed on the Terrain layer (8) unless `otherLayer` names another (Assembly-CSharp.dll `DoCollisionStay2D`,
+/// `CheckTouching`); the tier's contacts are terrain, so a side probed on another layer (the Roller's Enemies, 11, and Soft
+/// Terrain, 25) finds nothing. Terrain has no triggers, so `ignoreTriggers` changes nothing.
 #[inline(never)]
 fn check_collision_side(c: &mut Ctx<'_, '_>, listening: u8) -> u16 {
-    if c.phase == listening {
+    if c.phase == listening && (!c.bit(8) || c.int(9) == 8) {
         let bits = c.env().contacts;
         for side in 0..4u8 {
             if bits & (1 << side) != 0 {

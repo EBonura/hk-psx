@@ -1766,3 +1766,22 @@ fn spawn_position_and_rotation_overrides_ride_with_the_request() {
     let s = run.env.spawn;
     assert_eq!((s.count, s.how, s.place), (1, k::SPAWN_NO_POINT, [2 * U, 5 * U]));
 }
+
+#[test]
+fn collision_sides_probed_on_another_layer_find_no_terrain_contact() {
+    // The Roller's pair: CheckCollisionSide [.., right E1, .., otherLayer 1, Enemies (11), ignoreTriggers 1] does not hear a
+    // terrain contact; [.., left E2, otherLayer 0, 0, ignoreTriggers 1] does.
+    let side = |right: u16, left: u16, other: i32, layer: i32| {
+        act(5, ops::ai::CHECK_COLLISION_SIDE, 0, vec![none(), none(), none(), none(), none(), right, none(), left, lit(other), lit(layer), lit(1)])
+    };
+    let f = fsm(vec![
+        state(&[(1, 1), (2, 2)], vec![side(ev(1), none(), 1, 11), side(none(), ev(2), 0, 0)]),
+        state(&[], vec![]),
+        state(&[], vec![]),
+    ]);
+    let mut run = Run::new(&[f], 3, 0);
+    run.tree().step(PH_UPDATE);
+    run.env.contacts = 2 | 8;
+    run.tree().step(hk_sim::fsm3::PH_COLLISION_STAY);
+    assert_eq!(run.tree().state(0), 2, "the Enemies probe hears nothing; the terrain probe hears the left side");
+}

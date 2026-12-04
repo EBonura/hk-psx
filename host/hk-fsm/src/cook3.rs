@@ -423,13 +423,11 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                 }
                 if key == op_of("CheckCollisionSide") || key == op_of("CheckCollisionSideEnter") {
                     // [4 stored outputs, 4 events, otherLayer, otherLayerNumber, ignoreTriggers]: a side's event may be unset (the
-                    // Leaper listens for the bottom alone), and the handlers then go on to the next side.
+                    // Leaper listens for the bottom alone), and the handlers then go on to the next side. The layer is read at
+                    // run time (only Terrain has contacts); ignoreTriggers changes nothing on terrain.
                     let none = opd(T_NONE, 0)?;
-                    if a.operands[..4].iter().any(|o| *o != none)
-                        || a.operands[4..8].iter().any(|o| o >> 13 != T_EVENT && *o != none)
-                        || a.operands[10] != opd(T_INLINE, 0)?
-                    {
-                        return Err("CheckCollisionSide with stored outputs, an event that is not one, or trigger filtering".into());
+                    if a.operands[..4].iter().any(|o| *o != none) || a.operands[4..8].iter().any(|o| o >> 13 != T_EVENT && *o != none) {
+                        return Err("CheckCollisionSide with stored outputs or an event that is not one".into());
                     }
                 }
                 // RandomFloat with max below min (the Lazy Flyer's `Left`: -3 to -4) is admitted: `Random.Range` takes the two
