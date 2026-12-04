@@ -19,6 +19,7 @@ mod host_tests;
 mod intro;
 mod pacing;
 mod phase_sweep;
+mod prelink;
 mod region_cache;
 mod repin;
 mod retail_hash;
@@ -1176,6 +1177,12 @@ fn intro_plan(options: &Options, shipping: bool) -> IntroPlan {
     }
 }
 
+/// Whether the guest build will link the intro (`intro_stage` sets HK_INTRO only later), so the
+/// guest link before the cook (prelink.rs) links what the real one will.
+fn links_intro(root: &Path, options: &Options) -> bool {
+    intro_plan(options, shipping_guest()) != IntroPlan::Without && intro::cooked(root).is_some()
+}
+
 /// The opening movies for a disc that carries them: cooked here when they are
 /// not yet, and the player compiled into `data/intro.exe` for the guest build.
 fn intro_stage(root: &Path, plan: IntroPlan) -> Result<Option<disc::Intro>> {
@@ -1333,6 +1340,13 @@ fn preflight(root: &Path) -> Result<()> {
 /// `pgo` is `build` with a profile-guided guest in place of the ordinary one.
 fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     prepare_tools(root, options)?;
+    // The guest link and publication from the last cook's data, beside everything up to the guest
+    // step (host/hk-build/prelink.rs): a refusal of code stops the build at the next phase boundary.
+    let mut prelink = if mode == BuildMode::Normal && !options.telemetry {
+        prelink::start(root, links_intro(root, options))
+    } else {
+        None
+    };
     if mode.runs_guest() {
         // The host test modules that read nothing the cook writes (tests/before_cook.txt), so a
         // code regression fails the build here rather than after the cook; the rest run below.
@@ -1340,10 +1354,12 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
         preflight(root)?;
         host_tests::run(root, host_tests::Suite::BeforeCook)?;
     }
+    prelink::boundary(&mut prelink, prelink::At::BeforeCook)?;
     prepare_cook(root, options)?;
     if !mode.runs_guest() {
         return Ok(());
     }
+    prelink::boundary(&mut prelink, prelink::At::Boundary)?;
     // `--intro`: the player compiled into data/intro.exe and HK_INTRO set before
     // the guest build reads them; the movies go onto the disc packed below.
     // The glyph strip and its advances (data/font-metrics.json) and the poem's cells (data/poem-font.hk, which
@@ -1359,6 +1375,7 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     let asset_hit = assets_cached(root, options.recook)?;
     phase("cook store publish");
     cook_store_publish(root, asset_hit);
+    prelink::boundary(&mut prelink, prelink::At::Boundary)?;
     phase("FSM banks, boot art, module tables, scene specs");
     // Every HKFSM03 bank the guest links: the enemies' original graphs and the scene scripts.
     hk_fsm_cook::cook3::cook_all(root).map_err(|e| e.to_string())?;
@@ -1377,6 +1394,7 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     scene_specs::test(root)?;
     guest_manifest::pack(root)?;
     restamp_assets(root)?;
+    prelink::boundary(&mut prelink, prelink::At::Boundary)?;
     phase("host tests");
     // The host suite is cheap and nothing else ran it, so a cooker regression
     // used to survive whole builds: adding a required constant to
@@ -1439,7 +1457,12 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     if pgo {
         profile_guided_guest(root, options, &guest_args)?;
     } else {
-        python_step(root, "host/build_guest.py", &guest_args)?;
+        prelink::boundary(&mut prelink, prelink::At::GuestStep)?;
+        let guest = python_step(root, "host/build_guest.py", &guest_args);
+        if prelink.is_some() {
+            prelink::record_guest(root, guest.is_ok());
+        }
+        guest?;
         package_disc(root, &root.join("build"), &selected_library(options), intro.as_ref())?;
     }
     let mut report_args = telemetry.to_vec();
@@ -2788,10 +2811,11 @@ fn closed_routes(root: &Path, options: &Options, measure: bool) -> Result<()> {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: cargo hk-build <cook|build|pgo|validate|routes|cuts|tape-hold|tape-stall|tape-extend|phase-sweep|pace-pins|earned-focus|gate-receipt|disc|card-check|intro-cook|walk-compile|scene-specs|store|determinism|help> [--recook] [--telemetry] [--no-validate]\n       \
+        "usage: cargo hk-build <cook|build|prelink|pgo|validate|routes|cuts|tape-hold|tape-stall|tape-extend|phase-sweep|pace-pins|earned-focus|gate-receipt|disc|card-check|intro-cook|walk-compile|scene-specs|store|determinism|help> [--recook] [--telemetry] [--no-validate]\n       \
          [--hollow-knight DIR] [--sdk-source DIR] [--emulator-source DIR] [--frontend PATH] [--tape PATH]... [--jobs N] [--prune] [--repin] [--resume]\n\
          cook      verify source and SDK, then cook regions only; stop before guest work\n\
          build     cook (cached), build the guest, replace 'Hollow Knight (hk-psx)'.bin/.cue in --library, report, then validate\n\
+         prelink   link and publish the guest against the last cook's data, without cooking (host/hk-build/prelink.rs)\n\
          pgo       build, with the guest optimised by a profile of --tape replays (default: kings-climb\n          \
          and crossroads-gate), replayed on the emulator pinned in emulator.lock.json (built once\n          \
          from --emulator-source, default ../PSoXide-emulator); needs a checkout path without spaces\n\
@@ -3140,6 +3164,10 @@ fn main() {
     let result = match action.as_str() {
         "cook" => build(&root, &options, BuildMode::CookOnly),
         "build" => build(&root, &options, BuildMode::Normal),
+        // The guest link before the cook on its own: a code change against the last cook, in minutes.
+        "prelink" => {
+            prelink::boundary(&mut prelink::start(&root, links_intro(&root, &options)), prelink::At::Wait)
+        }
         "test-split" => prepare_tools(&root, &options).and_then(|()| host_tests::classify(&root)),
         "pgo" => build(&root, &options, BuildMode::Pgo),
         "validate" => validate(&root, &options),
