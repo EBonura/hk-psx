@@ -3,6 +3,8 @@
 //! a code module, a cross-cold edge, a section no image owns) or that no longer binds the layout
 //! profile used to fail only after the cook, the after-cook tests and the guest compile; here it
 //! fails at the first phase boundary after this link has run.
+//! The real guest step never waits for it: one still running then is stopped and logged as
+//! abandoned, and the real build decides.
 //!
 //! It never decides what ships. The snapshot (`.hkpsx/prelink/tree`) is a clone of the sources and
 //! the last cook's `data/` and `.hkpsx/`, with its own build directory and cargo targets, so nothing
@@ -119,11 +121,22 @@ pub(crate) fn start(root: &Path) -> Result<Option<Prelink>> {
 
 impl Prelink {
     /// At a phase boundary: an error if the prelink has finished with a stop, otherwise nothing.
-    /// `wait` blocks until it finishes (before the real guest build, which must not race it).
-    pub(crate) fn check(&mut self, root: &Path, wait: bool) -> Result<()> {
+    pub(crate) fn check(&mut self, root: &Path, at: At) -> Result<()> {
         if self.verdict.is_none() {
             let Some(child) = self.child.as_mut() else { return Ok(()) };
-            let status = if wait { Some(child.wait()?) } else { child.try_wait()? };
+            let status = if at == At::Wait { Some(child.wait()?) } else { child.try_wait()? };
+            if status.is_none() && at == At::GuestStep {
+                // The real guest step never waits for it: stop it and let the real build decide. Cargo
+                // writes a unit's fingerprint only after the unit builds, so a killed build leaves the
+                // snapshot's targets to finish next time, not broken.
+                stop_group(self.child.take());
+                let seconds = self.start.elapsed().as_secs_f64();
+                println!("[t+{:7.1}s]   prelink: abandoned after {seconds:.1}s (the guest step is due)", crate::build_clock());
+                let line = serde_json::json!({"time": now(), "verdict": "abandoned", "seconds": (seconds * 10.0).round() / 10.0});
+                append(root, &line)?;
+                self.verdict = Some(Verdict { stop: false, rule: "abandoned".into(), detail: String::new(), seconds });
+                return Ok(());
+            }
             let Some(status) = status else { return Ok(()) };
             self.child = None;
             let verdict = self.judge(status.success())?;
@@ -190,19 +203,33 @@ fn classify(log: &str, defined: &BTreeSet<String>) -> (bool, String, String) {
 impl Drop for Prelink {
     /// A build that ends before the guest step leaves no guest build running behind it.
     fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            if let Ok(None) = child.try_wait() {
-                // SAFETY: kill(2) on the process group this driver started; no memory is shared.
-                unsafe { libc::kill(-(child.id() as i32), libc::SIGTERM) };
-                let _ = child.wait();
-            }
-        }
+        stop_group(self.child.take());
     }
 }
 
+/// Where a check happens: a phase boundary, the real guest step (which abandons a prelink still
+/// running), or the end of the `prelink` command (which waits for it).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum At {
+    Boundary,
+    GuestStep,
+    Wait,
+}
+
 /// `Prelink::check` when there is one.
-pub(crate) fn boundary(prelink: &mut Option<Prelink>, root: &Path, wait: bool) -> Result<()> {
-    prelink.as_mut().map_or(Ok(()), |p| p.check(root, wait))
+pub(crate) fn boundary(prelink: &mut Option<Prelink>, root: &Path, at: At) -> Result<()> {
+    prelink.as_mut().map_or(Ok(()), |p| p.check(root, at))
+}
+
+/// Stop a running prelink and everything it started (cargo, rustc, the publisher).
+fn stop_group(child: Option<Child>) {
+    if let Some(mut child) = child {
+        if let Ok(None) = child.try_wait() {
+            // SAFETY: kill(2) on the process group this driver started; no memory is shared.
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGTERM) };
+        }
+        let _ = child.wait();
+    }
 }
 
 /// The real guest step's outcome, after the verdict it followed, for counting false passes.
@@ -347,6 +374,26 @@ mod tests {
         ] {
             assert!(!classify(log, &defined()).0, "{log}");
         }
+    }
+
+    #[test]
+    fn a_prelink_still_running_when_the_guest_step_is_due_is_abandoned() {
+        let root = std::env::temp_dir().join(format!("hk-prelink-test-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(DIR)).unwrap();
+        let child = Command::new("sh").args(["-c", "sleep 30 & wait"]).process_group(0).spawn().unwrap();
+        let group = child.id() as i32;
+        let mut prelink =
+            Prelink { child: Some(child), start: Instant::now(), log: root.join("log"), tree: root.clone(), verdict: None };
+        let start = Instant::now();
+        prelink.check(&root, At::Boundary).unwrap();
+        assert!(prelink.verdict.is_none(), "a boundary never waits");
+        prelink.check(&root, At::GuestStep).unwrap();
+        assert!(start.elapsed().as_secs() < 5, "the guest step did not wait");
+        // SAFETY: signal 0 only asks whether the group still has a process.
+        assert_ne!(unsafe { libc::kill(-group, 0) }, 0, "the whole group is gone, the sleep included");
+        let history = std::fs::read_to_string(root.join(DIR).join("history.jsonl")).unwrap();
+        assert!(history.contains("\"verdict\":\"abandoned\""), "{history}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
