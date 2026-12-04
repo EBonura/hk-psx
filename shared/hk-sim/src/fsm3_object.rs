@@ -70,11 +70,24 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         // CreateObject [gameObject, spawnPoint, position, rotation, storeObject, networkInstantiate, networkGroup] and
         // SpawnObjectFromGlobalPool [gameObject, spawnPoint, position, rotation, storeObject]: a request (`Env::spawn`) the
         // adapter turns into the prefab's object at the spawn point after the pass; `storeObject` takes `ENT_SPAWNED`, which
-        // the actions after it in the step (FireAtTarget) name. The cook admits no position or rotation override (cook3.rs).
-        // It always finishes.
+        // the actions after it in the step (FireAtTarget) name; a None store keeps nothing. With a spawn point, `position` is
+        // an offset from it and the rotation is the point's unless `rotation` is given; with none, `position` is the world
+        // position (the origin when None) and the rotation is `rotation`'s or none (PlayMaker.dll and Assembly-CSharp.dll
+        // `OnEnter`). The object turns about z only, so the rotation's x and y are dropped. It always finishes.
         let (prefab, point) = (c.obj(0), c.obj(1));
+        let mut how = 0;
+        if c.is_none(1) {
+            how |= crate::fsm3::SPAWN_NO_POINT;
+        }
+        let place = if c.is_none(2) { [0; 2] } else { [c.comp(2, 0), c.comp(2, 1)] };
+        let rotation = if c.is_none(3) {
+            0
+        } else {
+            how |= crate::fsm3::SPAWN_TURNED;
+            c.comp(3, 2)
+        };
         let s = &mut c.env().spawn;
-        *s = crate::fsm3::Spawn { count: 1, prefab, point, ..crate::fsm3::Spawn::NONE };
+        *s = crate::fsm3::Spawn { count: 1, prefab, point, place, rotation, how, ..crate::fsm3::Spawn::NONE };
         c.set_obj(4, crate::fsm3::ENT_SPAWNED);
         crate::fsm3::R_FIN
     } else if op == object::ACTIVATE_GAME_OBJECT {

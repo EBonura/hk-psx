@@ -33,6 +33,8 @@ pub const PH_COLLISION_STAY: u8 = 5;
 /// A handler's result: bit 0 = the action finished, the rest = 1 + the event it raises (0 = none).
 pub const R_CONT: u16 = 0;
 pub const R_FIN: u16 = 1;
+/// GotoPreviousState: go back to the state the FSM left last (above the event bits, which reach bit 9).
+pub const R_PREV: u16 = 1 << 15;
 #[inline(always)]
 pub const fn r_event(event: u8) -> u16 {
     ((event as u16) + 1) << 1
@@ -148,6 +150,8 @@ pub struct Env {
     pub can_see_hero: bool,
     pub in_alert_range: bool,
     pub alert_range: i32,
+    /// BoundsBoxCollider's answer, supplied by the actor: the size (x, y; Q16.16) of the collider the tree names.
+    pub bounds: [i32; 2],
     /// Ticks left in the clip being played (0xffff loops, 0 = it has completed).
     pub anim_left: u16,
     /// Clips asked for this step, in order: (a cooked string id, the tick to start at). `play_count` of them.
@@ -190,6 +194,21 @@ pub struct Env {
     pub one_shot: u32,
     /// SetCircleCollider switched the actor's circle collider (`COLLIDER_*`).
     pub collider: u8,
+    /// Switches the actions threw on the actor this step (`SW_*`): its MeshRenderer, its Collider2D, its Rigidbody2D's
+    /// isKinematic (each with its value in the next bit), and an AudioStop of its AudioSource.
+    pub switches: u8,
+    /// SetGravity2dScale's `Rigidbody2D.gravityScale` (Q16.16); `UNWRITTEN` until it is written.
+    pub gravity: i32,
+    /// SetRecoilSpeed's `Recoil` speed (Q16.16), with `RECOIL_SPEED`.
+    pub recoil_speed: i32,
+    /// SendMessage to the actor this step: the method (a cooked string id, `NO_PLAY`: none) and its int argument. The adapter
+    /// does what the method does for the scripts it models.
+    pub message: (u32, i32),
+    /// HealthManager.GetAttackDirection's answer, supplied by the actor: `directionOfLastAttack` (0 right, 1 up, 2 left,
+    /// 3 down, as the hit's cardinal).
+    pub attack_direction: i32,
+    /// The CallMethodProper of this step the adapter carries out (`CALL_*`, 0: none) and the object it names.
+    pub call: (u8, u8),
     /// Tk2dSpriteSetScale's sprite scale (x, y; Q16.16), with `DIRTY_SPRITE_SCALE`.
     pub sprite_scale: [i32; 2],
     /// The clip playing reached its trigger frame this step (tk2d's frame event, which Tk2dWatchAnimationEvents raises).
@@ -211,6 +230,9 @@ pub struct Env {
     pub point_count: u8,
     /// The CreateObject and FireAtTarget request of this step (`Spawn::count` 0: none).
     pub spawn: Spawn,
+    /// The FSM whose iTweenMoveBy last started on the actor (NONE8: none). iTween.ConflictCheck disposes a running move of
+    /// the same object when another starts, so only this FSM's MoveBy moves it; the caller keeps it across steps.
+    pub move_tween: u8,
     /// The Hatcher cage's children still in it, a bit per child (`ENT_CAGE_CHILD` + bit): GetChildCount and GetRandomChild of
     /// `ENT_CAGE` read it. Zero for a tree with no cage.
     pub cage: u32,
@@ -294,6 +316,26 @@ pub const HEALTH_DIE: u8 = 128;
 /// `Env::recoil`: SetRecoilFreeze wrote `freezeInPlace` (its value in the next bit).
 pub const RECOIL_FREEZE: u8 = 1;
 pub const RECOIL_FREEZE_ON: u8 = 2;
+/// `Env::recoil`: SetRecoilSpeed wrote the speed (`Env::recoil_speed`).
+pub const RECOIL_SPEED: u8 = 4;
+/// `Env::switches`.
+pub const SW_MESH: u8 = 1;
+pub const SW_MESH_ON: u8 = 2;
+pub const SW_COLLIDER: u8 = 4;
+pub const SW_COLLIDER_ON: u8 = 8;
+pub const SW_KINEMATIC: u8 = 16;
+pub const SW_KINEMATIC_ON: u8 = 32;
+pub const SW_AUDIO_STOP: u8 = 64;
+/// CallMethodProper's methods, as the cook codes them: HealthManager.GetAttackDirection (answered from
+/// `Env::attack_direction`), HeroController.RelinquishControl, RegainControl and StartAnimationControl, and
+/// DialogueBox.StartConversation (requests in `Env::call`).
+pub const CALL_GET_ATTACK_DIRECTION: u8 = 1;
+pub const CALL_RELINQUISH_CONTROL: u8 = 2;
+pub const CALL_REGAIN_CONTROL: u8 = 3;
+pub const CALL_START_ANIMATION_CONTROL: u8 = 4;
+pub const CALL_START_CONVERSATION: u8 = 5;
+/// An Env value no action has written.
+pub const UNWRITTEN: i32 = i32::MIN;
 /// `Env::fx`: ActivateGameObject switched one of the actor's children on (an effect sprite; the adapter presents what it
 /// has).
 pub const FX_CHILD_ON: u8 = 16;
@@ -346,9 +388,31 @@ pub struct Spawn {
     pub offset: [i32; 2],
     pub speed: i32,
     pub spread: i32,
+    /// CreateObject's and SpawnObjectFromGlobalPool's `position`: an offset from the spawn point, or the world position when
+    /// the action names no spawn point (`SPAWN_NO_POINT`; the origin when it names neither). Q16.16.
+    pub place: [i32; 2],
+    /// Their `rotation`'s z angle when one is given (`SPAWN_TURNED`; otherwise the spawn point's, Q16.16 degrees).
+    pub rotation: i32,
+    /// `SPAWN_NO_POINT`, `SPAWN_TURNED`.
+    pub how: u8,
 }
+/// The action named no spawn point: `Spawn::place` is the world position.
+pub const SPAWN_NO_POINT: u8 = 1;
+/// The action gave a rotation: `Spawn::rotation` replaces the spawn point's.
+pub const SPAWN_TURNED: u8 = 2;
 impl Spawn {
-    pub const NONE: Spawn = Spawn { count: 0, prefab: NONE8, point: NONE8, target: NONE8, offset: [0; 2], speed: 0, spread: 0 };
+    pub const NONE: Spawn = Spawn {
+        count: 0,
+        prefab: NONE8,
+        point: NONE8,
+        target: NONE8,
+        offset: [0; 2],
+        speed: 0,
+        spread: 0,
+        place: [0; 2],
+        rotation: 0,
+        how: 0,
+    };
 }
 
 impl Env {
@@ -371,6 +435,13 @@ impl Env {
             can_see_hero: false,
             in_alert_range: false,
             alert_range: 0,
+            bounds: [0; 2],
+            switches: 0,
+            gravity: UNWRITTEN,
+            recoil_speed: 0,
+            message: (NO_PLAY, 0),
+            attack_direction: 0,
+            call: (0, NONE8),
             anim_left: 0xffff,
             plays: [(NO_PLAY, 0); 3],
             play_count: 0,
@@ -404,6 +475,7 @@ impl Env {
             points: core::ptr::null(),
             point_count: 0,
             spawn: Spawn::NONE,
+            move_tween: NONE8,
             cage: 0,
             order: Order::NONE,
             trigger: 0,
@@ -791,9 +863,15 @@ impl<'a> Tree<'a> {
                 g += 2;
             }
         }
-        if target == NONE8 {
-            return false;
-        }
+        target != NONE8 && self.jump(f, target, event)
+    }
+
+    /// Move FSM `f` to state `target` on `event` (NONE8: GotoPreviousState), the state it leaves becoming the previous one.
+    /// Returns false when the step's transition budget is spent, which kills the FSM.
+    #[inline(never)]
+    unsafe fn jump(&mut self, f: u8, target: u8, event: u8) -> bool {
+        let _ = event; // the trace's alone
+        let h = self.fh(f);
         if self.budget == 0 {
             *h.add(2) |= DEAD;
             *self.mem.add(5) = (*self.mem.add(5)).saturating_add(1);
@@ -856,11 +934,14 @@ impl<'a> Tree<'a> {
                     *fin.add((i >> 3) as usize) |= 1 << (i & 7);
                     trace!(trace::Ev::ActionFinish { fsm: f, state: *h, index: i });
                 }
-                let ev = (r >> 1) as u8;
+                let ev = (r >> 1) as u8; // R_PREV sits above the byte
                 if ev != 0 {
                     trace!(trace::Ev::Event { fsm: f, state: *h, event: ev - 1, cause: trace::Cause::Action(i) });
                 }
                 if ev != 0 && self.transition(f, ev - 1) {
+                    return true;
+                }
+                if r & R_PREV != 0 && self.jump(f, *h.add(1), NONE8) {
                     return true;
                 }
             }
@@ -1147,6 +1228,16 @@ impl<'t, 'a> Ctx<'t, 'a> {
         if tag == f3::T_CELL {
             unsafe { self.reg(0).cast::<i32>().add(p as usize + k as usize).write_unaligned(v) }
         }
+    }
+    /// Throw switch `sw` (`SW_*`, its value in the next bit) on the actor, when the action's target is the actor: another
+    /// object's renderer, collider or body is not modelled on this tier. It always finishes.
+    #[inline(never)]
+    pub fn switch(&mut self, sw: u8, on: bool) -> u16 {
+        if self.target() == f3::ENT_SELF {
+            let e = self.env();
+            e.switches = e.switches & !(sw << 1) | sw | if on { sw << 1 } else { 0 };
+        }
+        R_FIN
     }
     /// The world the boss tier's actions act on. A boss bank always runs with one.
     #[cfg(feature = "boss")]

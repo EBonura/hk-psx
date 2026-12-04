@@ -13,7 +13,8 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             || op == combat::SET_IS_DEAD
             || op == combat::SET_RECOIL_FREEZE
             || op == combat::INSTA_DEATH
-            || op == combat::SET_GEO_DROP;
+            || op == combat::SET_GEO_DROP
+            || op == combat::SET_RECOIL_SPEED;
         return if writes || op == combat::SET_INVINCIBLE {
             R_FIN
         } else {
@@ -79,6 +80,13 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
                 c.env().geo[k as usize] = v;
             }
         }
+        R_FIN
+    } else if op == combat::SET_RECOIL_SPEED {
+        // SetRecoilSpeed [target, newRecoilSpeed]: `Recoil.SetRecoilSpeed` (OnEnter, IL).
+        let s = c.fixed(b);
+        let e = c.env();
+        e.recoil |= crate::fsm3::RECOIL_SPEED;
+        e.recoil_speed = s;
         R_FIN
     } else if op == combat::SET_RECOIL_FREEZE {
         // SetRecoilFreeze [target, freeze]: the target's `Recoil.freezeInPlace`.

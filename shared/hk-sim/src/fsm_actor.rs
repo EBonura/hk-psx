@@ -70,6 +70,9 @@ pub struct Family {
     pub terrain_fsm: u8,
     /// The FSMs whose Trigger2dEvent reads the trigger box (a bit per FSM).
     pub trigger_fsms: u8,
+    /// The PlayerData bool (`player_data` field id) the placements wait for, 255: none. They come from the alternative
+    /// scene a loader picks once the bool is set, so the guest spawns them only then.
+    pub after_flag: u8,
 }
 include!("../../../data/enemy_families.rs");
 
@@ -104,6 +107,10 @@ pub struct Senses {
     pub vel: [i32; 2],
     pub scale_x: i32,
     pub fixed_steps: u8,
+    /// The sides (up, right, down, left bits, CheckCollisionSide's order) the caller's last move stopped the body on.
+    pub contacts: u8,
+    /// HealthManager.directionOfLastAttack (0 right, 1 up, 2 left, 3 down), which GetAttackDirection returns.
+    pub attack_direction: u8,
 }
 impl Senses {
     /// A tree that only listens on its trigger box (the Plant Trap).
@@ -119,6 +126,8 @@ impl Senses {
             vel: [0; 2],
             scale_x: 1 << 16,
             fixed_steps: 0,
+            contacts: 0,
+            attack_direction: 0,
         }
     }
 }
@@ -137,6 +146,16 @@ pub struct Out {
     /// The velocity and x scale the actions left (a moving family's body keeps them).
     pub vel: [i32; 2],
     pub scale_x: i32,
+    /// `Env::switches`: the renderer, collider, isKinematic and AudioStop requests of this step (`fsm3::SW_*`).
+    pub switches: u8,
+    /// SetGravity2dScale's gravity scale (Q16.16), `fsm3::UNWRITTEN` when no action wrote one this step.
+    pub gravity: i32,
+    /// SetRecoilSpeed's speed (Q16.16), when an action wrote one this step.
+    pub recoil_speed: Option<i32>,
+    /// SendMessage to the object: the method's string id (`fsm3::NO_PLAY`: none) and its argument.
+    pub message: (u32, i32),
+    /// CallMethodProper's request (`fsm3::CALL_*`, 0: none) and the object it names.
+    pub call: (u8, u8),
 }
 
 /// `FsmActor::flags`.
@@ -224,6 +243,7 @@ impl FsmActor {
         env.point_count = f.points.len() as u8;
         env.terrain_fsm = f.terrain_fsm;
         env.trigger_fsms = f.trigger_fsms;
+        env.attack_direction = i32::from(senses.attack_direction);
         env
     }
     /// Fold what the actions did back into the actor, and say what they asked for.
@@ -240,7 +260,21 @@ impl FsmActor {
             let slot = family(self.family).slots.iter().find(|s| s.0 == *id)?.1;
             Some((slot, u32::from(*from)))
         });
-        Out { play, spawn: env.spawn, sound: env.sound, one_shot: env.one_shot, fx: env.fx, vel: env.vel, scale_x: env.scale_x }
+        let recoil_speed = (env.recoil & crate::fsm3::RECOIL_SPEED != 0).then_some(env.recoil_speed);
+        Out {
+            play,
+            spawn: env.spawn,
+            sound: env.sound,
+            one_shot: env.one_shot,
+            fx: env.fx,
+            vel: env.vel,
+            scale_x: env.scale_x,
+            switches: env.switches,
+            gravity: env.gravity,
+            recoil_speed,
+            message: env.message,
+            call: env.call,
+        }
     }
     /// One nominal 60 Hz frame.
     #[inline(never)]
@@ -265,6 +299,12 @@ impl FsmActor {
         let ev = family(self.family).ev_blocked_down;
         if blocked && ev != 255 {
             tree.event(0, ev);
+        }
+        // The last move's contact reaches OnCollisionStay2D first, then the frame's fixed steps and its update.
+        if senses.contacts != 0 {
+            tree.env.contacts = senses.contacts;
+            tree.step(crate::fsm3::PH_COLLISION_STAY);
+            tree.env.contacts = 0;
         }
         for _ in 0..senses.fixed_steps {
             tree.step(crate::fsm3::PH_FIXED);
@@ -376,6 +416,17 @@ pub fn shot_slot(id: u8) -> u8 {
 #[inline(never)]
 pub fn moves(id: u8) -> bool {
     family(id).moves
+}
+
+/// How many families the cooked table holds (rows left out by the `HK_POST_BOSS_SCENES` switch are not counted).
+pub fn family_count() -> usize {
+    FAMILIES.len()
+}
+
+/// The `player_data` field id a family's placements wait for (`Family::after_flag`).
+#[inline(never)]
+pub fn after_flag(id: u8) -> Option<u32> {
+    Some(u32::from(family(id).after_flag)).filter(|f| *f != 255)
 }
 
 /// Whether the family's moving body falls under gravity.

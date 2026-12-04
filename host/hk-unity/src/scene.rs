@@ -4,6 +4,14 @@
 //! scene: `SceneAdditiveLoadConditional` picks the scene from a PlayerData
 //! bool answered from the fresh save, and the additive file's objects join the
 //! room's id space shifted by `ADDITIVE_ID_BASE` per merged file.
+//!
+//! With `HK_POST_BOSS_SCENES=1` (a dev switch, off by default) a loader's
+//! alternative scene (`altSceneNameToLoad`, what the room loads once the bool
+//! flips) is merged as well, for its enemies only: every GameObject of it that is
+//! not an enemy (a HealthManager), above one or below one is left out, and the
+//! enemies are kept whatever the scene's own load-time gates answer on a fresh
+//! save, since the scene only loads after the bool flips. `after_flag` names the
+//! bool such an object waits for; the guest spawns it only once the bool is set.
 
 use crate::activation::{self, Gates};
 use crate::fresh_save::Start;
@@ -14,6 +22,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub const ADDITIVE_ID_BASE: i64 = 100_000;
+
+/// The `HK_POST_BOSS_SCENES` dev switch (module docs).
+pub fn post_boss_scenes() -> bool {
+    std::env::var("HK_POST_BOSS_SCENES").is_ok_and(|v| v == "1")
+}
 
 pub struct SceneObject {
     pub id: i64,
@@ -40,6 +53,8 @@ pub struct Scene<'s> {
     pub go_transform: HashMap<i64, i64>,
     pub gated_off: HashSet<i64>,
     pub gates: Option<Gates>,
+    /// (id base, PlayerData bool) of each alternative scene merged under `HK_POST_BOSS_SCENES`.
+    pub after: Vec<(i64, String)>,
     world_cache: Mutex<HashMap<i64, [[f64; 4]; 4]>>,
     active_cache: Mutex<HashMap<i64, bool>>,
 }
@@ -149,6 +164,7 @@ impl<'s> Scene<'s> {
             go_transform: HashMap::new(),
             gated_off: HashSet::new(),
             gates: None,
+            after: Vec::new(),
             world_cache: Mutex::default(),
             active_cache: Mutex::default(),
         };
@@ -186,6 +202,7 @@ impl<'s> Scene<'s> {
         let gates = Gates::new(&sc)?;
         sc.gated_off = gates.off.clone();
         sc.gates = Some(gates);
+        sc.keep_after_enemies();
         Ok(sc)
     }
 
@@ -372,14 +389,34 @@ impl<'s> Scene<'s> {
                 f("altSceneNameToLoad")
             };
             let wanted = wanted.str().unwrap_or_default();
-            if wanted.is_empty() {
-                continue;
+            let mut scenes = vec![(wanted.clone(), None)];
+            let alt = f("altSceneNameToLoad").str().unwrap_or_default();
+            if post_boss_scenes() && wanted == f("sceneNameToLoad").str().unwrap_or_default() && !alt.is_empty() {
+                scenes.push((alt, f("needsPlayerDataBool").str()));
             }
+            for (wanted, flag) in scenes {
+                if wanted.is_empty() {
+                    continue;
+                }
+                let id_base = self.merge_one(&wanted, merged.len())?;
+                if let Some(flag) = flag {
+                    self.after.push((id_base.0, flag));
+                }
+                merged.push(id_base);
+            }
+        }
+        Ok(merged)
+    }
+
+    /// Read one additive scene into the room's id space as the `index`th merged file.
+    fn merge_one(&mut self, wanted: &str, index: usize) -> Result<(i64, Arc<SerializedFile>)> {
+        let source = self.source;
+        {
             let level = build_settings(source)?
-                .get(&wanted)
+                .get(wanted)
                 .ok_or_else(|| Error::Missing(format!("no scene {wanted}")))?;
             let file = source.file(level)?;
-            let id_base = ADDITIVE_ID_BASE * (merged.len() as i64 + 1);
+            let id_base = ADDITIVE_ID_BASE * (index as i64 + 1);
             let base_max = self
                 .base
                 .objects
@@ -419,9 +456,46 @@ impl<'s> Scene<'s> {
                     self.externals.push(e.path.clone());
                 }
             }
-            merged.push((id_base, file));
+            Ok((id_base, file))
         }
-        Ok(merged)
+    }
+
+    /// The `HK_POST_BOSS_SCENES` rule for each merged alternative scene: its enemies, the GameObjects above them and
+    /// below them stay (whatever its gates answered), every other GameObject of it is left out.
+    fn keep_after_enemies(&mut self) {
+        let mut bases: Vec<i64> = self.origins.iter().map(|o| o.0).collect();
+        bases.sort();
+        for (base, _) in self.after.clone() {
+            let end = bases.iter().copied().find(|b| *b > base).unwrap_or(i64::MAX);
+            let ours = |g: i64| g > base && g < end;
+            let enemies: Vec<i64> = self
+                .objects
+                .iter()
+                .filter(|o| o.typename == "HealthManager" && ours(o.id))
+                .filter_map(|o| o.tree.get("m_GameObject").and_then(|p| p.get("m_PathID")).and_then(Value::int))
+                .collect();
+            let mut keep: HashSet<i64> = HashSet::new();
+            for &e in &enemies {
+                keep.insert(e);
+                keep.extend(self.ancestor_gos(e));
+            }
+            let all: Vec<i64> = self.gos.keys().copied().filter(|g| ours(*g)).collect();
+            for g in all {
+                let below = self.ancestor_gos(g).iter().any(|a| enemies.contains(a));
+                if keep.contains(&g) || below {
+                    self.gated_off.remove(&g);
+                } else {
+                    self.gated_off.insert(g);
+                }
+            }
+        }
+        self.active_cache.lock().unwrap().clear();
+    }
+
+    /// The PlayerData bool an object of a `HK_POST_BOSS_SCENES` alternative scene waits for, if it is one.
+    pub fn after_flag(&self, id: i64) -> Option<&str> {
+        let base = self.origins.iter().find(|o| id > o.0)?.0;
+        self.after.iter().find(|a| a.0 == base).map(|a| a.1.as_str())
     }
 
     /// `file:id` of one object, under the file it was serialized in.

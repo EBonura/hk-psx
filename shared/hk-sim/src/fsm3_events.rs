@@ -4,7 +4,29 @@ use hk_format::fsm3::{ops::events, NONE8};
 
 #[inline(never)]
 pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
-    if op == events::SEND_EVENT_BY_NAME {
+    if op == events::CALL_METHOD_PROPER {
+        // CallMethodProper [gameObject, behaviour, methodName (the cook's CALL_* code), parameters[], storeResult]: the call,
+        // then Finish (OnEnter, IL). GetAttackDirection returns HealthManager.directionOfLastAttack; the others are requests.
+        let b = c.skip();
+        let code = c.int(b + 1) as u8;
+        if code == crate::fsm3::CALL_GET_ATTACK_DIRECTION {
+            let d = c.env().attack_direction;
+            c.set(b + 3, d);
+        } else {
+            let t = c.target();
+            c.env().call = (code, t);
+        }
+        crate::fsm3::R_FIN
+    } else if op == events::SEND_MESSAGE {
+        // SendMessage [gameObject, delivery, options, method, argument]: a request (`Env::message`) for the actor's own
+        // scripts; another object's are not modelled on this tier. It always finishes.
+        let b = c.skip();
+        if c.target() == hk_format::fsm3::ENT_SELF {
+            let (method, arg) = (c.int(b + 2) as u32, c.int(b + 3));
+            c.env().message = (method, arg);
+        }
+        crate::fsm3::R_FIN
+    } else if op == events::SEND_EVENT_BY_NAME {
         // SendEventByName [target, gameObject, fsmName, event, delay]: to the actor's FSMs, now or after
         // `delay` seconds. An event to a cage child (target GameObject) is an order the adapter delivers after the pass
         // (`Env::order`; its delay is not kept: the Hatcher's is 0).

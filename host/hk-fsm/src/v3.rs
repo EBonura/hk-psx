@@ -47,10 +47,10 @@ const ACTIVE: &[&str] = &[
 const STRING_WRITERS: &[&str] = &["SetStringValue", "BuildString", "ConvertIntToString", "ConvertFloatToString", "ConvertBoolToString", "GetPlayerDataString", "GetFsmString", "GetNextChild", "GetName"];
 
 /// Types whose `everyFrame` runs in `OnFixedUpdate`, not `OnUpdate`, on every tree (read from the original's methods).
-const FIXED_EVERY: &[&str] = &["AddForce2d"];
+const FIXED_EVERY: &[&str] = &["AddForce2d", "IntAddV2"];
 
 /// Action types whose callbacks run in the fixed-step pass whatever their parameters say.
-const FIXED_ALWAYS: &[&str] = &["IdleBuzz", "ChaseObject", "Decelerate", "DistanceFly", "DecelerateV2"];
+const FIXED_ALWAYS: &[&str] = &["IdleBuzz", "ChaseObject", "Decelerate", "DistanceFly", "DecelerateV2", "AccelerateVelocity"];
 
 /// Boss trees only: types that never finish and run every fixed step (they define `OnFixedUpdate` and have no `everyFrame`)...
 const BOSS_FIXED_ALWAYS: &[&str] = &["DecelerateV2", "DecelerateXY"];
@@ -487,7 +487,8 @@ impl<'a> Enc<'a> {
             return opd(T_NONE, 0);
         }
         if let Some((class, base)) = self.allocate(name) {
-            let ok = class == expect || matches!((class, expect), (Class::Int, Class::Float) | (Class::Float, Class::Int) | (Class::Other, _));
+            // A generic FsmVar parameter (CallMethodProper's parameters and storeResult) takes a variable of any class.
+            let ok = class == expect || matches!((class, expect), (Class::Int, Class::Float) | (Class::Float, Class::Int) | (Class::Other, _) | (_, Class::Other));
             if !ok {
                 self.stats.class_mismatch += 1;
             }

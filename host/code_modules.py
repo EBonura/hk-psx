@@ -127,7 +127,9 @@ MODULES = {
     'gruz_mother': _sim('gruz_mother', 'vengefly_king') + _actor('apply_gruz', 'advance_gruz', 'advance_gruz_dead',
                                                 'strike_gruz') + ('*7enemies13vengefly_king*',),
     # The Mosquito's module also holds the Acid Flyer (one room, 1.6 KB): the resident mask has 32 bits.
-    'mosquito': _sim('mosquito', 'acid_flyer') + _actor('advance_mosquito', 'advance_acid_flyer'),
+    'mosquito': _sim('mosquito', 'acid_flyer', 'acid_flyer_fsm', 'mosquito_fsm') + _actor('advance_mosquito', 'advance_acid_flyer')
+                + ('*7enemies20acid_flyer_tree_tick*', '*7enemies19acid_flyer_tree_new*', '*7enemies18mosquito_tree_tick*',
+                   '*7enemies17mosquito_tree_new*'),
     # The Moss Walker's module also holds the Moss Knight (game/src/enemies/moss_knight.rs, its controller and its
     # bank's tables): Fungus1_21 and Fungus1_32 carry it for their knights, and the resident set has no code id to
     # spare for a module of its own (31 of 31).
@@ -332,7 +334,9 @@ FSM3_SCRIPTS = 'scripts3'
 FAMILY_MODULE = {0: 'fsm3_logic', 1: 'fsm3_logic', 2: 'fsm3_logic', 3: 'fsm3_logic', 13: 'fsm3_logic',
                  4: 'fsm3_body', 5: 'fsm3_body', 6: 'fsm3_body', 11: 'fsm3_body', 12: 'fsm3_body', 7: 'fsm3_world', 8: 'fsm3_world', 9: 'fsm3_world', 10: 'fsm3_world'}
 # The cooked tree of each enemy family (host/enemy_families.json), by family id: data/<name>3_families.txt.
-FAMILY_TREE = {row['id']: row['name'] + '3' for row in enemy_family.MANIFEST}
+# A row with `after_flag` is cooked only under HK_POST_BOSS_SCENES=1 (host/scene.py post_boss_scenes), so only then has a tree.
+FAMILY_TREE = {row['id']: row['name'] + '3' for row in enemy_family.MANIFEST
+               if not row.get('after_flag') or os.environ.get('HK_POST_BOSS_SCENES') == '1'}
 # Walker families (host/walker_families.json) whose original FSM a dev build runs instead of the controller (the row's
 # `interpreter` switch, shared/hk-sim walker_fsm.rs): controller kind -> the cooked tree, whose action modules the kind's
 # rooms then carry. A retail build never runs them, so it carries nothing for them.
@@ -641,7 +645,8 @@ def manifest_rust(packed, regions_rs, props_rs=None):
     lines.append('pub const FSM3_WALKERS:psx_math::Mask64='
                  + _mask(set().union(*(fsm3_modules(row['name'] + '3') for row in WALKER_FAMILIES))) + ';')
     # Every critter family's action modules, one mask per generated table (host/critter_families.json `table`): the Pigeon's
-    # (FSM3_CRITTERS), the Hatcher's with its baby (FSM3_HATCHERS), the Spitter's (FSM3_ASPIDS), the Fat Fly's (FSM3_FAT_FLYS).
+    # (FSM3_CRITTERS), the Hatcher's with its baby (FSM3_HATCHERS), the Spitter's (FSM3_ASPIDS), the Fat Fly's (FSM3_FAT_FLYS),
+    # the Acid Flyer's (FSM3_ACID_FLYERS), the Mosquito's (FSM3_MOSQUITOS).
     for table in sorted({row.get('table', 'critter') for row in CRITTER_FAMILIES}):
         rows = [row for row in CRITTER_FAMILIES if row.get('table', 'critter') == table]
         lines.append(f'pub const FSM3_{table.upper()}S:psx_math::Mask64='

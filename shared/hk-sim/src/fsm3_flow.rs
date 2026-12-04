@@ -1,5 +1,5 @@
 //! HKFSM03 family 0: flow and comparison actions.
-use crate::fsm3::{r_event, r_stateless, r_with, Ctx, PH_UPDATE, R_CONT, R_FIN};
+use crate::fsm3::{r_event, r_stateless, r_with, Ctx, PH_UPDATE, R_CONT, R_FIN, R_PREV};
 use hk_format::fsm3::{ops::flow, NONE8};
 
 #[inline(never)]
@@ -10,6 +10,11 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         float_compare(c)
     } else if op == flow::FLOAT_SWITCH {
         float_switch(c)
+    } else if op == flow::INT_SWITCH {
+        int_switch(c)
+    } else if op == flow::GOTO_PREVIOUS_STATE {
+        // GotoPreviousState []: back to the state the FSM came from, then finish (OnEnter, IL).
+        R_PREV | R_FIN
     } else if op == flow::INT_COMPARE {
         int_compare(c)
     } else if op == flow::PLAYER_DATA_BOOL_TEST {
@@ -108,6 +113,27 @@ fn float_switch(c: &mut Ctx<'_, '_>) -> u16 {
             let w = c.array_word(events, i);
             e = c.event_of(w);
             break;
+        }
+    }
+    r_with(r_stateless(c.flags) & R_FIN != 0, e)
+}
+
+/// IntSwitch [intVariable, compareTo[], sendEvent[]]: the event of the first entry equal to the variable; a None variable
+/// raises nothing (DoIntSwitch, IL).
+#[inline(never)]
+fn int_switch(c: &mut Ctx<'_, '_>) -> u16 {
+    let mut e = NONE8;
+    if !c.is_none(0) {
+        let v = c.int(0);
+        let (n, values) = c.array(1);
+        let (_, events) = c.array(2);
+        for i in 0..n {
+            let w = c.array_word(values, i);
+            if v == c.value_of(w, false) {
+                let w = c.array_word(events, i);
+                e = c.event_of(w);
+                break;
+            }
         }
     }
     r_with(r_stateless(c.flags) & R_FIN != 0, e)

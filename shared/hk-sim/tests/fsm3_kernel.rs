@@ -1513,3 +1513,275 @@ fn set_velocity2d_takes_its_vector_then_its_components_and_set_damage_hero_amoun
     assert_eq!(run.env.damage_hero, 2);
     assert_eq!(run.tree().state(0), 1);
 }
+
+#[test]
+fn goto_previous_state_loops_back_and_int_switch_picks_the_equal_entry() {
+    // The Moss Charger's Line Loop: S0 [IntAdd cell0 + 1, IntCompare cell0 > 2 -> E1]; FINISHED -> S1, which is
+    // GotoPreviousState (back to S0). E1 -> S2: IntSwitch [cell0, [1, 3], [E2, E3]] raises E3 -> S3.
+    let f = fsm(vec![
+        state(
+            &[(FINISHED, 1), (1, 2)],
+            vec![
+                act(1, ops::math::INT_ADD, 0, vec![cell(0), lit(1)]),
+                act(0, ops::flow::INT_COMPARE, 0, vec![cell(0), lit(2), none(), none(), ev(1)]),
+            ],
+        ),
+        state(&[], vec![act(0, ops::flow::GOTO_PREVIOUS_STATE, 0, vec![])]),
+        state(&[(2, 0), (3, 3)], vec![act(0, ops::flow::INT_SWITCH, 0, vec![cell(0), op(f3::T_ARRAY, 0), op(f3::T_ARRAY, 3)])]),
+        state(&[], vec![]),
+    ]);
+    let mut f = f;
+    f.arrays = vec![2, lit(1), lit(3), 2, ev(2), ev(3)];
+    let mut run = Run::new(&[f], 4, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 0), 3, "three visits of S0, two of them by GotoPreviousState");
+    assert_eq!(run.tree().state(0), 3, "IntSwitch matched 3, its second entry");
+    assert_eq!(run.tree().previous(0), 2);
+}
+
+#[test]
+fn accelerate_velocity_float_divide_bounds_box_collider_and_sprite_color() {
+    use hk_sim::fsm3 as k;
+    // BoundsBoxCollider [obj, None, cell0, None]; FloatDivide [cell0, 2]; FloatOperator [cell0, 1, Subtract, cell1];
+    // Tk2dSpriteSetColor (owner) [color, false];
+    // AccelerateVelocity (owner, fixed) [x 0.5, None, max 1, None].
+    let mut f = fsm(vec![state(
+        &[],
+        vec![
+            act(6, ops::raycast::BOUNDS_BOX_COLLIDER, 0, vec![op(f3::T_OBJ, 0), none(), cell(0), none()]),
+            act(1, ops::math::FLOAT_DIVIDE, 0, vec![cell(0), lit(2)]),
+            act(1, ops::math::FLOAT_OPERATOR, 0, vec![cell(0), lit(1), lit(1), cell(1)]),
+            act(7, ops::animation::TK2D_SPRITE_SET_COLOR, f3::F_OWNER, vec![op(T_CONST, 0), lit(0)]),
+            act(4, ops::transform::ACCELERATE_VELOCITY, f3::F_OWNER | f3::F_FIXED, vec![op(T_CONST, 1), none(), lit(1), none()]),
+        ],
+    )]);
+    f.objs = 1;
+    f.cells = 2;
+    f.pool = vec![0, 32768];
+    let mut run = Run::new(&[f], 1, 0);
+    run.env.bounds = [9 << 16, 3 << 16];
+    run.env.vel = [0, -(2 << 16)];
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 0), 9 << 15, "half the width");
+    assert_eq!(run.tree().cell(0, 1), 7 << 15, "FloatOperator Subtract: 4.5 - 1");
+    assert_eq!(run.env.vel, [0, -(2 << 16)], "no fixed step yet");
+    run.tree().step(k::PH_FIXED);
+    assert_eq!(run.env.vel, [32768, -(2 << 16)], "y is None: untouched");
+    run.tree().step(k::PH_FIXED);
+    run.tree().step(k::PH_FIXED);
+    assert_eq!(run.env.vel[0], 65536, "clamped to the max");
+    assert_ne!(run.env.dirty & k::DIRTY_VEL_X, 0);
+    assert_eq!(run.env.dirty & k::DIRTY_VEL_Y, 0);
+}
+
+#[test]
+fn renderer_collider_body_audio_stop_recoil_and_message_requests() {
+    use hk_sim::fsm3 as k;
+    // All on the owner: SetMeshRenderer [false]; SetCollider [true]; SetIsKinematic2d [true]; SetGravity2dScale [1.5];
+    // AudioStop []; SetRecoilSpeed [0]; SendMessage [0, 1, "SetActive" (string 9), 0]; SetIntValue [cell0, 4];
+    // IntAddV2 [cell0, -1]; and on another object SetMeshRenderer [true], which this tier drops.
+    let mut f = fsm(vec![state(
+        &[],
+        vec![
+            act(7, ops::animation::SET_MESH_RENDERER, f3::F_OWNER, vec![lit(0)]),
+            act(11, ops::collider::SET_COLLIDER, f3::F_OWNER, vec![lit(1)]),
+            act(4, ops::transform::SET_IS_KINEMATIC2D, f3::F_OWNER, vec![lit(1)]),
+            act(4, ops::transform::SET_GRAVITY2D_SCALE, f3::F_OWNER, vec![op(T_CONST, 0)]),
+            act(9, ops::audio::AUDIO_STOP, f3::F_OWNER, vec![]),
+            act(12, ops::combat::SET_RECOIL_SPEED, f3::F_OWNER, vec![lit(0)]),
+            act(2, ops::events::SEND_MESSAGE, f3::F_OWNER, vec![lit(0), lit(1), lit(9), lit(0)]),
+            act(1, ops::math::SET_INT_VALUE, 0, vec![cell(0), lit(4)]),
+            act(1, ops::math::INT_ADD_V2, 0, vec![cell(0), lit(-1)]),
+            act(7, ops::animation::SET_MESH_RENDERER, 0, vec![op(f3::T_OBJ, 0), lit(1)]),
+        ],
+    )]);
+    f.objs = 1;
+    f.pool = vec![98304];
+    let mut run = Run::new(&[f], 1, 0);
+    assert_eq!(run.env.gravity, k::UNWRITTEN);
+    run.env.recoil_speed = 7;
+    run.tree().step(PH_UPDATE);
+    let sw = run.env.switches;
+    assert_eq!(sw & (k::SW_MESH | k::SW_MESH_ON), k::SW_MESH, "renderer off; the other object's is not the actor's");
+    assert_eq!(sw & (k::SW_COLLIDER | k::SW_COLLIDER_ON), k::SW_COLLIDER | k::SW_COLLIDER_ON);
+    assert_eq!(sw & (k::SW_KINEMATIC | k::SW_KINEMATIC_ON), k::SW_KINEMATIC | k::SW_KINEMATIC_ON);
+    assert_ne!(sw & k::SW_AUDIO_STOP, 0);
+    assert_eq!(run.env.gravity, 98304);
+    assert_eq!((run.env.recoil & k::RECOIL_SPEED, run.env.recoil_speed), (k::RECOIL_SPEED, 0));
+    assert_eq!(run.env.message, (9, 0));
+    assert_eq!(run.tree().cell(0, 0), 3);
+}
+
+#[test]
+fn audio_player_one_shot_single_draws_its_pitch_only_when_it_plays() {
+    use hk_sim::fsm3 as k;
+    // [audioPlayer obj0, spawnPoint obj1, clip 5, pitch 0.9..1.1, volume 1, delay 0, store None]: obj1 unset plays nothing
+    // and draws nothing; set (GetOwner), the clip plays and one draw is taken.
+    let shot = || act(9, ops::audio::AUDIO_PLAYER_ONE_SHOT_SINGLE, 0, vec![op(f3::T_OBJ, 0), op(f3::T_OBJ, 1), lit(5), op(T_CONST, 0), op(T_CONST, 1), lit(1), lit(0), none()]);
+    let mut f = fsm(vec![
+        state(&[(FINISHED, 1)], vec![shot()]),
+        state(&[], vec![act(8, ops::object::GET_OWNER, 0, vec![op(f3::T_OBJ, 1)]), shot()]),
+    ]);
+    f.objs = 2;
+    f.pool = vec![58982, 72090];
+    let mut run = Run::new(&[f], 1, 0);
+    let before = run.tree().rng();
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1);
+    assert_eq!(run.env.one_shot, 5);
+    assert_ne!(run.env.sound & k::SOUND_ONE_SHOT, 0);
+    assert_eq!(run.tree().rng(), psx_fx::NrLcg::step(before), "one draw, by the second state's action only");
+}
+
+#[test]
+fn call_method_proper_answers_the_attack_direction_and_requests_the_rest() {
+    use hk_sim::fsm3 as k;
+    // CallMethodProper (owner) [HealthManager, GetAttackDirection (code 1), [], cell0]; then [HeroController,
+    // RelinquishControl (code 2), [], None] on obj0.
+    let mut f = fsm(vec![state(
+        &[],
+        vec![
+            act(2, ops::events::CALL_METHOD_PROPER, f3::F_OWNER, vec![lit(0), lit(1), op(f3::T_ARRAY, 0), cell(0)]),
+            act(2, ops::events::CALL_METHOD_PROPER, 0, vec![op(f3::T_OBJ, 0), lit(0), lit(2), op(f3::T_ARRAY, 0), none()]),
+        ],
+    )]);
+    f.objs = 1;
+    f.arrays = vec![0];
+    let mut run = Run::new(&[f], 1, 0);
+    run.env.attack_direction = 3;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 0), 3);
+    assert_eq!(run.env.call.0, k::CALL_RELINQUISH_CONTROL);
+}
+
+#[test]
+fn rotate_turns_the_actor_once_or_every_update() {
+    use hk_sim::fsm3 as k;
+    // S0: Rotate (owner) [vector None, x None, y None, z 30, space 1, perSecond 0] finishes on entry; FINISHED -> S1:
+    // Rotate (owner, everyFrame) [.., z -90 ..] waits for the update and turns each one.
+    let rot = |z: i32, flags: u8| act(4, ops::transform::ROTATE, f3::F_OWNER | flags, vec![none(), none(), none(), lit(z), lit(1), lit(0)]);
+    let f = fsm(vec![state(&[(FINISHED, 1)], vec![rot(30, 0)]), state(&[], vec![rot(-90, F_UPDATE)])]);
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1);
+    let first = run.env.rotation;
+    assert_eq!(first, 300 << 16, "30 on S0's entry, then S1's first update turns it by -90 (wrapped)");
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.env.rotation, 210 << 16, "every update, never finishing");
+    run.tree().step(k::PH_FIXED);
+    assert_eq!(run.env.rotation, 210 << 16, "not in the fixed pass");
+}
+
+#[test]
+fn acid_flyer_tween_sets_its_vector_then_moves_by_it_at_its_speed() {
+    const U: i32 = 1 << 16;
+    // The Acid Flyer's Tween FSM, cut down: SetVector3Value [cell0..2 <- (0, 3, 0)], then iTweenMoveBy (owner) [id, cell0..2,
+    // time, delay 0, speed 6, easeInOutSine (14), loop 0, space 0, orientToPath 0, lookAtObject, lookAtVector, lookTime 0,
+    // axis 0, startEvent, finishEvent E1, realTime 0, stopOnExit 1, loopDontFinish 1, scratch 0], then E1 -> state 2.
+    let tween = vec![
+        none(),
+        cell(0),
+        none(),
+        lit(0),
+        op(T_CONST, 3),
+        lit(14),
+        lit(0),
+        lit(0),
+        lit(0),
+        none(),
+        none(),
+        lit(0),
+        lit(0),
+        none(),
+        ev(1),
+        lit(0),
+        lit(1),
+        lit(1),
+        lit(0),
+    ];
+    let mut f = Fsm {
+        cells: 3,
+        scratch: 24,
+        ..fsm(vec![
+            state(&[(0, 1)], vec![act(1, ops::math::SET_VECTOR3_VALUE, 0, vec![cell(0), op(T_CONST, 0)])]),
+            state(&[(1, 2)], vec![act(4, ops::transform::I_TWEEN_MOVE_BY, f3::F_OWNER | F_UPDATE, tween)]),
+            state(&[], vec![]),
+        ])
+    };
+    f.pool = vec![0, 3 * U, 0, 6 * U];
+    let mut run = Run::new(&[f], 2, 0);
+    run.env.pos = [10 * U, 20 * U, 0];
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1, "SetVector3Value finishes on entry");
+    assert_eq!((run.tree().cell(0, 0), run.tree().cell(0, 1), run.tree().cell(0, 2)), (0, 3 * U, 0));
+    let mut steps = 0;
+    let mut saw_half = false;
+    while run.tree().state(0) == 1 && steps < 60 {
+        run.tree().step(PH_UPDATE);
+        let y = run.env.pos[1] - 20 * U;
+        saw_half |= (y - 3 * U / 2).abs() < U / 16;
+        if steps == 5 {
+            // Something else moves the actor mid-tween: iTween translates, so the push stays.
+            run.env.pos[0] += 2 * U;
+        }
+        steps += 1;
+    }
+    assert!(saw_half, "easeInOutSine passes half the way at half time");
+    assert!((30..=32).contains(&steps), "3 units at 6 a second is 0.5 s of ticks, then the finish event ({steps})");
+    assert_eq!(run.env.pos, [12 * U, 23 * U, 0], "the whole vector is applied and the push composes");
+}
+
+#[test]
+fn spawn_position_and_rotation_overrides_ride_with_the_request() {
+    use hk_sim::fsm3 as k;
+    const U: i32 = 1 << 16;
+    // The Mosquito's SpawnObjectFromGlobalPool [prefab, point obj 0, position None, rotation cell 0..2 (0, 0, 30), store obj 1].
+    let mut f = Fsm {
+        objs: 2,
+        cells: 3,
+        ..fsm(vec![state(
+            &[(0, 1)],
+            vec![
+                act(1, ops::math::SET_VECTOR3_VALUE, 0, vec![cell(0), op(T_CONST, 0)]),
+                act(8, ops::object::SPAWN_OBJECT_FROM_GLOBAL_POOL, 0, vec![none(), op(f3::T_OBJ, 0), none(), cell(0), op(f3::T_OBJ, 1)]),
+            ],
+        ), state(&[], vec![])])
+    };
+    f.pool = vec![0, 0, 30 * U];
+    let mut run = Run::new(&[f], 2, 0);
+    run.tree().step(PH_UPDATE);
+    let s = run.env.spawn;
+    assert_eq!((s.count, s.how, s.rotation, s.place), (1, k::SPAWN_TURNED, 30 * U, [0, 0]));
+    assert_eq!(run.tree().obj(0, 1), k::ENT_SPAWNED, "the store takes the made object");
+
+    // The Dream Dialogue's CreateObject [prefab, no point, position (2, 5, 0), no rotation, no store]: a world position, and
+    // nothing stored.
+    let mut f = Fsm {
+        objs: 1,
+        ..fsm(vec![state(&[], vec![act(8, ops::object::CREATE_OBJECT, 0, vec![none(), none(), op(T_CONST, 0), none(), none(), lit(0), lit(0)])])])
+    };
+    f.pool = vec![2 * U, 5 * U, 0];
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    let s = run.env.spawn;
+    assert_eq!((s.count, s.how, s.place), (1, k::SPAWN_NO_POINT, [2 * U, 5 * U]));
+}
+
+#[test]
+fn collision_sides_probed_on_another_layer_find_no_terrain_contact() {
+    // The Roller's pair: CheckCollisionSide [.., right E1, .., otherLayer 1, Enemies (11), ignoreTriggers 1] does not hear a
+    // terrain contact; [.., left E2, otherLayer 0, 0, ignoreTriggers 1] does.
+    let side = |right: u16, left: u16, other: i32, layer: i32| {
+        act(5, ops::ai::CHECK_COLLISION_SIDE, 0, vec![none(), none(), none(), none(), none(), right, none(), left, lit(other), lit(layer), lit(1)])
+    };
+    let f = fsm(vec![
+        state(&[(1, 1), (2, 2)], vec![side(ev(1), none(), 1, 11), side(none(), ev(2), 0, 0)]),
+        state(&[], vec![]),
+        state(&[], vec![]),
+    ]);
+    let mut run = Run::new(&[f], 3, 0);
+    run.tree().step(PH_UPDATE);
+    run.env.contacts = 2 | 8;
+    run.tree().step(hk_sim::fsm3::PH_COLLISION_STAY);
+    assert_eq!(run.tree().state(0), 2, "the Enemies probe hears nothing; the terrain probe hears the left side");
+}

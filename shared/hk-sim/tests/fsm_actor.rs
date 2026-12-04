@@ -112,6 +112,8 @@ fn turret(ticks: u32, hero: impl Fn(u32) -> [i32; 2], terrain: &[[i32; 4]]) -> R
         vel: [0; 2],
         scale_x: ONE,
         fixed_steps: 0,
+        contacts: 0,
+        attack_direction: 0,
     };
     // SAFETY: the block is the family's runtime size and outlives the actor.
     let mut t = unsafe { FsmActor::seat(TURRET, block.as_mut_ptr(), 180 * ONE) };
@@ -211,6 +213,8 @@ fn an_aluba_patrols_ten_units_either_side_of_its_start_and_turns() {
             vel,
             scale_x,
             fixed_steps: steps,
+            contacts: 0,
+            attack_direction: 0,
         };
         // SAFETY: seated above, started once.
         let out = if n == 0 { unsafe { a.start(3, 0, s, &[]) } } else { a.tick(s) };
@@ -273,6 +277,8 @@ fn acid_walker(ticks: u32, seed: u32, wall: impl Fn(u32) -> bool, block: impl Fn
             vel,
             scale_x,
             fixed_steps: steps,
+            contacts: 0,
+            attack_direction: 0,
         };
         // SAFETY: seated above, started once.
         let out = if n == 0 { unsafe { a.start(seed, 0, s, &[]) } } else { a.tick(s) };
@@ -315,6 +321,15 @@ fn a_blocked_down_slash_plays_bounce_to_walk_and_it_walks_on() {
 }
 
 #[test]
+fn after_a_blocked_down_slash_it_walks_back_into_walk_and_turns_at_the_next_wall() {
+    // Blocked Down's AudioStop finishes (OnEnter, IL), so the state finishes and FINISHED takes it back to Walk, where the
+    // wall's TURN is heard. Before the light tier had AudioStop the walker stayed in Blocked Down and never turned again.
+    let line = acid_walker(200, 1, |n| (100..103).contains(&n), |n| n == 60);
+    assert_eq!(line[60].0, Some(W_BOUNCE));
+    assert!(line[100..=102].iter().any(|l| l.0 == Some(W_TURN)), "it turns at the wall after the block");
+}
+
+#[test]
 fn the_direction_table_blocks_the_down_slash_only_for_direction_four() {
     assert!(fa::blocks(4, 3));
     assert!(!fa::blocks(4, 0) && !fa::blocks(4, 1) && !fa::blocks(4, 2));
@@ -331,4 +346,69 @@ fn a_box_meets_terrain_when_an_edge_crosses_or_lies_inside_it() {
     assert!(!fa::box_in_terrain(b, &[[3 * ONE, -ONE, 3 * ONE, 3 * ONE]]), "beside");
     assert!(!fa::box_in_terrain(b, &[[-ONE, 3 * ONE, 3 * ONE, 3 * ONE]]), "above");
     assert!(fa::box_in_terrain(b, &[[-ONE, 3 * ONE, 3 * ONE, -ONE]]), "diagonal through");
+}
+
+const PRAYER_SLUG: u8 = 4;
+const P_STARTLE: u8 = 1;
+const P_RUN: u8 = 2;
+const P_BOUNCE: u8 = 3;
+
+/// One Prayer Slug on its cooked tree, the hero `hero_dx` to its right: `inside(n)` says whether the hero is in the Wake
+/// Region at tick `n`, `wall(n)` which side (CheckCollisionSide bits) its last move stopped on. Returns each tick's
+/// (play, velocity).
+fn prayer_slug(ticks: u32, hero_dx: i32, inside: impl Fn(u32) -> bool, wall: impl Fn(u32) -> u8) -> Vec<(Option<u8>, [i32; 2])> {
+    let mut mem = vec![0u32; fa::runtime_bytes(PRAYER_SLUG) / 4];
+    let (mut vel, mut scale_x, mut acc) = ([0, 0], ONE, 0u32);
+    // SAFETY: the block is the family's runtime size and outlives the actor.
+    let mut a = unsafe { FsmActor::seat(PRAYER_SLUG, mem.as_mut_ptr(), 0) };
+    let mut line = Vec::new();
+    for n in 0..ticks {
+        acc += 50;
+        let steps = (acc / 60) as u8;
+        acc %= 60;
+        let s = fa::Senses {
+            inside: inside(n),
+            pos: [30 * ONE, 49 * ONE, 0],
+            hero: [30 * ONE + hero_dx, 49 * ONE, 0],
+            terrain: core::ptr::null(),
+            terrain_count: 0,
+            trigger_frame: false,
+            terrain_inside: false,
+            vel,
+            scale_x,
+            fixed_steps: steps,
+            contacts: wall(n),
+            attack_direction: 0,
+        };
+        // SAFETY: seated above, started once.
+        let out = if n == 0 { unsafe { a.start(7, 0, s, &[]) } } else { a.tick(s) };
+        (vel, scale_x) = (out.vel, out.scale_x);
+        line.push((out.play.map(|p| p.0), vel));
+    }
+    line
+}
+
+#[test]
+fn a_prayer_slug_wakes_runs_from_the_hero_and_hops_off_a_wall() {
+    // The table holds the Prayer Slug only when the families were cooked with HK_POST_BOSS_SCENES=1.
+    if fa::family_count() <= usize::from(PRAYER_SLUG) {
+        println!("prayer_slug not cooked (HK_POST_BOSS_SCENES off): skipped");
+        return;
+    }
+    assert_eq!(fa::after_flag(PRAYER_SLUG), Some(0), "it waits for falseKnightDefeated");
+    let asleep = prayer_slug(300, 12 * ONE, |_| false, |_| 0);
+    assert!(asleep.iter().all(|l| l.0 != Some(P_STARTLE) && l.1 == [0, 0]), "no hero in the Wake Region: it idles in place");
+    // The hero (to its right) steps into the Wake Region at tick 100: WAKE, Startle, then Direction sends it left.
+    let line = prayer_slug(400, 6 * ONE, |n| n >= 100, |_| 0);
+    let startle = line.iter().position(|l| l.0 == Some(P_STARTLE)).expect("it startles");
+    assert!((100..=102).contains(&startle), "Startle at {startle}");
+    let run = line.iter().position(|l| l.0 == Some(P_RUN)).expect("it runs");
+    assert!(run > startle);
+    assert!(line[run + 30].1[0] < 0, "it runs left, away from the hero: {:?}", line[run + 30]);
+    // A wall on its left stops the run: Bump L hops it back right and up (SetVelocity2d x random, y 10).
+    let hit = prayer_slug(400, 6 * ONE, |n| n >= 100, |n| if n == run as u32 + 40 { 8 } else { 0 });
+    let bounce = hit.iter().position(|l| l.0 == Some(P_BOUNCE)).expect("it bounces off the wall");
+    assert_eq!(bounce, run + 40, "the contact reaches CheckCollisionSide the same tick");
+    assert_eq!(hit[bounce].1[1], 10 * ONE, "the hop's vertical speed");
+    assert!(hit[bounce].1[0] > 0, "it hops away from the wall: {:?}", hit[bounce]);
 }

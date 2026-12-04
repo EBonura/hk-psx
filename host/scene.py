@@ -8,6 +8,14 @@ scene with such a loader today, and what it loads (`Crossroads_10_boss`) is not
 a room: it has no tilemap, so tools/cook_scene_pack.py derives no envelope for
 it, and its objects, the arena floor included, stand inside Crossroads_10's own
 envelope. It is content merged into the room, not a scene of its own.
+
+With HK_POST_BOSS_SCENES=1 (a dev switch, off by default) a loader's
+alternative scene (`altSceneNameToLoad`, what the room loads once the bool
+flips) is merged as well, for its enemies only: every GameObject of it that is
+not an enemy (a HealthManager), above one or below one is left out, and the
+enemies are kept whatever the scene's own load-time gates answer on a fresh
+save, since the scene only loads after the bool flips. `after_flag` names the
+bool such an object waits for. Rust twin: host/hk-unity/src/scene.rs.
 """
 import hashlib,inspect,math,os,pickle,sys
 from functools import lru_cache
@@ -18,6 +26,10 @@ from activation import Gates, fresh_save_bool, _fresh_save
 # an object under the file it was really serialized in, so a record points at
 # something a source tool can open.
 ADDITIVE_ID_BASE=100000
+
+def post_boss_scenes():
+    """The HK_POST_BOSS_SCENES dev switch (module docstring)."""
+    return os.environ.get('HK_POST_BOSS_SCENES')=='1'
 
 @lru_cache(None)
 def _build_settings(source):
@@ -121,6 +133,8 @@ class Scene:
     # (id base, file name) per merged file, highest base first; empty on a fixture.
     _origins=()
     additive=()
+    # (id base, PlayerData bool) of each alternative scene merged under HK_POST_BOSS_SCENES.
+    after=()
     def __init__(self,source,name,merge_additive=True):
         self.source=source;base=source.file(name);self.file=base;self.objects={};self.errors=[]
         self._read(base,0,None)
@@ -137,6 +151,26 @@ class Scene:
                                    +[(id_base,Path(file.name).name) for id_base,file in merged],reverse=True))
         self.additive=tuple(Path(file.name).name for _,file in merged)
         self.gates=Gates(self);self.gated_off=self.gates.off
+        if self.after:self._keep_after_enemies()
+    def _keep_after_enemies(self):
+        """The HK_POST_BOSS_SCENES rule for each merged alternative scene (module docstring)."""
+        bases=sorted(b for b,_ in self._origins)
+        off=set(self.gated_off)
+        for base,_ in self.after:
+            end=next((b for b in bases if b>base),float('inf'))
+            ours=lambda g:base<g<end
+            enemies=[t['m_GameObject']['m_PathID'] for i,(k,t) in self.objects.items() if k=='HealthManager' and ours(i)]
+            keep=set(enemies)
+            for e in enemies:keep.update(self.ancestor_gos(e))
+            for g in [g for g in self.gos if ours(g)]:
+                if g in keep or any(a in enemies for a in self.ancestor_gos(g)):off.discard(g)
+                else:off.add(g)
+        self.gated_off=off
+        Scene.active.cache_clear()
+    def after_flag(self,i):
+        """The PlayerData bool an object of a HK_POST_BOSS_SCENES alternative scene waits for, or None."""
+        base=next((b for b,_ in self._origins if i>b),0)
+        return next((flag for b,flag in self.after if b==base),None)
     def _read(self,file,id_base,externals):
         for path_id,typename,tree in read_objects(self.source,file):
             if path_id is None:
@@ -187,21 +221,31 @@ class Scene:
             playerdata=_fresh_save(str(source.directory/'Managed'/'Assembly-CSharp.dll'))
             value=fresh_save_bool(playerdata,tree['needsPlayerDataBool'])
             wanted=tree['sceneNameToLoad'] if value==bool(tree['playerDataBoolValue']) else tree['altSceneNameToLoad']
-            if not wanted:continue
-            file=source.file(_build_settings(source)[wanted])
-            id_base=ADDITIVE_ID_BASE*(len(merged)+1)
-            if max(base.objects)>=id_base or max(file.objects)>=ADDITIVE_ID_BASE:
-                raise ValueError('additive merge id base overlaps a source file')
-            paths=[e.path for e in base.externals]
-            for other in merged:
-                paths.extend(e.path for e in other[1].externals if e.path not in paths)
-            externals={}
-            for index,external in enumerate(file.externals,1):
-                if external.path not in paths:paths.append(external.path)
-                externals[index]=paths.index(external.path)+1
-            self._read(file,id_base,externals)
-            merged.append((id_base,file))
+            scenes=[(wanted,None)]
+            if post_boss_scenes() and wanted==tree['sceneNameToLoad'] and tree['altSceneNameToLoad']:
+                scenes.append((tree['altSceneNameToLoad'],tree['needsPlayerDataBool']))
+            for wanted,flag in scenes:
+                if not wanted:continue
+                id_base=self._merge_one(base,merged,wanted)
+                if flag:self.after=(*self.after,(id_base,flag))
         return merged
+    def _merge_one(self,base,merged,wanted):
+        """Read one additive scene into the room's id space as the next merged file."""
+        source=self.source
+        file=source.file(_build_settings(source)[wanted])
+        id_base=ADDITIVE_ID_BASE*(len(merged)+1)
+        if max(base.objects)>=id_base or max(file.objects)>=ADDITIVE_ID_BASE:
+            raise ValueError('additive merge id base overlaps a source file')
+        paths=[e.path for e in base.externals]
+        for other in merged:
+            paths.extend(e.path for e in other[1].externals if e.path not in paths)
+        externals={}
+        for index,external in enumerate(file.externals,1):
+            if external.path not in paths:paths.append(external.path)
+            externals[index]=paths.index(external.path)+1
+        self._read(file,id_base,externals)
+        merged.append((id_base,file))
+        return id_base
     def sid(self,i):
         """`file:id` of one object, under the file it was serialized in."""
         for id_base,name in self._origins:

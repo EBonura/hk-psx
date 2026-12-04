@@ -39,6 +39,8 @@ impl Cooked {
 }
 
 /// Action types that queue an event for later or for another FSM; each site may have one pending.
+/// The iTween ease types the light tier's `ease` knows: 14 easeInOutSine, 19 easeOutCirc, 20 easeInOutCirc, 21 linear.
+const LIGHT_EASES: [u32; 4] = [14, 19, 20, 21];
 const SENDERS: &[&str] = &["SendEventByName", "SendEvent", "SendRandomEvent", "SendTrigger2DEventByName"];
 
 /// Lower and serialize the FSMs of one actor tree. `owners` gives each FSM's GameObject path id (the
@@ -112,10 +114,27 @@ pub fn cook_tree_zeroed(fsms: &[(i64, &Value)], fields: Option<&[String]>, zeroe
     let by_name = op_of("SendTrigger2DEventByName");
     let texts: std::collections::HashMap<u32, String> = ctx.strings.iter().map(|(s, i)| (*i, s.clone())).collect();
     let find = op_of("FindGameObject");
+    let call = op_of("CallMethodProper");
     for ir in &mut irs {
         let pool = ir.pool.clone();
         for st in &mut ir.states {
             for a in &mut st.actions {
+                // CallMethodProper [gameObject?, behaviour, methodName, parameters[], storeResult]: the methods the light tier
+                // knows, cooked to a code in the method operand (hk_sim::fsm3::CALL_*); any other is refused.
+                if Some((a.family, a.op)) == call {
+                    let b = (a.flags & F_OWNER == 0) as usize;
+                    let name = |w: u16| if w >> 13 == T_CONST { pool.get((w & 0x1fff) as usize).and_then(|id| texts.get(id)).cloned() } else { None };
+                    let (class, method) = (name(a.operands[b]), name(a.operands[b + 1]));
+                    let code = match (class.as_deref(), method.as_deref()) {
+                        (Some("HealthManager"), Some("GetAttackDirection")) => 1,
+                        (Some("HeroController"), Some("RelinquishControl")) => 2,
+                        (Some("HeroController"), Some("RegainControl")) => 3,
+                        (Some("HeroController"), Some("StartAnimationControl")) => 4,
+                        (Some("DialogueBox"), Some("StartConversation")) => 5,
+                        _ => return Err(format!("CallMethodProper {class:?}.{method:?}: a method the light tier does not know").into()),
+                    };
+                    a.operands[b + 1] = opd(T_INLINE, code)?;
+                }
                 let tag = a.operands.get(1).copied().unwrap_or(0);
                 let is_player = tag >> 13 == T_CONST && player.is_some_and(|id| pool.get((tag & 0x1fff) as usize) == Some(&id));
                 if Some((a.family, a.op)) == find && is_player {
@@ -276,6 +295,18 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                     // by layer only Terrain (8, the layer the Walker's Sweep masks with 256).
                     return Err("Trigger2dEventLayer with a collideLayer other than Terrain".into());
                 }
+                if key == op_of("Rotate") && a.flags & (F_FIXED | F_LATE) != 0 {
+                    // The light tier rotates in the update pass; a fixed or late Rotate would lose whether it is everyFrame.
+                    return Err("Rotate in the fixed or late pass".into());
+                }
+                if key == op_of("AudioPlayerOneShotSingle") {
+                    // [audioPlayer, spawnPoint, audioClip, pitchMin, pitchMax, volume, delay, store]: the light tier plays on
+                    // entry, so no delay (OnUpdate's timer) and no stored player.
+                    let none = opd(T_NONE, 0)?;
+                    if (a.operands[6] != opd(T_INLINE, 0)? && a.operands[6] != none) || a.operands[7] != none {
+                        return Err("AudioPlayerOneShotSingle with a delay or a stored player".into());
+                    }
+                }
                 if key == op_of("StringCompare") {
                     // [stringVariable, compareTo, equalEvent, notEqualEvent, storeResult]: texts folded to constants (the cook
                     // refuses a written string variable beside folded ones), so the handler compares interned ids.
@@ -326,7 +357,7 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                     let b = (a.flags & F_OWNER == 0) as usize;
                     let none = opd(T_NONE, 0)?;
                     let ease = a.operands[b + 6];
-                    let known_ease = [19, 20, 21].iter().any(|k| opd(T_INLINE, *k).ok() == Some(ease));
+                    let known_ease = LIGHT_EASES.iter().any(|k| opd(T_INLINE, *k).ok() == Some(ease));
                     if a.operands[b + 1] != none
                         || a.operands[b + 4] != opd(T_INLINE, 0)?
                         || a.operands[b + 5] != none
@@ -336,6 +367,32 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                         return Err(
                             "iTweenRotateTo with a transform target, a delay, a speed, a loop or an ease the light tier lacks".into()
                         );
+                    }
+                }
+                if key == op_of("iTweenMoveBy") && !ctx.boss {
+                    // [id, vector, time, delay, speed, easeType, loopType, space, orientToPath, lookAtObject, lookAtVector, lookTime,
+                    // axis, startEvent, finishEvent, realTime, stopOnExit, loopDontFinish]: the light handler moves the owner in
+                    // world space with an ease it knows, no delay, no loop, no orientation or look target, no start event, and
+                    // stops with the state (it does not run on after the state exits).
+                    let none = opd(T_NONE, 0)?;
+                    let off = |w: u16| w == none || w == opd(T_INLINE, 0).unwrap_or(0);
+                    let zero = |w: u16| off(w) || (w >> 13 == T_CONST && ir.pool.get((w & 0x1fff) as usize) == Some(&0));
+                    let ease = a.operands[5];
+                    let known_ease = LIGHT_EASES.iter().any(|k| opd(T_INLINE, *k).ok() == Some(ease));
+                    if a.flags & F_OWNER == 0
+                        || !zero(a.operands[3])
+                        || a.operands[6] != opd(T_INLINE, 0)?
+                        || a.operands[7] != opd(T_INLINE, 0)?
+                        || !off(a.operands[8])
+                        || a.operands[9] != none
+                        || a.operands[10] != none
+                        || a.operands[13] != none
+                        || a.operands[16] != opd(T_INLINE, 1)?
+                        || !known_ease
+                    {
+                        return Err("iTweenMoveBy off the owner, with a delay, a loop, self space, an orientation or look target, a start \
+                                    event, running past the state, or an ease the light tier lacks"
+                            .into());
                     }
                 }
                 if key == op_of("FireAtTarget") && !ctx.boss {
@@ -350,10 +407,11 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                     }
                 }
                 if (key == op_of("CreateObject") || key == op_of("SpawnObjectFromGlobalPool")) && !ctx.boss {
-                    // [gameObject, spawnPoint, position, rotation, storeObject, ...]: at the spawn point, no override.
+                    // [gameObject, spawnPoint, position, rotation, storeObject, ...]: the handler takes the position and the
+                    // rotation's z; the store is an object variable or None.
                     let none = opd(T_NONE, 0)?;
-                    if a.operands[2] != none || a.operands[3] != none || a.operands[4] >> 13 != T_OBJ {
-                        return Err("CreateObject or SpawnObjectFromGlobalPool with a position or rotation override, or no object store".into());
+                    if a.operands[4] != none && a.operands[4] >> 13 != T_OBJ {
+                        return Err("CreateObject or SpawnObjectFromGlobalPool storing into something other than an object variable".into());
                     }
                 }
                 if key == op_of("FaceDirection") {
@@ -365,13 +423,11 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                 }
                 if key == op_of("CheckCollisionSide") || key == op_of("CheckCollisionSideEnter") {
                     // [4 stored outputs, 4 events, otherLayer, otherLayerNumber, ignoreTriggers]: a side's event may be unset (the
-                    // Leaper listens for the bottom alone), and the handlers then go on to the next side.
+                    // Leaper listens for the bottom alone), and the handlers then go on to the next side. The layer is read at
+                    // run time (only Terrain has contacts); ignoreTriggers changes nothing on terrain.
                     let none = opd(T_NONE, 0)?;
-                    if a.operands[..4].iter().any(|o| *o != none)
-                        || a.operands[4..8].iter().any(|o| o >> 13 != T_EVENT && *o != none)
-                        || a.operands[10] != opd(T_INLINE, 0)?
-                    {
-                        return Err("CheckCollisionSide with stored outputs, an event that is not one, or trigger filtering".into());
+                    if a.operands[..4].iter().any(|o| *o != none) || a.operands[4..8].iter().any(|o| o >> 13 != T_EVENT && *o != none) {
+                        return Err("CheckCollisionSide with stored outputs or an event that is not one".into());
                     }
                 }
                 // RandomFloat with max below min (the Lazy Flyer's `Left`: -3 to -4) is admitted: `Random.Range` takes the two

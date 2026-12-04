@@ -53,6 +53,8 @@ struct Row {
     blocks_from: i64,
     /// The family table carries the body boxes (`body: boxes`), not the spec.
     family_body: bool,
+    /// The PlayerData bool the placements wait for: they come from a loader's alternative scene (host/enemy_family.py).
+    after_flag: Option<String>,
 }
 
 impl Row {
@@ -102,6 +104,7 @@ fn rows() -> Result<Vec<Row>> {
             moves: row["moves"].as_bool().unwrap_or(false),
             blocks_from: row["blocks_from"].as_i64().unwrap_or(0),
             family_body: row["body"].as_str() == Some("boxes"),
+            after_flag: row["after_flag"].as_str().map(str::to_owned),
         });
     }
     Ok(out)
@@ -263,11 +266,18 @@ pub fn recognize(sc: &Scene, source: &Source, gid: i64, name: &str) -> Result<Js
     if row.family_body {
         record.push(("family_body".into(), Json::Bool(true)));
     }
+    if let Some(flag) = &row.after_flag {
+        if sc.after_flag(gid) != Some(flag.as_str()) {
+            return err(format!("{}: not a placement of an alternative scene loaded after {flag}", row.name));
+        }
+        record.push(("admit_from_additive_scene".into(), Json::Bool(true)));
+    }
     record.push(("limitations".into(), Json::List(row.limitations.iter().map(|s| js(s)).collect())));
     Ok(Json::Obj(record))
 }
 
-/// The trigger box of child `child`, seated on the actor, in the actor's own frame (Q16).
+/// The trigger box of child `child`, seated on the actor (unit scale, no turn; its local offset moves the box), in the
+/// actor's own frame (Q16).
 fn trigger_box(sc: &Scene, children: &[(String, i64)], family: &str, child: &str) -> Result<[i64; 4]> {
     let trigger = kid(children, child).ok_or("trigger child")?;
     let ttid = *sc.go_transform.get(&trigger).ok_or("trigger transform")?;
@@ -275,8 +285,8 @@ fn trigger_box(sc: &Scene, children: &[(String, i64)], family: &str, child: &str
     let zero = |v: &Value, keys: &[&str], want: f64| -> bool {
         keys.iter().all(|k| v.get(k).and_then(Value::float) == Some(want))
     };
+    // Seated: unit scale and no turn. A child moved off the origin (the Prayer Slug's Wake Region) carries its box with it.
     if !sc.active(trigger)
-        || !zero(get(local, "m_LocalPosition")?, &["x", "y", "z"], 0.0)
         || !zero(get(local, "m_LocalScale")?, &["x", "y", "z"], 1.0)
         || !(zero(get(local, "m_LocalRotation")?, &["x", "y", "z"], 0.0)
             && get(local, "m_LocalRotation")?.get("w").and_then(Value::float) == Some(1.0))
@@ -288,7 +298,8 @@ fn trigger_box(sc: &Scene, children: &[(String, i64)], family: &str, child: &str
     if boxes.len() != 1 || !get(boxes[0], "m_Enabled")?.truthy() || !get(boxes[0], "m_IsTrigger")?.truthy() {
         return err(format!("{family}: unsupported {child} trigger"));
     }
-    let offset = xy(boxes[0], "m_Offset")?;
+    let (box_offset, at) = (xy(boxes[0], "m_Offset")?, xy(local, "m_LocalPosition")?);
+    let offset = [box_offset[0] + at[0], box_offset[1] + at[1]];
     let size = xy(boxes[0], "m_Size")?;
     Ok([
         py_round((offset[0] - size[0] / 2.0) * 65536.0),

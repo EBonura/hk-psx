@@ -220,6 +220,59 @@
         "The walk loop sound is not presented."
       ],
       "runtime": 48
+    },
+    {
+      "name": "prayer_slug",
+      "id": 4,
+      "name_prefixes": [
+        "Prayer Slug"
+      ],
+      "exclude_prefixes": [
+        "Prayer Slug ("
+      ],
+      "components": [
+        "HealthManager",
+        "Rigidbody2D",
+        "CircleCollider2D",
+        "BoxCollider2D",
+        "FSMActivator",
+        "PersistentBoolItem",
+        "tk2dSprite",
+        "tk2dSpriteAnimator"
+      ],
+      "fsms": [
+        {
+          "on": "",
+          "name": "Control",
+          "digest": "f1f55df39e219a6bb700b2c77c8089c82b4bf5bec8eaf93d4d1dd1146efbef66"
+        },
+        {
+          "on": "Wake Region",
+          "name": "FSM",
+          "digest": "26bff7b382f956a177c2de4de13a21be0428f11bd4f56ec381be3f39a9cb5ec6"
+        }
+      ],
+      "trigger_child": "Wake Region",
+      "activator": true,
+      "moves": true,
+      "gravity": true,
+      "body": "boxes",
+      "after_flag": "falseKnightDefeated",
+      "rest": "Idle Up",
+      "clips": [
+        "Idle Up",
+        "Startle",
+        "Run",
+        "Bounce",
+        "Idle ToDown",
+        "Idle ToUp"
+      ],
+      "limitations": [
+        "Admitted only with HK_POST_BOSS_SCENES=1: Crossroads_10_boss_defeated is merged into Crossroads_10 for its enemies alone; the Prayer Room's art, candles and the False Knight's corpse are not shown.",
+        "Prayer Slug (1) is not admitted: it is mirrored (x scale -1) and its body box differs from the first slug's, and the family table holds one body.",
+        "Its sounds, the Dream Return path (the dream nail is out of scope) and the death clip's sound are not presented."
+      ],
+      "runtime": 80
     }
   ]
 }

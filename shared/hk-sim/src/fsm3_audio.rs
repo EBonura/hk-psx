@@ -52,6 +52,14 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             e.sound |= SOUND_ONE_SHOT;
         }
         R_FIN
+    } else if op == audio::AUDIO_STOP {
+        // AudioStop [gameObject]: the target's AudioSource stops (OnEnter, IL; the tier takes the target to carry one).
+        if c.target() == hk_format::fsm3::ENT_SELF {
+            c.env().switches |= crate::fsm3::SW_AUDIO_STOP;
+        }
+        R_FIN
+    } else if op == audio::AUDIO_PLAYER_ONE_SHOT_SINGLE {
+        one_shot_single(c)
     } else if op == audio::SET_AUDIO_CLIP {
         // SetAudioClip [gameObject, audioClip]: the AudioSource's clip, not played. It always finishes.
         let clip = c.int(c.skip()) as u32;
@@ -76,4 +84,25 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     } else {
         R_CONT
     }
+}
+
+/// AudioPlayerOneShotSingle [audioPlayer, spawnPoint, audioClip, pitchMin, pitchMax, volume, delay, store]: a pooled player
+/// at the spawn point plays the clip once at a pitch drawn in the range (DoPlayRandomClip, IL). Nothing plays and nothing is
+/// drawn when the player or the spawn point is None or the point is unset. The cook refuses a delay (`check_contracts`), so it
+/// plays on entry and finishes. The clip rides in `Env::one_shot` with `SOUND_ONE_SHOT`; the player's pitch and volume are
+/// its own and not kept.
+#[inline(never)]
+fn one_shot_single(c: &mut Ctx<'_, '_>) -> u16 {
+    if c.is_none(0) || c.is_none(1) || c.obj(1) == hk_format::fsm3::NONE8 {
+        return R_FIN;
+    }
+    let (lo, hi) = (c.fixed(3), c.fixed(4));
+    let _pitch = lo + psx_math::int32::mul_shr_i32((c.rand() >> 8) as i32, hi - lo, 24);
+    if !c.is_none(2) {
+        let clip = c.int(2) as u32;
+        let e = c.env();
+        e.one_shot = clip;
+        e.sound |= SOUND_ONE_SHOT;
+    }
+    R_FIN
 }
