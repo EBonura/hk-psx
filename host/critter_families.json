@@ -33,7 +33,7 @@
         "HERO CAST SPELL"
       ],
       "trigger_on": "Hero Range",
-      "interpreter": true
+      "interpreter": false
     },
     {
       "name": "hatcher",
