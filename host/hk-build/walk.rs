@@ -42,6 +42,10 @@
 //! card       FILE [loads N]              boot from tools/cards/FILE (a resume point: a bench save a `snapshot` took);
 //!                                        `loads N` takes N off every HK_SCENE_LOADS constant that follows (the loads the card's run had made)
 //! raw        TOML                        one verbatim line of step TOML (rare)
+//! retry      PER TOTAL [until COND]      a bot's route: every `at` saves the game as a room (named after the walk file it is in), and
+//!                                        a step that fails after it, or COND turning true (a death), puts the room back and plays it
+//!                                        again, at most PER times a room and TOTAL times in all (psoxide-gate room retries); each retry
+//!                                        is named in the verdict line. Not for card walks: they stay one deterministic try
 //! ```
 //!
 //! `BUTTONS` are the gate's names joined by `+` (`right+cross`). `COND` is `WORD OP VALUE`,
@@ -276,6 +280,7 @@ pub fn compile(text: &str, setup: &Setup) -> Result<String> {
     let mut title = None;
     let mut card = None;
     let mut max_ticks = 3_000_000u64;
+    let mut retry: Option<(u64, u64, Option<Cond>)> = None;
     // HK_WALK_SYNC=poll turns it on for every script (a planner run or a whole validate), the `sync` directive per script.
     let mut sync = std::env::var("HK_WALK_SYNC").is_ok_and(|v| v == "poll");
     let mut body = String::new();
@@ -454,6 +459,23 @@ pub fn compile(text: &str, setup: &Setup) -> Result<String> {
                     write_cond(&mut body, "[step.assert]", &parsed, Some(&cond.join(" ")));
                 }
             }
+            "retry" => {
+                const USAGE: &str = "retry PER TOTAL [until COND]";
+                let (per, total, cond) = match rest {
+                    [per, total] => (per, total, None),
+                    [per, total, "until", cond @ ..] => (per, total, Some(parse_cond(cond, &words).map_err(located)?)),
+                    _ => return Err(located(USAGE.into())),
+                };
+                let number = |t: &str| t.parse::<u64>().ok().filter(|n| *n > 0).ok_or(located(USAGE.into()));
+                retry = Some((number(per)?, number(total)?, cond));
+            }
+            "room" => {
+                let [room] = rest else {
+                    return Err(located("room NAME".into()));
+                };
+                step(&mut body);
+                let _ = writeln!(body, "room = \"{}\"", escape(room));
+            }
             "snapshot" => {
                 step(&mut body);
                 let _ = writeln!(body, "[step.card]\naction = \"snapshot\"");
@@ -522,6 +544,12 @@ pub fn compile(text: &str, setup: &Setup) -> Result<String> {
     let _ = writeln!(toml, "pad = \"dualshock\"");
     if let Some((path, sha)) = card {
         let _ = writeln!(toml, "card_fixture = {{ path = \"{}\", sha256 = \"{sha}\" }}", path.display());
+    }
+    if let Some((per, total, cond)) = retry {
+        let _ = writeln!(toml, "\n[retry]\nper_room = {per}\ntotal = {total}");
+        if let Some(cond) = cond {
+            write_cond(&mut toml, "retry.fail", &cond, None);
+        }
     }
     toml.push_str(&blocks);
     toml.push_str(&body);
@@ -757,7 +785,20 @@ pub fn macros(text: &str) -> Result<String> {
     // The floor under the Knight (its x ends) as the last `fight N LO HI`, `retreat LO HI` or `clear ... LO HI`
     // named it, for the macros that stay on it (`guard`, `heal`, `snipe`); any other line may move him off it.
     let mut floor: Option<(f64, f64)> = None;
+    // `retry`: the file the lines come from (`expand`'s marks), the rooms named so far, and how deep in `loop` and `if` the line is.
+    let mut retry = false;
+    let mut file = String::from("walk");
+    let mut rooms: BTreeMap<String, u32> = BTreeMap::new();
+    let mut nested = 0usize;
+    let mut marks = 0usize;
     for (index, line) in text.lines().enumerate() {
+        if let Some(name) = line.trim().strip_prefix(FILE_MARK) {
+            file = name.trim().to_string();
+            marks += 1;
+            continue;
+        }
+        // Line numbers (and the names made from them) as if the marks were not there.
+        let index = index - marks;
         let located = |e: String| format!("line {}: {e}", index + 1);
         let (code, comment) = match line.split_once('#') {
             Some((code, comment)) => (code.trim(), comment.trim()),
@@ -791,6 +832,12 @@ pub fn macros(text: &str) -> Result<String> {
         if !matches!(tokens.first(), Some(&("fight" | "snipe" | "guard" | "retreat" | "heal" | "clear" | "strike")) | None) {
             floor = None;
         }
+        match tokens.first() {
+            Some(&("loop" | "if")) => nested += 1,
+            Some(&"end") => nested = nested.saturating_sub(1),
+            Some(&"retry") => retry = true,
+            _ => {}
+        }
         match tokens.as_slice() {
             ["at", x, y] => {
                 at_x = Some(number(Some(x))?);
@@ -798,6 +845,13 @@ pub fn macros(text: &str) -> Result<String> {
                 // A gate entry owns the pad until it has run its settle, its fade and its walk: nothing
                 // pressed before then takes, so the first goal in a room waits for the Knight's control.
                 let _ = writeln!(out, "wait until HK_WALK_READY == 1 timeout 900 # {label}: in control");
+                // The room a retry goes back to: the Knight here and in control.
+                if retry && nested == 0 {
+                    let n = rooms.entry(file.clone()).or_insert(0);
+                    *n += 1;
+                    let room = if *n == 1 { file.clone() } else { format!("{file}.{n}") };
+                    let _ = writeln!(out, "room {room} # {label}: room");
+                }
             }
             ["walk", x, rest @ ..] => {
                 let to = number(Some(x))?;
@@ -1118,6 +1172,9 @@ pub fn macros(text: &str) -> Result<String> {
     Ok(out)
 }
 
+/// The comment `expand` puts before the lines of each file, then the file's name.
+const FILE_MARK: &str = "#@ file ";
+
 /// The script at `path` with every `include FILE` line (relative to the including file) replaced by
 /// that file's lines, so a prologue is written once.
 pub fn expand(path: &Path) -> Result<String> {
@@ -1129,12 +1186,15 @@ fn expand_depth(path: &Path, depth: u32) -> Result<String> {
         return Err(format!("{}: includes nest too deep", path.display()));
     }
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut out = String::new();
+    // Which file the lines after it come from, for `retry`'s room names (a comment to everything else).
+    let marker = format!("{FILE_MARK}{}\n", path.file_stem().and_then(|s| s.to_str()).unwrap_or("-"));
+    let mut out = marker.clone();
     for line in text.lines() {
         match line.split_whitespace().collect::<Vec<_>>().as_slice() {
             ["include", file] => {
                 let base = path.parent().unwrap_or(Path::new("."));
                 out.push_str(&expand_depth(&base.join(file), depth + 1)?);
+                out.push_str(&marker);
             }
             // A round of reactions written once and played N times (a fight is as many rounds as it takes).
             ["include", file, "times", count] => {
@@ -1345,6 +1405,17 @@ mod tests {
     fn a_world_unit_word_takes_world_unit_constants() {
         let toml = compile_text("name t\nhold cross until HK_FK_DX gt 4\n").unwrap();
         assert!(toml.contains("op = \"gt\"\nvalue = 262144"), "{toml}");
+    }
+
+    #[test]
+    fn retry_names_a_room_at_each_top_level_at_and_nothing_without_it() {
+        let text = "name t\nretry 3 6 until HK_DEATHS gt 0\n#@ file f19\nat 1 2\nat 3 4\nloop l until x ge 5 max 2 timeout 9\nat 5 6\nend\n";
+        let toml = compile_text(text).unwrap();
+        assert!(toml.contains("[retry]\nper_room = 3\ntotal = 6\n[retry.fail]\nkind = \"ram\"\nsym = \"HK_DEATHS\""), "{toml}");
+        assert!(toml.contains("room = \"f19\"") && toml.contains("room = \"f19.2\""), "{toml}");
+        assert_eq!(toml.matches("\nroom = ").count(), 2, "{toml}");
+        let plain = compile_text("name t\n#@ file f19\nat 1 2\n").unwrap();
+        assert!(!plain.contains("room") && !plain.contains("[retry]"), "{plain}");
     }
 
     #[test]
