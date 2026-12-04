@@ -16,10 +16,17 @@ check seated HK_DEATHS == 0 ; HK_CHEATS == 0
 wait 240
 show idle HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_FSM_ACTOR_SHOTS
 wait until expr $foe_near timeout 3000
-loop fat-fly-round until HK_ENEMY_KILLS ge 1 max 40 timeout 9000
-  fight 1 52.5 63.3
+# Fat Flies bounce about in the air and charge: rounds of walking under the nearest, striking and jumping at it, for a
+# fixed time (a round that finds nothing ends at once, so the loop ends on a kill, two masks or the time, not on rounds).
+loop fat-fly-round until expr u32(HK_ENEMY_KILLS) >= 1 || u32(HK_HEALTH) <= 2 || u32(HK_INPUT_POLLS) >= 2400 max 600 timeout 6000
+  hold left until expr !any(i in 0..32: let ax = i32($arow), dy = i32($arow + 4) - i32(HK_PLAYER_Y) in ax != 2147483647 && abs(ax - i32(HK_PLAYER_X)) < 655360 && dy < 6 * 65536 && ax < i32(HK_PLAYER_X) - 65536) || i32(HK_PLAYER_X) <= 3440640 timeout 60
+  hold right until expr !any(i in 0..32: let ax = i32($arow), dy = i32($arow + 4) - i32(HK_PLAYER_Y) in ax != 2147483647 && abs(ax - i32(HK_PLAYER_X)) < 655360 && dy < 6 * 65536 && ax > i32(HK_PLAYER_X) + 65536) || i32(HK_PLAYER_X) >= 4148429 timeout 60
+  wait until HK_WALK_READY == 1 timeout 300
+  strike
   snipe
+  wait until HK_WALK_READY == 1 timeout 300
+  wait 4
 end
 wait 60
-show fought HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_ENEMY_KILLS HK_FSM_ACTOR_SHOTS
+show fought HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_ENEMY_KILLS HK_INPUT_POLLS
 check fat-fly-tree HK_WALKER_TREE_TICKS ge 300 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ENEMY_HITS ge 1
