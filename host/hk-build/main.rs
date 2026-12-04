@@ -1344,29 +1344,33 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     // still runs before anything slow. HK_PRE_BUILD skips what can only be
     // checked against this build's own report (docs/BUDGET.md), which runs
     // after build_report below.
-    host_tests::run(root, host_tests::Suite::AfterCook)?;
-    // And the simulation's own suite, for the same reason: the charm board
-    // landed with four hk-sim test targets failing to compile, and nothing here
-    // ran them, so it shipped. These path-include the guest modules (and so
-    // their generated data), so they are the only check that the guest's own
-    // logic still holds before its link.
-    // The format and cache crates and the host tool workspace (hk-cook, this driver) carry their own
-    // suites too. Nothing ran them either, so a stale ledger table (hk-cook's catalog test) and a
-    // journey list that two retirements had outdated both sat red on main.
-    for manifest in [
-        "shared/hk-sim/Cargo.toml",
-        "shared/hk-format/Cargo.toml",
-        "shared/hk-cache/Cargo.toml",
-        "host/Cargo.toml",
-    ] {
-        // hk-sim's tests include game modules whose statics (the telemetry words, the camera) every test in a
-        // binary shares: one test thread, or a parallel pair now and then reads the other's state.
-        if manifest.starts_with("shared/hk-sim") {
-            run("cargo", &["test", "-q", "--manifest-path", manifest, "--", "--test-threads=1"], root)?;
-        } else {
-            run("cargo", &["test", "-q", "--manifest-path", manifest], root)?;
-        }
-    }
+    // The simulation's own suite: the charm board landed with four hk-sim test targets failing to
+    // compile, and nothing here ran them, so it shipped. These path-include the guest modules (and so
+    // their generated data), so they are the only check that the guest's own logic still holds before
+    // its link. The format and cache crates and the host tool workspace (hk-cook, this driver) carry
+    // their own suites too. Nothing ran them either, so a stale ledger table (hk-cook's catalog test)
+    // and a journey list that two retirements had outdated both sat red on main.
+    //
+    // hk-format's and the host workspace's suites build into target directories no Python test
+    // reads, so they run beside the after-cook Python modules (whose wall is one long module, with
+    // slots to spare). hk-sim and hk-cache run after them: Python tests link the newest rlib in those
+    // two target directories, which a concurrent `cargo test` would replace under them.
+    let (python, beside) = std::thread::scope(|scope| {
+        let beside = scope.spawn(|| -> std::result::Result<(), String> {
+            for manifest in ["shared/hk-format/Cargo.toml", "host/Cargo.toml"] {
+                run("cargo", &["test", "-q", "--manifest-path", manifest], root).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        });
+        let python = host_tests::run(root, host_tests::Suite::AfterCook).map_err(|e| e.to_string());
+        (python, beside.join().unwrap_or_else(|_| Err("a cargo test thread panicked".into())))
+    });
+    python?;
+    beside?;
+    // hk-sim's tests include game modules whose statics (the telemetry words, the camera) every test in a
+    // binary shares: one test thread, or a parallel pair now and then reads the other's state.
+    run("cargo", &["test", "-q", "--manifest-path", "shared/hk-sim/Cargo.toml", "--", "--test-threads=1"], root)?;
+    run("cargo", &["test", "-q", "--manifest-path", "shared/hk-cache/Cargo.toml"], root)?;
     let telemetry: &[&str] = if options.telemetry {
         &["--telemetry"]
     } else {
