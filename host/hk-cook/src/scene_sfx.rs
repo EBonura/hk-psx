@@ -3313,14 +3313,10 @@ fn scene_needs(
 /// Where a gate opening's shared row goes in its switch's scene: after the catalogue's own rows.
 const OPENING_PRIORITY: i64 = 97;
 
-/// Cook the spell block, plan it against every scene's bank (`spell_block`) and append it to the chunks
-/// that carry it.
-fn place_spells(
-    banks: &mut BTreeMap<i64, Bank>,
-    ambience: &J,
-    report: &J,
-    clips: &mut dyn Audio,
-) -> Result<(Spells, SpellPlan)> {
+/// The guest finds a spell's row by its event (game/src/scene_sfx.rs `lookup`): they are the last
+/// rows of the catalogue, in SPELLS order. Both are constants, so the build checks this before the
+/// cook (`cargo hk-build` pre-flight) as well as here.
+pub fn check_spell_rows() -> Result<()> {
     // The guest finds a spell's row by its event (game/src/scene_sfx.rs `lookup`): they are consecutive rows, in SPELLS order.
     let first = EVENTS.iter().position(|e| e.name == SPELLS[0]).ok_or("spell row")?;
     if SPELLS
@@ -3330,6 +3326,18 @@ fn place_spells(
     {
         return err("the spell rows are not consecutive in SPELLS order");
     }
+    Ok(())
+}
+
+/// Cook the spell block, plan it against every scene's bank (`spell_block`) and append it to the chunks
+/// that carry it.
+fn place_spells(
+    banks: &mut BTreeMap<i64, Bank>,
+    ambience: &J,
+    report: &J,
+    clips: &mut dyn Audio,
+) -> Result<(Spells, SpellPlan)> {
+    check_spell_rows()?;
     let (mut block, mut offsets) = (Vec::new(), Vec::new());
     for name in SPELLS {
         let e = EVENTS.iter().find(|e| e.name == name).ok_or("spell row")?;

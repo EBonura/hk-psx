@@ -331,8 +331,8 @@ def build(telemetry=False, candidate=False, residency="scene_gate", run_prepass=
     # `_start`. The stored copies lie where .bss will be; the SDK scripts give them load addresses no other section
     # uses, so the linker's section checks stay on.
     # The program carries the scene core, whose window the ABI fixes at 8,192 B (psoxide-core.ld asserts STACK_INIT too).
-    from stack_budget import CORE_WINDOW_BYTES
-    if CORE_WINDOW_BYTES!=0x2000:raise ValueError(f'HK_CORE_WINDOW_BYTES {CORE_WINDOW_BYTES}: the scene core ABI fixes the window at 8,192 B')
+    from stack_budget import check_core_window
+    check_core_window()
     core_script=ROOT/'.psoxide/sdk/psoxide-core.ld'
     boot_script=ROOT/'.psoxide/sdk/psoxide-boot.ld'
     flags=delay_slot_flags().split()+[f'-Clink-arg=-T{boot_overrides}',f'-Clink-arg=-T{core_script}',f'-Clink-arg=-T{boot_script}',f'-Clink-arg=-T{linker}','-Clink-arg=--emit-relocs','-Clink-arg=-u__core_boot',f'-Clink-arg=-Map={link_map}']

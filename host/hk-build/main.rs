@@ -15,6 +15,7 @@ mod cook_store;
 mod disc;
 mod earned_focus;
 mod guest_manifest;
+mod host_tests;
 mod intro;
 mod pacing;
 mod phase_sweep;
@@ -1240,7 +1241,9 @@ fn python_step_module(root: &Path, module: &str, function: &str) -> Result<()> {
     run_python(root, &["-c", &module_call(module, function)])
 }
 
-fn prepare_cook(root: &Path, options: &Options) -> Result<()> {
+/// The tools every cook and test needs: the output directories, the doctor's check of the installed
+/// game, the venv and the pinned SDK.
+fn prepare_tools(root: &Path, options: &Options) -> Result<()> {
     // A clean clone has none of the ignored output directories; the first cooker writes into data/.
     for dir in [".hkpsx", "data", "build", "dist"] {
         std::fs::create_dir_all(root.join(dir))?;
@@ -1258,6 +1261,10 @@ fn prepare_cook(root: &Path, options: &Options) -> Result<()> {
     sdk(root, &sdk_source(root, options))?;
     // The XA encoder is exported from the same checkout (hk-cook xa_music).
     std::env::set_var("HK_SDK_SOURCE", sdk_source(root, options));
+    Ok(())
+}
+
+fn prepare_cook(root: &Path, options: &Options) -> Result<()> {
     // Hornet's boss trees come first: the cook below appends her sprite clips to Fungus1_04's banks and reads which clips
     // each of her objects plays from the manifests this writes (data/hornet3_art.json).
     phase("hornet boss trees");
@@ -1283,88 +1290,28 @@ impl BuildMode {
     }
 }
 
-/// The Python host suite, one process per test module, HK_COOK_JOBS (default 6) at a time,
-/// longest first by the last run's times (`.hkpsx/host-tests/times.json`).
-///
-/// The modules share no scratch paths: every test writes into its own temporary directory, the
-/// few fixed `.hkpsx/<name>` build directories belong to one module each, and the shared cargo
-/// target directories (shared/hk-sim, `.hkpsx/psx-fx-target`, game/) are locked by cargo, so two
-/// modules wanting one wait for each other. Each module runs as `unittest discover -s tests -p
-/// <file>`, which imports it exactly as the whole-suite discovery did. A module's output is kept
-/// in `.hkpsx/host-tests/<module>.log` and printed only when it fails.
-fn python_suite(root: &Path) -> Result<()> {
-    use std::process::Stdio;
+/// The cook steps' checks whose inputs are all code or configuration, run before the cook so a
+/// broken table fails the build in seconds instead of at the step (which still checks it too).
+fn preflight(root: &Path) -> Result<()> {
     let start = std::time::Instant::now();
-    let dir = root.join(".hkpsx/host-tests");
-    std::fs::create_dir_all(&dir)?;
-    let times_path = dir.join("times.json");
-    let times: BTreeMap<String, f64> = std::fs::read(&times_path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
-    let mut modules: Vec<String> = std::fs::read_dir(root.join("tests"))?
-        .filter_map(|e| e.ok())
-        .map(|e| e.file_name().to_string_lossy().to_string())
-        .filter(|n| n.starts_with("test_") && n.ends_with(".py"))
-        .collect();
-    modules.sort();
-    // Unknown modules first (they may be slow), then the slowest.
-    modules.sort_by(|a, b| {
-        let t = |m: &String| times.get(m).copied().unwrap_or(f64::INFINITY);
-        t(b).partial_cmp(&t(a)).unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let jobs: usize = std::env::var("HK_COOK_JOBS").ok().and_then(|v| v.parse().ok()).unwrap_or(6).max(1);
-    println!("[t+{:7.1}s] + python unittest: {} modules, {jobs} at a time", build_clock(), modules.len());
-    let mut pending = modules.into_iter();
-    let mut running: Vec<(String, std::process::Child, std::time::Instant)> = Vec::new();
-    let mut new_times = BTreeMap::new();
-    let mut failed = Vec::new();
-    loop {
-        while running.len() < jobs {
-            let Some(module) = pending.next() else { break };
-            let log = std::fs::File::create(dir.join(format!("{module}.log")))?;
-            let child = Command::new(venv_python(root))
-                .args(["-m", "unittest", "discover", "-s", "tests", "-p", &module, "-q"])
-                .env("HK_PRE_BUILD", "1")
-                .current_dir(root)
-                .stdin(Stdio::null())
-                .stdout(log.try_clone()?)
-                .stderr(log)
-                .spawn()?;
-            running.push((module, child, std::time::Instant::now()));
-        }
-        if running.is_empty() {
-            break;
-        }
-        let mut index = 0;
-        while index < running.len() {
-            if let Some(status) = running[index].1.try_wait()? {
-                let (module, _, began) = running.swap_remove(index);
-                new_times.insert(module.clone(), began.elapsed().as_secs_f64());
-                // 5: the module holds no tests (unittest's "NO TESTS RAN").
-                if !status.success() && status.code() != Some(5) {
-                    failed.push((module, status));
-                }
-            } else {
-                index += 1;
-            }
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    std::fs::write(&times_path, serde_json::to_vec_pretty(&new_times)?)?;
-    step_done("python unittest", start);
-    for (module, status) in &failed {
-        println!("--- {module} failed with {status}:");
-        print!("{}", std::fs::read_to_string(dir.join(format!("{module}.log"))).unwrap_or_default());
-    }
-    if !failed.is_empty() {
-        return Err(format!("the host test suite failed: {} module(s)", failed.len()).into());
-    }
+    // scene-sfx: the spell rows close the event catalogue, in SPELLS order (both constants).
+    hk_cook::scene_sfx::check_spell_rows()?;
+    // build_guest.py: the scene core window is the ABI's (HK_CORE_WINDOW_BYTES).
+    python_step_module(root, "stack_budget", "check_core_window")?;
+    step_done("pre-flight checks", start);
     Ok(())
 }
 
 /// `pgo` is `build` with a profile-guided guest in place of the ordinary one.
 fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
+    prepare_tools(root, options)?;
+    if mode.runs_guest() {
+        // The host test modules that read nothing the cook writes (tests/before_cook.txt), so a
+        // code regression fails the build here rather than after the cook; the rest run below.
+        phase("host tests before the cook");
+        preflight(root)?;
+        host_tests::run(root, host_tests::Suite::BeforeCook)?;
+    }
     prepare_cook(root, options)?;
     if !mode.runs_guest() {
         return Ok(());
@@ -1411,30 +1358,45 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     // clone does not have; on a warm checkout the cook is a cache hit, so this
     // still runs before anything slow. HK_PRE_BUILD skips what can only be
     // checked against this build's own report (docs/BUDGET.md), which runs
-    // after build_report below.
-    python_suite(root)?;
-    // And the simulation's own suite, for the same reason: the charm board
-    // landed with four hk-sim test targets failing to compile, and nothing here
-    // ran them, so it shipped. These path-include the guest modules (and so
-    // their generated data), so they are the only check that the guest's own
-    // logic still holds before its link.
-    // The format and cache crates and the host tool workspace (hk-cook, this driver) carry their own
-    // suites too. Nothing ran them either, so a stale ledger table (hk-cook's catalog test) and a
-    // journey list that two retirements had outdated both sat red on main.
-    for manifest in [
-        "shared/hk-sim/Cargo.toml",
-        "shared/hk-format/Cargo.toml",
-        "shared/hk-cache/Cargo.toml",
-        "host/Cargo.toml",
-    ] {
-        // hk-sim's tests include game modules whose statics (the telemetry words, the camera) every test in a
-        // binary shares: one test thread, or a parallel pair now and then reads the other's state.
-        if manifest.starts_with("shared/hk-sim") {
-            run("cargo", &["test", "-q", "--manifest-path", manifest, "--", "--test-threads=1"], root)?;
-        } else {
-            run("cargo", &["test", "-q", "--manifest-path", manifest], root)?;
-        }
+    // after build_report below. The modules that read none of it ran before the
+    // cook (tests/before_cook.txt); these are the rest.
+    //
+    // The simulation's own suite: the charm board landed with four hk-sim test targets failing to
+    // compile, and nothing here ran them, so it shipped. These path-include the guest modules (and so
+    // their generated data), so they are the only check that the guest's own logic still holds before
+    // its link. The format and cache crates and the host tool workspace (hk-cook, this driver) carry
+    // their own suites too. Nothing ran them either, so a stale ledger table (hk-cook's catalog test)
+    // and a journey list that two retirements had outdated both sat red on main.
+    //
+    // hk-format's and the host workspace's suites run beside the after-cook Python modules (whose wall
+    // is one long module, with slots to spare). No Python test links from their target directories.
+    // test_pack_scenes does `cargo run --example check_scene_*` in hk-format's (pack_scenes.py
+    // decoder_command; pack_rooms.py runs its examples only from its own main(), which no test calls):
+    // cargo's lock on that target directory serialises the two builds, the example is built with the
+    // same dev profile either way, so the second finds it fresh, and a rebuilt binary is linked in
+    // beside, never written over, a running one. hk-sim and hk-cache run after the Python modules:
+    // Python tests link the newest rlib in those two target directories by mtime, which a concurrent
+    // `cargo test` would replace under them.
+    let (python, beside) = std::thread::scope(|scope| {
+        let beside = scope.spawn(|| -> std::result::Result<(), String> {
+            for manifest in ["shared/hk-format/Cargo.toml", "host/Cargo.toml"] {
+                run("cargo", &["test", "-q", "--manifest-path", manifest], root).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        });
+        let python = host_tests::run(root, host_tests::Suite::AfterCook).map_err(|e| e.to_string());
+        (python, beside.join().unwrap_or_else(|_| Err("a cargo test thread panicked".into())))
+    });
+    match (python, beside) {
+        (Ok(()), Ok(())) => {}
+        (Err(python), Ok(())) => return Err(python.into()),
+        (Ok(()), Err(cargo)) => return Err(cargo.into()),
+        (Err(python), Err(cargo)) => return Err(format!("{python}; and {cargo}").into()),
     }
+    // hk-sim's tests include game modules whose statics (the telemetry words, the camera) every test in a
+    // binary shares: one test thread, or a parallel pair now and then reads the other's state.
+    run("cargo", &["test", "-q", "--manifest-path", "shared/hk-sim/Cargo.toml", "--", "--test-threads=1"], root)?;
+    run("cargo", &["test", "-q", "--manifest-path", "shared/hk-cache/Cargo.toml"], root)?;
     let telemetry: &[&str] = if options.telemetry {
         &["--telemetry"]
     } else {
@@ -3150,6 +3112,7 @@ fn main() {
     let result = match action.as_str() {
         "cook" => build(&root, &options, BuildMode::CookOnly),
         "build" => build(&root, &options, BuildMode::Normal),
+        "test-split" => prepare_tools(&root, &options).and_then(|()| host_tests::classify(&root)),
         "pgo" => build(&root, &options, BuildMode::Pgo),
         "validate" => validate(&root, &options),
         "determinism" => determinism(&root, &options),

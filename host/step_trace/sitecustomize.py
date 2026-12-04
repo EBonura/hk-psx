@@ -66,6 +66,7 @@ def _install(trace_dir):
     probes = {}
     spawns = []
     unskippable = []
+    untraced = []
     writes_log = os.path.join(trace_dir, 'writes.log')
     shared = {'offset': 0, 'paths': set()}
 
@@ -348,6 +349,9 @@ def _install(trace_dir):
                 environment = os.environ if env is None else env
                 if spawn is None:
                     unskippable.append(f'subprocess {argv!r}'[:300])
+                    # Whole, for the host test runner's check of what a before-cook test ran.
+                    whole = [argv] if isinstance(argv, (str, bytes)) else list(argv)
+                    untraced.append({'argv': [os.fsdecode(a) for a in whole], 'cwd': norm(cwd) if cwd else os.getcwd()})
                 elif spawn['kind'] == 'python' and environment.get('HK_STEP_TRACE') != trace_dir:
                     unskippable.append(f'Python subprocess without the trace: {argv!r}'[:300])
                 else:
@@ -414,7 +418,7 @@ def _install(trace_dir):
                 modules[path] = state(path)
         record = {'pid': pid, 'ppid': os.getppid(), 'argv': sys.argv, 'reads': reads, 'modules': modules,
                   'writes': writes, 'removed': sorted(removed - written), 'rmtree': rmtrees, 'lists': lists, 'probes': probes, 'spawns': spawns,
-                  'unskippable': unskippable,
+                  'unskippable': unskippable, 'untraced': untraced,
                   'json_reads': {path: {'sha': info['sha'], 'keys': sorted(info['keys'])} for path, info in big.items()
                                  if info['loads'] and info['loads'] == info['opens'] and WHOLE not in info['keys']},
                   'temp_writes': [p for p in writes if p.startswith(temp_roots)]}
