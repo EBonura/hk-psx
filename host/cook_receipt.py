@@ -5,6 +5,11 @@ module's audit hook (cook_receipt_boot), so a worker's hook runs from its first 
 sees every checkout file the task's imports and the task read. The parent's main module is not
 imported again in the workers. Each worker runs one task and exits.
 
+Under the build's step tracer (HK_STEP_TRACE, host/step_trace/sitecustomize.py) workers are
+spawned instead: the tracer follows spawned Python children but cannot account for a fork, and a
+step with an unaccounted fork is never skipped again. A spawned worker starts recording when its
+task starts; before that it has imported only the standard library and this module.
+
 A receipt holds every checkout module the process imported and every checkout file it opened,
 with the content it had when first opened (before any write), every checkout file it wrote, and
 the reason it is not to be stored, if any: a program it started that this module cannot account
@@ -188,7 +193,7 @@ def traced(target, *args):
     {rel: sha256 or None}, written {rel: sha256}, unclean (None or the reason) and seconds."""
     import importlib
     if not _STATE.get('installed'):
-        raise RuntimeError('cook_receipt.traced outside a receipt worker')
+        install()  # a spawned worker (run)
     module, name = target.split(':')
     began = time.monotonic()
     result = getattr(importlib.import_module(module), name)(*args)
@@ -217,8 +222,11 @@ def run(tasks, workers=None):
     from concurrent.futures import ProcessPoolExecutor
     if not tasks:
         return {}
-    context = multiprocessing.get_context('forkserver')
-    context.set_forkserver_preload(PRELOAD)
+    if os.environ.get('HK_STEP_TRACE'):
+        context = multiprocessing.get_context('spawn')
+    else:
+        context = multiprocessing.get_context('forkserver')
+        context.set_forkserver_preload(PRELOAD)
     out = {}
     # A worker imports only what its task needs: hide the parent's main module from the workers'
     # preparation (multiprocessing.spawn.get_preparation_data), or each would import it again.
