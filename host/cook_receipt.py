@@ -1,9 +1,9 @@
 """Receipts for cook memo entries: what one computation read, taken in a fresh worker process.
 
 A worker forks from a forkserver that imported the third-party libraries (PRELOAD) and then this
-module's audit hook (cook_receipt_boot), so a worker's hook runs from its first instruction: it
-sees the checkout files its preparation (the parent's main module, imported again) and its task
-read. Each worker runs one task and exits.
+module's audit hook (cook_receipt_boot), so a worker's hook runs from its first instruction and
+sees every checkout file the task's imports and the task read. The parent's main module is not
+imported again in the workers. Each worker runs one task and exits.
 
 A receipt holds every checkout module the process imported and every checkout file it opened,
 with the content it had when first opened (before any write), every checkout file it wrote, and
@@ -45,7 +45,8 @@ def _venvs():
 
 
 def _skipped():
-    skipped = tuple(str(ROOT / d) + os.sep for d in ('.venv', '.git')) + (str(ROOT / '.hkpsx' / 'cook-memo') + os.sep,)
+    # The build's own step cache traces every Python step into .hkpsx/step-cache/, workers included.
+    skipped = tuple(str(ROOT / d) + os.sep for d in ('.venv', '.git', '.hkpsx/cook-memo', '.hkpsx/step-cache'))
     memo = os.environ.get('HK_COOK_MEMO')
     if memo and memo != 'off':
         skipped += (os.path.abspath(memo) + os.sep,)
@@ -138,11 +139,13 @@ def _hook(event, args):
                 if _track(full):
                     if isinstance(mode, str):
                         writing = any(c in mode for c in 'wax+'); replacing = any(c in mode for c in 'wx')
+                        reading = 'r' in mode or '+' in mode
                     else:
                         writing = bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND)); replacing = bool(flags & os.O_TRUNC)
+                        reading = (flags & os.O_ACCMODE) in (os.O_RDONLY, os.O_RDWR)
                     # An input is a file's content as this process first saw it, before any write;
-                    # a file it first truncates or creates is only an output.
-                    if full not in _STATE['reads'] and full not in _STATE['writes'] and not replacing:
+                    # a file it first truncates or creates, or only appends to, is only an output.
+                    if reading and full not in _STATE['reads'] and full not in _STATE['writes'] and not replacing:
                         _STATE['reads'][full] = file_sha(full)
                     if writing:
                         _STATE['writes'].add(full)
@@ -217,13 +220,22 @@ def run(tasks, workers=None):
     context = multiprocessing.get_context('forkserver')
     context.set_forkserver_preload(PRELOAD)
     out = {}
-    with ProcessPoolExecutor(max_workers=min(workers or jobs(), len(tasks)), mp_context=context, max_tasks_per_child=1) as pool:
-        futures = {key: pool.submit(traced, target, *args) for key, (target, args) in tasks.items()}
-        for key, future in futures.items():
-            try:
-                out[key] = future.result()
-            except Exception as error:
-                out[key] = error
+    # A worker imports only what its task needs: hide the parent's main module from the workers'
+    # preparation (multiprocessing.spawn.get_preparation_data), or each would import it again.
+    main = sys.modules['__main__']
+    hidden = {name: main.__dict__.pop(name) for name in ('__file__',) if name in main.__dict__}
+    spec, main.__spec__ = getattr(main, '__spec__', None), None
+    try:
+        with ProcessPoolExecutor(max_workers=min(workers or jobs(), len(tasks)), mp_context=context, max_tasks_per_child=1) as pool:
+            futures = {key: pool.submit(traced, target, *args) for key, (target, args) in tasks.items()}
+            for key, future in futures.items():
+                try:
+                    out[key] = future.result()
+                except Exception as error:
+                    out[key] = error
+    finally:
+        main.__dict__.update(hidden)
+        main.__spec__ = spec
     return out
 
 
