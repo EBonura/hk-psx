@@ -133,7 +133,8 @@ MODULES = {
     # bytes anywhere): a resident mask bit for the Knight's second optional effects pack.
     'baldur': _sim('baldur', 'blocker') + _actor('advance_baldur', 'advance_blocker'),
     'aspid': _sim('aspid') + _actor('advance_aspid'),
-    'hatcher': _sim('hatcher') + _actor('advance_hatcher', 'advance_baby'),
+    'hatcher': _sim('hatcher', 'hatcher_fsm') + _actor('advance_hatcher', 'advance_baby')
+               + ('*7enemies17hatcher_tree_tick*', '*7enemies14baby_tree_tick*'),
     # The Pigeon's module also holds Hornet's three Greenpath sightings (game/src/enemies/hornet_encounter.rs and
     # hk_sim::hornet_encounter): Fungus1_02, Fungus1_10 and Fungus1_30 carry it for her alone, and the resident set has
     # no code id to spare for a module of its own.
@@ -631,8 +632,12 @@ def manifest_rust(packed, regions_rs, props_rs=None):
     # Every Walker family's action modules (they share the adapter, so one mask guards them all).
     lines.append('pub const FSM3_WALKERS:psx_math::Mask64='
                  + _mask(set().union(*(fsm3_modules(row['name'] + '3') for row in WALKER_FAMILIES))) + ';')
-    lines.append('pub const FSM3_CRITTERS:psx_math::Mask64='
-                 + _mask(set().union(*(fsm3_modules(row['name'] + '3') for row in CRITTER_FAMILIES))) + ';')
+    # Every critter family's action modules, one mask per generated table (host/critter_families.json `table`): the Pigeon's
+    # (FSM3_CRITTERS) and the Hatcher's with its baby (FSM3_HATCHERS).
+    for table in sorted({row.get('table', 'critter') for row in CRITTER_FAMILIES}):
+        rows = [row for row in CRITTER_FAMILIES if row.get('table', 'critter') == table]
+        lines.append(f'pub const FSM3_{table.upper()}S:psx_math::Mask64='
+                     + _mask(set().union(*(fsm3_modules(row['name'] + '3') for row in rows))) + ';')
     # The action modules each enemy family's bank needs, by family id (hk_sim::ActorController::FsmActor `family`).
     lines += [f'pub const FSM_FAMILY_TREES:[psx_math::Mask64;{len(FAMILY_TREE)}]=['
               + ','.join(_mask(fsm3_modules(FAMILY_TREE[i])) for i in sorted(FAMILY_TREE)) + '];']

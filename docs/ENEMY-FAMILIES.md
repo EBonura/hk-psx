@@ -94,6 +94,28 @@ Tk2dSpriteSetScale together. The game's Pigeon arm runs it in a dev build when t
 table beside the Walker trees. Walk `walk-pigeon-tree` (`HK_CRITTER_TREE_FLIGHTS`). Not carried: the children's own positions
 (the raycast starts at the bird), ActivateAllChildren, the Waker's flock cascade, FaceAngle's rotation, `Set Size`'s scale.
 
+### The Hatcher and its babies on their original trees (12-04)
+
+`host/critter_families.json` rows `hatcher` (the `Hatcher` FSM with the `alert_range` FSM of its `Alert Range New` child; 5 placements,
+one bank, 140 runtime bytes) and `hatcher_baby` (`Control`; 45 placements, one bank, 36 runtime bytes), both switched off, cooked by
+`critter.rs` into their own table (`table: hatcher`: `data/hatcher3.hkf3`, `data/hatcher_fsm3.rs`; the Pigeon keeps `critter`).
+`shared/hk-sim/src/hatcher_fsm.rs` runs them and answers in the controller's vocabulary (`hatcher::Actions`, `BabyActions`); in a dev
+build `game/src/enemies.rs` drives a placement with its tree when its row is on (trees in the dev tree table, guarded by
+`FSM3_HATCHERS`).
+
+What the light tier gained: FindGameObject by the tag "Extra Tag" is the scene's cage (`ENT_CAGE`, the cooker writes the tag as
+INLINE 2); GetChildCount and GetRandomChild of the cage read `Env::cage` (a bit per child still in it); SetPosition, SetVelocity2d and
+SendEventByName on a cage child (`ENT_CAGE_CHILD` + bit) become `Env::order`, which the adapter turns into the controller's
+`Release`; SetDamageHeroAmount (a request, `Env::damage_hero`; it finishes only when it writes, as in the IL); SetVelocity2d now takes
+its `vector` before the components (DoSetVelocity, IL; it was ignored). The baby's `CENTIPEDE DEATH` is what
+EnemyDeathEffects.RecieveDeathEvent sends a HealthManager whose `deathReset` is set (IL), so `park` hands it to the tree and `Death`
+heals it back to `Inert`.
+
+Differences that remain: the caller's reservation picks the parked baby, not the tree's draw (the tree draws among the cage's
+children in authored order; the original's transform order puts a returning child last); a `Fire` that finds the cage emptied by
+another Hatcher re-sends its previous child in the original and asks for a release nobody answers here; SPAWN reaches the baby on its
+next tick; the flings, one-shot and pitch are not presented.
+
 ## Plant Turret (Gulka), 12-01
 
 Row `plant_turret` (11 placements: Fungus1_11 x3, Fungus1_12 x5, Fungus1_29 x3; Fungus1_12's `Plant Turret Right` is a

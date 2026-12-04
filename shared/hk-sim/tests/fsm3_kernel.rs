@@ -1448,3 +1448,68 @@ fn the_round_five_action_types_have_arities() {
         assert_eq!(arity(family, op, 0), n);
     }
 }
+
+#[test]
+fn the_cage_tag_finds_the_cage_and_a_drawn_child_takes_orders() {
+    // The Hatcher's Initiate, Hatched Max Check and Fire in one state: FindGameObject [name "", tag INLINE 2 (the cooker's
+    // "Extra Tag"), obj0]; GetChildCount [obj0, cell0]; GetRandomChild [obj0, obj1]; SetPosition [obj1, None, x 3, y -1, None,
+    // space]; SendEventByName [GameObject, obj1, None, E1, 0]; SetVelocity2d [obj1, None, None, y -5]. The cage holds
+    // children 1, 4 and 6 (a bit each).
+    let f = Fsm {
+        objs: 2,
+        ..fsm(vec![state(
+            &[],
+            vec![
+                act(8, ops::object::FIND_GAME_OBJECT, 0, vec![op(T_CONST, 0), lit(2), op(f3::T_OBJ, 0)]),
+                act(8, ops::object::GET_CHILD_COUNT, 0, vec![op(f3::T_OBJ, 0), cell(0)]),
+                act(8, ops::object::GET_RANDOM_CHILD, 0, vec![op(f3::T_OBJ, 0), op(f3::T_OBJ, 1)]),
+                act(4, ops::transform::SET_POSITION, 0, vec![op(f3::T_OBJ, 1), none(), lit(3), lit(-1), none(), lit(0)]),
+                act(2, ops::events::SEND_EVENT_BY_NAME, 0, vec![lit(1), op(f3::T_OBJ, 1), none(), ev(1), lit(0)]),
+                act(4, ops::transform::SET_VELOCITY2D, 0, vec![op(f3::T_OBJ, 1), none(), none(), lit(-5)]),
+            ],
+        )])
+    };
+    let mut f = f;
+    f.pool = vec![0];
+    let mut run = Run::new(&[f], 2, 1);
+    run.env.cage = 1 << 1 | 1 << 4 | 1 << 6;
+    run.env.pos = [7 << 16, 9 << 16, 0];
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().obj(0, 0), f3::ENT_CAGE);
+    assert_eq!(run.tree().cell(0, 0), 3);
+    let draw = (psx_fx::NrLcg::step(1) >> 8) as i32;
+    let k = psx_math::int32::mul_shr_i32(draw, 3, 24) as usize;
+    let child = f3::ENT_CAGE_CHILD + [1, 4, 6][k];
+    assert_eq!(run.tree().obj(0, 1), child);
+    let o = run.env.order;
+    assert_eq!((o.handle, o.event), (child, 1));
+    assert_eq!(o.set, hk_sim::fsm3::ORDER_POS_X | hk_sim::fsm3::ORDER_POS_Y | hk_sim::fsm3::ORDER_VEL_Y);
+    assert_eq!((o.pos, o.vel[1]), ([3 << 16, -(1 << 16)], -5 << 16));
+    // The actor itself did not move, and the event did not reach its own FSM.
+    assert_eq!(run.env.pos, [7 << 16, 9 << 16, 0]);
+    assert_eq!(run.tree().state(0), 0);
+}
+
+#[test]
+fn set_velocity2d_takes_its_vector_then_its_components_and_set_damage_hero_amount_finishes() {
+    // SetVelocity2d (owner) [vector pool[0..2] = (2, 3), x None, y -1]: the vector, then y (DoSetVelocity, IL);
+    // SetDamageHeroAmount (owner) [2].
+    let mut f = fsm(vec![
+        state(
+            &[(FINISHED, 1)],
+            vec![
+                act(4, ops::transform::SET_VELOCITY2D, f3::F_OWNER, vec![op(T_CONST, 0), none(), lit(-1)]),
+                act(12, ops::combat::SET_DAMAGE_HERO_AMOUNT, f3::F_OWNER, vec![lit(2)]),
+            ],
+        ),
+        state(&[], vec![]),
+    ]);
+    f.pool = vec![2 << 16, 3 << 16];
+    let mut run = Run::new(&[f], 1, 0);
+    run.env.vel = [9, 9];
+    run.tree().step(PH_UPDATE);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.env.vel, [2 << 16, -(1 << 16)]);
+    assert_eq!(run.env.damage_hero, 2);
+    assert_eq!(run.tree().state(0), 1);
+}

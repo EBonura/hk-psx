@@ -1146,8 +1146,34 @@ struct HatcherRuntime {
     activation: u8,
     animation_tick: u32,
     clip: hk_sim::hatcher::Clip,
+    /// The placement's original trees (hk_sim::hatcher_fsm), which drive the Hatcher instead of `controller` when
+    /// host/critter_families.json switches the `hatcher` row on (dev builds only): a handle on `walker_trees`.
+    #[cfg(feature = "dev-ram-8m")]
+    tree: Option<walker_trees::Handle>,
 }
 impl HatcherRuntime {
+    /// The facing and velocity of its trees when they drive it, else the controller's.
+    fn facing(&self) -> i32 {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(h) = self.tree {
+            return walker_trees::get_hatcher(h).map_or(-1, |t| t.facing());
+        }
+        self.controller.facing()
+    }
+    fn velocity(&self) -> [i32; 2] {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(h) = self.tree {
+            return walker_trees::get_hatcher(h).map_or([0; 2], |t| t.velocity());
+        }
+        self.controller.velocity()
+    }
+    fn die(&mut self) {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(t) = self.tree.and_then(walker_trees::get_hatcher) {
+            t.die();
+        }
+        self.controller.die();
+    }
     fn clip(&self, spec: &ActorSpec) -> u16 {
         let ActorController::Hatcher { fire_clip, .. } = spec.controller else {
             panic!("Hatcher runtime with other metadata")
@@ -1417,6 +1443,47 @@ impl PigeonRuntime {
 struct BabyRuntime {
     controller: hk_sim::hatcher::Baby,
     animation_tick: u32,
+    /// The placement's original tree (hk_sim::hatcher_fsm), when host/critter_families.json switches the `hatcher_baby` row on
+    /// (dev builds only).
+    #[cfg(feature = "dev-ram-8m")]
+    tree: Option<walker_trees::Handle>,
+}
+impl BabyRuntime {
+    fn phase(&self) -> hk_sim::hatcher::BabyPhase {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(h) = self.tree {
+            return walker_trees::get_baby(h).map_or(hk_sim::hatcher::BabyPhase::Inert, |t| t.phase());
+        }
+        self.controller.phase()
+    }
+    fn facing(&self) -> i32 {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(h) = self.tree {
+            return walker_trees::get_baby(h).map_or(-1, |t| t.facing());
+        }
+        self.controller.facing()
+    }
+    fn velocity(&self) -> [i32; 2] {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(h) = self.tree {
+            return walker_trees::get_baby(h).map_or([0; 2], |t| t.velocity());
+        }
+        self.controller.velocity()
+    }
+    fn release(&mut self, velocity: [i32; 2]) {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(t) = self.tree.and_then(walker_trees::get_baby) {
+            t.release(velocity);
+        }
+        self.controller.release(velocity);
+    }
+    fn park(&mut self) {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(t) = self.tree.and_then(walker_trees::get_baby) {
+            t.park();
+        }
+        self.controller.park();
+    }
 }
 /// Releases a scene may make on one frame. A Hatcher's own cycle is at least
 /// 140 ticks, so this is only reachable with five Hatchers in one scene, and
@@ -1864,6 +1931,71 @@ fn pigeon_tree(scene: usize, source: u32, facing: i8, seed: u32) -> Option<walke
     }
     hk_sim::pigeon_fsm::PigeonFsm::new(scene, source, facing, seed).map(walker_trees::put_pigeon)
 }
+/// A Hatcher's or a Hatcher Baby's original trees, when host/critter_families.json switches its row on (dev builds); None
+/// leaves the controller in charge. The room carries the trees' action modules whenever the switch is on (host/code_modules.py
+/// CRITTER_TREE), so a missing one leaves the controller in charge.
+#[cfg(feature = "dev-ram-8m")]
+fn hatcher_tree(scene: usize, source: u32, seed: u32, baby: bool) -> Option<walker_trees::Handle> {
+    let family = u8::from(baby);
+    if !crate::modules::require(crate::modules::HATCHER)
+        || hk_sim::hatcher_fsm::family_of(scene, source) != Some((family, true))
+        || !crate::modules::require_all(crate::modules::FSM3_HATCHERS)
+    {
+        return None;
+    }
+    if baby {
+        hk_sim::hatcher_fsm::BabyFsm::new(scene, source, seed).map(walker_trees::put_baby)
+    } else {
+        hk_sim::hatcher_fsm::HatcherFsm::new(scene, source, seed).map(walker_trees::put_hatcher)
+    }
+}
+/// One tick of a Hatcher's original trees in place of its controller (dev builds, host/critter_families.json), or None when the
+/// controller drives it: the hero's body in the `Alert Range New` circle (the child's raycast is the tree's own, against the
+/// room's edges), the cage's count as the controller reads it. Counted in HK_WALKER_TREE_TICKS.
+#[cfg(feature = "dev-ram-8m")]
+fn hatcher_tree_tick(
+    hatcher: &mut HatcherRuntime,
+    pos: [i32; 2],
+    context: RunnerContext,
+    in_circle: bool,
+) -> Option<hk_sim::hatcher::Actions> {
+    let t = hatcher.tree.and_then(walker_trees::get_hatcher)?;
+    if !crate::modules::require_all(crate::modules::FSM3_HATCHERS) {
+        return None;
+    }
+    // SAFETY: the simulation is single-threaded; nothing else writes the counter.
+    unsafe {
+        HK_WALKER_TREE_TICKS = HK_WALKER_TREE_TICKS.wrapping_add(1);
+    }
+    Some(t.tick(hk_sim::hatcher_fsm::Senses {
+        position: pos,
+        hero: context.hero,
+        hero_in_range: in_circle,
+        cage_children: context.cage_children,
+        terrain: walker_trees::terrain(),
+    }))
+}
+#[cfg(not(feature = "dev-ram-8m"))]
+fn hatcher_tree_tick(_: &mut HatcherRuntime, _: [i32; 2], _: RunnerContext, _: bool) -> Option<hk_sim::hatcher::Actions> {
+    None
+}
+/// The same for a released Hatcher Baby's tree.
+#[cfg(feature = "dev-ram-8m")]
+fn baby_tree_tick(baby: &mut BabyRuntime, pos: [i32; 2], context: RunnerContext) -> Option<hk_sim::hatcher::BabyActions> {
+    let t = baby.tree.and_then(walker_trees::get_baby)?;
+    if !crate::modules::require_all(crate::modules::FSM3_HATCHERS) {
+        return None;
+    }
+    // SAFETY: as above.
+    unsafe {
+        HK_WALKER_TREE_TICKS = HK_WALKER_TREE_TICKS.wrapping_add(1);
+    }
+    Some(t.tick(pos, context.hero))
+}
+#[cfg(not(feature = "dev-ram-8m"))]
+fn baby_tree_tick(_: &mut BabyRuntime, _: [i32; 2], _: RunnerContext) -> Option<hk_sim::hatcher::BabyActions> {
+    None
+}
 /// The dev build's Walker and critter family trees (hk_sim::walker_fsm::WalkerFsm, about 150 bytes each; hk_sim::pigeon_fsm::
 /// PigeonFsm, about 280), outside the actors: a runtime slot is held to the widest controller's size (the assertion on
 /// `Runtime`), so a Runner or a Pigeon keeps a handle. One entry per live tree;
@@ -1873,6 +2005,7 @@ fn pigeon_tree(scene: usize, source: u32, facing: i8, seed: u32) -> Option<walke
 /// controller, and a family switched over for good moves its trees to the room's state block like the compact families'.
 #[cfg(feature = "dev-ram-8m")]
 mod walker_trees {
+    use hk_sim::hatcher_fsm::{BabyFsm, HatcherFsm};
     use hk_sim::pigeon_fsm::PigeonFsm;
     use hk_sim::walker_fsm::WalkerFsm;
     /// An entry and the generation it had when the tree was put there.
@@ -1914,6 +2047,9 @@ mod walker_trees {
     }
     static mut WALKERS: Table<WalkerFsm, { hk_sim::MAX_ACTORS + hk_sim::MAX_ACTORS / 2 }> = Table::new();
     static mut PIGEONS: Table<PigeonFsm, { hk_sim::MAX_ACTORS }> = Table::new();
+    // A scene holds at most four Hatchers (host/hatcher.py MAX_HATCHERS_PER_SCENE) and its cage fits the actor pool.
+    static mut HATCHERS: Table<HatcherFsm, 8> = Table::new();
+    static mut BABIES: Table<BabyFsm, { hk_sim::MAX_ACTORS }> = Table::new();
     static mut CLOCK: u32 = 0;
     /// The edges of the room the actor being advanced is in (`advance_in_view` sets them before each actor).
     static mut TERRAIN: (*const [i32; 4], usize) = (core::ptr::null(), 0);
@@ -1956,6 +2092,23 @@ mod walker_trees {
     pub fn get_pigeon(h: Handle) -> Option<&'static mut PigeonFsm> {
         // SAFETY: as above.
         unsafe { (*core::ptr::addr_of_mut!(PIGEONS)).get(h) }
+    }
+    /// The same for the Hatchers' and their babies' trees (hk_sim::hatcher_fsm).
+    pub fn put_hatcher(tree: HatcherFsm) -> Handle {
+        // SAFETY: as above.
+        unsafe { (*core::ptr::addr_of_mut!(HATCHERS)).put(tree) }
+    }
+    pub fn get_hatcher(h: Handle) -> Option<&'static mut HatcherFsm> {
+        // SAFETY: as above.
+        unsafe { (*core::ptr::addr_of_mut!(HATCHERS)).get(h) }
+    }
+    pub fn put_baby(tree: BabyFsm) -> Handle {
+        // SAFETY: as above.
+        unsafe { (*core::ptr::addr_of_mut!(BABIES)).put(tree) }
+    }
+    pub fn get_baby(h: Handle) -> Option<&'static mut BabyFsm> {
+        // SAFETY: as above.
+        unsafe { (*core::ptr::addr_of_mut!(BABIES)).get(h) }
     }
 }
 /// One controller runtime per actor; Crawler retains its original graph state.
@@ -2319,7 +2472,7 @@ impl Actor {
     /// A cage member still in the cage: `Control`'s `Inert`.
     fn parked_baby(&self) -> bool {
         self.baby()
-            .is_some_and(|b| b.controller.phase() == hk_sim::hatcher::BabyPhase::Inert)
+            .is_some_and(|b| b.phase() == hk_sim::hatcher::BabyPhase::Inert)
     }
     /// The `Death` state, which recycles instead of removing: hp back to five,
     /// the dead flag cleared, the body reparented to the cage and moved to the
@@ -2336,7 +2489,7 @@ impl Actor {
         self.recoil = [0; 2];
         self.health.refill(spec.health);
         if let Runtime::HatcherBaby(baby) = &mut self.runtime {
-            baby.controller.park();
+            baby.park();
             baby.animation_tick = 0;
         }
     }
@@ -2681,12 +2834,16 @@ impl Actor {
                         activation: if scene == 17 && placement.source_id == 5007 { 255 } else { 0 },
                         animation_tick: hk_sim::hatcher::FLY_START_TICKS,
                         clip: hk_sim::hatcher::Clip::Fly,
+                        #[cfg(feature = "dev-ram-8m")]
+                        tree: hatcher_tree(scene, placement.source_id, seed, false),
                     })
                 }
                 // `Init` parks it where the cooker found it, which is the cage.
                 ActorController::HatcherBaby => Runtime::HatcherBaby(BabyRuntime {
                     controller: hk_sim::hatcher::Baby::new(seed),
                     animation_tick: 0,
+                    #[cfg(feature = "dev-ram-8m")]
+                    tree: hatcher_tree(scene, placement.source_id, seed, true),
                 }),
                 ActorController::MossKnight { flags, .. } => Runtime::MossKnight(moss_knight::seat(
                     scene,
@@ -6071,7 +6228,11 @@ impl Actor {
         };
         // Its AudioSource loops `hatcher_fly_loop`; `Fire` plays `hatcher_give_birth` as it releases a baby.
         crate::scene_sfx::loop_near(crate::scene_sfx::HATCHER_FLY_LOOP, [self.x, self.y], 4096, 4096);
-        for action in hatcher.controller.tick(senses).iter() {
+        let actions = match hatcher_tree_tick(hatcher, pos, context, in_alert) {
+            Some(actions) => actions,
+            None => hatcher.controller.tick(senses),
+        };
+        for action in actions.iter() {
             if let Action::Release { .. } = action {
                 crate::scene_sfx::play_at(crate::scene_sfx::HATCHER_GIVE_BIRTH, [self.x, self.y]);
             }
@@ -6091,7 +6252,7 @@ impl Actor {
                 Action::Velocity(_) => {}
             }
         }
-        let v = hatcher.controller.velocity();
+        let v = hatcher.velocity();
         self.fly_body(spec, v, count, edge);
     }
     /// One 60 Hz step of a released baby. A parked one never reaches here: the
@@ -6108,13 +6269,17 @@ impl Actor {
     ) {
         use hk_sim::hatcher::BabyAction;
         baby.animation_tick = baby.animation_tick.saturating_add(1);
-        for action in baby.controller.tick([self.x, self.y], context.hero).iter() {
+        let actions = match baby_tree_tick(baby, [self.x, self.y], context) {
+            Some(actions) => actions,
+            None => baby.controller.tick([self.x, self.y], context.hero),
+        };
+        for action in actions.iter() {
             match action {
                 BabyAction::Facing(f) => self.walk.direction = f,
                 BabyAction::Velocity(_) => {}
             }
         }
-        let v = baby.controller.velocity();
+        let v = baby.velocity();
         self.fly_body(spec, v, count, edge);
     }
     fn runner_senses(
@@ -6849,7 +7014,7 @@ impl EnemyWorld {
         actor.recoil_left = 0;
         actor.recoil = [0; 2];
         if let Runtime::HatcherBaby(baby) = &mut actor.runtime {
-            baby.controller.release(velocity);
+            baby.release(velocity);
             baby.animation_tick = 0;
         }
     }
@@ -8074,7 +8239,7 @@ impl EnemyWorld {
                                 Runtime::FatFly(f) => f.controller.die(),
                                 Runtime::Baldur(r) => r.controller.die(),
                                 Runtime::Aspid(a) => a.controller.die(),
-                                Runtime::Hatcher(h) => h.controller.die(),
+                                Runtime::Hatcher(h) => h.die(),
                                 // A baby is not removed: `Death` puts it back in
                                 // the cage, which the next tick does through
                                 // `park_baby` so the kill is counted first.
@@ -8704,7 +8869,7 @@ impl EnemyWorld {
                     hatcher.clip(spec),
                     hatcher.animation_tick,
                     (actor.x, actor.y),
-                    hatcher.controller.facing(),
+                    hatcher.facing(),
                 )
             } else if let Some(baby) = actor.baby() {
                 // A parked baby is inside the cage, which the source keeps off
@@ -8717,7 +8882,7 @@ impl EnemyWorld {
                     spec.walk_clip,
                     baby.animation_tick,
                     (actor.x, actor.y),
-                    baby.controller.facing(),
+                    baby.facing(),
                 )
             } else if let Some(shield) = actor.zombie_shield() {
                 (

@@ -177,6 +177,8 @@ pub struct Env {
     pub hp: i32,
     /// InstaDeath's direction (the sign of its operand: 1 or -1) for `HEALTH_DIE`.
     pub die_dir: i8,
+    /// SetDamageHeroAmount's `DamageHero.damageDealt` (clamped to 0..=127); -1 = not written.
+    pub damage_hero: i8,
     /// SetGeoDrop's small, medium and large counts the actor's HealthManager takes; -1 = not written (a count above
     /// `i16::MAX` is held there).
     pub geo: [i16; 3],
@@ -209,6 +211,11 @@ pub struct Env {
     pub point_count: u8,
     /// The CreateObject and FireAtTarget request of this step (`Spawn::count` 0: none).
     pub spawn: Spawn,
+    /// The Hatcher cage's children still in it, a bit per child (`ENT_CAGE_CHILD` + bit): GetChildCount and GetRandomChild of
+    /// `ENT_CAGE` read it. Zero for a tree with no cage.
+    pub cage: u32,
+    /// What the actions asked of a cage child this step (`Order::handle` NONE8: nothing).
+    pub order: Order,
     /// The hero's contact with this script's trigger volume this tick: bit 0 entered, 1 inside, 2 left.
     pub trigger: u8,
     /// The nail's slash against the same volume this tick: bit 0 entered, 1 inside, 2 left (Trigger2dEventLayer's
@@ -293,6 +300,38 @@ pub const FX_CHILD_ON: u8 = 16;
 /// The object CreateObject made this step, as the handle it stores (the light tier makes at most one a step).
 pub const ENT_SPAWNED: u8 = 0xfc;
 
+/// An order to a child of the Hatcher cage (hk_format::fsm3::is_cage_child): the light tier keeps no other object, so what
+/// SetPosition, SetVelocity2d and SendEventByName ask of one is handed to the actor's adapter after the pass. One child a step:
+/// an action naming another child starts the order again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Order {
+    /// The child (NONE8: no order this step).
+    pub handle: u8,
+    /// The event sent to it (NONE8: none).
+    pub event: u8,
+    /// Which of `pos` and `vel` were written (`ORDER_*`).
+    pub set: u8,
+    /// World position and velocity, Q16.16.
+    pub pos: [i32; 2],
+    pub vel: [i32; 2],
+}
+impl Order {
+    pub const NONE: Order = Order { handle: NONE8, event: NONE8, set: 0, pos: [0; 2], vel: [0; 2] };
+}
+pub const ORDER_POS_X: u8 = 1;
+pub const ORDER_POS_Y: u8 = 2;
+pub const ORDER_VEL_X: u8 = 4;
+pub const ORDER_VEL_Y: u8 = 8;
+impl Env {
+    /// The order to cage child `handle`, started afresh when the step's order named another one.
+    pub fn order_to(&mut self, handle: u8) -> &mut Order {
+        if self.order.handle != handle {
+            self.order = Order { handle, ..Order::NONE };
+        }
+        &mut self.order
+    }
+}
+
 /// CreateObject and FireAtTarget on the light tier: the object is made by the actor's adapter after the pass, at the
 /// spawn point CreateObject named; FireAtTarget's aim is taken from that point when the adapter makes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -348,6 +387,7 @@ impl Env {
             recoil: 0,
             hp: 0,
             die_dir: 1,
+            damage_hero: -1,
             geo: [-1; 3],
             volume: -1,
             one_shot: 0,
@@ -364,6 +404,8 @@ impl Env {
             points: core::ptr::null(),
             point_count: 0,
             spawn: Spawn::NONE,
+            cage: 0,
+            order: Order::NONE,
             trigger: 0,
             nail: 0,
             terrain_touch: 0,

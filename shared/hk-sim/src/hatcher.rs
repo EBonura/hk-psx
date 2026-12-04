@@ -94,13 +94,13 @@ pub struct Actions {
     count: u8,
 }
 impl Actions {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             values: [None; 4],
             count: 0,
         }
     }
-    fn push(&mut self, action: Action) {
+    pub(crate) fn push(&mut self, action: Action) {
         self.values[self.count as usize] = Some(action);
         self.count += 1;
     }
@@ -321,13 +321,13 @@ pub struct BabyActions {
     count: u8,
 }
 impl BabyActions {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             values: [None; 2],
             count: 0,
         }
     }
-    fn push(&mut self, action: BabyAction) {
+    pub(crate) fn push(&mut self, action: BabyAction) {
         self.values[self.count as usize] = Some(action);
         self.count += 1;
     }

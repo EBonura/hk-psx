@@ -6,10 +6,16 @@ use hk_format::fsm3::{ops::events, NONE8};
 pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     if op == events::SEND_EVENT_BY_NAME {
         // SendEventByName [target, gameObject, fsmName, event, delay]: to the actor's FSMs, now or after
-        // `delay` seconds. The cook admits only the owner-and-children target.
+        // `delay` seconds. An event to a cage child (target GameObject) is an order the adapter delivers after the pass
+        // (`Env::order`; its delay is not kept: the Hatcher's is 0).
+        let ev = c.event(3);
+        let to = c.obj(1);
+        if c.int(0) & 15 == 1 && hk_format::fsm3::is_cage_child(to) {
+            c.env().order_to(to).event = ev;
+            return r_stateless(c.flags);
+        }
         let delay = c.fixed(4);
         let ticks = ((delay * 60 + 32768) >> 16) as u16;
-        let ev = c.event(3);
         c.send(ev, NONE8, ticks);
         r_stateless(c.flags)
     } else if op == events::SET_FSM_BOOL {

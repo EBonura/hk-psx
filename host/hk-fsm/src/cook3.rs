@@ -80,6 +80,10 @@ pub fn cook_tree_zeroed(fsms: &[(i64, &Value)], fields: Option<&[String]>, zeroe
     if !stats.unsupported.is_empty() {
         return Err(format!("unsupported parameter forms: {:?}", stats.unsupported).into());
     }
+    // The handles from ENT_CAGE_CHILD up are the cage's children and the fixed objects, never a tree's own.
+    if ctx.entities.len() >= hk_format::fsm3::ENT_CAGE_CHILD as usize {
+        return Err("a tree naming more objects than the light tier has handles for".into());
+    }
     if stats.string_const_vars > 0 && stats.string_writers > 0 {
         return Err("a string variable is written, so it cannot be folded to its initial text".into());
     }
@@ -98,6 +102,9 @@ pub fn cook_tree_zeroed(fsms: &[(i64, &Value)], fields: Option<&[String]>, zeroe
     // FindGameObject by the tag "Player" is the hero (HeroController's GameObject carries the tag): the tag operand becomes
     // INLINE 1, which the handlers read as the hero; the main camera query keeps its string.
     let player = ctx.strings.get("Player").copied();
+    // FindGameObject by the tag "Extra Tag" is the scene's Hatcher cage (the one object that carries it in every scene that has
+    // one): INLINE 2, which the handlers read as `ENT_CAGE`.
+    let extra = ctx.strings.get("Extra Tag").copied();
     let empty = ctx.strings.get("").copied();
     let nail = ctx.strings.get("Nail Attack").copied();
     let layer_event = op_of("Trigger2dEventLayer");
@@ -113,6 +120,10 @@ pub fn cook_tree_zeroed(fsms: &[(i64, &Value)], fields: Option<&[String]>, zeroe
                 let is_player = tag >> 13 == T_CONST && player.is_some_and(|id| pool.get((tag & 0x1fff) as usize) == Some(&id));
                 if Some((a.family, a.op)) == find && is_player {
                     a.operands[1] = opd(T_INLINE, 1)?;
+                }
+                let is_extra = tag >> 13 == T_CONST && extra.is_some_and(|id| pool.get((tag & 0x1fff) as usize) == Some(&id));
+                if Some((a.family, a.op)) == find && is_extra {
+                    a.operands[1] = opd(T_INLINE, 2)?;
                 }
                 // Collision2dEvent's collideTag "" matches any collider (String.IsNullOrEmpty), as None does.
                 let is_empty = tag >> 13 == T_CONST && empty.is_some_and(|id| pool.get((tag & 0x1fff) as usize) == Some(&id));
@@ -302,10 +313,11 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                     }
                 }
                 if key == op_of("FindGameObject") {
-                    // [objectName, withTag, store]: the camera query, or the hero (tag rewritten to INLINE 1 by `cook_tree`).
-                    let hero = a.operands[1] == opd(T_INLINE, 1)?;
-                    if (!hero && text(ir, a.operands[1]) != Some("MainCamera")) || text(ir, a.operands[0]) != Some("") {
-                        return Err(format!("FindGameObject query other than the main camera or the hero: {:?} {:?}", text(ir, a.operands[0]), text(ir, a.operands[1])).into());
+                    // [objectName, withTag, store]: the camera query, the hero or the Hatcher cage (tags rewritten to INLINE 1 and
+                    // INLINE 2 by `cook_tree`).
+                    let tagged = a.operands[1] == opd(T_INLINE, 1)? || a.operands[1] == opd(T_INLINE, 2)?;
+                    if (!tagged && text(ir, a.operands[1]) != Some("MainCamera")) || text(ir, a.operands[0]) != Some("") {
+                        return Err(format!("FindGameObject query other than the main camera, the hero or the cage: {:?} {:?}", text(ir, a.operands[0]), text(ir, a.operands[1])).into());
                     }
                 }
                 if key == op_of("iTweenRotateTo") && !ctx.boss {
