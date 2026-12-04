@@ -1,0 +1,21 @@
+name walk-acid-flyer-tree
+title the Fungus1_09 Acid Flyers on their original Acid Flyer and Tween trees (dev build, host/critter_families.json acid_flyer switched on): seeded on the ledge east of the acid, the Knight watches them bob over it, no cheat
+max_ticks 6000
+sync poll
+# Needs a dev build (HK_DEV_RAM=8) with the row's "interpreter" set true in host/critter_families.json; on any other build the
+# family runs its controller and the tree-ticks check refuses the walk. acidflyer-f09.mcd is a seeded record (tools/seed_card.py
+# --scene 53 --region 844 --x 112.3 --y 17.5 --facing -1, from fungus1-06-entry.mcd; the seat of the old acid-pogo.mcd). The flyers
+# nearest the seat (spawns 103.6, 9.7 and 97.1, 8.1) hang over the acid below the ledge, out of the nail's reach without a pogo
+# chain, so the walk proves the trees run them (each tick the tree drives a flyer counts) and that standing here costs nothing.
+card acidflyer-f09.mcd
+wait 300
+press cross
+wait 40
+press cross
+wait until HK_GAME_MODE == 1 timeout 1200
+wait until HK_WALK_READY == 1 timeout 600
+check seated HK_DEATHS == 0 ; HK_CHEATS == 0
+show idle HK_WALKER_TREE_TICKS HK_HEALTH HK_INPUT_POLLS
+wait 900
+show watched HK_WALKER_TREE_TICKS HK_HEALTH HK_INPUT_POLLS
+check acid-flyer-tree HK_WALKER_TREE_TICKS ge 300 ; HK_DEATHS == 0 ; HK_CHEATS == 0

@@ -177,7 +177,7 @@
         "Idle"
       ],
       "trigger_on": null,
-      "interpreter": false
+      "interpreter": true
     },
     {
       "name": "mosquito",
@@ -206,7 +206,7 @@
         "Recover"
       ],
       "trigger_on": null,
-      "interpreter": false
+      "interpreter": true
     }
   ]
 }
