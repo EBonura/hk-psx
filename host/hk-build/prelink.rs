@@ -165,7 +165,13 @@ fn classify(log: &str, defined: &BTreeSet<String>) -> (bool, String, String) {
     let lines: Vec<&str> = log.lines().collect();
     for (pattern, rule) in STOPS {
         let Some(at) = lines.iter().position(|l| l.contains(pattern)) else { continue };
-        let end = lines[at..].iter().position(|l| l.trim().is_empty()).map_or(lines.len(), |n| at + n).min(at + 60);
+        // The message ends at a blank line or the Python traceback that follows it, whose paths and
+        // names are not the refusal's subject.
+        let end = lines[at + 1..]
+            .iter()
+            .position(|l| l.trim().is_empty() || l.starts_with("Traceback "))
+            .map_or(lines.len(), |n| at + 1 + n)
+            .min(at + 60);
         let detail = lines[at..end].join("\n");
         if detail.contains("data/") {
             return (false, format!("{rule}, naming a data file"), detail);
@@ -326,10 +332,10 @@ mod tests {
     #[test]
     fn a_resident_call_into_a_module_stops() {
         let log = "x\nError: 1 resident call(s) into a code module that host/module_edges.json does not approve:\n  \
-                   hk_psx::render::draw -> [dialogue] hk_psx::dialogue::tick\nA resident function traps\n\ntail";
+                   hk_psx::render::draw -> [dialogue] hk_psx::dialogue::tick\nA resident function traps\nTraceback (most recent call last):\n  hornet_art";
         let (stop, rule, detail) = classify(log, &defined());
         assert!(stop, "{rule}");
-        assert!(detail.contains("render::draw") && !detail.contains("tail"));
+        assert!(detail.contains("render::draw") && !detail.contains("Traceback"));
     }
 
     #[test]
