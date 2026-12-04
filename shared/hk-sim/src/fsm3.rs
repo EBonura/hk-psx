@@ -385,9 +385,31 @@ pub struct Spawn {
     pub offset: [i32; 2],
     pub speed: i32,
     pub spread: i32,
+    /// CreateObject's and SpawnObjectFromGlobalPool's `position`: an offset from the spawn point, or the world position when
+    /// the action names no spawn point (`SPAWN_NO_POINT`; the origin when it names neither). Q16.16.
+    pub place: [i32; 2],
+    /// Their `rotation`'s z angle when one is given (`SPAWN_TURNED`; otherwise the spawn point's, Q16.16 degrees).
+    pub rotation: i32,
+    /// `SPAWN_NO_POINT`, `SPAWN_TURNED`.
+    pub how: u8,
 }
+/// The action named no spawn point: `Spawn::place` is the world position.
+pub const SPAWN_NO_POINT: u8 = 1;
+/// The action gave a rotation: `Spawn::rotation` replaces the spawn point's.
+pub const SPAWN_TURNED: u8 = 2;
 impl Spawn {
-    pub const NONE: Spawn = Spawn { count: 0, prefab: NONE8, point: NONE8, target: NONE8, offset: [0; 2], speed: 0, spread: 0 };
+    pub const NONE: Spawn = Spawn {
+        count: 0,
+        prefab: NONE8,
+        point: NONE8,
+        target: NONE8,
+        offset: [0; 2],
+        speed: 0,
+        spread: 0,
+        place: [0; 2],
+        rotation: 0,
+        how: 0,
+    };
 }
 
 impl Env {

@@ -4134,7 +4134,13 @@ impl Actor {
         // A family with no shot art (255) makes nothing the pool can draw.
         if out.spawn.count != 0 && hk_sim::fsm_actor::shot_slot(f.family) != 255 {
             let s = out.spawn;
-            let at = hk_sim::fsm_actor::point_at(f.family, s.point, [self.x, self.y], f.fsm.rotation());
+            // The action's position: an offset from the spawn point, or the world position when it named none.
+            let at = if s.how & hk_sim::fsm3::SPAWN_NO_POINT != 0 {
+                s.place
+            } else {
+                let p = hk_sim::fsm_actor::point_at(f.family, s.point, [self.x, self.y], f.fsm.rotation());
+                [p[0] + s.place[0], p[1] + s.place[1]]
+            };
             // FireAtTarget: from where the object is made toward the target (the hero) plus its offset, at its speed. An
             // unfired object would stand still; no admitted family makes one.
             let velocity = if s.target == hk_format::fsm3::ENT_HERO {

@@ -1730,3 +1730,39 @@ fn acid_flyer_tween_sets_its_vector_then_moves_by_it_at_its_speed() {
     assert!((30..=32).contains(&steps), "3 units at 6 a second is 0.5 s of ticks, then the finish event ({steps})");
     assert_eq!(run.env.pos, [12 * U, 23 * U, 0], "the whole vector is applied and the push composes");
 }
+
+#[test]
+fn spawn_position_and_rotation_overrides_ride_with_the_request() {
+    use hk_sim::fsm3 as k;
+    const U: i32 = 1 << 16;
+    // The Mosquito's SpawnObjectFromGlobalPool [prefab, point obj 0, position None, rotation cell 0..2 (0, 0, 30), store obj 1].
+    let mut f = Fsm {
+        objs: 2,
+        cells: 3,
+        ..fsm(vec![state(
+            &[(0, 1)],
+            vec![
+                act(1, ops::math::SET_VECTOR3_VALUE, 0, vec![cell(0), op(T_CONST, 0)]),
+                act(8, ops::object::SPAWN_OBJECT_FROM_GLOBAL_POOL, 0, vec![none(), op(f3::T_OBJ, 0), none(), cell(0), op(f3::T_OBJ, 1)]),
+            ],
+        ), state(&[], vec![])])
+    };
+    f.pool = vec![0, 0, 30 * U];
+    let mut run = Run::new(&[f], 2, 0);
+    run.tree().step(PH_UPDATE);
+    let s = run.env.spawn;
+    assert_eq!((s.count, s.how, s.rotation, s.place), (1, k::SPAWN_TURNED, 30 * U, [0, 0]));
+    assert_eq!(run.tree().obj(0, 1), k::ENT_SPAWNED, "the store takes the made object");
+
+    // The Dream Dialogue's CreateObject [prefab, no point, position (2, 5, 0), no rotation, no store]: a world position, and
+    // nothing stored.
+    let mut f = Fsm {
+        objs: 1,
+        ..fsm(vec![state(&[], vec![act(8, ops::object::CREATE_OBJECT, 0, vec![none(), none(), op(T_CONST, 0), none(), none(), lit(0), lit(0)])])])
+    };
+    f.pool = vec![2 * U, 5 * U, 0];
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    let s = run.env.spawn;
+    assert_eq!((s.count, s.how, s.place), (1, k::SPAWN_NO_POINT, [2 * U, 5 * U]));
+}

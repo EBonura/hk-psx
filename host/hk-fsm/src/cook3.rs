@@ -407,10 +407,11 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                     }
                 }
                 if (key == op_of("CreateObject") || key == op_of("SpawnObjectFromGlobalPool")) && !ctx.boss {
-                    // [gameObject, spawnPoint, position, rotation, storeObject, ...]: at the spawn point, no override.
+                    // [gameObject, spawnPoint, position, rotation, storeObject, ...]: the handler takes the position and the
+                    // rotation's z; the store is an object variable or None.
                     let none = opd(T_NONE, 0)?;
-                    if a.operands[2] != none || a.operands[3] != none || a.operands[4] >> 13 != T_OBJ {
-                        return Err("CreateObject or SpawnObjectFromGlobalPool with a position or rotation override, or no object store".into());
+                    if a.operands[4] != none && a.operands[4] >> 13 != T_OBJ {
+                        return Err("CreateObject or SpawnObjectFromGlobalPool storing into something other than an object variable".into());
                     }
                 }
                 if key == op_of("FaceDirection") {
