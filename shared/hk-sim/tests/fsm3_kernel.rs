@@ -1632,3 +1632,42 @@ fn audio_player_one_shot_single_draws_its_pitch_only_when_it_plays() {
     assert_ne!(run.env.sound & k::SOUND_ONE_SHOT, 0);
     assert_eq!(run.tree().rng(), psx_fx::NrLcg::step(before), "one draw, by the second state's action only");
 }
+
+#[test]
+fn call_method_proper_answers_the_attack_direction_and_requests_the_rest() {
+    use hk_sim::fsm3 as k;
+    // CallMethodProper (owner) [HealthManager, GetAttackDirection (code 1), [], cell0]; then [HeroController,
+    // RelinquishControl (code 2), [], None] on obj0.
+    let mut f = fsm(vec![state(
+        &[],
+        vec![
+            act(2, ops::events::CALL_METHOD_PROPER, f3::F_OWNER, vec![lit(0), lit(1), op(f3::T_ARRAY, 0), cell(0)]),
+            act(2, ops::events::CALL_METHOD_PROPER, 0, vec![op(f3::T_OBJ, 0), lit(0), lit(2), op(f3::T_ARRAY, 0), none()]),
+        ],
+    )]);
+    f.objs = 1;
+    f.arrays = vec![0];
+    let mut run = Run::new(&[f], 1, 0);
+    run.env.attack_direction = 3;
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 0), 3);
+    assert_eq!(run.env.call.0, k::CALL_RELINQUISH_CONTROL);
+}
+
+#[test]
+fn rotate_turns_the_actor_once_or_every_update() {
+    use hk_sim::fsm3 as k;
+    // S0: Rotate (owner) [vector None, x None, y None, z 30, space 1, perSecond 0] finishes on entry; FINISHED -> S1:
+    // Rotate (owner, everyFrame) [.., z -90 ..] waits for the update and turns each one.
+    let rot = |z: i32, flags: u8| act(4, ops::transform::ROTATE, f3::F_OWNER | flags, vec![none(), none(), none(), lit(z), lit(1), lit(0)]);
+    let f = fsm(vec![state(&[(FINISHED, 1)], vec![rot(30, 0)]), state(&[], vec![rot(-90, F_UPDATE)])]);
+    let mut run = Run::new(&[f], 1, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1);
+    let first = run.env.rotation;
+    assert_eq!(first, 300 << 16, "30 on S0's entry, then S1's first update turns it by -90 (wrapped)");
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.env.rotation, 210 << 16, "every update, never finishing");
+    run.tree().step(k::PH_FIXED);
+    assert_eq!(run.env.rotation, 210 << 16, "not in the fixed pass");
+}

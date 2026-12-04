@@ -109,6 +109,8 @@ pub struct Senses {
     pub fixed_steps: u8,
     /// The sides (up, right, down, left bits, CheckCollisionSide's order) the caller's last move stopped the body on.
     pub contacts: u8,
+    /// HealthManager.directionOfLastAttack (0 right, 1 up, 2 left, 3 down), which GetAttackDirection returns.
+    pub attack_direction: u8,
 }
 impl Senses {
     /// A tree that only listens on its trigger box (the Plant Trap).
@@ -125,6 +127,7 @@ impl Senses {
             scale_x: 1 << 16,
             fixed_steps: 0,
             contacts: 0,
+            attack_direction: 0,
         }
     }
 }
@@ -151,6 +154,8 @@ pub struct Out {
     pub recoil_speed: Option<i32>,
     /// SendMessage to the object: the method's string id (`fsm3::NO_PLAY`: none) and its argument.
     pub message: (u32, i32),
+    /// CallMethodProper's request (`fsm3::CALL_*`, 0: none) and the object it names.
+    pub call: (u8, u8),
 }
 
 /// `FsmActor::flags`.
@@ -238,6 +243,7 @@ impl FsmActor {
         env.point_count = f.points.len() as u8;
         env.terrain_fsm = f.terrain_fsm;
         env.trigger_fsms = f.trigger_fsms;
+        env.attack_direction = i32::from(senses.attack_direction);
         env
     }
     /// Fold what the actions did back into the actor, and say what they asked for.
@@ -267,6 +273,7 @@ impl FsmActor {
             gravity: env.gravity,
             recoil_speed,
             message: env.message,
+            call: env.call,
         }
     }
     /// One nominal 60 Hz frame.

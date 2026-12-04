@@ -204,6 +204,11 @@ pub struct Env {
     /// SendMessage to the actor this step: the method (a cooked string id, `NO_PLAY`: none) and its int argument. The adapter
     /// does what the method does for the scripts it models.
     pub message: (u32, i32),
+    /// HealthManager.GetAttackDirection's answer, supplied by the actor: `directionOfLastAttack` (0 right, 1 up, 2 left,
+    /// 3 down, as the hit's cardinal).
+    pub attack_direction: i32,
+    /// The CallMethodProper of this step the adapter carries out (`CALL_*`, 0: none) and the object it names.
+    pub call: (u8, u8),
     /// Tk2dSpriteSetScale's sprite scale (x, y; Q16.16), with `DIRTY_SPRITE_SCALE`.
     pub sprite_scale: [i32; 2],
     /// The clip playing reached its trigger frame this step (tk2d's frame event, which Tk2dWatchAnimationEvents raises).
@@ -318,6 +323,14 @@ pub const SW_COLLIDER_ON: u8 = 8;
 pub const SW_KINEMATIC: u8 = 16;
 pub const SW_KINEMATIC_ON: u8 = 32;
 pub const SW_AUDIO_STOP: u8 = 64;
+/// CallMethodProper's methods, as the cook codes them: HealthManager.GetAttackDirection (answered from
+/// `Env::attack_direction`), HeroController.RelinquishControl, RegainControl and StartAnimationControl, and
+/// DialogueBox.StartConversation (requests in `Env::call`).
+pub const CALL_GET_ATTACK_DIRECTION: u8 = 1;
+pub const CALL_RELINQUISH_CONTROL: u8 = 2;
+pub const CALL_REGAIN_CONTROL: u8 = 3;
+pub const CALL_START_ANIMATION_CONTROL: u8 = 4;
+pub const CALL_START_CONVERSATION: u8 = 5;
 /// An Env value no action has written.
 pub const UNWRITTEN: i32 = i32::MIN;
 /// `Env::fx`: ActivateGameObject switched one of the actor's children on (an effect sprite; the adapter presents what it
@@ -402,6 +415,8 @@ impl Env {
             gravity: UNWRITTEN,
             recoil_speed: 0,
             message: (NO_PLAY, 0),
+            attack_direction: 0,
+            call: (0, NONE8),
             anim_left: 0xffff,
             plays: [(NO_PLAY, 0); 3],
             play_count: 0,

@@ -61,6 +61,8 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             }
         }
         r_stateless(c.flags)
+    } else if op == transform::ROTATE {
+        rotate(c)
     } else if op == transform::SET_IS_KINEMATIC2D {
         // SetIsKinematic2d [gameObject, isKinematic]: the Rigidbody2D's `isKinematic` (DoSetIsKinematic, IL).
         let on = c.bit(c.skip());
@@ -536,4 +538,32 @@ fn accelerate_velocity(c: &mut Ctx<'_, '_>) -> u16 {
     e.vel = v;
     e.dirty |= dirty;
     R_CONT
+}
+
+/// Rotate [gameObject, vector, xAngle, yAngle, zAngle, space, perSecond]: Transform.Rotate by the angles (the vector when it
+/// is set), times the frame time with perSecond (DoRotate, IL). Without everyFrame it rotates on entry and finishes; with it,
+/// it waits for the update and never finishes (OnEnter, OnUpdate). The light tier keeps the actor's z rotation alone, so only
+/// the z angle of a Rotate on the actor itself is applied; another object's turn is not modelled. The cook refuses a fixed or
+/// late Rotate.
+#[inline(never)]
+fn rotate(c: &mut Ctx<'_, '_>) -> u16 {
+    let every = c.flags & hk_format::fsm3::F_UPDATE != 0;
+    if every == (c.phase == PH_ENTER) {
+        return R_CONT;
+    }
+    let b = c.skip();
+    if c.target() == ENT_SELF {
+        // The vector when it is set, then each angle that is set over it (a None angle reads 0).
+        let mut z = if !c.is_none(b + 3) || c.is_none(b) { c.fixed(b + 3) } else { c.comp(b, 2) };
+        if c.bit(b + 5) {
+            z = psx_math::int32::mul_div_i32(z, c.env().dt_scaled, 60 << 16);
+        }
+        let e = c.env();
+        e.rotation = (e.rotation + z).rem_euclid(360 << 16);
+    }
+    if every {
+        R_CONT
+    } else {
+        crate::fsm3::R_FIN
+    }
 }

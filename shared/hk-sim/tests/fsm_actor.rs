@@ -113,6 +113,7 @@ fn turret(ticks: u32, hero: impl Fn(u32) -> [i32; 2], terrain: &[[i32; 4]]) -> R
         scale_x: ONE,
         fixed_steps: 0,
         contacts: 0,
+        attack_direction: 0,
     };
     // SAFETY: the block is the family's runtime size and outlives the actor.
     let mut t = unsafe { FsmActor::seat(TURRET, block.as_mut_ptr(), 180 * ONE) };
@@ -213,6 +214,7 @@ fn an_aluba_patrols_ten_units_either_side_of_its_start_and_turns() {
             scale_x,
             fixed_steps: steps,
             contacts: 0,
+            attack_direction: 0,
         };
         // SAFETY: seated above, started once.
         let out = if n == 0 { unsafe { a.start(3, 0, s, &[]) } } else { a.tick(s) };
@@ -276,6 +278,7 @@ fn acid_walker(ticks: u32, seed: u32, wall: impl Fn(u32) -> bool, block: impl Fn
             scale_x,
             fixed_steps: steps,
             contacts: 0,
+            attack_direction: 0,
         };
         // SAFETY: seated above, started once.
         let out = if n == 0 { unsafe { a.start(seed, 0, s, &[]) } } else { a.tick(s) };
@@ -375,6 +378,7 @@ fn prayer_slug(ticks: u32, hero_dx: i32, inside: impl Fn(u32) -> bool, wall: imp
             scale_x,
             fixed_steps: steps,
             contacts: wall(n),
+            attack_direction: 0,
         };
         // SAFETY: seated above, started once.
         let out = if n == 0 { unsafe { a.start(7, 0, s, &[]) } } else { a.tick(s) };

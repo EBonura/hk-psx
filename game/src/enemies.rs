@@ -951,6 +951,8 @@ struct FsmRuntime {
     gravity_scale: i32,
     /// The Recoil speed SetRecoilSpeed set (Q16), -1 while it is the spec's.
     recoil_speed: i32,
+    /// HealthManager.directionOfLastAttack: the last nail hit's cardinal (0 right, 1 up, 2 left, 3 down).
+    attack_direction: u8,
 }
 const FSM_HIDDEN: u8 = 1;
 const FSM_NO_COLLIDER: u8 = 2;
@@ -3975,6 +3977,7 @@ impl Actor {
                 switched: 0,
                 gravity_scale: ONE,
                 recoil_speed: -1,
+                attack_direction: 0,
             });
         }
         // SAFETY: as above.
@@ -3999,6 +4002,7 @@ impl Actor {
             switched: 0,
             gravity_scale: ONE,
             recoil_speed: -1,
+            attack_direction: 0,
         };
         f.apply(&out);
         Runtime::FsmActor(f)
@@ -4052,6 +4056,7 @@ impl Actor {
             scale_x: f.scale_x,
             fixed_steps,
             contacts: f.contacts,
+            attack_direction: f.attack_direction,
         };
         let out = if f.started {
             f.fsm.tick(senses)
@@ -8701,9 +8706,19 @@ impl EnemyWorld {
                                     spec.recoil_speed
                                 }
                             });
-                            // A compact-tier tree's SetRecoilSpeed replaces the cooked speed.
-                            let recoil_speed = match &actor.runtime {
-                                Runtime::FsmActor(f) if f.recoil_speed >= 0 => f.recoil_speed,
+                            // A compact-tier tree's SetRecoilSpeed replaces the cooked speed, and its HealthManager keeps the
+                            // hit's direction (GetAttackDirection: up for an up-slash, down for a down-slash, else the side
+                            // the slash travels to).
+                            let recoil_speed = match &mut actor.runtime {
+                                Runtime::FsmActor(f) => {
+                                    f.attack_direction = match hit.kind {
+                                        2 => 1,
+                                        3 => 3,
+                                        _ if hit.facing > 0 => 0,
+                                        _ => 2,
+                                    };
+                                    if f.recoil_speed >= 0 { f.recoil_speed } else { recoil_speed }
+                                }
                                 _ => recoil_speed,
                             };
                             actor.recoil_left = recoil_ticks;

@@ -487,7 +487,8 @@ impl<'a> Enc<'a> {
             return opd(T_NONE, 0);
         }
         if let Some((class, base)) = self.allocate(name) {
-            let ok = class == expect || matches!((class, expect), (Class::Int, Class::Float) | (Class::Float, Class::Int) | (Class::Other, _));
+            // A generic FsmVar parameter (CallMethodProper's parameters and storeResult) takes a variable of any class.
+            let ok = class == expect || matches!((class, expect), (Class::Int, Class::Float) | (Class::Float, Class::Int) | (Class::Other, _) | (_, Class::Other));
             if !ok {
                 self.stats.class_mismatch += 1;
             }

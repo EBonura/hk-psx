@@ -112,10 +112,27 @@ pub fn cook_tree_zeroed(fsms: &[(i64, &Value)], fields: Option<&[String]>, zeroe
     let by_name = op_of("SendTrigger2DEventByName");
     let texts: std::collections::HashMap<u32, String> = ctx.strings.iter().map(|(s, i)| (*i, s.clone())).collect();
     let find = op_of("FindGameObject");
+    let call = op_of("CallMethodProper");
     for ir in &mut irs {
         let pool = ir.pool.clone();
         for st in &mut ir.states {
             for a in &mut st.actions {
+                // CallMethodProper [gameObject?, behaviour, methodName, parameters[], storeResult]: the methods the light tier
+                // knows, cooked to a code in the method operand (hk_sim::fsm3::CALL_*); any other is refused.
+                if Some((a.family, a.op)) == call {
+                    let b = (a.flags & F_OWNER == 0) as usize;
+                    let name = |w: u16| if w >> 13 == T_CONST { pool.get((w & 0x1fff) as usize).and_then(|id| texts.get(id)).cloned() } else { None };
+                    let (class, method) = (name(a.operands[b]), name(a.operands[b + 1]));
+                    let code = match (class.as_deref(), method.as_deref()) {
+                        (Some("HealthManager"), Some("GetAttackDirection")) => 1,
+                        (Some("HeroController"), Some("RelinquishControl")) => 2,
+                        (Some("HeroController"), Some("RegainControl")) => 3,
+                        (Some("HeroController"), Some("StartAnimationControl")) => 4,
+                        (Some("DialogueBox"), Some("StartConversation")) => 5,
+                        _ => return Err(format!("CallMethodProper {class:?}.{method:?}: a method the light tier does not know").into()),
+                    };
+                    a.operands[b + 1] = opd(T_INLINE, code)?;
+                }
                 let tag = a.operands.get(1).copied().unwrap_or(0);
                 let is_player = tag >> 13 == T_CONST && player.is_some_and(|id| pool.get((tag & 0x1fff) as usize) == Some(&id));
                 if Some((a.family, a.op)) == find && is_player {
@@ -275,6 +292,10 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                     // [trigger, collideTag, collideLayer, sendEvent, storeCollider]: the tier knows its colliders by tag, and
                     // by layer only Terrain (8, the layer the Walker's Sweep masks with 256).
                     return Err("Trigger2dEventLayer with a collideLayer other than Terrain".into());
+                }
+                if key == op_of("Rotate") && a.flags & (F_FIXED | F_LATE) != 0 {
+                    // The light tier rotates in the update pass; a fixed or late Rotate would lose whether it is everyFrame.
+                    return Err("Rotate in the fixed or late pass".into());
                 }
                 if key == op_of("AudioPlayerOneShotSingle") {
                     // [audioPlayer, spawnPoint, audioClip, pitchMin, pitchMax, volume, delay, store]: the light tier plays on
