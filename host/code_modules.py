@@ -80,7 +80,15 @@ STACK_FLOOR = STACK_INIT - STACK_RESERVE
 # 0x1B000 (+2 KiB) at the repin to SDK main c75f63928 (2026-11-06): the same module sources compile larger (debris +740 B,
 # aspid +424, climber +224, fsm3_body +180: `debris::unit` is no longer inlined, same toolchain), and the worst room (10, nine carried
 # modules) then needed 105,768 of the 104,448 B the old pool leaves after the fence.
-POOL_BYTES = 0x1B000
+RETAIL_POOL_BYTES = 0x1B000
+# A dev 8 MiB build (host/dev_ram.py) grows the pool by DEV_POOL_EXTRA, taken from the dev link's headroom: features run
+# before they fit, and the fit phase brings every room back under the retail pool (fit-ledger.tsv). 2026-12-04: the FSM
+# round 5 types and the new adapters put Fungus1_01's own modules (room 57) at 106,636 B against a gate limit of 106,496 B
+# (the pool less its 4 KiB fence), and room 61 at 108,032 B; the gate admission failed and the load trapped. 16 KiB holds
+# the worst room with about 14 KiB for the next FSM rounds. Retail is unchanged.
+DEV_POOL_EXTRA = 0x4000
+import dev_ram as _dev_ram
+POOL_BYTES = RETAIL_POOL_BYTES + (DEV_POOL_EXTRA if _dev_ram.ON else 0)
 # Where `main` starts in every build (game/src/main.rs `.psx_hot.00_main`, aligned to 64 after psx-rt's 1,040-byte
 # `_start` at 0x80010000, SDK 80d432926e69); `layer` makes the link fail anywhere else.
 MAIN_ADDRESS = 0x80010440
