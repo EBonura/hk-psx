@@ -56,6 +56,17 @@ pub const NONE8: u8 = 0xff;
 pub const ENT_SELF: u8 = 0;
 pub const ENT_HERO: u8 = 0xfe;
 pub const ENT_CAMERA: u8 = 0xfd;
+/// The object FindGameObject finds by the tag "Extra Tag" (a scene's Hatcher cage; the cooker writes the tag as INLINE 2).
+pub const ENT_CAGE: u8 = 0xfb;
+/// Child `i` of the cage (`CAGE_CHILDREN` of them at most): a handle GetRandomChild stores; the light tier turns what a tree
+/// asks of it into an order for the adapter (`Env::order`).
+pub const ENT_CAGE_CHILD: u8 = 0xc0;
+pub const CAGE_CHILDREN: u8 = 32;
+/// Whether `handle` names a child of the cage.
+#[inline(always)]
+pub const fn is_cage_child(handle: u8) -> bool {
+    handle >= ENT_CAGE_CHILD && handle < ENT_CAGE_CHILD + CAGE_CHILDREN
+}
 
 /// Split an operand word into (tag, payload).
 #[inline(always)]

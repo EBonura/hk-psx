@@ -8,24 +8,47 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     if op == transform::TRANSLATE {
         translate(c)
     } else if op == transform::SET_VELOCITY_AS_ANGLE {
-        // SetVelocityAsAngle [gameObject, angle, speed]: the actor's heading and speed. Only the sign of
-        // the horizontal velocity is kept, which is all FaceDirection reads.
+        // SetVelocityAsAngle [gameObject, angle, speed]: the actor's heading and speed, and the velocity `speed` along
+        // `angle` (DoSetVelocity, IL). A horizontal component that comes out zero keeps the heading's sign, as the float
+        // cosine's residue does at 90 and 270 degrees, which is what FaceDirection reads.
         let b = c.skip();
         if c.target() == ENT_SELF {
             let (angle, speed) = (c.fixed(b), c.fixed(b + 1));
+            let q12 = psx_math::int32::mul_div_i32(angle.rem_euclid(360 * crate::ONE), 4096, 360 * crate::ONE) as u16;
+            let x = psx_math::int32::mul_shr_i32(speed, psx_math::sincos::cos_q12(q12), 12);
             let e = c.env();
             e.angle = angle;
             e.speed = speed;
-            e.vel[0] = crate::fsm3::heading_sign(angle, speed);
+            e.vel[0] = if x == 0 { crate::fsm3::heading_sign(angle, speed) } else { x };
+            e.vel[1] = psx_math::int32::mul_shr_i32(speed, psx_math::sincos::sin_q12(q12), 12);
             e.dirty |= crate::fsm3::DIRTY_VEL;
         }
         r_stateless(c.flags)
     } else if op == transform::SET_VELOCITY2D {
-        // SetVelocity2d [gameObject, vector, x, y]: a component left at None keeps its value.
+        // SetVelocity2d [gameObject, vector, x, y]: the vector unless None (else the body's velocity), then each component that
+        // is set (DoSetVelocity, IL).
         let b = c.skip();
-        if c.target() == ENT_SELF {
-            let (nx, ny) = (c.is_none(b + 1), c.is_none(b + 2));
-            let (x, y) = (c.fixed(b + 1), c.fixed(b + 2));
+        let t = c.target();
+        let vector = !c.is_none(b);
+        let v = [c.comp(b, 0), c.comp(b, 1)];
+        if hk_format::fsm3::is_cage_child(t) {
+            // A cage child's velocity is an order (`Env::order`).
+            let (nx, ny) = (c.is_none(b + 1) && !vector, c.is_none(b + 2) && !vector);
+            let x = if c.is_none(b + 1) { v[0] } else { c.fixed(b + 1) };
+            let y = if c.is_none(b + 2) { v[1] } else { c.fixed(b + 2) };
+            let o = c.env().order_to(t);
+            if !nx {
+                o.vel[0] = x;
+                o.set |= crate::fsm3::ORDER_VEL_X;
+            }
+            if !ny {
+                o.vel[1] = y;
+                o.set |= crate::fsm3::ORDER_VEL_Y;
+            }
+        } else if t == ENT_SELF {
+            let (nx, ny) = (c.is_none(b + 1) && !vector, c.is_none(b + 2) && !vector);
+            let x = if c.is_none(b + 1) { v[0] } else { c.fixed(b + 1) };
+            let y = if c.is_none(b + 2) { v[1] } else { c.fixed(b + 2) };
             let e = c.env();
             e.dirty |= crate::fsm3::DIRTY_VEL;
             if !nx {
@@ -73,7 +96,8 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         // SetPosition [gameObject, vector, x, y, z, space]: the vector (or the position), then each set component; every object
         // this tier knows is a root, so local is world.
         let b = c.skip();
-        if c.target() == ENT_SELF {
+        let t = c.target();
+        if t == ENT_SELF {
             let mut p = c.env().pos;
             if !c.is_none(b) {
                 p = [c.comp(b, 0), c.comp(b, 1), c.comp(b, 2)];
@@ -84,6 +108,28 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
                 }
             }
             c.env().pos = p;
+        } else if hk_format::fsm3::is_cage_child(t) {
+            // A cage child's position is an order (`Env::order`), x and y as set (the vector's, then each component's); the
+            // cage children are roots once out of the cage, so the space is world.
+            let mut p = [0; 2];
+            let mut set = 0;
+            if !c.is_none(b) {
+                p = [c.comp(b, 0), c.comp(b, 1)];
+                set = crate::fsm3::ORDER_POS_X | crate::fsm3::ORDER_POS_Y;
+            }
+            for k in 0..2u8 {
+                if !c.is_none(b + 1 + k) {
+                    p[k as usize] = c.fixed(b + 1 + k);
+                    set |= crate::fsm3::ORDER_POS_X << k;
+                }
+            }
+            let o = c.env().order_to(t);
+            for k in 0..2 {
+                if set & crate::fsm3::ORDER_POS_X << k != 0 {
+                    o.pos[k] = p[k];
+                }
+            }
+            o.set |= set;
         }
         r_stateless(c.flags)
     } else if op == transform::SET_SCALE {
@@ -153,8 +199,9 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         }
         R_CONT
     } else if op == transform::DECELERATE {
-        // Decelerate [gameObject, deceleration]: every fixed step, each axis toward zero.
-        if c.phase == PH_FIXED {
+        // Decelerate [gameObject, deceleration]: on entry (OnEnter calls DecelerateSelf) and every fixed step, each axis
+        // toward zero.
+        if c.phase == PH_ENTER || c.phase == PH_FIXED {
             let rate = c.fixed(c.skip());
             c.env().dirty |= crate::fsm3::DIRTY_VEL;
             let v = &mut c.env().vel;

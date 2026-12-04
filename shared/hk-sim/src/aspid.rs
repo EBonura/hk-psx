@@ -75,7 +75,7 @@ impl Actions {
             count: 0,
         }
     }
-    fn push(&mut self, action: Action) {
+    pub(crate) fn push(&mut self, action: Action) {
         self.values[self.count as usize] = Some(action);
         self.count += 1;
     }

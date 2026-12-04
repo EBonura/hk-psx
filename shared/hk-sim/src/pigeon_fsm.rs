@@ -22,18 +22,7 @@ use crate::fsm3::{Block, Env, Tree, DIRTY_DESTROY, DIRTY_SPRITE_SCALE, PH_FIXED,
 use crate::pigeon::{Action, Actions, Clip, Phase};
 use hk_format::fsm3::Bank;
 
-/// What the cooker (host/hk-fsm `critter.rs`) knows of one family.
-pub struct CritterFamily {
-    pub name: &'static str,
-    /// The tree drives the family's placements in a dev build.
-    pub interpreter: bool,
-    /// The `HERO CAST SPELL` event (255: none).
-    pub ev_hero_cast_spell: u8,
-    /// The cooked string ids of `Idle 01`, `Idle 02`, `Idle 03` and `Fly`.
-    pub clips: [u32; 4],
-    /// The FSM whose trigger volume is the hero's.
-    pub trigger_fsm: u8,
-}
+use crate::critter_family::CritterFamily;
 include!("../../../data/critter_fsm3.rs");
 
 fn bank(graph: u8) -> Bank<'static> {
@@ -180,8 +169,8 @@ impl PigeonFsm {
             // SAFETY: laid out for this bank by `new`.
             let mut tree = unsafe { Tree::attach(bank(self.graph), self.mem.as_mut_ptr().cast(), &mut env) };
             tree.step(PH_UPDATE);
-            if senses.spell_cast && family.ev_hero_cast_spell != 0xff {
-                tree.event(0, family.ev_hero_cast_spell);
+            if senses.spell_cast && family.events[0] != 0xff {
+                tree.event(0, family.events[0]);
             }
             // The fixed steps this tick holds: four in every five ticks.
             self.fixed += 5;

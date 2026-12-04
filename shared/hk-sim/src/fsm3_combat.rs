@@ -21,7 +21,17 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         };
     }
     let b = c.skip();
-    if op == combat::SET_HP {
+    if op == combat::SET_DAMAGE_HERO_AMOUNT {
+        // SetDamageHeroAmount [target, damageDealt]: the actor's `DamageHero.damageDealt` (a request, `Env::damage_hero`). It
+        // finishes only when it wrote (OnEnter, IL): a None amount leaves the state waiting, as in the original. The tier takes
+        // the actor to carry a DamageHero (the Hatcher Baby, its one user so far, does).
+        if c.is_none(b) {
+            return R_CONT;
+        }
+        let v = c.int(b).clamp(0, 127) as i8;
+        c.env().damage_hero = v;
+        R_FIN
+    } else if op == combat::SET_HP {
         // SetHP [target, hp]: `HealthManager.hp`, unless hp is None.
         if !c.is_none(b) {
             let hp = c.int(b);

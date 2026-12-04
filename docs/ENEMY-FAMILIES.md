@@ -94,6 +94,28 @@ Tk2dSpriteSetScale together. The game's Pigeon arm runs it in a dev build when t
 table beside the Walker trees. Walk `walk-pigeon-tree` (`HK_CRITTER_TREE_FLIGHTS`). Not carried: the children's own positions
 (the raycast starts at the bird), ActivateAllChildren, the Waker's flock cascade, FaceAngle's rotation, `Set Size`'s scale.
 
+### The Hatcher and its babies on their original trees (12-04)
+
+`host/critter_families.json` rows `hatcher` (the `Hatcher` FSM with the `alert_range` FSM of its `Alert Range New` child; 5 placements,
+one bank, 140 runtime bytes) and `hatcher_baby` (`Control`; 45 placements, one bank, 36 runtime bytes), both switched off, cooked by
+`critter.rs` into their own table (`table: hatcher`: `data/hatcher3.hkf3`, `data/hatcher_fsm3.rs`; the Pigeon keeps `critter`).
+`shared/hk-sim/src/hatcher_fsm.rs` runs them and answers in the controller's vocabulary (`hatcher::Actions`, `BabyActions`); in a dev
+build `game/src/enemies.rs` drives a placement with its tree when its row is on (trees in the dev tree table, guarded by
+`FSM3_HATCHERS`).
+
+What the light tier gained: FindGameObject by the tag "Extra Tag" is the scene's cage (`ENT_CAGE`, the cooker writes the tag as
+INLINE 2); GetChildCount and GetRandomChild of the cage read `Env::cage` (a bit per child still in it); SetPosition, SetVelocity2d and
+SendEventByName on a cage child (`ENT_CAGE_CHILD` + bit) become `Env::order`, which the adapter turns into the controller's
+`Release`; SetDamageHeroAmount (a request, `Env::damage_hero`; it finishes only when it writes, as in the IL); SetVelocity2d now takes
+its `vector` before the components (DoSetVelocity, IL; it was ignored). The baby's `CENTIPEDE DEATH` is what
+EnemyDeathEffects.RecieveDeathEvent sends a HealthManager whose `deathReset` is set (IL), so `park` hands it to the tree and `Death`
+heals it back to `Inert`.
+
+Differences that remain: the caller's reservation picks the parked baby, not the tree's draw (the tree draws among the cage's
+children in authored order; the original's transform order puts a returning child last); a `Fire` that finds the cage emptied by
+another Hatcher re-sends its previous child in the original and asks for a release nobody answers here; SPAWN reaches the baby on its
+next tick; the flings, one-shot and pitch are not presented.
+
 ## Plant Turret (Gulka), 12-01
 
 Row `plant_turret` (11 placements: Fungus1_11 x3, Fungus1_12 x5, Fungus1_29 x3; Fungus1_12's `Plant Turret Right` is a
@@ -192,3 +214,29 @@ Fungus1_11 walker turn twice from the ledge above its acid. Not run yet.
 
 Not presented: the corpse (it is gone when it dies), the walk loop sound, the Shell's Block Hit effect, FSMActivator's staggered start.
 Enemy Range never sees another enemy, so two walkers pass through each other.
+
+## The Spitter and the Fat Fly on their original trees (12-04)
+
+Two more critter rows in host/critter_families.json, each in a table of its own and switched off (`interpreter` false), so the
+hand-written controllers still drive every build until a dev build turns a row on. `aspid` takes the 18 admitted Aspid placements
+(two distinct banks, which differ in `startAlert`): the `spitter` FSM with the `FSM` of its `Unalert Range` child.
+`hk_sim::aspid_fsm` gives the tree the LineOfSightDetector (`CheckCanSeeHero`), the `Alert Range New` circle
+(`CheckAlertRangeByName`) and the `Unalert Range` circle as the child's trigger volume, whose RayCast2d writes the Spitter's
+`Unalert Range` bool; `Fire Long`'s trigger frame is 45 ticks in, and `Fire`'s spawn request comes back as the controller's `Fire`
+(FireAtTarget at 15). `fat_fly` takes the 9 FatFly placements: `fat fly bounce` and `Fatty Fly Attack`. `hk_sim::fat_fly_fsm` hands
+the last move's contact to `Fly 2`'s Collision2dEvent in the collision pass before the fixed steps (GetCollision2dInfo reads its
+normal), TAKE DAMAGE to the attack FSM at once, and turns `Attack`'s four flings into the controller's volley. Both answer in the
+controllers' vocabulary; game/src/enemies.rs keeps their trees in `walker_trees` (8 each) behind `FSM3_ASPIDS` and
+`FSM3_FAT_FLYS`.
+
+Kernel fixes the two trees needed, each from the IL: SetVelocityAsAngle writes the velocity along the angle (it kept only the sign of x;
+a zero x keeps that sign, as the float cosine's residue does at 90 and 270), Decelerate also runs on entry (OnEnter calls
+DecelerateSelf), and the light tier runs SpawnObjectFromGlobalPool as CreateObject (it cooked but did nothing; the cook now holds
+it to CreateObject's rule, no position or rotation override).
+
+Tests: shared/hk-sim aspid_fsm (3: idle until it sees the hero in its circle, an alert Spitter fires at 15 once a cycle 45 ticks
+into Fire Long, unalert after eight seconds out of range) and fat_fly_fsm (3: asleep beyond 25 units, bounces in a box and throws
+a volley every few seconds on Attack's trigger frame, TAKE DAMAGE winds it up), on the cooked banks. No walk yet.
+
+Not carried: the pitch and one-shots, `Fire Dribble`'s spatter, the Fat Fly's shot speed variable (the volley is the controller's,
+the same 12 on the diagonals).

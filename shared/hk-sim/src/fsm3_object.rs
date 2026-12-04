@@ -1,6 +1,6 @@
 //! HKFSM03 family 8: objects and spawning.
 use crate::fsm3::{r_stateless, Ctx, R_CONT};
-use hk_format::fsm3::{ops::object, ENT_CAMERA, ENT_SELF};
+use hk_format::fsm3::{ops::object, ENT_CAGE, ENT_CAMERA, ENT_SELF};
 
 #[inline(never)]
 pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
@@ -13,20 +13,39 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     } else if op == object::FLING_OBJECTS_FROM_GLOBAL_POOL_VEL {
         fling(c, true)
     } else if op == object::GET_CHILD_COUNT {
-        // GetChildCount [gameObject, storeResult]: the children the tree names on the actor (`Env::points`); another object
-        // has none this tier knows. It always finishes (an unset object stores nothing).
+        // GetChildCount [gameObject, storeResult]: the children the tree names on the actor (`Env::points`), or the cage's
+        // children still in it (`Env::cage`); another object has none this tier knows. It always finishes (an unset object
+        // stores nothing).
         let b = c.skip();
-        let n = if c.target() == ENT_SELF { c.env().point_count as i32 } else { 0 };
+        let t = c.target();
+        let n = if t == ENT_SELF {
+            c.env().point_count as i32
+        } else if t == ENT_CAGE {
+            c.env().cage.count_ones() as i32
+        } else {
+            0
+        };
         c.set(b, n);
         crate::fsm3::R_FIN
     } else if op == object::GET_RANDOM_CHILD {
         // GetRandomChild [gameObject, storeResult]: child `Random.Range(0, childCount)` of the actor, as the handle the tree
         // names it by. With no child it draws nothing and stores nothing. It always finishes.
+        // Of the cage, the k-th child still in it (by bit, which is the cage's authored order; the original's order is its
+        // transform's, which a returning child joins at the end).
         let b = c.skip();
-        let n = if c.target() == ENT_SELF { c.env().point_count as i32 } else { 0 };
+        let t = c.target();
+        let cage = c.env().cage;
+        let n = if t == ENT_SELF {
+            c.env().point_count as i32
+        } else if t == ENT_CAGE {
+            cage.count_ones() as i32
+        } else {
+            0
+        };
         if n > 0 {
             let draw = (c.rand() >> 8) as i32;
-            let child = c.env().child(psx_math::int32::mul_shr_i32(draw, n, 24) as usize);
+            let k = psx_math::int32::mul_shr_i32(draw, n, 24) as u32;
+            let child = if t == ENT_CAGE { hk_format::fsm3::ENT_CAGE_CHILD + nth_bit(cage, k) } else { c.env().child(k as usize) };
             c.set_obj(b, child);
         }
         crate::fsm3::R_FIN
@@ -47,11 +66,12 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             c.env().dirty |= crate::fsm3::DIRTY_DETACH_CHILDREN;
         }
         crate::fsm3::R_FIN
-    } else if op == object::CREATE_OBJECT {
-        // CreateObject [gameObject, spawnPoint, position, rotation, storeObject, networkInstantiate, networkGroup]: a request
-        // (`Env::spawn`) the adapter turns into the prefab's object at the spawn point after the pass; `storeObject` takes
-        // `ENT_SPAWNED`, which the actions after it in the step (FireAtTarget) name. The cook admits no position or rotation
-        // override (cook3.rs). It always finishes.
+    } else if op == object::CREATE_OBJECT || op == object::SPAWN_OBJECT_FROM_GLOBAL_POOL {
+        // CreateObject [gameObject, spawnPoint, position, rotation, storeObject, networkInstantiate, networkGroup] and
+        // SpawnObjectFromGlobalPool [gameObject, spawnPoint, position, rotation, storeObject]: a request (`Env::spawn`) the
+        // adapter turns into the prefab's object at the spawn point after the pass; `storeObject` takes `ENT_SPAWNED`, which
+        // the actions after it in the step (FireAtTarget) name. The cook admits no position or rotation override (cook3.rs).
+        // It always finishes.
         let (prefab, point) = (c.obj(0), c.obj(1));
         let s = &mut c.env().spawn;
         *s = crate::fsm3::Spawn { count: 1, prefab, point, ..crate::fsm3::Spawn::NONE };
@@ -71,10 +91,17 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         c.set_obj(0, hk_format::fsm3::ENT_HERO);
         crate::fsm3::R_FIN
     } else if op == object::FIND_GAME_OBJECT {
-        // FindGameObject [objectName, withTag, store]: the cook admits the camera query and the hero's tag, "Player", which it
-        // writes as INLINE 1.
-        let hero = c.word(1) == hk_format::fsm3::operand(hk_format::fsm3::T_INLINE, 1);
-        c.set_obj(2, if hero { hk_format::fsm3::ENT_HERO } else { ENT_CAMERA });
+        // FindGameObject [objectName, withTag, store]: the cook admits the camera query, the hero's tag, "Player", which it
+        // writes as INLINE 1, and the Hatcher cage's, "Extra Tag", INLINE 2.
+        let w = c.word(1);
+        let found = if w == hk_format::fsm3::operand(hk_format::fsm3::T_INLINE, 1) {
+            hk_format::fsm3::ENT_HERO
+        } else if w == hk_format::fsm3::operand(hk_format::fsm3::T_INLINE, 2) {
+            ENT_CAGE
+        } else {
+            ENT_CAMERA
+        };
+        c.set_obj(2, found);
         r_stateless(c.flags)
     } else if op == object::GET_PARENT {
         // GetParent [gameObject, store]: the parent of every child object this tier runs is the actor.
@@ -132,4 +159,19 @@ fn fling(c: &mut Ctx<'_, '_>, cartesian: bool) -> u16 {
     };
     c.env().fling = request;
     crate::fsm3::R_FIN
+}
+
+/// The bit number of the `k`-th set bit of `m` (k counts from 0; `k` < the bits set).
+#[inline(never)]
+fn nth_bit(m: u32, k: u32) -> u8 {
+    let mut left = k;
+    for bit in 0..32u8 {
+        if m >> bit & 1 != 0 {
+            if left == 0 {
+                return bit;
+            }
+            left -= 1;
+        }
+    }
+    0
 }

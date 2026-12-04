@@ -1,18 +1,153 @@
 {
   "version": 1,
-  "note": "Critter families on the HKFSM03 kernel (shared/hk-sim pigeon_fsm.rs; host/hk-fsm critter.rs). A row names the controller kind whose placements it takes, the FSMs of the placement's tree (`on`: the child GameObject, empty for the root) in bank order, which tree clips stand for the controller's clips, the child whose trigger volume is the hero's (`trigger_on`), and the switch: with `interpreter` true a dev build (feature dev-ram-8m) runs the tree instead of the hand-written controller.",
+  "note": "Critter families on the HKFSM03 kernel (shared/hk-sim pigeon_fsm.rs, hatcher_fsm.rs, aspid_fsm.rs, fat_fly_fsm.rs; host/hk-fsm critter.rs). A row names the controller kind whose placements it takes, the FSMs of the placement's tree (`on`: the child GameObject, empty for the root) in bank order, the tree clips that stand for the controller's clips (in the adapter's order), the events the adapter hands the tree and the states of the first FSM it reads (in its order), the child whose trigger volume is the hero's (`trigger_on`, null: none), the generated table the row's banks go to (`table`: data/<table>_fsm3.rs, `critter` unless named), and the switch: with `interpreter` true a dev build (feature dev-ram-8m) runs the tree instead of the hand-written controller.",
   "families": [
     {
       "name": "pigeon",
       "kind": "Pigeon",
       "fsms": [
-        {"on": "", "name": "Pigeon"},
-        {"on": "Hero Range", "name": "FSM"},
-        {"on": "Enemy Range", "name": "FSM"},
-        {"on": "Waker", "name": "Activate"}
+        {
+          "on": "",
+          "name": "Pigeon"
+        },
+        {
+          "on": "Hero Range",
+          "name": "FSM"
+        },
+        {
+          "on": "Enemy Range",
+          "name": "FSM"
+        },
+        {
+          "on": "Waker",
+          "name": "Activate"
+        }
       ],
-      "clips": {"idle1": "Idle 01", "idle2": "Idle 02", "idle3": "Idle 03", "fly": "Fly"},
+      "clips": [
+        "Idle 01",
+        "Idle 02",
+        "Idle 03",
+        "Fly"
+      ],
+      "events": [
+        "HERO CAST SPELL"
+      ],
       "trigger_on": "Hero Range",
+      "interpreter": false
+    },
+    {
+      "name": "hatcher",
+      "kind": "Hatcher",
+      "table": "hatcher",
+      "fsms": [
+        {
+          "on": "",
+          "name": "Hatcher"
+        },
+        {
+          "on": "Alert Range New",
+          "name": "alert_range"
+        }
+      ],
+      "clips": [
+        "Fly",
+        "Fire"
+      ],
+      "events": [],
+      "states": [
+        "Initiate",
+        "Idle",
+        "Distance Fly",
+        "Hatched Max Check",
+        "Fire Anticipate",
+        "Fire"
+      ],
+      "trigger_on": "Alert Range New",
+      "interpreter": false
+    },
+    {
+      "name": "hatcher_baby",
+      "kind": "HatcherBaby",
+      "table": "hatcher",
+      "fsms": [
+        {
+          "on": "",
+          "name": "Control"
+        }
+      ],
+      "clips": [],
+      "events": [
+        "SPAWN",
+        "CENTIPEDE DEATH"
+      ],
+      "states": [
+        "Init",
+        "Inert",
+        "Chase",
+        "Death"
+      ],
+      "trigger_on": null,
+      "interpreter": false
+    },
+    {
+      "name": "aspid",
+      "kind": "Aspid",
+      "table": "aspid",
+      "fsms": [
+        {
+          "on": "",
+          "name": "spitter"
+        },
+        {
+          "on": "Unalert Range",
+          "name": "FSM"
+        }
+      ],
+      "clips": [
+        "Fly",
+        "TurnToFly",
+        "Fire Long"
+      ],
+      "events": [],
+      "states": [
+        "Alert",
+        "Distance Fly",
+        "Raycast",
+        "Raycast Check",
+        "Fly Back",
+        "Fire Anticipate",
+        "Fire",
+        "Fire Dribble"
+      ],
+      "trigger_on": "Unalert Range",
+      "interpreter": false
+    },
+    {
+      "name": "fat_fly",
+      "kind": "FatFly",
+      "table": "fat_fly",
+      "fsms": [
+        {
+          "on": "",
+          "name": "fat fly bounce"
+        },
+        {
+          "on": "",
+          "name": "Fatty Fly Attack"
+        }
+      ],
+      "clips": [
+        "Fly",
+        "Attack"
+      ],
+      "events": [
+        "TAKE DAMAGE"
+      ],
+      "states": [
+        "Initialise",
+        "Stopped"
+      ],
+      "trigger_on": null,
       "interpreter": false
     }
   ]
