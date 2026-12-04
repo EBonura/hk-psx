@@ -1360,7 +1360,7 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     let asset_hit = assets_cached(root, options.recook)?;
     phase("cook store publish");
     cook_store_publish(root, asset_hit);
-    prelink::boundary(&mut prelink, prelink::At::AfterCook)?;
+    prelink::boundary(&mut prelink, prelink::At::Boundary)?;
     phase("FSM banks, boot art, module tables, scene specs");
     // Every HKFSM03 bank the guest links: the enemies' original graphs and the scene scripts.
     hk_fsm_cook::cook3::cook_all(root).map_err(|e| e.to_string())?;

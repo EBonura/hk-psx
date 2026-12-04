@@ -1,24 +1,23 @@
 //! The guest's link and publication, started beside the host tests before the cook, from a
-//! snapshot of the last cook's data. A code change that the publisher refuses (a resident call into
-//! a code module) or that no longer binds the layout profile used to fail only after the cook, the
-//! after-cook tests and the guest compile; here it fails at the first phase boundary after this
-//! link has run.
+//! snapshot of the last cook's data. A code change that adds a resident call into a code module
+//! used to be refused only after the cook, the after-cook tests and the guest compile; here it
+//! fails at the first phase boundary after this link has run.
 //!
 //! It never decides what ships, never fails a build except by that refusal, and never holds the
 //! build up: any error of its own is a warning and a build without it; a snapshot not ready when
 //! the cook starts, or a link still running when the guest step is due, is abandoned. The snapshot
 //! (`.hkpsx/prelink/tree`) is a clone of the checkout and its last cook, with its own build
 //! directory, cargo target (`.hkpsx/prelink/target`) and empty git repository, so nothing it writes
-//! reaches the checkout, the disc, the cook store or the checkout's cargo targets. It runs at low
-//! priority, on CPU the build leaves idle.
+//! reaches the checkout, the disc, the cook store or the checkout's cargo targets. It runs niced,
+//! on CPU the build leaves idle.
 //!
-//! It stops the build only on a refusal whose subject is code: a resident call into a module that
-//! host/code_modules.py declares by name, naming no cooked file or generated item, at once; a layout
-//! profile that no longer binds or places, only when the cook turns out to have changed nothing
-//! (its cache records match the snapshot's), since a recooked function may be what moved. A refusal
-//! the cook could change (a cross-cold edge, a section no image owns, HI16 bounds), a link
-//! overflow, the module pool rule, a compile error or anything else passes, and the real guest
-//! build after the cook decides. `HK_PRELINK=0` turns it off, for a stop the user knows is wrong too.
+//! It stops the build on one refusal only: a resident call into a module that host/code_modules.py
+//! declares by name, naming no cooked file or generated item. Everything else passes and the real
+//! guest build after the cook decides: a layout profile that no longer binds (the cook may have
+//! changed what it measured), the refusals that depend on which modules and scenes the cook assigns,
+//! a link overflow, the module pool rule, a compile error. `HK_PRELINK=0` turns it off, for a stop
+//! the user knows is wrong too. `cargo hk-build prelink` on its own fails on anything but a clean
+//! link.
 //!
 //! Every verdict, and the real guest step's outcome after it, goes to
 //! `.hkpsx/prelink/history.jsonl` (its last 500 lines), so the passes the real build then refused
@@ -54,39 +53,29 @@ const UNREAD: &[&str] = &[
     "native-route-probe", "validate", "pgo", "emulator", "psx-fx-target", "xa-encoder",
 ];
 
-/// The cook's own records of what it made: identical bytes before and after the cook mean the
-/// outputs the snapshot holds are the ones this build links.
-const COOK_RECORDS: &[&str] =
-    &[".hkpsx/regions-cook-cache.json", ".hkpsx/assets-cache.json", ".hkpsx/menu-cache.json"];
+/// The one refusal whose subject is code alone (host/hk-build/module_publish.rs
+/// `check_module_edges`). Matched in the log; the message from the match to the next blank line (or
+/// the traceback that follows it) is the refusal's text.
+const STOP: (&str, &str) = ("resident call(s) into a code module", "resident call into a module");
 
-/// Refusals whose subject is code alone. Matched in the log; the message from the match to the
-/// next blank line (or the traceback that follows it) is the refusal's text.
-const STOPS: &[(&str, &str)] = &[
-    ("resident call(s) into a code module", "resident call into a module"),
-    ("unapproved caller ", "unapproved resident caller"),
-    ("unsupported resident binding", "unsupported resident binding"),
-];
-
-/// Layout profile refusals: code, unless the cook changed a function the profile measured.
-const STOPS_IF_COOK_UNCHANGED: &[(&str, &str)] = &[
-    ("the layout profile binds", "layout profile bind"),
-    ("layout's recorded placement", "layout profile placement"),
-];
-
-/// Refusals that depend on which modules and scenes the cook assigns: logged, never a stop.
+/// Refusals that depend on what the cook made (which modules and scenes it assigns, the functions a
+/// layout profile measured): logged, never a stop.
 const COOK_MAY_CHANGE: &[(&str, &str)] = &[
     ("cross-cold dependency:", "cross-cold dependency"),
     ("allocated section omitted", "section without an owner"),
     ("HI16 target bounds", "HI16 target bounds"),
+    ("the layout profile binds", "layout profile bind"),
+    ("layout's recorded placement", "layout profile placement"),
 ];
 
 /// What a finished prelink says about the build.
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome {
+    /// Linked and published.
+    Linked,
+    /// Failed, but on nothing that stops the build.
     Pass,
     Stop,
-    /// A stop that holds only if the cook changed nothing; held until that is known.
-    StopIfCookUnchanged,
 }
 
 struct Verdict {
@@ -108,10 +97,6 @@ pub(crate) struct Prelink {
     start: Instant,
     root: PathBuf,
     log: PathBuf,
-    /// The cook records as the snapshot holds them, read by the background half.
-    cook_before: Arc<Mutex<Option<String>>>,
-    /// Whether the cook left its records as they were, once the cook is done.
-    cook_unchanged: Option<bool>,
     verdict: Option<Verdict>,
     done: bool,
 }
@@ -121,8 +106,6 @@ pub(crate) struct Prelink {
 pub(crate) enum At {
     /// Before the cook writes data: a snapshot not ready by then is abandoned.
     BeforeCook,
-    /// After the cook: whether it changed anything is known from here on.
-    AfterCook,
     Boundary,
     /// The real guest step: a link still running is abandoned.
     GuestStep,
@@ -144,25 +127,22 @@ pub(crate) fn start(root: &Path, intro: bool) -> Option<Prelink> {
     let run = format!("{}-{}", now(), std::process::id());
     let log = dir.join(format!("log-{run}.txt"));
     let slot = Arc::new(Mutex::new(Slot::Preparing));
-    let cook_before = Arc::new(Mutex::new(None));
-    let (thread_slot, thread_cook, thread_root, thread_log) =
-        (slot.clone(), cook_before.clone(), root.to_owned(), log.clone());
+    let (thread_slot, thread_root, thread_log) = (slot.clone(), root.to_owned(), log.clone());
     std::thread::spawn(move || {
         let started = Instant::now();
         let prepared = prepare(&thread_root, &thread_log, intro);
-        let mut slot = thread_slot.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = lock(&thread_slot);
         match prepared {
             Err(error) => {
                 if matches!(*slot, Slot::Preparing) {
                     *slot = Slot::Failed(error.to_string());
                 }
             }
-            Ok((mut command, copied, records)) => {
+            Ok(Prepared { mut command, copied }) => {
                 // Abandoned while preparing: the link never starts.
                 if !matches!(*slot, Slot::Preparing) {
                     return;
                 }
-                *thread_cook.lock().unwrap_or_else(|e| e.into_inner()) = records;
                 match spawn_low(&mut command) {
                     Ok(child) => {
                         let _ = std::fs::write(thread_root.join(DIR).join("run.pid"), child.id().to_string());
@@ -183,8 +163,6 @@ pub(crate) fn start(root: &Path, intro: bool) -> Option<Prelink> {
         start: Instant::now(),
         root: root.to_owned(),
         log,
-        cook_before,
-        cook_unchanged: None,
         verdict: None,
         done: false,
     })
@@ -194,9 +172,20 @@ fn note(text: &str) {
     println!("[t+{:7.1}s]   prelink: {text}", crate::build_clock());
 }
 
+/// The guest build ready to start, and how many files the snapshot refresh cloned.
+struct Prepared {
+    command: Command,
+    copied: usize,
+}
+
+/// Lock a mutex whose holder may have panicked: the slot's state is still the state.
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// The background half's work before the link: stop a leftover run, refresh the snapshot, and
-/// build the command. Returns it with the number of files cloned and the snapshot's cook records.
-fn prepare(root: &Path, log: &Path, intro: bool) -> Result<(Command, usize, Option<String>)> {
+/// build the command.
+fn prepare(root: &Path, log: &Path, intro: bool) -> Result<Prepared> {
     let dir = root.join(DIR);
     let tree = dir.join("tree");
     std::fs::create_dir_all(&tree)?;
@@ -218,94 +207,86 @@ fn prepare(root: &Path, log: &Path, intro: bool) -> Result<(Command, usize, Opti
             std::os::unix::fs::symlink(root.join(rel), &link)?;
         }
     }
-    // Each run its own log, so nothing of an earlier run is read as this one's.
+    // Each run its own log, so nothing of an earlier run is read as this one's. `log.txt`,
+    // `trace-*` and `inputs.txt` are an earlier version's.
     for entry in std::fs::read_dir(&dir)?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if (name.starts_with("log-") || name.starts_with("trace-") || name == "log.txt") && entry.path() != log {
+        let old = name.starts_with("log-") || name.starts_with("trace-") || name == "log.txt" || name == "inputs.txt";
+        if old && entry.path() != log {
             remove(&entry.path())?;
         }
     }
     let out = std::fs::File::create(log)?;
+    let mut command = guest_command(root, &tree, intro);
+    command.stdin(Stdio::null()).stdout(out.try_clone()?).stderr(out);
+    Ok(Prepared { command, copied })
+}
+
+/// The snapshot's guest build: its own cargo target, and the same features as the real guest
+/// build, whose HK_INTRO the intro stage sets only later.
+fn guest_command(root: &Path, tree: &Path, intro: bool) -> Command {
     let mut command = Command::new(root.join(".venv/bin/python"));
     command
         .arg(tree.join("host/build_guest.py"))
         .arg("--no-prepass")
-        .current_dir(&tree)
-        .env("CARGO_TARGET_DIR", dir.join("target"))
-        .stdin(Stdio::null())
-        .stdout(out.try_clone()?)
-        .stderr(out);
-    // The same features as the real guest build, whose HK_INTRO the intro stage sets later.
+        .current_dir(tree)
+        .env("CARGO_TARGET_DIR", root.join(DIR).join("target"));
     if intro {
         command.env("HK_INTRO", "1");
     } else {
         command.env_remove("HK_INTRO");
     }
-    Ok((command, copied, cook_records(&tree)))
-}
-
-/// The bytes of the cook's records under `root`, as one digest; `None` when one is missing.
-fn cook_records(root: &Path) -> Option<String> {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    for rel in COOK_RECORDS {
-        hasher.update(std::fs::read(root.join(rel)).ok()?);
-    }
-    Some(format!("{:x}", hasher.finalize()))
+    command
 }
 
 impl Prelink {
     /// At a phase boundary: an error if the prelink has finished with a stop, otherwise nothing.
+    /// With `Wait` (the command on its own), an error on anything but a clean link.
     pub(crate) fn check(&mut self, at: At) -> Result<()> {
-        if at == At::AfterCook && self.cook_unchanged.is_none() {
-            let before = self.cook_before.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            self.cook_unchanged = Some(before.is_some() && before == cook_records(&self.root));
-        }
-        if at == At::Wait {
-            // The command has no cook: the snapshot's data is the data.
-            self.cook_unchanged = Some(true);
-        }
         if self.verdict.is_none() && !self.done {
             self.poll(at);
         }
-        let Some(verdict) = &self.verdict else { return Ok(()) };
-        let stop = match verdict.outcome {
-            Outcome::Pass => false,
-            Outcome::Stop => true,
-            Outcome::StopIfCookUnchanged => match self.cook_unchanged {
-                None => return Ok(()),
-                Some(unchanged) => unchanged,
-            },
+        let Some(verdict) = &self.verdict else {
+            return match at {
+                At::Wait => Err("the guest link before the cook did not run; see the lines above".into()),
+                _ => Ok(()),
+            };
         };
+        let stop = verdict.outcome == Outcome::Stop;
         if !self.done {
             self.done = true;
-            let rule = match (&verdict.outcome, stop) {
-                (Outcome::StopIfCookUnchanged, false) => format!("{}, but the cook changed its outputs", verdict.rule),
-                _ => verdict.rule.clone(),
-            };
-            let seconds = self.start.elapsed().as_secs_f64();
-            note(&format!("{} ({rule})", if stop { "stop" } else { "pass" }));
+            let word = if stop { "stop" } else { "pass" };
+            note(&format!("{word} ({})", verdict.rule));
             self.append(serde_json::json!({
-                "time": now(), "verdict": if stop { "stop" } else { "pass" }, "rule": rule,
-                "seconds": tenths(seconds), "detail": verdict.detail,
+                "time": now(), "verdict": word, "rule": verdict.rule,
+                "seconds": tenths(self.start.elapsed().as_secs_f64()), "detail": verdict.detail,
             }));
         }
-        if !stop {
-            return Ok(());
+        if stop {
+            return Err(format!(
+                "the guest link before the cook was refused ({}); the full log is {}. \
+                 HK_PRELINK=0 builds without this check.\n{}",
+                verdict.rule,
+                self.log.display(),
+                verdict.detail
+            )
+            .into());
         }
-        Err(format!(
-            "the guest link before the cook was refused ({}); the full log is {}. \
-             HK_PRELINK=0 builds without this check.\n{}",
-            verdict.rule,
-            self.log.display(),
-            verdict.detail
-        )
-        .into())
+        if at == At::Wait && verdict.outcome != Outcome::Linked {
+            return Err(format!(
+                "the guest link failed ({}); the full log is {}:\n{}",
+                verdict.rule,
+                self.log.display(),
+                verdict.detail
+            )
+            .into());
+        }
+        Ok(())
     }
 
     /// Look at the background half; at `BeforeCook` and `GuestStep` give up on one not done.
     fn poll(&mut self, at: At) {
-        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = lock(&self.slot);
         let status = match &mut *slot {
             Slot::Preparing if matches!(at, At::BeforeCook | At::GuestStep) => {
                 // The background half sees this and never starts the link.
@@ -316,7 +297,7 @@ impl Prelink {
             }
             Slot::Preparing if at == At::Wait => {
                 drop(slot);
-                while matches!(*self.slot.lock().unwrap_or_else(|e| e.into_inner()), Slot::Preparing) {
+                while matches!(*lock(&self.slot), Slot::Preparing) {
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
                 return self.poll(at);
@@ -350,7 +331,7 @@ impl Prelink {
                 self.forget_pid();
                 let log = std::fs::read_to_string(&self.log).unwrap_or_default();
                 self.verdict = Some(if status.success() {
-                    Verdict { outcome: Outcome::Pass, rule: "linked and published".into(), detail: String::new() }
+                    Verdict { outcome: Outcome::Linked, rule: "linked and published".into(), detail: String::new() }
                 } else {
                     classify(&log, &Known::read(&self.root, &self.root.join(DIR).join("tree")))
                 });
@@ -386,7 +367,7 @@ impl Prelink {
 impl Drop for Prelink {
     /// A build that ends before the guest step leaves no guest build running behind it.
     fn drop(&mut self) {
-        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = lock(&self.slot);
         if let Slot::Running(child) = std::mem::replace(&mut *slot, Slot::Abandoned) {
             stop_group(child);
             drop(slot);
@@ -516,10 +497,8 @@ fn classify(log: &str, known: &Known) -> Verdict {
             return pass(format!("{rule}, which the cook may change"), text_at(at));
         }
     }
-    let stops = STOPS.iter().map(|s| (s, Outcome::Stop));
-    let conditional = STOPS_IF_COOK_UNCHANGED.iter().map(|s| (s, Outcome::StopIfCookUnchanged));
-    for ((pattern, rule), outcome) in stops.chain(conditional) {
-        let Some(at) = lines.iter().position(|l| l.contains(pattern)) else { continue };
+    let (pattern, rule) = STOP;
+    if let Some(at) = lines.iter().position(|l| l.contains(pattern)) {
         let detail = text_at(at);
         if detail.split(|c: char| c.is_whitespace() || "\"'(),:".contains(c)).any(|token| {
             token.starts_with("data/") || known.data_dirs.iter().any(|dir| token.starts_with(dir.as_str()))
@@ -542,7 +521,7 @@ fn classify(log: &str, known: &Known) -> Verdict {
         if let Some(name) = computed {
             return pass(format!("{rule}, naming the cook-assigned module {name}"), detail);
         }
-        return Verdict { outcome, rule: (*rule).into(), detail };
+        return Verdict { outcome: Outcome::Stop, rule: rule.into(), detail };
     }
     // Not a refusal it can attribute to code: the last lines say what it was.
     pass("failed on something else".into(), lines[lines.len().saturating_sub(8)..].join("\n"))
@@ -565,7 +544,8 @@ fn spawn_low(command: &mut Command) -> std::io::Result<Child> {
     // SAFETY: getpriority(2) and setpriority(2) are async-signal-safe and touch only the child.
     unsafe {
         command.pre_exec(|| {
-            // Never below the driver's own niceness: raising priority back needs root.
+            // At least NICENESS, and never less nice than the driver already is: a process cannot
+            // lower its niceness without root, so setpriority would fail.
             let nice = libc::getpriority(libc::PRIO_PROCESS, 0).max(NICENESS);
             if libc::setpriority(libc::PRIO_PROCESS, 0, nice) != 0 {
                 return Err(std::io::Error::last_os_error());
@@ -576,11 +556,24 @@ fn spawn_low(command: &mut Command) -> std::io::Result<Child> {
     command.spawn()
 }
 
-/// Stop a running prelink and everything it started (cargo, rustc, the publisher).
+/// Stop a running prelink and everything it started (cargo, rustc, the publisher): SIGTERM, five
+/// seconds, then SIGKILL.
 fn stop_group(mut child: Child) {
+    let group = -(child.id() as i32);
     if let Ok(None) = child.try_wait() {
         // SAFETY: kill(2) on the process group this driver started; no memory is shared.
-        unsafe { libc::kill(-(child.id() as i32), libc::SIGTERM) };
+        unsafe { libc::kill(group, libc::SIGTERM) };
+        let exited = (0..50).any(|_| {
+            let done = !matches!(child.try_wait(), Ok(None));
+            if !done {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            done
+        });
+        if !exited {
+            // SAFETY: as above, for a group that ignored SIGTERM.
+            unsafe { libc::kill(group, libc::SIGKILL) };
+        }
     }
     let _ = child.wait();
 }
@@ -749,9 +742,15 @@ mod tests {
     }
 
     #[test]
-    fn a_layout_refusal_stops_only_if_the_cook_changed_nothing() {
-        let log = "psoxide-pgo: the layout profile binds 91.0% of the hot text, under the 98% it needs";
-        assert_eq!(outcome(log), Outcome::StopIfCookUnchanged);
+    fn only_the_resident_call_stops() {
+        for log in [
+            "psoxide-pgo: the layout profile binds 91.0% of the hot text, under the 98% it needs",
+            "psoxide-pgo: the layout's recorded placement does not match",
+            "Error: unapproved caller hk_psx::x::y",
+            "Error: unsupported resident binding hk_psx::x at 0x80010000",
+        ] {
+            assert_eq!(outcome(log), Outcome::Pass, "{log}");
+        }
     }
 
     #[test]
@@ -816,8 +815,6 @@ mod tests {
             start: Instant::now(),
             root: root.to_owned(),
             log: root.join("log"),
-            cook_before: Arc::new(Mutex::new(None)),
-            cook_unchanged: None,
             verdict: None,
             done: false,
         }
@@ -861,25 +858,39 @@ mod tests {
     }
 
     #[test]
-    fn a_layout_stop_waits_for_the_cook_and_holds_only_if_it_changed_nothing() {
-        let root = temp("layout");
-        write(&root.join(DIR).join("x"), "");
-        for (records_after, stops) in [("same", true), ("recooked", false)] {
-            for rel in COOK_RECORDS {
-                write(&root.join(rel), "same");
-            }
-            let mut prelink = prelink_at(&root, Slot::Abandoned);
-            *prelink.cook_before.lock().unwrap() = cook_records(&root);
-            prelink.verdict = Some(Verdict {
-                outcome: Outcome::StopIfCookUnchanged,
-                rule: "layout profile bind".into(),
-                detail: String::new(),
-            });
-            assert!(prelink.check(At::Boundary).is_ok(), "held until the cook is done");
-            write(&root.join(COOK_RECORDS[1]), records_after);
-            assert_eq!(prelink.check(At::AfterCook).is_err(), stops, "{records_after}");
-        }
+    fn the_command_fails_on_anything_but_a_clean_link() {
+        let root = temp("wait");
+        std::fs::create_dir_all(root.join(DIR)).unwrap();
+        let run = |verdict: Option<Verdict>, slot: Slot| {
+            let mut prelink = prelink_at(&root, slot);
+            let ran = verdict.is_some();
+            prelink.verdict = verdict;
+            prelink.done = !ran;
+            prelink.check(At::Wait).is_ok()
+        };
+        let verdict = |outcome| Some(Verdict { outcome, rule: "r".into(), detail: String::new() });
+        assert!(run(verdict(Outcome::Linked), Slot::Abandoned));
+        assert!(!run(verdict(Outcome::Pass), Slot::Abandoned), "failed on something else");
+        assert!(!run(verdict(Outcome::Stop), Slot::Abandoned));
+        assert!(!run(None, Slot::Failed("no snapshot".into())), "could not run");
+        // A boundary in a build passes the same failure on.
+        let mut prelink = prelink_at(&root, Slot::Abandoned);
+        prelink.verdict = verdict(Outcome::Pass);
+        assert!(prelink.check(At::Boundary).is_ok());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_guest_command_carries_the_intro_feature_as_the_real_build_will() {
+        let env = |intro| {
+            let command = guest_command(Path::new("/r"), Path::new("/r/tree"), intro);
+            command.get_envs().find(|(k, _)| *k == "HK_INTRO").map(|(_, v)| v.map(|v| v.to_owned()))
+        };
+        assert_eq!(env(true), Some(Some("1".into())));
+        assert_eq!(env(false), Some(None), "removed, whatever the driver's own environment holds");
+        let command = guest_command(Path::new("/r"), Path::new("/r/tree"), false);
+        let target = command.get_envs().find(|(k, _)| *k == "CARGO_TARGET_DIR").and_then(|(_, v)| v);
+        assert_eq!(target, Some(std::ffi::OsStr::new("/r/.hkpsx/prelink/target")));
     }
 
     #[test]
