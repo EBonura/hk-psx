@@ -191,6 +191,7 @@ fn prepare(root: &Path, log: &Path, intro: bool) -> Result<Prepared> {
     std::fs::create_dir_all(&tree)?;
     // A prelink a killed driver left running would write the tree under this one.
     stop_leftover(&dir, &tree);
+    prune(&dir, &tree)?;
     let copied = snapshot(root, &tree)?;
     // An empty repository of its own: the SDK's gate reads its root and the paths under it from
     // `git rev-parse --show-toplevel`, which would otherwise find the checkout around the snapshot.
@@ -606,6 +607,47 @@ fn stop_leftover(dir: &Path, tree: &Path) {
     unsafe { libc::kill(-pid, libc::SIGKILL) };
 }
 
+/// The most the prelink's cargo target may hold before it is dropped whole (about twice a warm one,
+/// measured at 455 MB): cargo never removes the artifacts of a tool or SDK revision it no longer
+/// builds. The next prelink after a drop builds cold and may be abandoned at the guest step.
+const TARGET_CAP: u64 = 1 << 30;
+
+/// Keep what a warm prelink reuses and drop what only grows. In the snapshot's `build/`, the
+/// publisher's `shared-publication-*` directories (one per run, kept as evidence the prelink never
+/// reads) and the content-named linker scripts and orders (`*-<16 hex>.ld`, `.order`), which each
+/// run writes before cargo reads them; the maps, images and chunks it overwrites in place stay, as
+/// a cargo with nothing to relink rewrites none of them. The cargo target goes whole past
+/// `TARGET_CAP`. Everything removed is under `dir`, and nothing is followed through a link.
+fn prune(dir: &Path, tree: &Path) -> Result<()> {
+    for entry in std::fs::read_dir(tree.join("build")).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let hashed = name
+            .rsplit_once('.')
+            .and_then(|(stem, _)| stem.rsplit_once('-'))
+            .is_some_and(|(_, tail)| tail.len() == 16 && tail.bytes().all(|b| b.is_ascii_hexdigit()));
+        if name.starts_with("shared-publication-") || hashed {
+            remove(&entry.path())?;
+        }
+    }
+    let target = dir.join("target");
+    if size(&target) > TARGET_CAP {
+        note(&format!("dropping its cargo target ({} MB), the next link builds cold", size(&target) >> 20));
+        remove(&target)?;
+    }
+    Ok(())
+}
+
+/// The bytes of the files under `path`, links not followed.
+fn size(path: &Path) -> u64 {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => {
+            std::fs::read_dir(path).into_iter().flatten().flatten().map(|entry| size(&entry.path())).sum()
+        }
+        Ok(meta) => meta.len(),
+        Err(_) => 0,
+    }
+}
+
 /// Bring `tree` in line with `root`: every top-level entry but the linked, uncopied and build ones,
 /// a removed one removed. Returns how many files it cloned.
 fn snapshot(root: &Path, tree: &Path) -> Result<usize> {
@@ -691,12 +733,25 @@ fn sync(src: &Path, dst: &Path, rel: &str) -> Result<usize> {
         }
         remove(dst)?;
     }
-    crate::cook_store::clone_file(src, dst)?;
-    // clonefile keeps the source's times; a fallback copy does not.
-    if std::fs::metadata(dst)?.modified()? != meta.modified()? {
-        std::fs::File::options().write(true).open(dst)?.set_modified(meta.modified()?)?;
-    }
+    clone(src, dst)?;
     Ok(1)
+}
+
+/// clonefile(2), which keeps the source's times, and no fallback: on a volume without clones the
+/// snapshot would be a full copy of the checkout and its cook (gigabytes), so the prelink is off.
+fn clone(src: &Path, dst: &Path) -> Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let from = std::ffi::CString::new(src.as_os_str().as_bytes())?;
+    let to = std::ffi::CString::new(dst.as_os_str().as_bytes())?;
+    // SAFETY: both pointers are NUL-terminated strings that outlive the call.
+    if unsafe { libc::clonefile(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    if matches!(error.raw_os_error(), Some(libc::EXDEV | libc::ENOTSUP)) {
+        return Err(format!("the volume has no file clones ({error}), so the snapshot would be a full copy").into());
+    }
+    Err(format!("clonefile {} -> {}: {error}", src.display(), dst.display()).into())
 }
 
 fn remove(path: &Path) -> Result<()> {
@@ -942,6 +997,44 @@ mod tests {
         assert_eq!(text.lines().count(), HISTORY_LINES);
         assert!(text.starts_with("{\"n\":3}"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prune_drops_what_only_grows() {
+        let dir = temp("prune");
+        let tree = dir.join("tree");
+        let kept = ["build/hk-psx.map", "build/chunks/art_0.raw", "build/psoxide-dev-target/CACHEDIR.TAG", "data/x.rs"];
+        for kept in kept {
+            write(&tree.join(kept), "kept");
+        }
+        for gone in [
+            "build/shared-publication-abc/images/x",
+            "build/hk-psx-ovl-7fc1251a5e6dbdeb.ld",
+            "build/hot-text-321af12d9c60487e.order",
+        ] {
+            write(&tree.join(gone), "gone");
+        }
+        write(&dir.join("target/release/x"), "warm");
+        // A link out of the prelink's directory is removed as a link, never followed.
+        let outside = temp("prune-outside");
+        write(&outside.join("keep.txt"), "outside");
+        std::os::unix::fs::symlink(&outside, tree.join("build/shared-publication-link")).unwrap();
+        prune(&dir, &tree).unwrap();
+        for kept in kept {
+            assert!(tree.join(kept).is_file(), "{kept}");
+        }
+        assert!(!tree.join("build/shared-publication-abc").exists());
+        assert!(!tree.join("build/hk-psx-ovl-7fc1251a5e6dbdeb.ld").exists());
+        assert!(!tree.join("build/hot-text-321af12d9c60487e.order").exists());
+        assert!(std::fs::symlink_metadata(tree.join("build/shared-publication-link")).is_err());
+        assert!(outside.join("keep.txt").is_file(), "nothing outside is touched");
+        assert!(dir.join("target/release/x").is_file(), "a target under the cap stays warm");
+        // Past the cap the target goes whole (a sparse file counts its length).
+        std::fs::File::create(dir.join("target/big")).unwrap().set_len(TARGET_CAP + 1).unwrap();
+        prune(&dir, &tree).unwrap();
+        assert!(!dir.join("target").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     #[test]
