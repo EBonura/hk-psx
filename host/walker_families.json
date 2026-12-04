@@ -25,7 +25,7 @@
         "anticipate": "Attack",
         "cooldown": "Land"
       },
-      "interpreter": false,
+      "interpreter": true,
       "collide_state": "Lunge"
     }
   ]
