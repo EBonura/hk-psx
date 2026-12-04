@@ -1294,7 +1294,7 @@ impl BuildMode {
 /// broken table fails the build in seconds instead of at the step (which still checks it too).
 fn preflight(root: &Path) -> Result<()> {
     let start = std::time::Instant::now();
-    // scene-sfx: the spell rows close the event catalogue, in SPELLS order (both constants).
+    // scene-sfx: the spell rows are consecutive in the event catalogue, in SPELLS order (both constants).
     hk_cook::scene_sfx::check_spell_rows()?;
     // build_guest.py: the scene core window is the ABI's (HK_CORE_WINDOW_BYTES).
     python_step_module(root, "stack_budget", "check_core_window")?;
