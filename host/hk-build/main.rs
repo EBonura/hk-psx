@@ -1162,6 +1162,12 @@ fn intro_plan(options: &Options, shipping: bool) -> IntroPlan {
     }
 }
 
+/// Whether the guest build will link the intro (`intro_stage` sets HK_INTRO only later), so the
+/// guest link before the cook (prelink.rs) links what the real one will.
+fn links_intro(root: &Path, options: &Options) -> bool {
+    intro_plan(options, shipping_guest()) != IntroPlan::Without && intro::cooked(root).is_some()
+}
+
 /// The opening movies for a disc that carries them: cooked here when they are
 /// not yet, and the player compiled into `data/intro.exe` for the guest build.
 fn intro_stage(root: &Path, plan: IntroPlan) -> Result<Option<disc::Intro>> {
@@ -1321,8 +1327,11 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     prepare_tools(root, options)?;
     // The guest link and publication from the last cook's data, beside everything up to the guest
     // step (host/hk-build/prelink.rs): a refusal of code stops the build at the next phase boundary.
-    let mut prelink =
-        if mode == BuildMode::Normal && !options.telemetry { prelink::start(root) } else { None };
+    let mut prelink = if mode == BuildMode::Normal && !options.telemetry {
+        prelink::start(root, links_intro(root, options))
+    } else {
+        None
+    };
     if mode.runs_guest() {
         // The host test modules that read nothing the cook writes (tests/before_cook.txt), so a
         // code regression fails the build here rather than after the cook; the rest run below.
@@ -1330,7 +1339,7 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
         preflight(root)?;
         host_tests::run(root, host_tests::Suite::BeforeCook)?;
     }
-    prelink::boundary(&mut prelink, prelink::At::Boundary)?;
+    prelink::boundary(&mut prelink, prelink::At::BeforeCook)?;
     prepare_cook(root, options)?;
     if !mode.runs_guest() {
         return Ok(());
@@ -1351,7 +1360,7 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     let asset_hit = assets_cached(root, options.recook)?;
     phase("cook store publish");
     cook_store_publish(root, asset_hit);
-    prelink::boundary(&mut prelink, prelink::At::Boundary)?;
+    prelink::boundary(&mut prelink, prelink::At::AfterCook)?;
     phase("FSM banks, boot art, module tables, scene specs");
     // Every HKFSM03 bank the guest links: the enemies' original graphs and the scene scripts.
     hk_fsm_cook::cook3::cook_all(root).map_err(|e| e.to_string())?;
@@ -3129,7 +3138,9 @@ fn main() {
         "cook" => build(&root, &options, BuildMode::CookOnly),
         "build" => build(&root, &options, BuildMode::Normal),
         // The guest link before the cook on its own: a code change against the last cook, in minutes.
-        "prelink" => prelink::boundary(&mut prelink::start(&root), prelink::At::Wait),
+        "prelink" => {
+            prelink::boundary(&mut prelink::start(&root, links_intro(&root, &options)), prelink::At::Wait)
+        }
         "test-split" => prepare_tools(&root, &options).and_then(|()| host_tests::classify(&root)),
         "pgo" => build(&root, &options, BuildMode::Pgo),
         "validate" => validate(&root, &options),
