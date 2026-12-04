@@ -31,6 +31,12 @@ Families:
               `EnemyKillShake`; the third breaks and sends `AverageShake`.
   FLOOR_OPEN  `break_floor` 72a2d729 (Crossroads_09, the Mawlek wall): any
               `Nail Attack` trigger enter, no range and no attack-type gate.
+  COLLAPSE    `collapse small` 95e9468b. No hits: the Knight touching its own
+              solid box (`Collision2dEvent` tag Player) starts `Split`, which
+              tilts and drops the two planks once (Rotate, then Translate, in
+              Self space) and waits 0.4 s; `Break` then takes the box and every
+              solid under it away and sends `AverageShake`. The nail and spells
+              do nothing to it.
 """
 import math
 from pathlib import Path
@@ -41,6 +47,7 @@ FAMILY_WALL = 1
 FAMILY_WALL_TK2D = 2
 FAMILY_FLOOR = 3
 FAMILY_FLOOR_OPEN = 4
+FAMILY_COLLAPSE = 5
 
 # State indices come from the top of the scene's Breakable range.
 TOP_STATE = breakables.MAX_SCENE_BREAKABLES - 1
@@ -71,6 +78,19 @@ FLOOR_MASK_CHILD = 'msk_generic'
 FLOOR_STRIKE_OFFSET = (0.0, -2.0)
 # The `fade` FSM on Crossroads_09's `msk_generic`: HIT -> iTweenFadeTo 0.4 s.
 FLOOR_MASK_FADE_SECONDS = 0.4
+# The cracked floor's two planks, as `Initiate` finds them.
+FLOOR_PLANKS = ('floor 1', 'floor 2')
+
+# `collapse small` `Split`, one stage as its actions run: the two Rotates, then
+# the two Translates (both Space.Self, enum 1 in the action data), at their
+# float32 values. `Idle` finds the planks as `floor1` and `floor2`.
+COLLAPSE_SPLIT = (('floor1', 0.0, -7.0), ('floor2', 0.0, 4.0),
+                  ('floor1', -0.25, 0.0), ('floor2', -0.20000000298023224, 0.0))
+COLLAPSE_PLANKS = ('floor1', 'floor2')
+# `Split` ends in `Wait 0.4`.
+COLLAPSE_SPLIT_TICKS = 24
+# `Break` activates its `Strike Nail R` child where it stands.
+COLLAPSE_STRIKE_CHILD = 'Strike Nail R'
 
 # Scene sound events (host/scene_sfx.py rows) each family plays.
 SOUNDS = {
@@ -78,6 +98,7 @@ SOUNDS = {
     FAMILY_WALL_TK2D: {'hit': ('breakable_wall_hit_1', 'breakable_wall_hit_2'), 'break': ('breakable_wall_death', 'secret_discovered')},
     FAMILY_FLOOR: {'hit': ('barrel_death_1',), 'break': ('breakable_wall_death', 'barrel_death_1')},
     FAMILY_FLOOR_OPEN: {'hit': ('barrel_death_1',), 'break': ('breakable_wall_death', 'barrel_death_1')},
+    FAMILY_COLLAPSE: {'hit': ('breakable_wall_hit_1', 'breakable_wall_hit_2'), 'break': ('breakable_wall_death',)},
 }
 
 
@@ -202,10 +223,11 @@ def _sprite_box(source, sc, renderer):
     return x0, y0, x1, y1
 
 
-def floor_sag(source, sc, parts):
-    """World quads of each sagging plank after hit 1 and after hit 2.
+def floor_sag(source, sc, parts, planks=FLOOR_PLANKS, sag=FLOOR_SAG):
+    """World quads of each sagging plank after each stage of `sag`: a cracked
+    floor's hit 1 and hit 2, or a collapsing floor's one `Split`.
 
-    Replays `Hit 1` and `Hit 2` on a copy of each plank's local transform:
+    Replays the stages on a copy of each plank's local transform:
     `Translate(v, Space.Self)` moves the world position by the rotation-only
     chain applied to v (scale is ignored, which is why the doubly negative
     Fungus1_08 floor sags away from its Hero Range), and `Rotate(e, Self)` is
@@ -214,7 +236,7 @@ def floor_sag(source, sc, parts):
     with only x and y, and the renderer source it moves.
     """
     state = {}
-    for name in ('floor 1', 'floor 2'):
+    for name in planks:
         gid = parts.get(name)
         if gid is None:
             raise ValueError(f'cracked floor has no {name!r} child')
@@ -231,7 +253,7 @@ def floor_sag(source, sc, parts):
                        'position': [p['x'], p['y'], p['z']], 'rotation': _quat(t), 'scale': (s['x'], s['y'], s['z']),
                        'renderer': sc.sid(renderer[0][0]), 'box': _sprite_box(source, sc, renderer[0][1])}
     stages = {name: [] for name in state}
-    for ops in FLOOR_SAG:
+    for ops in sag:
         for name, dy, angle in ops:
             part = state[name]
             if dy:
@@ -318,6 +340,29 @@ def _floor(source, sc, record):
             'subtree': sorted(sc.sid(g) for g in _descendants(sc, gid))}
 
 
+def _collapse(source, sc, record):
+    """A collapsing floor as a one-hit secret the Knight's touch breaks.
+
+    `hits` is 1 and its stage-1 sag is the `Split` pose, which the guest draws
+    for the 0.4 s between the touch and the break. The touch box is the
+    record's own solid box, so it rides in the object bounds like any hit box.
+    """
+    gid = record['gid']
+    parts = _children(sc, gid)
+    sag = floor_sag(source, sc, parts, COLLAPSE_PLANKS, (COLLAPSE_SPLIT,))
+    strike = parts.get(COLLAPSE_STRIKE_CHILD)
+    origin = sc.point(strike if strike is not None else gid)
+    return {'family': FAMILY_COLLAPSE, 'hits': 1, 'facing': 0, 'spell': False, 'hero_range': None,
+            'lockout_ticks': COLLAPSE_SPLIT_TICKS,
+            'off_renderer_sources': _renderers(sc, _descendants(sc, gid)),
+            'moving': [{'renderer': sag[name]['renderer'], 'stages': sag[name]['stages']} for name in COLLAPSE_PLANKS],
+            'collider_sources': list(record['solid_collider_sources']),
+            'camera_lock_sources': [],
+            'strike_origin': [origin[0], origin[1]],
+            'uncovers': [],
+            'subtree': sorted(sc.sid(g) for g in _descendants(sc, gid))}
+
+
 def secret_states(sc):
     """FSM source -> state index for every hidden wall and cracked floor.
 
@@ -325,11 +370,13 @@ def secret_states(sc):
     object), in source id order from the top of the scene's range down, so a
     secret's state and so its save item do not move when another one is
     refused, and host/reveal_masks.py can name a driver without recognizing
-    the whole secret.
+    the whole secret. Collapsing floors are numbered after every wall and
+    floor, so adding their family moved no earlier secret's state or save item.
     """
     if hasattr(sc, '_secret_states'):
         return sc._secret_states
     found = []
+    collapses = []
     for index, (typ, tree) in sorted(sc.objects.items()):
         if typ != 'PlayMakerFSM' or not tree['m_Enabled']:
             continue
@@ -339,8 +386,11 @@ def secret_states(sc):
         try:
             if breakables.hidden_wall_shape(tree['fsm']) or breakables.cracked_floor_shape(tree['fsm']):
                 found.append(sc.sid(index))
+            elif breakables.collapse_floor_shape(tree['fsm']):
+                collapses.append(sc.sid(index))
         except ValueError:
             continue
+    found += collapses
     breakable_count = len([o for o in sc.file.objects.values()
                            if o.type.name == 'MonoBehaviour' and sc.source.typename(o) == 'Breakable'])
     if breakable_count + len(found) > breakables.MAX_SCENE_BREAKABLES:
@@ -376,16 +426,19 @@ def secret_drivers(sc):
 
 
 def secret_sources(source, sc, bounds=None, errors=None):
-    """Every hidden wall and cracked floor of the scene, as a secret record.
+    """Every hidden wall, cracked floor and collapsing floor of the scene, as a secret record.
 
     `bounds` keeps the ones whose hit box or hero range touches a region, the
     way breakable_sources filters. State indices are assigned over the whole
     scene first so every region numbers an instance the same.
     """
     found = []
-    for recognize, build in ((breakables.hidden_walls, _wall), (breakables.cracked_floors, _floor)):
+    families = ((lambda sc, errors: breakables.hidden_walls(sc, errors=errors, contract=False), _wall),
+                (lambda sc, errors: breakables.cracked_floors(sc, errors=errors, contract=False), _floor),
+                (lambda sc, errors: breakables.collapse_floors(sc, errors=errors), _collapse))
+    for recognize, build in families:
         refused = []
-        for record in recognize(sc, errors=refused, contract=False):
+        for record in recognize(sc, refused):
             try:
                 secret = build(source, sc, record)
             except ValueError as error:
@@ -428,7 +481,8 @@ def bind_secrets(records, draws, edges):
 # ------------------------------------------------------------------ particles
 #
 # What each family plays, per stage of its FSM: 0 the break, 1 and 2 a floor's
-# `Hit 1` and `Hit 2`, 3 a wall's every surviving hit. Entries are
+# `Hit 1` and `Hit 2` (1 a collapsing floor's `Split`), 3 a wall's every
+# surviving hit. Entries are
 # ('child', FindChild name, Emit count or None for Play), ('create', state)
 # for the state's CreateObject prefabs and ('pool', state) for its
 # SpawnObjectFromGlobalPool ones; only prefabs carrying a ParticleSystem
@@ -449,6 +503,10 @@ def emitter_plan(family, facing):
     if family == FAMILY_FLOOR:
         return {stage: [('child', f'{name} {stage or 3}', None) for name in ('Dust Hit', 'Pt Bits', 'Pt Wood')]
                 for stage in (1, 2, 0)}
+    if family == FAMILY_COLLAPSE:
+        # `Split` plays its `Dust` (`Dust Collapse Small`), `Break` plays `Pt
+        # Rocks`; `Dust Break Floor` is moved but never played.
+        return {1: [('child', 'Dust Collapse Small', None)], 0: [('child', 'Pt Rocks', None)]}
     return {1: [('child', 'Dust Hit 1', None)], 2: [('child', 'Dust Hit 2', None)],
             0: [('child', 'Dust Hit 3', None), ('child', 'Dust Break 1', None), ('child', 'Dust Break 2', None)]}
 

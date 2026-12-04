@@ -539,8 +539,9 @@ def recognize_placement(sc, actor):
             ' for good once the fight is won. BG CLOSE reaches the other three and moves'
             ' nothing: they are open on the first frame, so host/cook.py bakes no terrain for'
             ' them and the arena never seals at its ends.',
-            'The three pre-battle Zombies are recorded rather than admitted, so KILL ALL ENEMIES'
-            ' has no target; the arena counts only the boss, as the source does.',
+            "The three pre-battle Zombies are admitted through Crossroads_10's actor bank and"
+            ' KILL ALL ENEMIES removes them with no corpse or Geo; the arena counts only the'
+            ' boss, as the source does.',
             'The Hitter overlay plays its attack clip on the body rather than as a second draw,'
             ' and its DamageHero trigger is reproduced as a box.',
             'The barrels fall and hurt. What the barrel does not do is spin, vary its scale or'

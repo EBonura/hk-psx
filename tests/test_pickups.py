@@ -33,6 +33,15 @@ class TableTests(unittest.TestCase):
         self.assertIn('grant:Grant::CityKey,chest:255,after_false_knight:true,after_arena:false,after_hornet:false,after_hunter:false,first:4,count:7,fps:1920,scale:60692,fling:None,name:"City Crest"', text)
         self.assertIn('pub static BASES:&[(u16,u16,u16)]=&[(1,1,40),(2,2,52)];', text)
         self.assertIn('pub static HIDE:&[(u16,&[u16])]=&[(1,&[3])];', text)
+        self.assertIn('name:"City Crest",released_by:0}', text)
+
+    def test_the_egg_sac_frees_the_rancid_egg(self):
+        path = ROOT / 'data/pickups.rs'
+        if not path.is_file() or 'released_by' not in path.read_text():
+            self.skipTest('pickups are not cooked with corpse shinies; the build cooks them')
+        # Crossroads_50 (scene 42): the Egg Sac's HealthManager is level81:4050 (data/actor_persistence.rs).
+        self.assertRegex(path.read_text(), r'Pickup\{scene:42,[^}]*grant:Grant::RancidEgg,[^}]*'
+                                           r'name:"Rancid Egg",released_by:4050\}')
 
     def test_the_cooked_table_holds_the_false_knights_200_geo_and_the_crest(self):
         path = ROOT / 'data/pickups.rs'
@@ -52,7 +61,8 @@ class RuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='hk-pickups-test-') as temp:
             (Path(temp) / 'game').mkdir()
             (Path(temp) / 'data').mkdir()
-            if cooked.is_file():
+            # A table cooked before `released_by` does not compile against the runtime: the fixture then.
+            if cooked.is_file() and 'released_by' in cooked.read_text():
                 text = cooked.read_text()
             else:
                 metadata = fake_metadata()
@@ -61,7 +71,10 @@ class RuntimeTests(unittest.TestCase):
                          'frames': [25], 'fps': 1.0, 'scale': 60692, 'fling_from': None}
                 held = dict(piece, source='level46:1', touch=False, grant=['charm', 6], chest=0, name='Fury of the Fallen',
                             reach=[5.5, 10.5, 8.0, 11.0], frames=[26], fling_from=[6.7, 12.5])
-                metadata['regions'][1]['pickups']['pickups'] += [piece, held]
+                egg = dict(piece, source='sharedassets81.assets:45', touch=False, grant=['rancid_egg', 0],
+                           name='Rancid Egg', reach=[20.0, 3.0, 21.7, 3.3], frames=[27], fling_from=[20.8, 4.4],
+                           released_by=4050)
+                metadata['regions'][1]['pickups']['pickups'] += [piece, held, egg]
                 text = pickups.rust(metadata)
             (Path(temp) / 'data/pickups.rs').write_text(text)
             binary = Path(temp) / 'pickups-tests'
@@ -69,7 +82,8 @@ class RuntimeTests(unittest.TestCase):
             built = subprocess.run(['rustc', '--edition=2021', '-Awarnings', '--test', str(ROOT / 'tests/pickups_runtime.rs'),
                                     '-o', str(binary), *externs()], env=env, capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            run = subprocess.run([str(binary)], capture_output=True, text=True)
+            # One thread, as on the console: `release` and `enter_scene` share a static.
+            run = subprocess.run([str(binary), '--test-threads=1'], capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
 

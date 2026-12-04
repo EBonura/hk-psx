@@ -21,6 +21,15 @@
 //! `Cheer Pause` and `Recover Pause` `Idle`; `Beckon`; `Cheer?` `Cheer`; `Gift
 //! Anim` `Gift`, which `Recover` and the last reward let run on).
 //!
+//! The grubs freed so far sit in the room's background (`Grub Saved N`,
+//! `GrubBGControl`; host/grubfather.py reads its IL): a home shows when its
+//! number is at most `grubsCollected` at the scene load, bounces (`Home Bounce`,
+//! a loop), and waves (`Home Wave` once, then the bounce from its start) when the
+//! Knight enters its `Wave Region` and it is not already waving. `Homes` is that,
+//! `homes_prepare` and `HomeDraws` draw them at their own depth from the room's
+//! scene bank. Their idle and wave sounds are not reproduced, and they are drawn
+//! over the background scenery rather than sorted into it.
+//!
 //! Not reproduced: `Fat` (nothing in the port sets `fatGrubKing`), the dream
 //! dialogue, `StoryRecord_visited`.
 use crate::pickups::Grant;
@@ -32,7 +41,81 @@ pub enum Reward {
     /// An item and the message that names it ("" for none).
     Item(Grant, &'static str),
 }
+/// A freed grub's home (`Grub Saved N`), as host/grubfather.py `home_sources` reads it.
+#[derive(Clone, Copy)]
+pub struct Home {
+    /// `grubNumber`: shown once `grubsCollected` reaches it.
+    pub number: u8,
+    /// Q16 world units.
+    pub position: [i32; 2],
+    /// Projection at its depth, x4096 (host FOCAL/(z-CAM_Z)).
+    pub scale: i32,
+    /// The projection times its own scale on x and y, x4096; x is negative where it is mirrored.
+    pub size: [i32; 2],
+    /// Its `Wave Region` trigger (world box, Q16), None where that object starts switched off.
+    pub wave: Option<[i32; 4]>,
+}
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/grubfather.rs"));
+
+/// One home's `GrubBGControl` coroutines: `Idle` (bouncing since `age`) or `Wave` (waving since `age`).
+#[derive(Clone, Copy)]
+struct HomeState {
+    /// The Knight overlapped its wave region last tick: a trigger fires on entry only.
+    inside: bool,
+    waving: bool,
+    age: u32,
+}
+/// The homes of one scene load.
+pub struct Homes {
+    started: bool,
+    /// The homes `Start` left on: the first `shown` of `HOMES` (sorted by number).
+    shown: usize,
+    at: [HomeState; HOME_COUNT],
+}
+fn overlap(a: [i32; 4], b: [i32; 4]) -> bool {
+    a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
+}
+impl Homes {
+    pub const fn new() -> Self {
+        Self { started: false, shown: 0, at: [HomeState { inside: false, waving: false, age: 0 }; HOME_COUNT] }
+    }
+    /// One 60 Hz tick. `grubs` is `grubsCollected`, read once on the first tick as `Start` reads it; `body`
+    /// is the Knight's box. Returns the waves started.
+    #[inline(always)]
+    pub fn step(&mut self, grubs: i32, body: [i32; 4]) -> u32 {
+        if !self.started {
+            self.started = true;
+            while self.shown < HOME_COUNT && i32::from(HOMES[self.shown].number) <= grubs {
+                self.shown += 1;
+            }
+        }
+        let mut waves = 0;
+        for i in 0..self.shown {
+            let s = &mut self.at[i];
+            s.age = s.age.saturating_add(1);
+            if s.waving && s.age >= u32::from(WAVE_TICKS) {
+                // PlayAnimWait ends, `waveRoutine` clears and `Idle` plays `Home Bounce` from its start.
+                s.waving = false;
+                s.age = 0;
+            }
+            let inside = HOMES[i].wave.is_some_and(|w| overlap(w, body));
+            if inside && !s.inside && !s.waving {
+                s.waving = true;
+                s.age = 0;
+                waves += 1;
+            }
+            s.inside = inside;
+        }
+        waves
+    }
+    pub fn shown(&self) -> usize {
+        self.shown
+    }
+    /// Home `i`'s clip (0 `Home Bounce`, 1 `Home Wave`, the `HOME_CLIPS` index) and its age in ticks.
+    pub fn pose(&self, i: usize) -> (usize, u32) {
+        (usize::from(self.at[i].waving), self.at[i].age)
+    }
+}
 
 /// `King Control`'s states, as numbers so the step is a few compares and two
 /// small tables rather than a `match` (a jump table, which a room module cannot
@@ -243,11 +326,80 @@ mod live {
             KING = King::new();
             CLIP_AGE = 0;
             HK_GRUBFATHER_PHASE = 0;
+            HOMES_NOW = Homes::new();
+            HK_GRUB_HOMES_SHOWN = 0;
         }
     }
-    /// One tick in his room.
+    static mut HOMES_NOW: Homes = Homes::new();
+    /// The grub homes shown this scene load, for routes.
+    #[no_mangle]
+    pub static mut HK_GRUB_HOMES_SHOWN: u32 = 0;
+    /// Grub home frames drawn, summed over frames.
+    #[no_mangle]
+    pub static mut HK_GRUB_HOMES_DRAWN: u32 = 0;
+    /// Waves started (`Wave`), this session.
+    #[no_mangle]
+    pub static mut HK_GRUB_WAVES: u32 = 0;
+    /// The most distinct grub frames one frame binds: a bounce frame or four, and the waves.
+    const MAX_HOME_FRAMES: usize = 6;
+    /// This frame's grub homes: (room frame, home index).
+    pub struct HomeDraws {
+        list: [(u16, u8); HOME_COUNT],
+        len: usize,
+    }
+    /// The shown homes on screen, their frames bound into the working set where it has room (a home whose
+    /// frame does not fit is left out of the frame). Run in his room only (`modules::loaded(GRUBFATHER)`).
     #[inline(never)]
-    pub fn tick(hero_x: i32, geo: &mut crate::geo::World) {
+    pub fn homes_prepare(room: &hk_format::Room, camera: (i32, i32), needed: &mut [u16], len: &mut usize) -> HomeDraws {
+        let homes = unsafe { &*(&raw const HOMES_NOW) };
+        let mut out = HomeDraws { list: [(0, 0); HOME_COUNT], len: 0 };
+        let mut frames = [0usize; MAX_HOME_FRAMES];
+        let mut distinct = 0;
+        for i in 0..homes.shown() {
+            let h = &HOMES[i];
+            // On screen at all: a grub is well under 64 pixels across.
+            let x = 160 + ((((h.position[0] - camera.0) >> 8).clamp(-16384, 16384) * h.scale) >> 20);
+            let y = 120 - ((((h.position[1] - camera.1) >> 8).clamp(-16384, 16384) * h.scale) >> 20);
+            if x < -64 || x > 384 || y < -64 || y > 304 {
+                continue;
+            }
+            let (clip, age) = homes.pose(i);
+            let frame = crate::clip_frame(room, usize::from(HOME_CLIPS[clip]), age);
+            if !frames[..distinct].contains(&frame) {
+                let (_, cols, rows) = room.frame_grid(frame);
+                if distinct == MAX_HOME_FRAMES || *len + cols * rows > needed.len() {
+                    continue;
+                }
+                crate::render::append_frame_keys(room, frame, needed, len);
+                frames[distinct] = frame;
+                distinct += 1;
+            }
+            out.list[out.len] = (frame as u16, i as u8);
+            out.len += 1;
+        }
+        out
+    }
+    impl HomeDraws {
+        #[inline(never)]
+        pub fn draw(&self, room: &hk_format::Room, camera: (i32, i32)) -> u32 {
+            let mut prims = 0;
+            for &(frame, i) in &self.list[..self.len] {
+                let h = &HOMES[usize::from(i)];
+                prims += crate::pickups::draw_projected(room, usize::from(frame), h.position, h.scale, h.size, camera);
+            }
+            unsafe { HK_GRUB_HOMES_DRAWN = HK_GRUB_HOMES_DRAWN.wrapping_add(self.len as u32) };
+            prims
+        }
+    }
+    /// One tick in his room. `body` is the Knight's box, for the grub homes' wave regions.
+    #[inline(never)]
+    pub fn tick(hero_x: i32, body: [i32; 4], geo: &mut crate::geo::World) {
+        let homes = unsafe { &mut *(&raw mut HOMES_NOW) };
+        let waves = homes.step(Store.grubs(), body);
+        unsafe {
+            HK_GRUB_WAVES = HK_GRUB_WAVES.wrapping_add(waves);
+            HK_GRUB_HOMES_SHOWN = homes.shown() as u32;
+        }
         let king = unsafe { &mut *(&raw mut KING) };
         let at_cap = geo.active() >= crate::geo::MAX_COINS;
         let before = king.state;
@@ -396,6 +548,63 @@ mod tests {
         assert_eq!(REWARDS[30], Reward::Item(Grant::Trinket(14), "Pale Ore"));
         assert_eq!(REWARDS[37], Reward::Item(Grant::Trinket(3), "King's Idol"));
         assert_eq!(REWARDS[45], Reward::Item(Grant::Charm(35), "Grubberfly's Elegy"));
+    }
+    const NOWHERE: [i32; 4] = [-900 << 16, -900 << 16, -899 << 16, -899 << 16];
+    #[test]
+    fn the_homes_shown_are_the_grubs_saved_at_the_load() {
+        let mut h = Homes::new();
+        h.step(2, NOWHERE);
+        assert_eq!(h.shown(), HOMES.iter().filter(|home| home.number <= 2).count());
+        assert!(HOMES.windows(2).all(|w| w[0].number < w[1].number));
+        // `Start` read the count once: a grub saved later shows on the next load.
+        h.step(40, NOWHERE);
+        assert_eq!(h.shown(), HOMES.iter().filter(|home| home.number <= 2).count());
+        let mut none = Homes::new();
+        none.step(0, NOWHERE);
+        assert_eq!(none.shown(), 0);
+    }
+    #[test]
+    fn a_home_waves_on_entry_then_bounces_from_the_start() {
+        let Some(i) = HOMES.iter().position(|home| home.wave.is_some()) else {
+            return;
+        };
+        let w = HOMES[i].wave.unwrap();
+        let inside = [w[0], w[1], w[0] + 65536, w[1] + 65536];
+        let mut h = Homes::new();
+        assert_eq!(h.step(99, NOWHERE), 0);
+        assert_eq!(h.pose(i).0, 0, "bouncing");
+        let waves: u32 = (0..WAVE_TICKS as u32 * 2).map(|_| h.step(99, inside)).sum();
+        // Entering once waves once however long the Knight stays.
+        assert!(waves >= 1);
+        assert_eq!(h.pose(i).0, 0, "back to Home Bounce after Home Wave");
+        assert!(h.pose(i).1 < WAVE_TICKS as u32 + 1);
+        let mut again = Homes::new();
+        again.step(99, inside);
+        assert_eq!(again.pose(i), (1, 0));
+        for _ in 1..WAVE_TICKS {
+            again.step(99, inside);
+        }
+        assert_eq!(again.pose(i).0, 1, "still waving");
+        again.step(99, inside);
+        assert_eq!(again.pose(i), (0, 0), "Idle again, from its first frame");
+        // Leaving and coming back is a new entry.
+        again.step(99, NOWHERE);
+        let before = again.pose(i);
+        assert_eq!(before.0, 0);
+        assert!(again.step(99, inside) >= 1);
+        assert_eq!(again.pose(i), (1, 0));
+    }
+    #[test]
+    fn a_home_without_its_wave_region_never_waves() {
+        let Some(i) = HOMES.iter().position(|home| home.wave.is_none()) else {
+            return;
+        };
+        let mut h = Homes::new();
+        let everywhere = [i32::MIN, i32::MIN, i32::MAX, i32::MAX];
+        for _ in 0..10 {
+            h.step(99, everywhere);
+        }
+        assert_eq!(h.pose(i).0, 0);
     }
     const REWARDS_Y0: i32 = match REWARDS[0] {
         Reward::Geo(_, y) => y,

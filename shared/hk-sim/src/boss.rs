@@ -154,6 +154,16 @@ impl Arena {
         out.push(Action::KillMinions);
         out
     }
+    /// `Start`'s own every-frame IntCompare, for an arena whose `Battle
+    /// Control` has no `Kill Zombies` state (Gruz Mother's, Brooding
+    /// Mawlek's): the counting phase begins with nothing killed, so the room's
+    /// ordinary enemies stay where they are.
+    pub fn start_counting(&mut self) -> Actions {
+        if self.phase == Phase::Fighting {
+            self.phase = Phase::Clearing;
+        }
+        Actions::new()
+    }
     /// `Start`'s SetIntValue on `Battle Enemies`, for an arena that counts
     /// more than its boss: Gruz Mother's `Battle Control` sets 7, the reserve
     /// flies, and its boss is not one of them.

@@ -118,6 +118,8 @@ host/false_knight_art.py
 host/pickups.py
 host/items.py
 host/title_cards.py
+# The Grubfather's freed grubs (home_art), appended to Crossroads_38's bank the same way.
+host/grubfather.py
 # The arena gates' art, appended to the same bank (append_art), and the
 # BG Control reader it shares with the gate table.
 host/battle_gates.py

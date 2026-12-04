@@ -171,7 +171,10 @@ MODULES = {
     'shaman': ('*6hk_psx6shaman4live4draw*', '*6hk_psx6shaman4live4tick*', '*6Shaman4step*', '*6hk_psx6shaman4live7prepare*'),
     'cornifer': ('*6hk_psx6mapper4live4tick*',),
     # The Grubfather's King Control and his reward table (game/src/grubfather.rs); `idle` stays resident.
-    'grubfather': ('*6hk_psx10grubfather4live4tick*', '*6hk_psx10grubfather5coins*', '*6hk_psx10grubfather7REWARDS*'),
+    # The freed grubs' homes ride it too: their table, their prepare and their draw (`homes_prepare`, `HomeDraws`).
+    'grubfather': ('*6hk_psx10grubfather4live4tick*', '*6hk_psx10grubfather5coins*', '*6hk_psx10grubfather7REWARDS*',
+                   '*6hk_psx10grubfather5HOMES*', '*6hk_psx10grubfather4live13homes_prepare*',
+                   '*6hk_psx10grubfather4live9HomeDraws4draw*'),
     # The Toll Machines' box (game/src/toll.rs): the range test, the Yes/No state and its drawing. Entry points are
     # guarded by `modules::loaded(TOLL)`; the rooms that place a machine carry it (data/toll.rs).
     # The stag stations ride it too (game/src/stag.rs: the bell, the Stag, his menu): every station room places a bell

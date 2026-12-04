@@ -14,8 +14,10 @@ card = gruz-fight.mcd
 # Defeat on XA), the burster drops 50 Geo, lands, gurgles and bursts,
 # releasing the seven reserve flies, whose deaths (`Battle Enemies` 7) end
 # the arena: BG OPEN two seconds after the last, `Activated` saved.
-# SCENE_SFX_MISSED counts the Gruz Mother clips Crossroads_04's full scene
-# bank refuses (host/hk-cook/src/scene_sfx.rs). tools/tapes/gruz-fight.route.
+# Crossroads_04's scene bank holds every Gruz Mother one-shot; the body's
+# two loops (big_fly_flying, big_fly_charge_loop) are spare rows it refuses
+# while it has no room, and a loop it does not hold counts no miss
+# (host/hk-cook/src/scene_sfx.rs). tools/tapes/gruz-fight.route.
 HK_GZ_WOKEN = 1
 HK_GZ_DEATHS = 1
 HK_GZ_BLOWN = 1

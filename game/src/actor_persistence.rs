@@ -13,10 +13,19 @@
 //! so they ride the bench save with the rest of the world, and `enemies.rs`
 //! seats a placement dead when its state says so, the way it already does for
 //! a Blocker.
+//!
+//! The same file cooks `LOAD_GATED`: placements of a scene the room loads
+//! additively only while a PlayerData bool keeps a value. `Crossroads_10`'s
+//! `BossLoader` loads `Crossroads_10_boss`, with its three pre-battle Zombies,
+//! only while `falseKnightDefeated` is false; once it is set the room loads
+//! `Crossroads_10_boss_defeated`, which holds none. `unloaded` answers that.
 #[cfg(not(test))]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/actor_persistence.rs"));
 #[cfg(test)]
 use crate::actor_persistence_table::PERSISTENT_ACTORS;
+/// The hardware-free harness links no cooked scene, so nothing is load-gated there.
+#[cfg(test)]
+const LOAD_GATED: &[(u16, u32, u16, bool)] = &[];
 use crate::persist::{self, Kind};
 
 /// First `Kind::Enemy` local id this module uses. The Blockers keep the ids
@@ -42,6 +51,32 @@ fn key(scene: usize, source_id: u32) -> Option<(usize, bool)> {
 pub fn dead(scene: usize, source_id: u32) -> bool {
     key(scene, source_id).is_some_and(|(local, semi)|
         persist::get(Kind::Enemy, scene, local) == Some(if semi { DEAD_UNTIL_REST } else { DEAD }))
+}
+
+/// Placements seated absent because the scene that holds them is not loaded
+/// under the current PlayerData (`unloaded`); walks check it.
+#[no_mangle]
+pub static mut HK_ACTORS_LOAD_GATED: u32 = 0;
+
+/// Whether this placement belongs to an additively loaded scene that its
+/// loader's PlayerData bool no longer loads. Counted in `HK_ACTORS_LOAD_GATED`
+/// when it answers true, so call it once per seating.
+#[cfg_attr(target_arch = "mips", optimize(size))]
+#[inline(never)]
+pub fn unloaded(scene: usize, source_id: u32) -> bool {
+    let mut i = 0;
+    while i < LOAD_GATED.len() {
+        let (s, id, field, loads_while) = LOAD_GATED[i];
+        if s as usize == scene && id == source_id {
+            let out = persist::player(u32::from(field)) != loads_while;
+            if out {
+                unsafe { HK_ACTORS_LOAD_GATED = HK_ACTORS_LOAD_GATED.wrapping_add(1) };
+            }
+            return out;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// A kill: the source's `PersistentBoolItem` going true.

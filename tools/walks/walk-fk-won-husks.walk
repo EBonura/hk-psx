@@ -1,0 +1,24 @@
+name walk-fk-won-husks
+title After the False Knight's win Crossroads_10 no longer loads Crossroads_10_boss: its three pre-battle husks are not seated, and the Knight drops through the broken arena to the room below unhurt
+max_ticks 6000
+sync poll
+# Crossroads_10's `BossLoader` (level46 SceneAdditiveLoadConditional) loads Crossroads_10_boss (level48, the arena, the False
+# Knight and the husks Zombie Barger 297, Runner 307, Hornhead 314) only while `falseKnightDefeated` is false, and
+# Crossroads_10_boss_defeated (level49, no husks) afterwards. The cook records that gate (Scene::load_gate) in
+# data/actor_persistence.rs LOAD_GATED, and the guest seats each such placement absent (HK_ACTORS_LOAD_GATED counts them).
+# Seeded, not earned: tools/cards/fk-won-c10.mcd (tools/seed_card.py --from-card tools/cards/secret-c10.mcd --scene 11
+# --region 237 --x 67.45 --y 25.4 --facing -1 --player-bit 0 --item 5:11:0:1): falseKnightDefeated and the arena's
+# `Activated` (persist Kind::BattleScene, local 0) set, the Knight on the step below the arena's right-hand mouth (the
+# crossroads-10.walk leap that takes him up to the mouth starts here; view 237 lists the husks). It proves the won room, not
+# the fight. The arena floor reads broken (HK_FK_FLOOR 2, `Floor Control` `Check Broken`), so the way on is down: the walk
+# drops through where the floor stood (a jump first, in case the mouth's lip stands in the way) and waits in the room below,
+# where husks seated over the broken floor would have fallen and come for him.
+# Clip: from the tick HK_WALK_READY goes 1 (the arena view with no husks in it) through the drop to the end of the wait.
+card fk-won-c10.mcd
+include title-continue.walk
+check seated HK_ACTORS_LOAD_GATED ge 3 ; HK_FK_FLOOR == 2 ; HK_MINIONS_KILLED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+show health-before HK_HEALTH
+hold left+cross until y le 12.0 timeout 600     # off the mouth, through where the arena floor stood
+wait until HK_WALK_READY == 1 timeout 600       # the landing in the room below
+wait 300                                        # long enough for a husk that fell with him to reach him
+check below HK_ACTORS_LOAD_GATED ge 3 ; HK_MINIONS_KILLED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HEALTH >= 5 ; y le 12.0

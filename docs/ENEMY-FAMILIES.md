@@ -30,8 +30,9 @@ object rests on; the limitations written into the cook report.
 * Deviation: the `damages_enemy` relay FSM (29 of the 43 actions of the original: an enemy-versus-enemy damage
   forwarder) is dropped through the manifest's inert list. No route situation has an enemy hit by a Plant Trap.
   Reconsider for the Moss Knight, whose Shot Point carries the same FSM.
-* Not presented yet: the Ready Grass particles (`PlayParticleEmitter`, raised as `Env::fx`) and the ready growl
-  (`AudioPlaySimple`, raised as `Env::sound`).
+* Not presented yet: the Ready Grass particles (`PlayParticleEmitter`, raised as `Env::fx`). The ready bite
+  (`AudioPlaySimple` plant_trap_bite_new, its string id in `Out::one_shot`) plays through `Family::sounds` and the scene bank's
+  spare row (host/hk-cook/src/scene_sfx.rs SPARE_PRIORITY), where the scene has room for it.
 * The corpse is the object's own Death clip played in place (the original's `Corpse Plant Trap` plays the same clip
   and then hides itself); `no_corpse` in the control record.
 
@@ -152,7 +153,7 @@ Walk `walk-plant-turret-kill` (card f11-from-19.mcd): the hk-walkplan route to u
 jumps timed off the Shoot clip (`HK_FSM_ACTOR_PLAY`), two hits; `HK_FSM_ACTOR_SHOTS` counts its spits. Not run yet.
 
 Not presented: the Cover and Under sprites (leaves in front, the dark hole behind; the tree detaches them at Initialise), the Spit
-Effect flash, Burst Grass, the wake and spit sounds, the Spike Ball's break and its return off the nail (`Nail Hit`), the corpse
+Effect flash, Burst Grass (the wake and spit sounds play through `Family::sounds`, where the scene's bank has room), the Spike Ball's break and its return off the nail (`Nail Hit`), the corpse
 (the Death clip plays in place; the original flings `Corpse Plant Turret`). iTween starts on the state's entry frame; its own Start
 may begin a frame later.
 
@@ -212,7 +213,8 @@ Test: shared/hk-sim tests/fsm_actor.rs (4: walks the way it faces and turns at a
 the direction table, the box-in-terrain test), on the cooked bank. Walk `walk-acid-walker-turn` (card f11-from-19.mcd) watches the
 Fungus1_11 walker turn twice from the ledge above its acid. Not run yet.
 
-Not presented: the corpse (it is gone when it dies), the walk loop sound, the Shell's Block Hit effect, FSMActivator's staggered start.
+Not presented: the corpse (it is gone when it dies), the Shell's Block Hit effect, FSMActivator's staggered start. The walk loop
+(`Family::voice_loop`, PlayOnAwake, `Walk` AudioPlay, `Blocked Down` AudioStop) plays where the scene's bank has room for it.
 Enemy Range never sees another enemy, so two walkers pass through each other.
 
 ## The Spitter and the Fat Fly on their original trees (12-04)

@@ -1,0 +1,11 @@
+name walk-c03-toll-shut
+title Crossroads_03's Toll Gates are solid before the switch is hit: the Knight on top of the tollbooth walks into the gate and stops
+max_ticks 3000
+# Boots from tools/cards/c03-toll-shut.mcd, a SEEDED record (tools/seed_card.py from secret-c04.mcd): on tollbooth_bottom (x 8.86 .. 19.12,
+# top 66.56) at x 14.0, switch not hit. The pocket is shut in by the two Toll Gates; holding right ends against the right one. The video
+# frame is the last tick of the hold, the Knight pressed against the gate.
+card c03-toll-shut.mcd
+include continue-title.walk
+check start HK_LEVERS_OPENED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold right for 120
+check blocked x lt 17.8 ; y between 67.5 68.5 ; HK_LEVERS_OPENED == 0 ; HK_DEATHS == 0

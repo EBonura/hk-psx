@@ -1,0 +1,37 @@
+name walk-gruz-loops
+title Gruz Mother's body loops: woken in Crossroads_04 it flies on big_fly_flying, charges on big_fly_charge_loop and goes quiet on the wall hit, and the floor's husks live through the arena's start
+max_ticks 9000
+sync poll
+# Seeded: gruz-fight.mcd (tools/seed_card.py from secret-c04.mcd, the card of tools/tapes/gruz-fight) stands the Knight on Gruz
+# Mother's ledge in Crossroads_04, left of where it sleeps. Invincibility and Pure Nail from the pause menu (the Cheats page, as
+# tiktik-c07-setup.walk), then as the tape: right into `Battle Range` and one swing wakes it.
+# The original's `Giant Fly` AudioSource (level40) plays big_fly_flying from `Fly`, `Buzz` and `Super End`, swaps to
+# big_fly_charge_loop in `Charge` and stops in `Charge Antic` and `Charge Recover *`. HK_GZ_LOOP is the loop the guest holds for
+# the body (0 off, 1 flying, 2 charge), which it offers to the scene's loop voice every tick. Both rows are spare rows at the end
+# of the catalogue: while Crossroads_04's bank has no room for them (.hkpsx/scene-sfx.json refused list) they are refused and the
+# body stays silent, so this walk proves the wiring, and the audio only once the fit ledger finds the bytes.
+# Its `Battle Control` has no `Kill Zombies` state: HK_MINIONS_KILLED stays 0 when the arena starts counting (the floor's husks).
+# Video: the tick HK_GZ_LOOP first reads 1 (`Fly`, after the wake) is where big_fly_flying starts; the tick it reads 2 is the
+# charge's loop; the tick it drops back to 0 is the wall hit.
+card gruz-fight.mcd
+include title-continue.walk
+hold start until HK_PAUSED == 1 timeout 60
+repeat 3 press up rest 3                       # Resume wraps to Quit to Menu, then Charms, then Cheats
+press cross rest 3                             # the Cheats page, cursor on Invincibility
+press cross rest 3                             # Invincibility on
+press down rest 3
+press cross rest 3                             # Pure Nail on
+repeat 2 press circle rest 3                   # leave the page and the pause menu
+wait until HK_PAUSED == 0 timeout 60
+check asleep HK_CHEATS == 3 ; HK_GZ_WOKEN == 0 ; HK_GZ_LOOP == 0 ; HK_MINIONS_KILLED == 0
+hold right for 40                              # into Battle Range, as the tape
+press square rest 10                           # the swing that wakes it
+wait until HK_GZ_WOKEN == 1 timeout 600
+hold left for 30                               # step back and watch
+wait until HK_GZ_LOOP == 1 timeout 600         # `Fly`: big_fly_flying
+check flying HK_GZ_LOOP == 1 ; HK_GZ_WOKEN == 1 ; HK_MINIONS_KILLED == 0 ; HK_DEATHS == 0
+wait until HK_GZ_LOOP == 2 timeout 3000        # `Charge`: big_fly_charge_loop
+check charging HK_GZ_LOOP == 2 ; HK_GZ_CHARGES ge 1
+wait until HK_GZ_LOOP == 0 timeout 600         # `Charge Recover *`: AudioStop on the wall hit
+check stopped HK_GZ_LOOP == 0 ; HK_GZ_IMPACTS ge 1 ; HK_MINIONS_KILLED == 0 ; HK_DEATHS == 0
+show gruz-loops HK_GZ_LOOP HK_GZ_CHARGES HK_GZ_SLAMS HK_SCENE_SFX_MISSED

@@ -360,8 +360,8 @@ def _egg_sac_corpse_source(source,scene,actor):
     if scalar(burst['animationCompleteEvent'])!='FINISHED' or scalar(burst['animationTriggerEvent']):
         raise ValueError('unsupported Egg Sac corpse burst completion')
     names=[scalar(only('Spit','Tk2dPlayAnimation')['clipName']),scalar(burst['clipName'])]
-    # The Shiny the burst releases is recorded, not presented: its item resolves
-    # through the ordinary Shiny Control routing, which nothing spawns yet.
+    # The Shiny the burst releases is a pickup of its own (host/pickups.py `_corpse_shinies`, keyed to this
+    # enemy): the guest frees it when this corpse reaches its second clip (game/src/pickups.rs `release`).
     trinket=only('Init','SetFsmInt')
     if scalar(trinket['fsmName'])!='Shiny Control' or scalar(trinket['variableName'])!='Trinket Num':
         raise ValueError('unsupported Egg Sac corpse drop')
@@ -380,7 +380,7 @@ def _egg_sac_corpse_source(source,scene,actor):
             'bounds':[0,0,0,0],'spawn_offset':[0,0],'gravity':0,'breaker':False,'smash_bounces':0,'fling_speed':0,'bounce_factor':0,
             'hold_ticks':ticks(hold),'remove_after_land':ticks(burst_seconds),'shiny_trinket_num':scalar(trinket['setValue']),
             'limitations':['No rigid body or collider: the corpse holds the first clip in place and is removed when the second completes',
-                           'The Shiny it releases is recorded as its Trinket Num and never spawned; the EnemyKillShake, one shot, looping audio and particles are not presented']}
+                           'The Shiny it releases (Trinket Num, the Rancid Egg) is a pickup that host/pickups.py places on the floor under the corpse and the guest frees at Burst, coming down on a fixed arc rather than its own fling; the EnemyKillShake, one shot, looping audio and particles are not presented']}
 
 def _guard_corpse_source(source,scene,actor):
     """`Corpse Zombie Guard`: its own FSM, no Corpse component.

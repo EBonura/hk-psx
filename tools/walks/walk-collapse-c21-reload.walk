@@ -1,0 +1,11 @@
+name walk-collapse-c21-reload
+title Crossroads_21's collapsing floor after Continue from a save that holds it broken (its PersistentBoolItem, `Activate`): no floor, no touch, the Knight walks right and drops at once
+max_ticks 6000
+sync poll
+# Seeded, not earned: tools/cards/collapse-c21-reload.mcd is collapse-c21.mcd (see walk-collapse-c21.walk) plus the SceneData
+# item 1:18:126:1 (Kind::Breakable, scene 18, state 126: the collapser's secret state, numbered after the room's wall at 127).
+card collapse-c21-reload.mcd
+include title-continue.walk
+check continued HK_COLLAPSE_TOUCHES == 0 ; HK_COLLAPSES == 0 ; x between 24.0 25.0 ; y between 21.7 22.3 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold right until y le 18.0 timeout 300                  # through where the floor stood
+check dropped y le 18.0 ; HK_COLLAPSE_TOUCHES == 0 ; HK_COLLAPSES == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0

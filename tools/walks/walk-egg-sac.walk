@@ -1,0 +1,25 @@
+name walk-egg-sac
+title The Egg Sac in Crossroads_50 bursts and frees the Rancid Egg, which the Knight picks up
+max_ticks 6000
+sync poll
+# Crossroads_50 `Egg Sac` (level81:4050, docs/EGG_SAC.md): killed, its corpse holds `Death` for 84 ticks (`Spit`) and then
+# plays `Burst`, which frees the shiny host/pickups.py placed on the floor under it (117.71, Rancid Egg, released_by 4050).
+# HK_EGG_RELEASED counts the releases this visit, HK_PICKUPS_TAKEN the pickups taken. A seeded card (tools/seed_card.py
+# from secret-c04.mcd: scene 42, view 608, x 114, facing right): it proves the room, not the journey to it.
+# Still points for frames: the tick HK_EGG_RELEASED turns 1 plus 15 (the egg coming down from the burst), and the tick
+# HK_PICKUPS_TAKEN turns 1 (the item card).
+card egg-sac-c50.mcd
+include title-continue.walk
+wait until HK_WALK_READY == 1 timeout 300
+check start HK_EGG_RELEASED == 0 ; HK_PICKUPS_TAKEN == 0
+loop sac until HK_ENEMY_KILLS ge 1 max 20 timeout 2400
+fight 1 113 121 noheal
+end
+check no-egg-before-burst HK_EGG_RELEASED == 0
+wait until HK_EGG_RELEASED == 1 timeout 200
+wait 40                                        # the egg comes down along its arc
+walk 117.71
+wait until HK_WALK_READY == 1 timeout 300
+press up rest 20
+wait until HK_PICKUPS_TAKEN == 1 timeout 300
+check taken HK_EGG_RELEASED == 1 ; HK_PICKUPS_TAKEN == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0

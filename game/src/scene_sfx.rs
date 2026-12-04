@@ -195,11 +195,19 @@ pub fn upload(scene: usize, bytes: &[u8]) {
         HK_SCENE_SFX_BYTES = HK_SCENE_SFX_BYTES.saturating_add(total);
     }
 }
-/// The events whose clip is a looped AudioSource: the four older ones, and the catalogue's run of family and NPC
-/// loops (host/hk-cook/src/scene_sfx.rs, consecutive from `buzzer_fly`).
+/// The events whose clip is a looped AudioSource: the four older ones, the catalogue's run of family and NPC
+/// loops (host/hk-cook/src/scene_sfx.rs, consecutive from `buzzer_fly`), and the rows appended after that run.
 const fn is_loop(event: u8) -> bool {
-    matches!(event, MINER_IDLE_HUM | ZOMBIE_GUARD_RUN_LOOP | HORNET_RUN_LOOP | BIG_BUZZER_FLYING_LOOP)
-        || (event >= BUZZER_FLY && event <= FAT_GRUBFATHER_GRUBS_BELLY_LOOP)
+    matches!(
+        event,
+        MINER_IDLE_HUM
+            | ZOMBIE_GUARD_RUN_LOOP
+            | HORNET_RUN_LOOP
+            | BIG_BUZZER_FLYING_LOOP
+            | BIG_FLY_FLYING
+            | BIG_FLY_CHARGE_LOOP
+            | ACID_WALKER_WALK_LOOP
+    ) || (event >= BUZZER_FLY && event <= FAT_GRUBFATHER_GRUBS_BELLY_LOOP)
 }
 /// Turn an uploaded one-shot into a looping sample. The cook ends every clip with a silent
 /// END block after its data; the first data block gets the loop-start flag and the last one
@@ -294,7 +302,11 @@ const fn weight_of(event: u8) -> Weight {
         // The families' one-shots (consecutive from the Vengefly's startle to the Squit's wall hit).
         BUZZER_STARTLE_01..=MOSQUITO_WALL_HIT => Weight::Enemy,
         // Their looped AudioSources yield first, as an enemy's footsteps do; NPC voices are the world's.
-        BUZZER_FLY..=FAT_GRUBFATHER_GRUBS_BELLY_LOOP => Weight::Ambient,
+        BUZZER_FLY..=FAT_GRUBFATHER_GRUBS_BELLY_LOOP | ACID_WALKER_WALK_LOOP => Weight::Ambient,
+        // Gruz Mother's body loops yield to her own calls and impacts, not to the reserve flies' wings.
+        BIG_FLY_FLYING | BIG_FLY_CHARGE_LOOP => Weight::Enemy,
+        // The compact-tier families' one-shots (host/enemy_families.json).
+        PLANT_TRAP_BITE_NEW | PLANT_TURRET_EMERGE | PLANT_TURRET_SPIT => Weight::Enemy,
         ZOMBIE_SHIELD_RAISE
         | ZOMBIE_SHIELD_MOVE
         | ZOMBIE_GUARD_CLUB

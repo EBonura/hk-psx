@@ -78,6 +78,11 @@ const LEVEL_TOLERANCE_DB: f64 = 0.5;
 /// together by the same allocator, into that leftover plus any unloaded stem's
 /// bytes, and refused lowest priority first when even that does not fit.
 const LATE_PRIORITY: i64 = 60;
+/// Rows at this priority or later are spare: placed after every other clip of the scene, the late ones included, into
+/// what they all leave (the same gaps the late rows take from), each at the highest rate from its row's down the SDK
+/// ladder that fits a gap, and refused whole when not even 1600 Hz does. The allocator never sees them, so a spare row
+/// never lowers another clip's rate or takes its place.
+const SPARE_PRIORITY: i64 = 200;
 /// The encoder never resamples: the PCM goes in and out at one nominal rate.
 const NOMINAL_RATE: u32 = 22050;
 const LIMITATIONS: [&str; 3] = [
@@ -584,8 +589,8 @@ pub const EVENTS: &[Event] = &[
     // every earlier event keeps its index.
     // The boss_* clips are the Crossroads_09/10 rows' clips under their own
     // event names, so those rows keep their priorities in their scenes.
-    // The flying, charge and snore loops are AudioSource loops, which the one
-    // scene voice does not hold.
+    // The body's flying and charge loops are spare rows at the end of the
+    // catalogue (`big_fly_flying`); the `Snore` child's loop is not cooked.
     ev(
         "big_fly_wall_hit",
         "sharedassets32.assets",
@@ -2259,7 +2264,8 @@ pub const EVENTS: &[Event] = &[
         106,
         None,
     ),
-    // Looped AudioSources, consecutive from `buzzer_fly` to the last row (game/src/scene_sfx.rs `is_loop`). Long
+    // Looped AudioSources, consecutive from `buzzer_fly` to `fat_grubfather_grubs_belly_loop` (game/src/scene_sfx.rs
+    // `is_loop`; the spare rows after it are named there one by one). Long
     // loops start at 4,000 or 3,000 Hz; the allocator lowers any that do not fit.
     ev(
         "buzzer_fly",
@@ -2409,6 +2415,80 @@ pub const EVENTS: &[Event] = &[
         3000,
         &["scene", "Crossroads_38"],
         133,
+        None,
+    ),
+    // Spare rows (SPARE_PRIORITY on), appended so every earlier event keeps its index: each takes only what all of a
+    // scene's other clips leave, at the highest ladder rate that fits, and never lowers or displaces one. Where it
+    // does not fit it is refused: a one-shot's play is then a counted miss, a loop's offer is dropped (game/src/scene_sfx.rs
+    // `is_loop` and `weight_of` name them one by one).
+    // Gruz Mother's body AudioSource (level40 `Giant Fly`: loop, volume 1, rolloff 39 to 50, not PlayOnAwake):
+    // `Fly`, `Buzz` and `Super End` play big_fly_flying (5.20 s), `Charge` swaps in big_fly_charge_loop (1.37 s),
+    // `Charge Antic` and `Charge Recover L/R/U/D` stop it (AudioStop). Crossroads_04's earlier rows leave 256 bytes
+    // and these need 4,784 and 1,280 bytes even at 1600 Hz (8,944 and 3,152 at their row rates), so they sound only
+    // once a layout leaves that room.
+    ev(
+        "big_fly_flying",
+        "sharedassets32.assets",
+        133,
+        "big_fly_flying",
+        3000,
+        &["scene", "Crossroads_04"],
+        200,
+        None,
+    ),
+    ev(
+        "big_fly_charge_loop",
+        "sharedassets32.assets",
+        112,
+        "big_fly_charge_loop",
+        4000,
+        &["scene", "Crossroads_04"],
+        201,
+        None,
+    ),
+    // The compact actor tier's clips (host/enemy_families.json, `fsm_actor::Family::sounds` and `voice_loop`):
+    // Plant Turret `Wake` and `Fire` AudioPlaySimple plant_turret_emerge and plant_turret_spit; Plant Trap `Ready`
+    // AudioPlaySimple plant_trap_bite_new; the Acid Walker's own AudioSource loops acid_walker_walk_loop (PlayOnAwake),
+    // `Walk` AudioPlay starts it and `Blocked Down` AudioStop stops it. Every one of their AudioSources has volume 1 and
+    // the actor rolloff. The Lazy Flyer's tree plays nothing.
+    ev(
+        "plant_trap_bite_new",
+        "sharedassets128.assets",
+        13,
+        "plant_trap_bite_new",
+        5512,
+        &["actor", "Plant Trap"],
+        204,
+        None,
+    ),
+    ev(
+        "plant_turret_emerge",
+        "sharedassets140.assets",
+        20,
+        "plant_turret_emerge",
+        5512,
+        &["actor", "Plant Turret"],
+        203,
+        None,
+    ),
+    ev(
+        "plant_turret_spit",
+        "sharedassets140.assets",
+        27,
+        "plant_turret_spit",
+        5512,
+        &["actor", "Plant Turret"],
+        202,
+        None,
+    ),
+    ev(
+        "acid_walker_walk_loop",
+        "sharedassets140.assets",
+        26,
+        "acid_walker_walk_loop",
+        4000,
+        &["actor", "Acid Walker"],
+        205,
         None,
     ),
 ];
@@ -3035,6 +3115,12 @@ fn scene_needs(
         .filter(|r| family_in(r, &[3, 4]))
         .map(scene_of)
         .collect();
+    // A collapsing floor's (`collapse small`) `Break` plays breakable_wall_death.
+    let collapses: HashSet<i64> = regions
+        .iter()
+        .filter(|r| family_in(r, &[5]))
+        .map(scene_of)
+        .collect();
     // A hidden wall's `Break` plays the reveal chime too.
     let mut secrets: HashSet<i64> = walls.clone();
     for (k, v) in report["reveal_mask_scenes"]
@@ -3214,8 +3300,9 @@ fn scene_needs(
             "wagons" => wagons.clone(),
             "wall_deaths" => {
                 let secrets: HashSet<i64> = walls.union(&floors).copied().collect();
-                late = door_scenes.difference(&secrets).copied().collect();
-                secrets.union(&door_scenes).copied().collect()
+                let widened: HashSet<i64> = door_scenes.union(&collapses).copied().collect();
+                late = widened.difference(&secrets).copied().collect();
+                secrets.union(&widened).copied().collect()
             }
             "secret_floors" => floors.clone(),
             "totems" => totems.clone(),
@@ -3625,10 +3712,16 @@ fn assemble(
     for (&scene, events) in needs {
         let mut late: Vec<Event> = events
             .iter()
-            .filter(|e| e.priority >= LATE_PRIORITY)
+            .filter(|e| e.priority >= LATE_PRIORITY && e.priority < SPARE_PRIORITY)
             .cloned()
             .collect();
         late.sort_by_key(|e| e.priority);
+        let mut spare: Vec<Event> = events
+            .iter()
+            .filter(|e| e.priority >= SPARE_PRIORITY)
+            .cloned()
+            .collect();
+        spare.sort_by_key(|e| e.priority);
         let events: Vec<Event> = events
             .iter()
             .filter(|e| e.priority < LATE_PRIORITY)
@@ -3737,6 +3830,34 @@ fn assemble(
                 taken.push((*a, a + size_at(clips, &rates, e)?));
             }
             left = subtract(&all_gaps, &taken);
+        }
+        if !spare.is_empty() {
+            // What every other clip leaves, each spare row at the highest rate from its own down the ladder that
+            // fits a gap (see SPARE_PRIORITY).
+            let mut taken = Vec::new();
+            for (e, a) in &placed {
+                taken.push((*a, a + size_at(clips, &rates, e)?));
+            }
+            let mut gaps = subtract(&all_gaps, &taken);
+            for e in &spare {
+                let mut found = None;
+                for rate in candidate_rates(e.rate) {
+                    let size = clips.size(e, rate)? as i64;
+                    if let Some(n) = gaps.iter().position(|(lo, hi)| hi - lo >= size) {
+                        found = Some((rate, n, size));
+                        break;
+                    }
+                }
+                match found {
+                    Some((rate, n, size)) => {
+                        set_rate(&mut rates, e.name, rate);
+                        placed.push((e.clone(), gaps[n].0));
+                        gaps[n].0 += size;
+                    }
+                    None => refused.push(e.clone()),
+                }
+            }
+            left = gaps;
         }
         let (mut chunk, mut entries) = (Vec::new(), Vec::new());
         placed.sort_by_key(|(e, _)| e.priority);
@@ -4821,6 +4942,36 @@ mod tests {
         };
         assert_eq!(rate("a"), 8000);
         assert!(rate("b") < 8000);
+    }
+
+    #[test]
+    fn a_spare_row_takes_only_what_is_left_and_never_moves_another() {
+        // 500 bytes of gap. a and late b hold their row rates (256 and 144 bytes at 8000 Hz); spare c (256 bytes at
+        // 8000 Hz) gets the 100 left at a lower ladder rate, and spare d, asked after it, finds too little and is refused.
+        let mut m = fake(&[("a", 0.05), ("b", 0.025), ("c", 0.05), ("d", 0.05)], &[]);
+        let banks = assemble(
+            &needs(
+                1,
+                vec![
+                    rated("d", 8000, SPARE_PRIORITY + 1),
+                    rated("c", 8000, SPARE_PRIORITY),
+                    rated("b", 8000, LATE_PRIORITY),
+                    rated("a", 8000, 0),
+                ],
+            ),
+            &ambience(500),
+            &mut m,
+        )
+        .unwrap();
+        let bank = &banks[&1];
+        let rate = |n: &str| bank.entries.iter().find(|e| e.event == n).map(|e| e.rate);
+        assert_eq!(rate("a"), Some(8000));
+        assert_eq!(rate("b"), Some(8000));
+        assert!(rate("c").is_some_and(|r| r < 8000 && LADDER.contains(&r)));
+        assert_eq!(bank.refused.iter().map(|r| r.0).collect::<Vec<_>>(), ["d"]);
+        // Nothing was refitted: the allocator was never asked.
+        assert!(m.asked.is_empty());
+        assert!(bank.entries.iter().map(|e| e.bytes).sum::<usize>() <= 500);
     }
 
     #[test]

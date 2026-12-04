@@ -1,8 +1,12 @@
 //! The Snail Shaman and Vengeful Spirit, earned in play (host/shaman.py reads
 //! and asserts the FSMs this follows).
 //!
-//! PlayerData `shaman` is 0..3 in two player bits and `fireballLevel` is
-//! `persist`'s own level. The Shaman's frames and the spell's orb are in the
+//! PlayerData `shaman` is 0..6 (player_data's field) and `fireballLevel` is
+//! `persist`'s own level. 4 and 5 come from an Elder Baldur's death
+//! (blocker_terrain.rs `shaman_update`); then `Shaman Killed Blocker` stands
+//! behind the Bone Gate, and talking to him opens it (its bit is a link,
+//! host/world_links.py, set through `world::State::open_scripted_gate`) and
+//! moves `shaman` to 6, which removes him. The Shaman's frames and the spell's orb are in the
 //! quick map's texture page (host/game_map.py packs them, with their two
 //! palettes in the page's last row), streamed before the title with the map:
 //! no linked RAM, no animation slot.
@@ -56,6 +60,17 @@ pub const ABSORB_TICKS: u16 = 300; // Get Fireball: Start 3 + Rumble 2
 pub const BLACK_TICKS: u16 = 120; // Check Fall: Black, Wait 2
 pub const FADE_TICKS: u16 = 180; // Fade Back: EaseColor 3
 
+/// Which of the Mound's three Shamans stands (each `Check Active`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Who {
+    /// `Shaman Meeting`, before the spell.
+    Meeting,
+    /// `Shaman Trapped`, behind the gate from the spell until `shaman` reaches 4.
+    Trapped,
+    /// `Shaman Killed Blocker`, behind the gate while `shaman` is 4 or 5.
+    Killed,
+}
+
 pub trait Player {
     fn fireball(&self) -> u8;
     fn set_fireball(&mut self, level: u8);
@@ -69,6 +84,10 @@ pub enum Talk {
     Summoned2,
     Trapped1,
     Trapped2,
+    KilledBlocker1,
+    KilledBlocker2,
+    OpenGate,
+    OpenedGate,
 }
 impl Talk {
     pub fn pages(self) -> &'static [&'static [&'static str]] {
@@ -78,6 +97,18 @@ impl Talk {
             Talk::Summoned2 => SUMMONED2,
             Talk::Trapped1 => TRAPPED1,
             Talk::Trapped2 => TRAPPED2,
+            Talk::KilledBlocker1 => KILLEDBLOCKER1,
+            Talk::KilledBlocker2 => KILLEDBLOCKER2,
+            Talk::OpenGate => OPENGATE,
+            Talk::OpenedGate => OPENEDGATE,
+        }
+    }
+    /// What the box going down leads to, however it is closed: `Meet` the summon, a Killed Blocker line `Open gate`.
+    fn after(self) -> Option<Phase> {
+        match self {
+            Talk::Meet => Some(Phase::Summon(0)),
+            Talk::KilledBlocker1 | Talk::KilledBlocker2 => Some(Phase::Gate(0)),
+            _ => None,
         }
     }
 }
@@ -91,6 +122,8 @@ pub enum Phase {
     Message,
     Fade(u16),
     Prostrate,
+    /// `Open gate`: OPEN sent to the Bone Gate, then `GATE_TICKS` before `Open Gate Dial`.
+    Gate(u16),
 }
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct Event {
@@ -99,15 +132,20 @@ pub struct Event {
     pub big_shake: bool,
     pub wake: bool,
     pub risen: bool,
+    /// `Open gate` sent the Bone Gate its OPEN this tick.
+    pub open_gate: bool,
 }
 
 pub struct Shaman {
     pub phase: Option<Phase>,
-    pub prompt: Option<bool>,
+    pub prompt: Option<Who>,
     scene: usize,
     orb: bool,
     previous: u16,
     release: bool,
+    /// `Shaman Killed Blocker` has stood this visit: his `Check Active` does not run again before the next entry,
+    /// so he stays after his own `Open Gate Dial` sets 6, and a talk then says `Opened`.
+    killed_here: bool,
 }
 impl Shaman {
     pub const fn new() -> Self {
@@ -118,6 +156,14 @@ impl Shaman {
             orb: false,
             previous: 0,
             release: false,
+            killed_here: false,
+        }
+    }
+    /// Who stands this tick: `standing`, and the Killed Blocker one at 6 for the rest of a visit he stood in.
+    pub fn present(&self, pd: &impl Player) -> Option<Who> {
+        match Self::standing(pd) {
+            None if self.killed_here && state(pd) == 6 => Some(Who::Killed),
+            who => who,
         }
     }
     pub fn open(&self) -> bool {
@@ -130,14 +176,17 @@ impl Shaman {
         self.orb
     }
     /// Which Shaman stands in the Mound: the Meeting one before the spell, the
-    /// Trapped one after it until `shaman` reaches 4 (`Check Active`).
-    pub fn standing(pd: &impl Player) -> Option<bool> {
+    /// Trapped one after it until `shaman` reaches 4, the Killed Blocker one at 4
+    /// and 5, none from 6 (each one's `Check Active`).
+    pub fn standing(pd: &impl Player) -> Option<Who> {
         if pd.fireball() == 0 {
-            Some(false)
-        } else if state(pd) < 4 {
-            Some(true)
+            Some(Who::Meeting)
         } else {
-            None
+            match state(pd) {
+                0..=3 => Some(Who::Trapped),
+                4 | 5 => Some(Who::Killed),
+                _ => None,
+            }
         }
     }
     /// The tick in a scene whose rooms do not carry the `shaman` module: what `step` does away from the Mound
@@ -151,6 +200,7 @@ impl Shaman {
             self.scene = scene;
             self.phase = None;
             self.orb = false;
+            self.killed_here = false;
         }
         self.prompt = None;
     }
@@ -180,6 +230,7 @@ impl Shaman {
         if scene != self.scene {
             self.scene = scene;
             self.phase = None;
+            self.killed_here = false;
             // Check Summoned, on the Mound's entry.
             if scene == SHAMAN_SCENE && pd.fireball() == 0 {
                 let s = state(pd);
@@ -195,6 +246,8 @@ impl Shaman {
             self.prompt = None;
             return event;
         }
+        // His `Check Active` also runs on UPDATE SHAMAN, which a Baldur's death in the room broadcasts.
+        self.killed_here |= Self::standing(pd) == Some(Who::Killed);
         let overlaps =
             |r: [i32; 4]| r[0] <= body[2] && r[2] >= body[0] && r[1] <= body[3] && r[3] >= body[1];
         match self.phase {
@@ -207,54 +260,66 @@ impl Shaman {
                     event.shake = true;
                     return event;
                 }
-                let Some(trapped) = Self::standing(pd) else {
+                let Some(who) = self.present(pd) else {
                     return event;
                 };
-                let trigger = if trapped {
-                    TRAPPED_TRIGGER
-                } else {
-                    MEETING_TRIGGER
+                let trigger = match who {
+                    Who::Meeting => MEETING_TRIGGER,
+                    Who::Trapped => TRAPPED_TRIGGER,
+                    Who::Killed => KILLED_TRIGGER,
                 };
                 if eligible && !self.release && overlaps(trigger) {
-                    self.prompt = Some(trapped);
+                    self.prompt = Some(who);
                     if pressed & UP != 0 {
                         event.opened = true;
                         self.prompt = None;
-                        let talk = if trapped {
-                            if state(pd) < 3 {
-                                set_state(pd, 3);
-                                Talk::Trapped1
-                            } else {
-                                Talk::Trapped2
+                        let talk = match who {
+                            Who::Trapped => {
+                                if state(pd) < 3 {
+                                    set_state(pd, 3);
+                                    Talk::Trapped1
+                                } else {
+                                    Talk::Trapped2
+                                }
                             }
-                        } else {
-                            match state(pd) {
+                            Who::Meeting => match state(pd) {
                                 0 => Talk::Meet,
                                 1 => Talk::Summoned1,
                                 _ => Talk::Summoned2,
-                            }
+                            },
+                            // `Convo Choice`: 4 is `Killed Blocker 1`, 5 `Killed Blocker 2`, 6 `Opened`.
+                            Who::Killed => match state(pd) {
+                                4 => Talk::KilledBlocker1,
+                                5 => Talk::KilledBlocker2,
+                                _ => Talk::OpenedGate,
+                            },
                         };
                         self.phase = Some(Phase::Talk(talk, 0));
                     }
                 }
             }
             Some(Phase::Talk(talk, page)) => {
+                // Closing early still ends where Box Down leads (the summon, the gate).
                 if pressed & CROSS != 0 {
                     self.phase = if page + 1 < talk.pages().len() {
                         Some(Phase::Talk(talk, page + 1))
-                    } else if talk == Talk::Meet {
-                        Some(Phase::Summon(0))
                     } else {
-                        None
+                        talk.after()
                     };
                 } else if pressed & CIRCLE != 0 {
-                    // Closing Meet early still ends in the summon, as Box Down does.
-                    self.phase = if talk == Talk::Meet {
-                        Some(Phase::Summon(0))
-                    } else {
-                        None
-                    };
+                    self.phase = talk.after();
                 }
+                // `Open gate`: FindGameObject("Bone Gate"), OPEN to it, then its wait.
+                event.open_gate = self.phase == Some(Phase::Gate(0));
+            }
+            Some(Phase::Gate(t)) => {
+                self.phase = Some(if t + 1 >= GATE_TICKS {
+                    // `Open Gate Dial`: shaman 6 and SHAMAN_OPEN_GATE; the FSM ends after it.
+                    set_state(pd, 6);
+                    Phase::Talk(Talk::OpenGate, 0)
+                } else {
+                    Phase::Gate(t + 1)
+                });
             }
             Some(Phase::Summon(t)) => {
                 self.phase = Some(if t + 1 >= SUMMON_TICKS {
@@ -329,11 +394,11 @@ impl Shaman {
         }
     }
     /// The frame the Shaman shows at a 60 Hz age: `Summon` while summoning,
-    /// `Sit Idle` when trapped, `Idle` otherwise.
-    pub fn frame(&self, trapped: bool, age: u32) -> usize {
+    /// `Sit Idle` when trapped, `Idle` otherwise (the Killed Blocker one's default clip).
+    pub fn frame(&self, who: Who, age: u32) -> usize {
         let (clip, age) = match self.phase {
             Some(Phase::Summon(t)) => (1, u32::from(t)),
-            _ => (if trapped { 2 } else { 0 }, age),
+            _ => (if who == Who::Trapped { 2 } else { 0 }, age),
         };
         let c = &SHAMAN_CLIPS[clip];
         let f = hk_sim::fixed::mul_div_floor(u32::from(age), u32::from(c.fps), 60) as usize;
@@ -384,6 +449,12 @@ mod live {
     pub static mut HK_SPELL_EARNED: u32 = 0;
     #[no_mangle]
     pub static mut HK_SHAMAN_DRAWN: u32 = 0;
+    /// `Open gate` OPENs the Shaman sent the Bone Gate (each queued its bit).
+    #[no_mangle]
+    pub static mut HK_BONE_GATE_OPENS: u32 = 0;
+    /// 1 while the Bone Gate's bit is set (the gate gone), read each tick of the Mound's module.
+    #[no_mangle]
+    pub static mut HK_BONE_GATE_OPEN: u32 = 0;
     fn me() -> &'static mut Shaman {
         unsafe { &mut *(&raw mut SHAMAN) }
     }
@@ -405,9 +476,22 @@ mod live {
     }
     /// One tick. The `shaman` room module's entry (host/code_modules.py), with `Shaman::step`: never inlined.
     #[inline(never)]
-    pub fn tick(scene: usize, body: [i32; 4], eligible: bool, bits: u16) -> Event {
+    pub fn tick(
+        scene: usize,
+        body: [i32; 4],
+        eligible: bool,
+        bits: u16,
+        world: &mut crate::world::State,
+    ) -> Event {
         let before = me().phase;
         let event = me().step(&mut Store, scene, body, eligible, bits);
+        // `Open gate`'s OPEN: the Bone Gate plays its opening and its bit is set after it (BONE_GATE_WAIT), the
+        // terrain and the drawn gate bound to the bit going with it.
+        if event.open_gate && world.open_scripted_gate(BONE_GATE_ID, BONE_GATE_WAIT) {
+            unsafe {
+                HK_BONE_GATE_OPENS += 1;
+            }
+        }
         {
             use crate::scene_sfx as sfx;
             let now = me().phase;
@@ -432,6 +516,7 @@ mod live {
             }
         }
         unsafe {
+            HK_BONE_GATE_OPEN = u32::from(world.broken(BONE_GATE_ID));
             HK_SHAMAN_STATE = u32::from(state(&Store));
             HK_SHAMAN_TALKS += u32::from(event.opened);
             HK_SPELL_EARNED += u32::from(event.wake);
@@ -445,6 +530,7 @@ mod live {
                 Some(Phase::Message) => 6,
                 Some(Phase::Fade(_)) => 7,
                 Some(Phase::Prostrate) => 8,
+                Some(Phase::Gate(_)) => 9,
             };
         }
         if event.opened {
@@ -464,10 +550,14 @@ mod live {
             return [None, None];
         }
         let s = me();
-        let shaman = Shaman::standing(&Store).map(|trapped| {
+        let shaman = s.present(&Store).map(|who| {
             (
-                s.frame(trapped, age),
-                if trapped { TRAPPED_AT } else { MEETING_AT },
+                s.frame(who, age),
+                match who {
+                    Who::Meeting => MEETING_AT,
+                    Who::Trapped => TRAPPED_AT,
+                    Who::Killed => KILLED_AT,
+                },
             )
         });
         [shaman, s.orb().then_some((ORB_FRAME, ORB_AT))]
@@ -576,11 +666,11 @@ mod live {
                 true
             }
             None => match s.prompt {
-                Some(trapped) => {
-                    if trapped {
-                        panel_prompt(camera, TRAPPED_MARKER, TRAPPED_LABEL)
-                    } else {
-                        panel_prompt(camera, MEETING_MARKER, MEETING_LABEL)
+                Some(who) => {
+                    match who {
+                        Who::Meeting => panel_prompt(camera, MEETING_MARKER, MEETING_LABEL),
+                        Who::Trapped => panel_prompt(camera, TRAPPED_MARKER, TRAPPED_LABEL),
+                        Who::Killed => panel_prompt(camera, KILLED_MARKER, KILLED_LABEL),
                     }
                     true
                 }
@@ -611,12 +701,12 @@ mod tests {
         fn set_fireball(&mut self, l: u8) {
             self.1 = l;
         }
-        // Bits 24 and 25 of the fake's word, where HKS5 kept it.
+        // The whole value, as player_data's field holds it (4 to 6 do not fit HKS5's two bits).
         fn shaman(&self) -> u8 {
-            (self.0 >> 24 & 3) as u8
+            self.0 as u8
         }
         fn set_shaman(&mut self, v: u8) {
-            self.0 = self.0 & !(3 << 24) | u32::from(v & 3) << 24;
+            self.0 = u32::from(v);
         }
     }
     fn at(r: [i32; 4]) -> [i32; 4] {
@@ -633,14 +723,57 @@ mod tests {
             big_shake: e.big_shake || f.big_shake,
             wake: e.wake || f.wake,
             risen: e.risen || f.risen,
+            open_gate: e.open_gate || f.open_gate,
         }
+    }
+    #[test]
+    fn the_killed_blocker_shaman_opens_the_gate_and_then_says_opened() {
+        for (start, first) in [(4, Talk::KilledBlocker1), (5, Talk::KilledBlocker2)] {
+            let (mut s, mut pd) = (Shaman::new(), Pd(start, 1));
+            assert_eq!(Shaman::standing(&pd), Some(Who::Killed));
+            let near = at(KILLED_TRIGGER);
+            s.step(&mut pd, SHAMAN_SCENE, near, true, 0);
+            assert_eq!(s.prompt, Some(Who::Killed));
+            assert!(run(&mut s, &mut pd, near, UP).opened);
+            assert_eq!(s.phase, Some(Phase::Talk(first, 0)));
+            // Closing the box early still runs `Open gate`.
+            let e = run(&mut s, &mut pd, near, CIRCLE);
+            assert!(e.open_gate);
+            assert_eq!(s.phase, Some(Phase::Gate(1)));
+            for _ in 1..GATE_TICKS {
+                assert!(!s.step(&mut pd, SHAMAN_SCENE, near, true, 0).open_gate);
+            }
+            assert_eq!(s.phase, Some(Phase::Talk(Talk::OpenGate, 0)));
+            assert_eq!(state(&pd), 6);
+            while s.open() {
+                run(&mut s, &mut pd, near, CROSS);
+            }
+            // Gone from the next entry, still here this visit: a talk now is `Opened`.
+            assert_eq!(Shaman::standing(&pd), None);
+            assert_eq!(s.present(&pd), Some(Who::Killed));
+            run(&mut s, &mut pd, near, UP);
+            assert_eq!(s.phase, Some(Phase::Talk(Talk::OpenedGate, 0)));
+            run(&mut s, &mut pd, near, CIRCLE);
+            assert!(!s.open());
+            s.step(&mut pd, SHAMAN_SCENE + 1, near, true, 0);
+            s.step(&mut pd, SHAMAN_SCENE, near, true, 0);
+            assert_eq!(s.present(&pd), None);
+            assert_eq!(s.prompt, None);
+        }
+    }
+    #[test]
+    fn a_shaman_at_6_on_entry_is_not_there() {
+        let (mut s, mut pd) = (Shaman::new(), Pd(6, 1));
+        s.step(&mut pd, SHAMAN_SCENE, at(KILLED_TRIGGER), true, 0);
+        assert_eq!(s.present(&pd), None);
+        assert_eq!(s.prompt, None);
     }
     #[test]
     fn the_spell_is_met_summoned_taken_and_woken_from() {
         let (mut s, mut pd) = (Shaman::new(), Pd(0, 0));
         let near = at(MEETING_TRIGGER);
         s.step(&mut pd, SHAMAN_SCENE, near, true, 0);
-        assert_eq!(s.prompt, Some(false));
+        assert_eq!(s.prompt, Some(Who::Meeting));
         assert!(!s.orb());
         assert!(run(&mut s, &mut pd, near, UP).opened);
         assert_eq!(s.phase, Some(Phase::Talk(Talk::Meet, 0)));
@@ -681,7 +814,7 @@ mod tests {
         assert_eq!(state(&pd), 2);
         assert!(!s.open());
         // Now the Trapped Shaman: once Trapped 1, then Trapped 2.
-        assert_eq!(Shaman::standing(&pd), Some(true));
+        assert_eq!(Shaman::standing(&pd), Some(Who::Trapped));
         let trapped = at(TRAPPED_TRIGGER);
         run(&mut s, &mut pd, trapped, UP);
         assert_eq!(s.phase, Some(Phase::Talk(Talk::Trapped1, 0)));

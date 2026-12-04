@@ -3,7 +3,8 @@
 //! A chest opens to a nail hit with the Knight inside its `Hero Region`,
 //! flings its Geo and frees the item it holds. A shiny is taken with UP inside
 //! its `Inspect Region`; a heart or vessel piece on touch. The `Key Giver`'s
-//! City Crest waits for `falseKnightDefeated`. Opened chests and taken pickups
+//! City Crest waits for `falseKnightDefeated`; the Egg Sac's Rancid Egg for its corpse's
+//! `Burst` this visit (`release`). Opened chests and taken pickups
 //! are the source's `PersistentBoolItem`s, kept in the world save as
 //! `persist::Kind::Pickup`; the caller records them.
 //!
@@ -87,6 +88,9 @@ pub struct Pickup {
     pub fling: Option<[i32; 2]>,
     /// The message line; empty for heart and vessel pieces.
     pub name: &'static str,
+    /// The enemy (its source id) whose corpse frees this shiny on `Burst` (the Egg Sac's Rancid Egg), 0 for
+    /// none: it waits until `release` names that enemy this scene visit.
+    pub released_by: u32,
 }
 pub const NO_CHEST: u8 = u8::MAX;
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/pickups.rs"));
@@ -128,6 +132,21 @@ struct PickupState {
 pub static mut HK_CHESTS_OPENED: u32 = 0;
 #[no_mangle]
 pub static mut HK_PICKUPS_TAKEN: u32 = 0;
+/// Corpse shinies freed (`release` naming an enemy a pickup waits on), for routes.
+#[no_mangle]
+pub static mut HK_EGG_RELEASED: u32 = 0;
+/// The enemy whose held corpse reached its `Burst` this scene visit (0 none): see `Pickup::released_by`.
+static mut RELEASED: u32 = 0;
+/// A held corpse (game/src/enemies.rs) reached its `Burst`: the shiny it holds, if any pickup waits on
+/// `source`, comes out.
+pub fn release(source: u32) {
+    if PICKUPS.iter().any(|p| p.released_by == source) {
+        unsafe {
+            RELEASED = source;
+            HK_EGG_RELEASED = HK_EGG_RELEASED.wrapping_add(1);
+        }
+    }
+}
 /// A shiny the Knight stands at and can inspect: the world point of its prompt marker
 /// (`INSPECT`, as the original's `Arrow Prompt` over the `Shiny Item`'s `Prompt Marker`).
 static mut PROMPT: Option<[i32; 2]> = None;
@@ -183,6 +202,9 @@ impl World {
             scene,
             ..Self::new()
         };
+        // A corpse frees its shiny on this visit only: on a reload the enemy stays dead (its PersistentBoolItem)
+        // and leaves no corpse.
+        unsafe { RELEASED = 0 };
         // Tables are sorted by scene; the cook refuses more than fit.
         let (mut c, mut p) = (0, 0);
         for i in 0..CHESTS.len() {
@@ -288,6 +310,7 @@ impl World {
                     && (!spec.after_arena || arena_won)
                     && (!spec.after_hornet || self.hornet_defeated)
                     && (!spec.after_hunter || self.hunter_met)
+                    && (spec.released_by == 0 || spec.released_by == unsafe { RELEASED })
                 {
                     p.phase = Held::Ready;
                     p.ticks = 0;
@@ -480,25 +503,39 @@ impl Draws {
     pub fn draw(&self, room: &Room, camera: (i32, i32)) -> u32 {
         let mut drawn = 0;
         for &(frame, origin, scale) in &self.list[..self.len] {
-            let (_, cols, rows) = room.frame_grid(frame);
-            for tile in 0..cols * rows {
-                let (texture, b) = room.frame_tile(frame, tile);
-                let coords = [(b[0], b[3]), (b[2], b[3]), (b[0], b[1]), (b[2], b[1])];
-                let mut vertices = [(0i16, 0i16); 4];
-                for (k, (x, y)) in coords.iter().enumerate() {
-                    vertices[k] = (
-                        (160 + ((((origin[0] + x - camera.0) >> 8) * scale) >> 20))
-                            .clamp(-1024, 1023) as i16,
-                        (120 - ((((origin[1] + y - camera.1) >> 8) * scale) >> 20))
-                            .clamp(-1024, 1023) as i16,
-                    );
-                }
-                crate::render::texture(texture, vertices, (128, 128, 128));
-                drawn += 1;
-            }
+            drawn += draw_projected(room, frame, origin, scale, [scale, scale], camera);
         }
         drawn
     }
+}
+/// One room frame drawn at its own depth, as scenery is: `origin` (world Q16) is projected with `scale`
+/// (host FOCAL/(z-CAM_Z), x4096) and the frame's box about it with `size` (the same times the object's own
+/// scale on x and y; a negative x mirrors it). Shared by the pickups and the Grubfather's grub homes. A
+/// frame more than 64 units from the camera is off screen and left out, which also keeps the products in
+/// 32 bits.
+#[cfg(not(test))]
+#[inline(never)]
+pub fn draw_projected(room: &Room, frame: usize, origin: [i32; 2], scale: i32, size: [i32; 2], camera: (i32, i32)) -> u32 {
+    let dx = (origin[0] - camera.0) >> 8;
+    let dy = (origin[1] - camera.1) >> 8;
+    if dx.abs() > 16384 || dy.abs() > 16384 {
+        return 0;
+    }
+    let (cx, cy) = (160 + ((dx * scale) >> 20), 120 - ((dy * scale) >> 20));
+    let (_, cols, rows) = room.frame_grid(frame);
+    for tile in 0..cols * rows {
+        let (texture, b) = room.frame_tile(frame, tile);
+        let coords = [(b[0], b[3]), (b[2], b[3]), (b[0], b[1]), (b[2], b[1])];
+        let mut vertices = [(0i16, 0i16); 4];
+        for (k, (x, y)) in coords.iter().enumerate() {
+            vertices[k] = (
+                (cx + (((x >> 8) * size[0]) >> 20)).clamp(-1024, 1023) as i16,
+                (cy - (((y >> 8) * size[1]) >> 20)).clamp(-1024, 1023) as i16,
+            );
+        }
+        crate::render::texture(texture, vertices, (128, 128, 128));
+    }
+    (cols * rows) as u32
 }
 #[cfg(not(test))]
 pub fn apply(view: usize) {
@@ -647,6 +684,41 @@ mod tests {
         assert_eq!(got, None, "hidden until Battle Control's End Wait");
         w.collect(spec.reach, false, false, true, |p| got = Some(p.grant));
         assert_eq!(got, Some(Grant::MaskShard));
+    }
+    #[test]
+    fn a_corpse_shiny_waits_for_its_burst_this_visit() {
+        let Some(spec) = PICKUPS.iter().find(|p| p.released_by != 0) else {
+            return;
+        };
+        let mut w = World::new();
+        w.enter_scene(spec.scene as usize, &|_| false);
+        // Another enemy's corpse frees nothing.
+        release(spec.released_by.wrapping_add(1));
+        for _ in 0..3 {
+            w.collect(spec.reach, true, true, true, |_| {});
+            w.collect(spec.reach, false, true, true, |_| {});
+        }
+        assert!(!w.kneeling(), "nothing before the corpse's Burst");
+        release(spec.released_by);
+        // The throw lands before it can be taken.
+        for _ in 0..FLING_TICKS {
+            w.collect(spec.reach, false, true, true, |_| {});
+        }
+        w.collect(spec.reach, true, true, true, |_| {});
+        assert!(w.kneeling());
+        let mut got = std::vec::Vec::new();
+        while w.kneeling() {
+            if let Some(p) = w.kneel_tick(false) {
+                got.push(p.grant);
+            }
+        }
+        assert_eq!(got, [spec.grant]);
+        // A new visit starts with nothing released.
+        let mut w = World::new();
+        w.enter_scene(spec.scene as usize, &|_| false);
+        w.collect(spec.reach, false, true, true, |_| {});
+        w.collect(spec.reach, true, true, true, |_| {});
+        assert!(!w.kneeling(), "a corpse released on an earlier visit frees nothing now");
     }
     #[test]
     fn a_piece_is_taken_by_touch() {

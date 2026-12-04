@@ -10,7 +10,7 @@ from combat import grass_sources,nail_sources,transformed_box,generated_params
 from scenery_geometry import packet_bound, CHILD_CAPACITY
 import ramps
 from breakables import breakable_sources,bind_breakables,battle_gates as arena_gates,dream_gates,SOFT_TERRAIN_LAYER
-from world_links import bit_enabled,tk2d_art
+from world_links import bit_enabled,tk2d_art,scripted_gate_gids
 from reveal_masks import reveal_mask_sources
 from materials import scenery_material
 from tilemap_fill import append_tilemap_fills
@@ -1077,7 +1077,8 @@ def cook(source=None,scene=None,region=None,output=None,shared_pixels=None,share
     # load: an arena gate on the Soft Terrain layer (Fungus1_21's Battle Gate Bone; `BG Control`
     # is the selector, not the layer), and the inactive object a persistent bit turns on (a vine
     # platform's Activated Plat, bound `inverted` so it is blank until the bit is set).
-    soft_gates={g['gid'] for g in arena_gates(sc,[])}
+    # A scripted gate (Crossroads_ShamanTemple's Bone Gate, host/world_links.py) is on that layer too.
+    soft_gates={g['gid'] for g in arena_gates(sc,[])}|scripted_gate_gids(sc)
     # A Ghost Warrior's arena gate turns its own collider off in its start state and nothing the port runs closes it
     # again (host/breakables.py `dream_gates`): Fungus1_35's three stood as walls across Stone Sanctuary.
     open_gates=dream_gates(sc)

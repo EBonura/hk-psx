@@ -683,28 +683,14 @@ def actor_sources(sc, bounds=None, summons=True):
                 actor['pending_movement_error'] = str(error)
         # Content merged in from an additive scene is admitted one controller at
         # a time rather than wholesale, because the merge exists for one of them.
-        # Crossroads_10_boss brings the False Knight and the three pre-battle
-        # Zombies that `Battle Control` kills with KILL ALL ENEMIES the moment
-        # the boss lands. Both halves of the reason this comment used to give
-        # have expired, so read them as history rather than as the rule:
-        #
-        # The arena does run now. The boss is fought and killed on the disc,
-        # `Action::KillAllEnemies` is handled, and the `boss-fight` route takes
-        # the arena to Open.
-        #
-        # And the CLUT figure does not reproduce. It said the two banks reach
-        # 438 of 416 after the room dedup. Re-measuring by replaying
-        # `regions.postpack_actor_bank` and `deduplicate_room` in memory puts
-        # the tightest view at 379 of 416 with the Zombies lifted, before
-        # `postpack_similarity` runs, with no resident page. The +99 the comment
-        # attributed to them is right; the baseline it was measured against was
-        # not. That leaves the NPC bank, appended after this one, as the only
-        # part of the figure still unaccounted for.
-        #
-        # What is holding them out today is neither: the `boss-fight` tape is
-        # 239 events tuned to the exact fight, and standing three more enemies
-        # in that arena invalidates it on the first frame. Admitting them is a
-        # re-authoring job, not a budget one.
+        # Crossroads_10_boss brings the False Knight (its recognizer opts in) and
+        # the three pre-battle Zombies that `Battle Control` kills with KILL ALL
+        # ENEMIES the moment the boss lands. The Zombies are refused here and
+        # admitted afterwards by Crossroads_10's actor bank (host/actor_banks.json,
+        # `actor_bank.admit` in host/regions.py), which carries their art outside
+        # the room path. Their scene loads only while `falseKnightDefeated` is
+        # false (`Scene.load_gate`); data/actor_persistence.rs `LOAD_GATED` takes
+        # them out of the room after the win (docs/FALSE_KNIGHT.md).
         if actor['movement_supported'] and sid >= ADDITIVE_ID_BASE \
                 and not actor['movement_control'].get('admit_from_additive_scene'):
             actor['movement_supported'] = False
@@ -1290,6 +1276,30 @@ def shroom_sources(sc, bounds=None):
     return result
 
 
+# `damages_enemy` on a static hazard (spikes) hands the hazard's damage to an enemy that touches
+# it; none of its actions moves, toggles or resizes the object or its collider. These are its
+# enabled actions (level52 `Cave Spikes Invis`). An object whose FSMs are all of that shape is a
+# plain NailSlash target; any other FSM (a Goam's `Worm Control` turns its collider off and on)
+# keeps the object refused.
+STATIC_DAMAGES_ENEMY_ACTIONS = frozenset({
+    'Collision2dEvent', 'Trigger2dEvent', 'IntCompare', 'GetLayer', 'CheckSendEventLimit',
+    'GetName', 'CompareNames', 'SendEventByName', 'TakeDamage', 'SendEvent', 'GetParent',
+    'GameObjectIsNull'})
+
+
+def static_fsm(tree):
+    """Whether one PlayMakerFSM is a `damages_enemy` that never changes its object."""
+    fsm = tree.get('fsm') or {}
+    if fsm.get('name') != 'damages_enemy':
+        return False
+    for state in fsm.get('states', []):
+        data = state.get('actionData') or {}
+        for name, on in zip(data.get('actionNames', []), data.get('actionEnabled', [])):
+            if on and name.rsplit('.', 1)[-1] not in STATIC_DAMAGES_ENEMY_ACTIONS:
+                return False
+    return True
+
+
 def pogo_sources(sc):
     """Static, enabled source NailSlash targets; special/dynamic bouncers explicit."""
     by_go = {}
@@ -1311,7 +1321,9 @@ def pogo_sources(sc):
         colliders = _colliders(sc, gid, records)
         if not colliders:
             continue
-        blockers = types & {'BigBouncer', 'BounceShroom', 'PlayMakerFSM'}
+        blockers = types & {'BigBouncer', 'BounceShroom'}
+        if any(typ == 'PlayMakerFSM' and not static_fsm(tree) for _, typ, tree in records):
+            blockers.add('PlayMakerFSM')
         if any(typ == 'Rigidbody2D' and tree['m_BodyType'] != 2 for _, typ, tree in records):
             blockers.add('moving Rigidbody2D')
         if blockers:

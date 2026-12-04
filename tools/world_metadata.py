@@ -298,9 +298,12 @@ def encode_scene(scene, rows):
                     moving += [part, bounded(entry["draw"], draw_count, "secret moving draw")]
             stages = [entry.get("stages") for entry in record["moving_draws"]]
             if any(stages):
-                if not all(stages) or any(len(s) != 2 for s in stages):
-                    raise ValueError("secret sag needs two stages for every plank")
-                quads = [stages[part][stage] for stage in range(2) for part in range(len(stages))]
+                # A cracked floor sags twice, a collapsing floor (family 5) once;
+                # game/src/secret_breaks.rs reads the count from the family.
+                count = 1 if family == 5 else 2
+                if not all(stages) or any(len(s) != count for s in stages):
+                    raise ValueError(f"secret sag needs {count} stage(s) for every plank")
+                quads = [stages[part][stage] for stage in range(count) for part in range(len(stages))]
             origin = record["strike_origin"]
             add_object("secret", {"source": record["source"], "quads": quads},
                        scene["scene_id"] * BREAKABLES_PER_SCENE + state,

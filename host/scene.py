@@ -7,7 +7,10 @@ activation.py answers the load-time gates. Crossroads_10 is the only admitted
 scene with such a loader today, and what it loads (`Crossroads_10_boss`) is not
 a room: it has no tilemap, so tools/cook_scene_pack.py derives no envelope for
 it, and its objects, the arena floor included, stand inside Crossroads_10's own
-envelope. It is content merged into the room, not a scene of its own.
+envelope. It is content merged into the room, not a scene of its own. It
+loads only while the bool keeps its fresh-save value (`Crossroads_10_boss`
+while `falseKnightDefeated` is false); `load_gate` names the bool and that
+value for its objects.
 
 With HK_POST_BOSS_SCENES=1 (a dev switch, off by default) a loader's
 alternative scene (`altSceneNameToLoad`, what the room loads once the bool
@@ -135,6 +138,8 @@ class Scene:
     additive=()
     # (id base, PlayerData bool) of each alternative scene merged under HK_POST_BOSS_SCENES.
     after=()
+    # (id base, PlayerData bool, the value it holds while the scene loads) of each scene merged for the fresh save.
+    loaded=()
     def __init__(self,source,name,merge_additive=True):
         self.source=source;base=source.file(name);self.file=base;self.objects={};self.errors=[]
         self._read(base,0,None)
@@ -171,6 +176,11 @@ class Scene:
         """The PlayerData bool an object of a HK_POST_BOSS_SCENES alternative scene waits for, or None."""
         base=next((b for b,_ in self._origins if i>b),0)
         return next((flag for b,flag in self.after if b==base),None)
+    def load_gate(self,i):
+        """(PlayerData bool, value that keeps the scene loaded) for an object of a scene merged for the fresh save, or
+        None for the room's own objects and a HK_POST_BOSS_SCENES alternative (`after_flag`)."""
+        base=next((b for b,_ in self._origins if i>b),0)
+        return next(((flag,holds) for b,flag,holds in self.loaded if b==base),None)
     def _read(self,file,id_base,externals):
         for path_id,typename,tree in read_objects(self.source,file):
             if path_id is None:
@@ -221,6 +231,9 @@ class Scene:
             playerdata=_fresh_save(str(source.directory/'Managed'/'Assembly-CSharp.dll'))
             value=fresh_save_bool(playerdata,tree['needsPlayerDataBool'])
             wanted=tree['sceneNameToLoad'] if value==bool(tree['playerDataBoolValue']) else tree['altSceneNameToLoad']
+            # The scene picked for the fresh save loads only while the bool keeps that value: once it flips, Start
+            # picks the other name. A loader whose two names agree loads its scene whatever the bool says.
+            gate=(tree['needsPlayerDataBool'],value) if tree['sceneNameToLoad']!=tree['altSceneNameToLoad'] else None
             scenes=[(wanted,None)]
             if post_boss_scenes() and wanted==tree['sceneNameToLoad'] and tree['altSceneNameToLoad']:
                 scenes.append((tree['altSceneNameToLoad'],tree['needsPlayerDataBool']))
@@ -228,6 +241,7 @@ class Scene:
                 if not wanted:continue
                 id_base=self._merge_one(base,merged,wanted)
                 if flag:self.after=(*self.after,(id_base,flag))
+                elif gate:self.loaded=(*self.loaded,(id_base,*gate))
         return merged
     def _merge_one(self,base,merged,wanted):
         """Read one additive scene into the room's id space as the next merged file."""

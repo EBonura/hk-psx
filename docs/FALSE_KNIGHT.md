@@ -301,18 +301,31 @@ so the fight costs 256 bytes of bss: `false_knight::FalseKnight` is 44 bytes and
 `boss::Arena` is 12, and the `Runtime` enum only grows by what the new variant
 exceeds the Runner variant by, times the 32 actor slots.
 
-### The three pre-battle Zombies stay out
+### The three pre-battle Zombies
 
-The merge also brings `Zombie Barger`, `Zombie Runner` and `Zombie Hornhead`,
-and `runner.recognize` admits all three. They are not admitted, and now that the
-arena runs the reason is only the budget: `Battle Control` kills them with
-`KILL ALL ENEMIES` the moment the boss lands, so they would be alive for the
-length of the entrance drop, and they cost 99 textures and 45,564 stream bytes
-in every one of Crossroads_10's 20 views. Against the 38,248 bytes the admitted
-clip set leaves free in view 244 they do not fit, and the thing to spend that on
-first is more of the boss. `actor_sources` therefore admits content merged in
-from an additive scene one controller at a time: a recognizer has to set
-`admit_from_additive_scene`, and only the False Knight does.
+The merge also brings `Zombie Barger`, `Zombie Runner` and `Zombie Hornhead`
+(level48 297, 307 and 314). `actor_sources` admits content merged in from an
+additive scene one controller at a time: a recognizer sets
+`admit_from_additive_scene` (only the False Knight does), or an actor bank names
+the actors (host/actor_banks.json, `Crossroads_10`, docs/ACTOR-BANK.md). The
+bank is how the Zombies are in: their art rides the compact bank instead of the
+room path, which is what kept them out when they cost 99 textures and 45,564
+stream bytes in every view.
+
+`Battle Control`'s `Kill Zombies` sends them TakeDamage 9999 the moment the
+boss lands. The guest's `KillMinions` removes the standing ones one a tick in
+the boss's orange burst, with no corpse and no Geo (`HK_MINIONS_KILLED`), and
+each removal is a death: every Zombie carries a `PersistentBoolItem` with
+`semiPersistent` 1, so `actor_persistence::killed` keeps it dead until a bench
+rest or a death, as a nail kill does.
+
+Their scene only loads while `falseKnightDefeated` is false: the `BossLoader`
+loads `Crossroads_10_boss_defeated` afterwards, and that scene holds no Zombies.
+The merge records that gate (`Scene::load_gate`), hk-cook's actor-persistence
+step cooks it into `data/actor_persistence.rs` `LOAD_GATED`, and the guest
+seats such a placement absent once the bool flips
+(`actor_persistence::unloaded`, counted in `HK_ACTORS_LOAD_GATED`). The False
+Knight itself is left out of that table: its arena decides its won state.
 
 The animation cache was the binding constraint and is not any more.
 `hk_cache::SLOTS` was 8 slots of 64x64 4bpp in a 32x256 halfword VRAM strip at
@@ -943,8 +956,6 @@ writes one.
 - **Half the gates.** `BG OPEN` and `BG QUICK OPEN` now reach the two gates the
   source loads closed; `BG CLOSE` reaches the other three and moves nothing.
   The section below has the measurement and why the missing half is a recook.
-- **The pre-battle Zombies.** Recorded, not admitted, so `KILL ALL ENEMIES` has
-  no target. The arena counts only the boss, which is what the source does.
 - **The wave's look and particles.** The wave hurts and is drawn (see "The slam wave"), as
   blue crystal spikes one in three; the original's wave is white jagged spurts. Its `Roll Dust`
   and `Burst Rocks Stomp` emitters are not ported.

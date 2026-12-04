@@ -73,6 +73,13 @@ pub struct Family {
     /// The PlayerData bool (`player_data` field id) the placements wait for, 255: none. They come from the alternative
     /// scene a loader picks once the bool is set, so the guest spawns them only then.
     pub after_flag: u8,
+    /// `(string id, AudioClip name)` of every AudioClip the trees name: the one-shots AudioPlaySimple, AudioPlay and
+    /// AudioPlayerOneShotSingle play (`Out::one_shot`). The guest maps the name to its scene sound.
+    pub sounds: &'static [(u32, &'static str)],
+    /// The AudioClip of the object's own AudioSource when that source loops ("" when it has none or does not loop): AudioPlay
+    /// with no clip starts it, AudioStop stops it. And whether it starts with the object (PlayOnAwake).
+    pub voice_loop: &'static str,
+    pub voice_awake: bool,
 }
 include!("../../../data/enemy_families.rs");
 
@@ -427,6 +434,19 @@ pub fn family_count() -> usize {
 #[inline(never)]
 pub fn after_flag(id: u8) -> Option<u32> {
     Some(u32::from(family(id).after_flag)).filter(|f| *f != 255)
+}
+
+/// The name of the AudioClip string `string` of the family's trees names (`Family::sounds`), if it names one.
+#[inline(never)]
+pub fn sound_clip(id: u8, string: u32) -> Option<&'static str> {
+    family(id).sounds.iter().find(|s| s.0 == string).map(|s| s.1)
+}
+
+/// The looping clip of the object's own AudioSource and whether it plays on awake (`Family::voice_loop`), if it has one.
+#[inline(never)]
+pub fn voice_loop(id: u8) -> Option<(&'static str, bool)> {
+    let f = family(id);
+    (!f.voice_loop.is_empty()).then_some((f.voice_loop, f.voice_awake))
 }
 
 /// Whether the family's moving body falls under gravity.

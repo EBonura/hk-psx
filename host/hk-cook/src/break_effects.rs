@@ -75,6 +75,7 @@ const FX_LIMITS: [(&str, usize); 5] = [
 const FAMILY_WALL: i64 = 1;
 const FAMILY_WALL_TK2D: i64 = 2;
 const FAMILY_FLOOR: i64 = 3;
+const FAMILY_COLLAPSE: i64 = 5;
 const FACING_STATES: [&str; 4] = ["Hit Right", "Hit Up", "Hit Left", "Hit Down"];
 const MAX_SCENE_BREAKABLES: usize = 128;
 /// breakables.py: serialized rigid-fling variants measured across every
@@ -1684,6 +1685,14 @@ fn emitter_plan(family: i64, facing: usize) -> Vec<(i64, Vec<PlanEntry>)> {
             })
             .collect();
     }
+    if family == FAMILY_COLLAPSE {
+        // `Split` plays its `Dust` (`Dust Collapse Small`), `Break` plays `Pt
+        // Rocks`; `Dust Break Floor` is moved but never played.
+        return vec![
+            (1, vec![child("Dust Collapse Small", None)]),
+            (0, vec![child("Pt Rocks", None)]),
+        ];
+    }
     vec![
         (1, vec![child("Dust Hit 1", None)]),
         (2, vec![child("Dust Hit 2", None)]),
@@ -2084,6 +2093,8 @@ fn collect(source: &Source, metadata: &J) -> Result<Collected> {
     };
     let mut stalactite_scenes: Vec<(i64, String)> = Vec::new();
     let mut fx_scenes: Vec<(i64, String, fx::Kinds)> = Vec::new();
+    // Scenes holding a TinkEffect: its spark is cooked last of all (`fx::collect_tink`).
+    let mut tink_scenes: Vec<i64> = Vec::new();
     // (scene, its SceneManager's environmentType): the variant `HardLandEffect` raises there.
     let mut surfaces: Vec<(i64, i64)> = Vec::new();
     for desc in metadata["scenes"].as_array().ok_or("no scenes")? {
@@ -2176,6 +2187,9 @@ fn collect(source: &Source, metadata: &J) -> Result<Collected> {
             });
         if stalactites {
             stalactite_scenes.push((scene_id, jstr(desc, "file")));
+        }
+        if sc.objects.iter().any(|o| o.typename == "TinkEffect") {
+            tink_scenes.push(scene_id);
         }
         let mut kinds = fx::detect(&sc);
         kinds.boss = scene_id == fx::FK_SCENE_ID;
@@ -2289,6 +2303,9 @@ fn collect(source: &Source, metadata: &J) -> Result<Collected> {
         .filter_map(|d| Some((d["scene_id"].as_i64()?, jstr(d, "file"))))
         .collect();
     scenery::collect(source, &files, gravity, &mut c)?;
+    // A TinkEffect's spark: optional and after everything above, so its styles come last in each
+    // scene's art budget and never displace a style the scene had.
+    fx::collect_tink(source, gravity, &tink_scenes, &mut c)?;
     if c.styles.len() > 253 {
         return err("particle style IDs");
     }

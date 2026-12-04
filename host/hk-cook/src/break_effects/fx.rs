@@ -400,6 +400,8 @@ struct Glow {
     dampen: f64,
     /// The cells are the frames of a clip, shown in turn over the particle's life.
     anim: bool,
+    /// Degrees (counter-clockwise) every particle starts turned by; `None` turns each at random.
+    rotation: Option<f64>,
 }
 impl Glow {
     const fn new(art: &'static str) -> Glow {
@@ -427,6 +429,7 @@ impl Glow {
             limit: -1.0,
             dampen: 0.0,
             anim: false,
+            rotation: None,
         }
     }
 }
@@ -608,6 +611,9 @@ fn push_glow_art(
         style.dampen = q(g.dampen)?;
     }
     style.additive = 1 | i64::from(g.front) << 1 | i64::from(g.anim) << 2;
+    if let Some(r) = g.rotation {
+        style.rotation = [q(r)?; 2];
+    }
     style.stretch = q(g.stretch)?;
     style.colors = soft_colors(g.tint);
     // The opacity is the style's start alpha, so the curves are few: full, held for `hold`, then gone.
@@ -1463,6 +1469,95 @@ pub fn collect_hard_land_rocks(
                 [0.0, -0.9, 0.0],
                 "rocks",
                 "Particle Rock Small Shrinker, 2..3 at the hard landing",
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// A TinkEffect's `blockEffect`, `Block Hit v2` (resources.assets:4957): one tk2dSprite of the
+/// `EnemyHitEffects` collection (resources.assets:21014) whose animator plays clip 2 of library
+/// resources.assets:21298, `Block` (20 fps, once: `block_effect0000` to `0003`, then
+/// `RecycleAfter2dtkAnimation`). `TinkEffect.OnTriggerEnter2D` spawns it turned 0, 90, 180 or 270
+/// degrees by the slash's direction (right, up, left, down), so each turn is an owner of its own,
+/// `FX_TINK | turn`, the four sharing one sheet. The art lies left of the prefab's origin (the spark
+/// opens back toward the Knight): the frames keep their place against it on one canvas, and each
+/// turn's emitter stands at that canvas's centre turned with it. Drawn as light (`light_frames`),
+/// in every scene that holds a TinkEffect, after every other effect in the art budget, so it never
+/// displaces one.
+pub const FX_TINK: i64 = FX_OWNER | 0x60;
+/// World units the spark's cells are cut for (the art itself is 2.4 on a side).
+const TINK_CELL: f64 = 1.6;
+
+pub fn collect_tink(source: &Source, gravity: f64, scenes: &[i64], c: &mut Collected) -> Result<()> {
+    if scenes.is_empty() {
+        return Ok(());
+    }
+    const FILE: &str = "resources.assets";
+    let library = source.read(&prefab_obj(source, FILE, 21298)?).map_err(|e| e.to_string())?;
+    let clip = get(&library, "clips")?.list().and_then(|l| l.get(2)).ok_or("no Block clip")?;
+    let frames = get(clip, "frames")?.list().unwrap_or(&[]);
+    let ids: Vec<usize> = frames
+        .iter()
+        .map(|f| get(f, "spriteId").ok().and_then(Value::int).unwrap_or(-1) as usize)
+        .collect();
+    let same_collection = frames
+        .iter()
+        .all(|f| get(f, "spriteCollection").ok().and_then(Value::pptr) == Some((0, 21014)));
+    if get(clip, "name")?.str().as_deref() != Some("Block")
+        || get(clip, "fps")?.float() != Some(20.0)
+        || get(clip, "wrapMode")?.int() != Some(2)
+        || ids != [43, 42, 44, 41]
+        || !same_collection
+    {
+        return err("Block Hit v2's clip `Block` changed shape");
+    }
+    let art = tk2d_ids(source, FILE, 21014, &ids)?;
+    // One canvas for every frame, each at its place against the origin (rows run down from the top).
+    let mut u = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for (_, b) in &art {
+        u = [u[0].min(b[0]), u[1].min(b[1]), u[2].max(b[2]), u[3].max(b[3])];
+    }
+    let per_unit = art[0].0.width as f64 / (art[0].1[2] - art[0].1[0]);
+    let (w, h) = (((u[2] - u[0]) * per_unit).round() as usize, ((u[3] - u[1]) * per_unit).round() as usize);
+    let placed: Vec<(hk_pil::Image, [f64; 4])> = art
+        .iter()
+        .map(|(im, b)| {
+            let mut canvas = hk_pil::Image::new(hk_pil::Mode::Rgba, w, h);
+            canvas.paste(im, ((b[0] - u[0]) * per_unit).round() as i64, ((u[3] - b[3]) * per_unit).round() as i64, None);
+            (canvas, u)
+        })
+        .collect();
+    let light = light_frames(&placed);
+    let centre = [(u[0] + u[2]) / 2.0, (u[1] + u[3]) / 2.0];
+    let side = (u[2] - u[0]).max(u[3] - u[1]);
+    for &scene_id in scenes {
+        for turn in 0..4i64 {
+            let degrees = 90.0 * turn as f64;
+            let (s, k) = degrees.to_radians().sin_cos();
+            let origin = [centre[0] * k - centre[1] * s, centre[0] * s + centre[1] * k, 0.0];
+            push_glow_art(
+                c,
+                scene_id,
+                FX_TINK | turn,
+                &Glow {
+                    count: 1,
+                    // Four frames at 20 fps.
+                    life: [12, 12],
+                    size: [side, side],
+                    cell: TINK_CELL,
+                    alpha: 1.0,
+                    hold: 1.0,
+                    front: true,
+                    anim: true,
+                    rotation: Some(degrees),
+                    ..Glow::new("block")
+                },
+                &light,
+                "block_hit",
+                gravity,
+                origin,
+                "TinkEffect blockEffect, Block Hit v2",
             )?;
         }
     }

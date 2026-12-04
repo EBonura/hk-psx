@@ -20,6 +20,7 @@ pub const FAMILY_WALL: i64 = 1;
 pub const FAMILY_WALL_TK2D: i64 = 2;
 pub const FAMILY_FLOOR: i64 = 3;
 pub const FAMILY_FLOOR_OPEN: i64 = 4;
+pub const FAMILY_COLLAPSE: i64 = 5;
 
 /// State indices come from the top of the scene's Breakable range.
 pub const TOP_STATE: i64 = breakables::MAX_SCENE_BREAKABLES as i64 - 1;
@@ -50,6 +51,22 @@ const FLOOR_SAG: [&[(&str, f64, f64)]; 2] = [
         ("floor 2", -0.15, 0.0),
     ],
 ];
+/// The cracked floor's two planks, as `Initiate` finds them.
+const FLOOR_PLANKS: [&str; 2] = ["floor 1", "floor 2"];
+
+/// `collapse small` `Split`, one stage as its actions run: the two Rotates,
+/// then the two Translates (both Space.Self), at their float32 values.
+const COLLAPSE_SPLIT: [&[(&str, f64, f64)]; 1] = [&[
+    ("floor1", 0.0, -7.0),
+    ("floor2", 0.0, 4.0),
+    ("floor1", -0.25, 0.0),
+    ("floor2", -0.20000000298023224, 0.0),
+]];
+const COLLAPSE_PLANKS: [&str; 2] = ["floor1", "floor2"];
+/// `Split` ends in `Wait 0.4`.
+pub const COLLAPSE_SPLIT_TICKS: i64 = 24;
+/// `Break` activates its `Strike Nail R` child where it stands.
+const COLLAPSE_STRIKE_CHILD: &str = "Strike Nail R";
 
 /// Direct children by name, as Transform.Find sees them (first match).
 fn children(sc: &Scene, gid: i64) -> Result<Vec<(String, i64)>> {
@@ -290,10 +307,18 @@ struct Plank {
     bounds: [f64; 4],
 }
 
-/// `floor_sag(source, sc, parts)`: world quads of each sagging plank after hit 1 and hit 2.
-fn floor_sag(source: &Source, sc: &Scene, parts: &[(String, i64)]) -> Result<Vec<(String, Json)>> {
+/// `floor_sag(source, sc, parts, planks, sag)`: world quads of each sagging
+/// plank after each stage of `sag` (a cracked floor's two hits, a collapsing
+/// floor's `Split`).
+fn floor_sag(
+    source: &Source,
+    sc: &Scene,
+    parts: &[(String, i64)],
+    planks: &[&'static str],
+    sag: &[&[(&str, f64, f64)]],
+) -> Result<Vec<(String, Json)>> {
     let mut state: Vec<(&str, Plank)> = Vec::new();
-    for name in ["floor 1", "floor 2"] {
+    for &name in planks {
         let Some(gid) = child(parts, name) else {
             return err(format!("cracked floor has no '{name}' child"));
         };
@@ -337,8 +362,8 @@ fn floor_sag(source: &Source, sc: &Scene, parts: &[(String, i64)]) -> Result<Vec
         ));
     }
     let mut stages: Vec<(&str, Vec<Json>)> = state.iter().map(|(n, _)| (*n, Vec::new())).collect();
-    for ops in FLOOR_SAG {
-        for (name, dy, angle) in ops {
+    for ops in sag {
+        for (name, dy, angle) in ops.iter() {
             let part = &mut state.iter_mut().find(|e| e.0 == *name).unwrap().1;
             if *dy != 0.0 {
                 let world_q = quat_mul(part.parent_rotation, part.rotation);
@@ -526,7 +551,7 @@ fn floor(source: &Source, sc: &Scene, record: &Json) -> Result<Json> {
         let points: Vec<(f64, f64)> = polys.iter().flatten().copied().collect();
         hero_range = jfloats(&box_of(&points));
     }
-    let sag = floor_sag(source, sc, &parts)?;
+    let sag = floor_sag(source, sc, &parts, &FLOOR_PLANKS, &FLOOR_SAG)?;
     let mut masks: Vec<Json> = Vec::new();
     if let Some(mask) = child(&parts, FLOOR_MASK_CHILD) {
         if sc.active(mask) {
@@ -582,9 +607,51 @@ fn floor(source: &Source, sc: &Scene, record: &Json) -> Result<Json> {
     ]))
 }
 
-/// `secret_states(sc)`: FSM source -> state index for every hidden wall and cracked floor.
+/// `_collapse(source, sc, record)`: a collapsing floor as a one-hit secret
+/// the Knight's touch breaks; its stage-1 sag is the `Split` pose.
+fn collapse(source: &Source, sc: &Scene, record: &Json) -> Result<Json> {
+    let gid = jint_of(record, "gid");
+    let parts = children(sc, gid)?;
+    let sag = floor_sag(source, sc, &parts, &COLLAPSE_PLANKS, &COLLAPSE_SPLIT)?;
+    let origin = point(sc, child(&parts, COLLAPSE_STRIKE_CHILD).unwrap_or(gid))?;
+    let moving: Vec<Json> = COLLAPSE_PLANKS
+        .iter()
+        .map(|name| {
+            let s = &sag.iter().find(|e| e.0 == *name).unwrap().1;
+            jobj(vec![
+                ("renderer", jget(s, "renderer").cloned().unwrap()),
+                ("stages", jget(s, "stages").cloned().unwrap()),
+            ])
+        })
+        .collect();
+    let subtree: BTreeSet<i64> = descendants(sc, gid)?.into_iter().collect();
+    Ok(jobj(vec![
+        ("family", ji(FAMILY_COLLAPSE)),
+        ("hits", ji(1)),
+        ("facing", ji(0)),
+        ("spell", jb(false)),
+        ("hero_range", Json::Null),
+        ("lockout_ticks", ji(COLLAPSE_SPLIT_TICKS)),
+        ("off_renderer_sources", jl(renderers(sc, &subtree)?)),
+        ("moving", jl(moving)),
+        (
+            "collider_sources",
+            jget(record, "solid_collider_sources")
+                .cloned()
+                .unwrap_or(jl(vec![])),
+        ),
+        ("camera_lock_sources", jl(vec![])),
+        ("strike_origin", jfloats(&origin[..2])),
+        ("uncovers", jl(vec![])),
+        ("subtree", sorted_sids(sc, &subtree)),
+    ]))
+}
+
+/// `secret_states(sc)`: FSM source -> state index for every hidden wall and cracked floor,
+/// then every collapsing floor.
 pub fn secret_states(sc: &Scene) -> Result<Vec<(String, i64)>> {
     let mut found: Vec<String> = Vec::new();
+    let mut collapses: Vec<String> = Vec::new();
     let mut objects: Vec<&hk_unity::scene::SceneObject> = sc.objects.iter().collect();
     objects.sort_by_key(|o| o.id);
     for o in objects {
@@ -596,14 +663,22 @@ pub fn secret_states(sc: &Scene) -> Result<Vec<(String, i64)>> {
             continue;
         }
         let fsm = k(&o.tree, "fsm")?;
-        let is_secret = (|| -> Result<bool> {
-            Ok(breakables::hidden_wall_shape(fsm)?.is_some()
-                || breakables::cracked_floor_shape(fsm)?.is_some())
+        // 1 a wall or cracked floor, 2 a collapsing floor (numbered after them all).
+        let kind = (|| -> Result<u8> {
+            if breakables::hidden_wall_shape(fsm)?.is_some()
+                || breakables::cracked_floor_shape(fsm)?.is_some()
+            {
+                return Ok(1);
+            }
+            Ok(if breakables::collapse_floor_shape(fsm)?.is_some() { 2 } else { 0 })
         })();
-        if let Ok(true) = is_secret {
-            found.push(sc.sid(o.id));
+        match kind {
+            Ok(1) => found.push(sc.sid(o.id)),
+            Ok(2) => collapses.push(sc.sid(o.id)),
+            _ => {}
         }
     }
+    found.extend(collapses);
     let mut breakable_count = 0usize;
     for o in &sc.base.objects {
         if o.class_id == 114 {
@@ -672,18 +747,18 @@ pub fn secret_sources(
     mut errors: Option<&mut Vec<Json>>,
 ) -> Result<Vec<Json>> {
     let mut found: Vec<Json> = Vec::new();
-    for pass in 0..2 {
+    for pass in 0..3 {
         let mut refused: Vec<Json> = Vec::new();
-        let records = if pass == 0 {
-            breakables::hidden_walls(sc, Some(&mut refused), false, None)?
-        } else {
-            breakables::cracked_floors(sc, Some(&mut refused), false)?
+        let records = match pass {
+            0 => breakables::hidden_walls(sc, Some(&mut refused), false, None)?,
+            1 => breakables::cracked_floors(sc, Some(&mut refused), false)?,
+            _ => breakables::collapse_floors(sc, Some(&mut refused))?,
         };
         for record in records {
-            let built = if pass == 0 {
-                wall(sc, &record)
-            } else {
-                floor(source, sc, &record)
+            let built = match pass {
+                0 => wall(sc, &record),
+                1 => floor(source, sc, &record),
+                _ => collapse(source, sc, &record),
             };
             let mut secret = match built {
                 Ok(s) => s,

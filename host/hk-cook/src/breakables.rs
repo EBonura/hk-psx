@@ -2483,6 +2483,143 @@ pub fn cracked_floors(
     Ok(result)
 }
 
+// ---------------------------------------------------------- collapsing floors
+
+/// `collapse small` (host/breakables.py has the states and what each does):
+/// one digest over Crossroads_21, Crossroads_36 and Fungus1_24.
+const COLLAPSE_FLOOR_SHA256: &str =
+    "95e9468bc832ee47e2e6b8b6bad1f2291eeb13ce12260a4017e703c1c9c7fec4";
+const COLLAPSE_STATES: [&str; 5] = ["Pause", "Idle", "Split", "Break", "Activate"];
+
+/// `collapse_floor_shape(fsm)`: the pinned collapsing-floor shape this FSM is, or None.
+pub fn collapse_floor_shape(fsm: &Value) -> Result<Option<Shape>> {
+    let names = state_names(fsm)?;
+    if names.len() != COLLAPSE_STATES.len() || !COLLAPSE_STATES.iter().all(|s| names.contains(*s))
+    {
+        return Ok(None);
+    }
+    let digest = fsm_digest(fsm, &[])?;
+    if digest != COLLAPSE_FLOOR_SHA256 {
+        return err(format!("unverified collapsing floor variant: {digest}"));
+    }
+    if definition_name(fsm) != "collapse small" {
+        return err(format!(
+            "collapsing floor digest {digest} under definition {}",
+            pystr(&definition_name(fsm))
+        ));
+    }
+    let start = ks(fsm, "startState")?;
+    if start != "Pause" {
+        return err(format!("collapsing floor starts in {}", pystr(&start)));
+    }
+    Ok(Some(Shape {
+        sha256: digest,
+        definition: "collapse small",
+        start: "Pause",
+        kind: "",
+        renderer: "",
+        states: &COLLAPSE_STATES,
+        clear_booleans: &[],
+        empty_strings: &[],
+    }))
+}
+
+/// `collapse_floor(sc, gid, index, fsm, shape)`.
+pub fn collapse_floor(
+    sc: &Scene,
+    gid: i64,
+    index: i64,
+    fsm: &Value,
+    shape: &Shape,
+) -> Result<Json> {
+    let vars = fsm_variables(fsm)?;
+    if !is_int_in(var(&vars, "Activated"), &[0]) {
+        return err("collapsing floor is serialized already broken");
+    }
+    let colliders: Vec<Comp> = components(sc, gid)?
+        .into_iter()
+        .filter(|c| c.1.ends_with("Collider2D"))
+        .collect();
+    if colliders.len() != 1 {
+        return err(format!(
+            "collapsing floor carries {} colliders, not one",
+            colliders.len()
+        ));
+    }
+    let (body_id, collider_type, body) = colliders[0];
+    if !k(body, "m_Enabled")?.truthy() || k(body, "m_IsTrigger")?.truthy() {
+        return err("collapsing floor collider is not an enabled solid");
+    }
+    let polygons = collider_polygons(sc, gid, collider_type, body)?;
+    let mut solids = Vec::new();
+    let mut renderers = Vec::new();
+    for child in descendant_set(sc, gid)? {
+        if !sc.active(child) {
+            continue;
+        }
+        for (i, t, c) in components(sc, child)? {
+            if t.ends_with("Collider2D")
+                && k(c, "m_Enabled")?.truthy()
+                && !k(c, "m_IsTrigger")?.truthy()
+            {
+                solids.push(Json::Str(sc.sid(i)));
+            }
+            if child != gid && t == "SpriteRenderer" && k(c, "m_Enabled")?.truthy() {
+                renderers.push(Json::Str(sc.sid(i)));
+            }
+        }
+    }
+    Ok(jobj(vec![
+        ("gid", ji(gid)),
+        ("source", Json::Str(sc.sid(index))),
+        ("game_object", Json::Str(sc.sid(gid))),
+        ("name", value_json(k(sc.go(gid).unwrap(), "m_Name")?)),
+        ("definition", js(shape.definition)),
+        ("fsm_sha256", Json::Str(shape.sha256.clone())),
+        ("position", jfloats(&point(sc, gid)?)),
+        ("hit_collider", Json::Str(sc.sid(body_id))),
+        ("hit_polygons", polygons_json(&polygons)),
+        ("box", jfloats(&polygons_box(&polygons))),
+        ("solid_collider_sources", jl(solids)),
+        ("renderer_sources", jl(renderers)),
+        (
+            "limitations",
+            jstrs(&[
+                "The 20 rocks `Break` flings from the global pool are not reproduced; `Pt Rocks` stands for them",
+                "`Split` plays breakable_wall_hit_1 / _2 at pitch 1; the port plays them at the hidden wall pitch spread",
+            ]),
+        ),
+    ]))
+}
+
+/// `collapse_floors(sc, errors)`: every active collapsing floor in the scene.
+pub fn collapse_floors(sc: &Scene, mut errors: Option<&mut Vec<Json>>) -> Result<Vec<Json>> {
+    let mut result = Vec::new();
+    for (index, gid, tree) in live_fsms(sc)? {
+        let fsm = k(tree, "fsm")?;
+        let one = (|| -> Result<Option<Json>> {
+            let Some(shape) = collapse_floor_shape(fsm)? else {
+                return Ok(None);
+            };
+            collapse_floor(sc, gid, index, fsm, &shape).map(Some)
+        })();
+        match one {
+            Ok(Some(r)) => result.push(r),
+            Ok(None) => {}
+            Err(error) => report(
+                &mut errors,
+                jobj(vec![
+                    ("id", Json::Str(sc.sid(index))),
+                    ("type", js("collapsing floor")),
+                    ("error", Json::Str(error.clone())),
+                ]),
+                error,
+            )?,
+        }
+    }
+    Ok(result)
+}
+
 // ------------------------------------------------------------- infected vines
 
 pub const VINE_COMPONENT: &str = "BreakableInfectedVine";

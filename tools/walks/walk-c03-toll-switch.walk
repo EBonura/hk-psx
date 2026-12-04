@@ -1,0 +1,17 @@
+name walk-c03-toll-switch
+title Crossroads_03's toll switch: one nail swing on the switch under the tollbooth, and a second later both Toll Gates are gone
+max_ticks 4000
+# Boots from tools/cards/c03-toll-switch.mcd, a SEEDED record (tools/seed_card.py from secret-c04.mcd): Crossroads_03 on plat_float_07
+# (x 12.04 .. 15.89, top 60.83) at x 15.3 facing left. It proves the switch and the gates, not the journey to them. The switch's trigger
+# box is x 12.45 .. 14.49, y 62.15 .. 63.86 (level39:3180). Its FSM waits 1 s after Hit before it opens Toll Gate and Toll Gate 1, so the
+# lever's hit_delay is 60 ticks. For the video, the frame to show is the tick HK_LEVERS_OPENED turns 1 (the gates drop then).
+card c03-toll-switch.mcd
+include continue-title.walk
+check start HK_BREAK_COUNT == 0 ; HK_LEVERS_OPENED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold left until expr i32(HK_PLAYER_FACING) < 0 timeout 20
+press square                                   # the switch
+wait until HK_BREAK_COUNT ge 1 timeout 60
+check hit HK_BREAK_COUNT == 1 ; HK_LEVERS_OPENED == 0
+wait until HK_LEVERS_OPENED ge 1 timeout 120
+wait 30
+check opened HK_BREAK_COUNT == 1 ; HK_LEVERS_OPENED >= 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
