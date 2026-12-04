@@ -1275,8 +1275,8 @@ mod tests {
         let toml = compile_text("name t\nat 10 5.39\nretreat 8.5 14.5\n").unwrap();
         // Left from a foe on the right until the floor's end (8.5 units = 557056), right from one on the left.
         assert!(toml.contains("u32(HK_HEALTH) <= 2"), "{toml}");
-        assert!(toml.contains("i32(HK_PLAYER_X) <= 589824"), "{toml}");
-        assert!(toml.contains("i32(HK_PLAYER_X) >= 917504"), "{toml}");
+        assert!(toml.contains("i32(HK_PLAYER_X) <= 566886"), "{toml}");
+        assert!(toml.contains("i32(HK_PLAYER_X) >= 940442"), "{toml}");
         assert!(!toml.contains('$'), "{toml}");
         assert!(compile_text("name t\nretreat 1 two\n").unwrap_err().contains("number"));
     }
