@@ -143,6 +143,14 @@ pub struct Out {
     /// The velocity and x scale the actions left (a moving family's body keeps them).
     pub vel: [i32; 2],
     pub scale_x: i32,
+    /// `Env::switches`: the renderer, collider, isKinematic and AudioStop requests of this step (`fsm3::SW_*`).
+    pub switches: u8,
+    /// SetGravity2dScale's gravity scale (Q16.16), `fsm3::UNWRITTEN` when no action wrote one this step.
+    pub gravity: i32,
+    /// SetRecoilSpeed's speed (Q16.16), when an action wrote one this step.
+    pub recoil_speed: Option<i32>,
+    /// SendMessage to the object: the method's string id (`fsm3::NO_PLAY`: none) and its argument.
+    pub message: (u32, i32),
 }
 
 /// `FsmActor::flags`.
@@ -246,7 +254,20 @@ impl FsmActor {
             let slot = family(self.family).slots.iter().find(|s| s.0 == *id)?.1;
             Some((slot, u32::from(*from)))
         });
-        Out { play, spawn: env.spawn, sound: env.sound, one_shot: env.one_shot, fx: env.fx, vel: env.vel, scale_x: env.scale_x }
+        let recoil_speed = (env.recoil & crate::fsm3::RECOIL_SPEED != 0).then_some(env.recoil_speed);
+        Out {
+            play,
+            spawn: env.spawn,
+            sound: env.sound,
+            one_shot: env.one_shot,
+            fx: env.fx,
+            vel: env.vel,
+            scale_x: env.scale_x,
+            switches: env.switches,
+            gravity: env.gravity,
+            recoil_speed,
+            message: env.message,
+        }
     }
     /// One nominal 60 Hz frame.
     #[inline(never)]

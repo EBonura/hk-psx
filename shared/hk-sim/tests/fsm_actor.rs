@@ -318,6 +318,15 @@ fn a_blocked_down_slash_plays_bounce_to_walk_and_it_walks_on() {
 }
 
 #[test]
+fn after_a_blocked_down_slash_it_walks_back_into_walk_and_turns_at_the_next_wall() {
+    // Blocked Down's AudioStop finishes (OnEnter, IL), so the state finishes and FINISHED takes it back to Walk, where the
+    // wall's TURN is heard. Before the light tier had AudioStop the walker stayed in Blocked Down and never turned again.
+    let line = acid_walker(200, 1, |n| (100..103).contains(&n), |n| n == 60);
+    assert_eq!(line[60].0, Some(W_BOUNCE));
+    assert!(line[100..=102].iter().any(|l| l.0 == Some(W_TURN)), "it turns at the wall after the block");
+}
+
+#[test]
 fn the_direction_table_blocks_the_down_slash_only_for_direction_four() {
     assert!(fa::blocks(4, 3));
     assert!(!fa::blocks(4, 0) && !fa::blocks(4, 1) && !fa::blocks(4, 2));

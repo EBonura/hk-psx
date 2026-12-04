@@ -944,8 +944,35 @@ struct FsmRuntime {
     fixed_acc: u8,
     /// The sides (CheckCollisionSide bits) the last move of a body under gravity stopped on.
     contacts: u8,
+    /// What the trees switched on the object (`FSM_HIDDEN`, `FSM_NO_COLLIDER`, `FSM_KINEMATIC`): a MeshRenderer that is off
+    /// draws nothing, a Collider2D that is off is neither hit nor hits, a kinematic body moves by its velocity alone.
+    switched: u8,
+    /// The Rigidbody2D's gravity scale (Q16; SetGravity2dScale), for a family under gravity.
+    gravity_scale: i32,
+    /// The Recoil speed SetRecoilSpeed set (Q16), -1 while it is the spec's.
+    recoil_speed: i32,
 }
+const FSM_HIDDEN: u8 = 1;
+const FSM_NO_COLLIDER: u8 = 2;
+const FSM_KINEMATIC: u8 = 4;
 impl FsmRuntime {
+    /// Apply what the trees asked of the object's components this step (`fsm_actor::Out`). A family's sounds are not
+    /// presented, so an AudioStop has nothing to stop; a SendMessage reaches no modelled script.
+    fn apply(&mut self, out: &hk_sim::fsm_actor::Out) {
+        use hk_sim::fsm3 as k;
+        for (sw, bit, on_means_set) in [(k::SW_MESH, FSM_HIDDEN, false), (k::SW_COLLIDER, FSM_NO_COLLIDER, false), (k::SW_KINEMATIC, FSM_KINEMATIC, true)] {
+            if out.switches & sw != 0 {
+                let on = out.switches & (sw << 1) != 0;
+                self.switched = if on == on_means_set { self.switched | bit } else { self.switched & !bit };
+            }
+        }
+        if out.gravity != k::UNWRITTEN {
+            self.gravity_scale = out.gravity;
+        }
+        if let Some(r) = out.recoil_speed {
+            self.recoil_speed = r;
+        }
+    }
     fn clip_id(&self, spec: &ActorSpec) -> u16 {
         let ActorController::FsmActor { clips, .. } = spec.controller else {
             panic!("FsmActor runtime with other metadata")
@@ -3945,6 +3972,9 @@ impl Actor {
                 scale_x: ONE,
                 fixed_acc: 0,
                 contacts: 0,
+                switched: 0,
+                gravity_scale: ONE,
+                recoil_speed: -1,
             });
         }
         // SAFETY: as above.
@@ -3953,7 +3983,7 @@ impl Actor {
         };
         let (clip, animation_tick) = out.play.unwrap_or((clip, animation_tick));
         let invincible = fsm.invincible().map_or(0, |on| 1 + u8::from(on));
-        Runtime::FsmActor(FsmRuntime {
+        let mut f = FsmRuntime {
             fsm,
             animation_tick,
             clip,
@@ -3966,7 +3996,12 @@ impl Actor {
             scale_x: ONE,
             fixed_acc: 0,
             contacts: 0,
-        })
+            switched: 0,
+            gravity_scale: ONE,
+            recoil_speed: -1,
+        };
+        f.apply(&out);
+        Runtime::FsmActor(f)
     }
     /// One 60 Hz step of a compact-tier family: whether the hero's body is in the trigger box (the actor's own frame,
     /// turned by the placement's quarter), then the trees; an object they make (CreateObject, FireAtTarget) goes to the
@@ -4033,7 +4068,10 @@ impl Actor {
             unsafe { HK_FSM_ACTOR_PLAY = u32::from(f.family) << 8 | u32::from(clip) }
         }
         f.invincible = f.fsm.invincible().map_or(0, |on| 1 + u8::from(on));
-        let gravity = hk_sim::fsm_actor::gravity(f.family);
+        f.apply(&out);
+        // A body its tree made kinematic (SetIsKinematic2d) moves as a kinematic one, without gravity or terrain.
+        let gravity = hk_sim::fsm_actor::gravity(f.family) && f.switched & FSM_KINEMATIC == 0;
+        let gravity_scale = f.gravity_scale;
         if moves && !gravity {
             // A kinematic body: the velocity the tree left moves it each fixed step; nothing stops it (no terrain contact).
             (f.vel, f.scale_x) = (out.vel, out.scale_x);
@@ -4045,11 +4083,14 @@ impl Actor {
             let vx = f.vel[0];
             // A dynamic body under gravity (Rigidbody2D gravity scale 1, rotation frozen): the shared terrain solver
             // with the tree's horizontal speed, as the walking enemies' body (`advance`), on the family's body box.
-            let b = self.local_bounds(spec);
+            // The body box is the frame's whatever the trees did to the collider: the terrain solver stands in for the
+            // Rigidbody2D, which the hero's nail never sees.
+            let b = self.fsm_frame_bounds();
             let offset = b[0] + (b[2] - b[0]) / 2;
             let foot_skin = 983;
             let p = Params {
-                gravity: 60 * ONE,
+                // Rigidbody2D gravity scaled by the tree's gravityScale (1 unless SetGravity2dScale wrote one).
+                gravity: psx_math::int32::mul_shr_i32(60 * ONE, gravity_scale, 16),
                 fall: 100 * ONE,
                 half_width: (b[2] - b[0]) / 2,
                 bottom: b[1] - foot_skin,
@@ -4130,6 +4171,15 @@ impl Actor {
     /// tk2d puts the playing frame's collider on the object: none while the trap rests.
     #[inline(never)]
     fn fsm_bounds(&self) -> [i32; 4] {
+        // A Collider2D the trees switched off is neither hit nor hits.
+        if matches!(&self.runtime, Runtime::FsmActor(f) if f.switched & FSM_NO_COLLIDER != 0) {
+            return NO_FRAME_BOX;
+        }
+        self.fsm_frame_bounds()
+    }
+    /// The box the playing frame puts on the object, whatever its collider's switch.
+    #[inline(never)]
+    fn fsm_frame_bounds(&self) -> [i32; 4] {
         let Runtime::FsmActor(f) = &self.runtime else { return NO_FRAME_BOX };
         match hk_sim::fsm_actor::hurt_box(f.family, f.clip, f.animation_tick) {
             // A negative x scale mirrors the collider (a moving family's facing).
@@ -4145,6 +4195,10 @@ impl Actor {
     fn fsm_draw(&self, spec: &ActorSpec) -> Option<(u16, u32, i32, i32)> {
         let Runtime::FsmActor(f) = &self.runtime else { return None };
         if f.dying && hk_sim::fsm_actor::finished(f.family, f.clip, f.animation_tick) {
+            return None;
+        }
+        // A MeshRenderer the trees switched off draws nothing (the object lives on).
+        if f.switched & FSM_HIDDEN != 0 && !f.dying {
             return None;
         }
         // A family with no death clip is gone when it dies (its corpse is not presented).
@@ -8647,6 +8701,11 @@ impl EnemyWorld {
                                     spec.recoil_speed
                                 }
                             });
+                            // A compact-tier tree's SetRecoilSpeed replaces the cooked speed.
+                            let recoil_speed = match &actor.runtime {
+                                Runtime::FsmActor(f) if f.recoil_speed >= 0 => f.recoil_speed,
+                                _ => recoil_speed,
+                            };
                             actor.recoil_left = recoil_ticks;
                             actor.recoil = match hit.kind {
                                 2 => [0, recoil_speed],
