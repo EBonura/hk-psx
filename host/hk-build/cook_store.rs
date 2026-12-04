@@ -57,6 +57,8 @@ const LANE_STATE: &[&str] = &[
     ".hkpsx/geo-runtime-tests",
     ".hkpsx/focus-audio-runtime-tests",
     ".hkpsx/boss-sim",
+    // The guest link before the cook (host/hk-build/prelink.rs): a snapshot with its own build.
+    ".hkpsx/prelink",
     // The cook memos (host/quantize.py memo_root): caches of their own, shareable between lanes
     // through HK_COOK_MEMO and pruned with `cargo hk-build cook-memo prune`.
     ".hkpsx/cook-memo",
