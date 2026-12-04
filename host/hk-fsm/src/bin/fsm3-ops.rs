@@ -28,9 +28,10 @@ pub const TREES: [(&str, &str); 4] =
 /// LookAt2dGameObjectSmooth, iTweenRotateTo (with its scratch slot) and FireAtTarget (the Plant Turret, level140:6458), RotateTo
 /// (Plant Turret Right, level141:4241), Trigger2dEventLayer (the Acid Walker's Detect Terrain, level140:6352), GetScale
 /// (level4:983), ConstrainMovement and SetRecoilFreeze (level128:7508), RayCast2dV2 (level4:1012), SetParticleEmissionRate
-/// (level1:9691), GetVelocityAsAngle (level33:10925), SetFloatValueV2 (level39:4772), GetVector3XYZ (level4:977), GetChildCount and GetRandomChild (the Hatcher, level57:4341), GetCollision2dInfo (the Fat Fly, level147:4958), InstaDeath and SendEventByScale (a Bursting Zombie, level37:4649), FlingObjectsFromGlobalPoolVel (a Spitting Zombie, level40:4974), SetGeoDrop (level59:6246), StringCompare and SendTrigger2DEventByName (an alert detector, level6:12309), SetAudioVolume (level326:1153), GetFsmFloat (level1:9630). Everything after the Plant Trap was set into ops.rs by hand on
+/// (level1:9691), GetVelocityAsAngle (level33:10925), SetFloatValueV2 (level39:4772), GetVector3XYZ (level4:977), GetChildCount and GetRandomChild (the Hatcher, level57:4341), GetCollision2dInfo (the Fat Fly, level147:4958), InstaDeath and SendEventByScale (a Bursting Zombie, level37:4649), FlingObjectsFromGlobalPoolVel (a Spitting Zombie, level40:4974), SetGeoDrop (level59:6246), StringCompare and SendTrigger2DEventByName (an alert detector, level6:12309), SetAudioVolume (level326:1153), GetFsmFloat (level1:9630), AccelerateVelocity, BoundsBoxCollider, FloatDivide, GotoPreviousState, IntSwitch and
+/// Tk2dSpriteSetColor (a Moss Charger, level139:7560). Everything after the Plant Trap was set into ops.rs by hand on
 /// 11-30 from `fsm3-dump DATA - Sids ...`, as the census cache this tool reads is no longer on disk.
-pub const EXTRA: [&str; 36] = [
+pub const EXTRA: [&str; 37] = [
     "level133:239",
     "sharedassets105.assets:62",
     "level150:10095",
@@ -67,6 +68,7 @@ pub const EXTRA: [&str; 36] = [
     "level6:12309",
     "level326:1153",
     "level1:9630",
+    "level139:7560",
 ];
 /// The scene scripts HKSCR01 carried (.hkpsx/script-bank.json), now cooked as HKFSM03.
 pub const SCRIPTS: [&str; 11] = [

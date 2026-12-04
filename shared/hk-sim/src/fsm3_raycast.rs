@@ -26,6 +26,21 @@ const TERRAIN_LAYER: u32 = 8;
 pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     if op == raycast::RAY_CAST2D || op == raycast::RAY_CAST2D_V2 {
         ray_cast2d(c, op == raycast::RAY_CAST2D_V2)
+    } else if op == raycast::BOUNDS_BOX_COLLIDER {
+        // BoundsBoxCollider [gameObject1, scaleVector2, scaleX, scaleY]: the named collider's bounds size, which the actor
+        // supplies (`Env::bounds`), into each output that is set (GetEm, IL). Finishes unless everyFrame.
+        let b = c.skip();
+        let size = c.env().bounds;
+        if !c.is_none(b) {
+            c.set_comp(b, 0, size[0]);
+            c.set_comp(b, 1, size[1]);
+        }
+        for k in 0..2u8 {
+            if !c.is_none(b + 1 + k) {
+                c.set(b + 1 + k, size[k as usize]);
+            }
+        }
+        crate::fsm3::r_stateless(c.flags)
     } else {
         R_CONT
     }

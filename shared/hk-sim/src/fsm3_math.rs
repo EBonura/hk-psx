@@ -98,6 +98,23 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         // FloatMultiply [floatVariable, multiplyBy]
         let v = mul_shr_i32(c.fixed(0), c.fixed(1), 16);
         c.set(0, v);
+    } else if op == math::INT_ADD {
+        // IntAdd [intVariable, add]
+        let v = c.int(0).wrapping_add(c.int(1));
+        c.set(0, v);
+    } else if op == math::SET_GAME_OBJECT {
+        // SetGameObject [variable, gameObject]
+        let h = c.obj(1);
+        c.set_obj(0, h);
+    } else if op == math::FLOAT_OPERATOR {
+        float_operator(c);
+    } else if op == math::FLOAT_DIVIDE {
+        // FloatDivide [floatVariable, divideBy]: a zero divisor (an infinity in the original) leaves the variable.
+        let d = c.fixed(1);
+        if d != 0 {
+            let v = psx_math::int32::mul_div_i32(c.fixed(0), 1 << 16, d);
+            c.set(0, v);
+        }
     } else if op == math::FLOAT_CLAMP {
         // FloatClamp [variable, min, max]
         let (lo, hi) = (c.fixed(1), c.fixed(2));
@@ -149,4 +166,21 @@ fn set_vector2_xy(c: &mut Ctx<'_, '_>) {
     }
     c.set_comp(0, 0, v[0]);
     c.set_comp(0, 1, v[1]);
+}
+
+/// FloatOperator [float1, float2, operation, store]: Add, Subtract, Multiply, Divide, Min, Max (the enum's order). A zero
+/// divisor stores 0.
+#[inline(never)]
+fn float_operator(c: &mut Ctx<'_, '_>) {
+    let (x, y) = (c.fixed(0), c.fixed(1));
+    let r = match c.int(2) {
+        0 => x.wrapping_add(y),
+        1 => x.wrapping_sub(y),
+        2 => mul_shr_i32(x, y, 16),
+        3 if y == 0 => 0,
+        3 => psx_math::int32::mul_div_i32(x, 1 << 16, y),
+        4 => x.min(y),
+        _ => x.max(y),
+    };
+    c.set(3, r);
 }

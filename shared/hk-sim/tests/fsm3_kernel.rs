@@ -1513,3 +1513,63 @@ fn set_velocity2d_takes_its_vector_then_its_components_and_set_damage_hero_amoun
     assert_eq!(run.env.damage_hero, 2);
     assert_eq!(run.tree().state(0), 1);
 }
+
+#[test]
+fn goto_previous_state_loops_back_and_int_switch_picks_the_equal_entry() {
+    // The Moss Charger's Line Loop: S0 [IntAdd cell0 + 1, IntCompare cell0 > 2 -> E1]; FINISHED -> S1, which is
+    // GotoPreviousState (back to S0). E1 -> S2: IntSwitch [cell0, [1, 3], [E2, E3]] raises E3 -> S3.
+    let f = fsm(vec![
+        state(
+            &[(FINISHED, 1), (1, 2)],
+            vec![
+                act(1, ops::math::INT_ADD, 0, vec![cell(0), lit(1)]),
+                act(0, ops::flow::INT_COMPARE, 0, vec![cell(0), lit(2), none(), none(), ev(1)]),
+            ],
+        ),
+        state(&[], vec![act(0, ops::flow::GOTO_PREVIOUS_STATE, 0, vec![])]),
+        state(&[(2, 0), (3, 3)], vec![act(0, ops::flow::INT_SWITCH, 0, vec![cell(0), op(f3::T_ARRAY, 0), op(f3::T_ARRAY, 3)])]),
+        state(&[], vec![]),
+    ]);
+    let mut f = f;
+    f.arrays = vec![2, lit(1), lit(3), 2, ev(2), ev(3)];
+    let mut run = Run::new(&[f], 4, 0);
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 0), 3, "three visits of S0, two of them by GotoPreviousState");
+    assert_eq!(run.tree().state(0), 3, "IntSwitch matched 3, its second entry");
+    assert_eq!(run.tree().previous(0), 2);
+}
+
+#[test]
+fn accelerate_velocity_float_divide_bounds_box_collider_and_sprite_color() {
+    use hk_sim::fsm3 as k;
+    // BoundsBoxCollider [obj, None, cell0, None]; FloatDivide [cell0, 2]; FloatOperator [cell0, 1, Subtract, cell1];
+    // Tk2dSpriteSetColor (owner) [color, false];
+    // AccelerateVelocity (owner, fixed) [x 0.5, None, max 1, None].
+    let mut f = fsm(vec![state(
+        &[],
+        vec![
+            act(6, ops::raycast::BOUNDS_BOX_COLLIDER, 0, vec![op(f3::T_OBJ, 0), none(), cell(0), none()]),
+            act(1, ops::math::FLOAT_DIVIDE, 0, vec![cell(0), lit(2)]),
+            act(1, ops::math::FLOAT_OPERATOR, 0, vec![cell(0), lit(1), lit(1), cell(1)]),
+            act(7, ops::animation::TK2D_SPRITE_SET_COLOR, f3::F_OWNER, vec![op(T_CONST, 0), lit(0)]),
+            act(4, ops::transform::ACCELERATE_VELOCITY, f3::F_OWNER | f3::F_FIXED, vec![op(T_CONST, 1), none(), lit(1), none()]),
+        ],
+    )]);
+    f.objs = 1;
+    f.cells = 2;
+    f.pool = vec![0, 32768];
+    let mut run = Run::new(&[f], 1, 0);
+    run.env.bounds = [9 << 16, 3 << 16];
+    run.env.vel = [0, -(2 << 16)];
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().cell(0, 0), 9 << 15, "half the width");
+    assert_eq!(run.tree().cell(0, 1), 7 << 15, "FloatOperator Subtract: 4.5 - 1");
+    assert_eq!(run.env.vel, [0, -(2 << 16)], "no fixed step yet");
+    run.tree().step(k::PH_FIXED);
+    assert_eq!(run.env.vel, [32768, -(2 << 16)], "y is None: untouched");
+    run.tree().step(k::PH_FIXED);
+    run.tree().step(k::PH_FIXED);
+    assert_eq!(run.env.vel[0], 65536, "clamped to the max");
+    assert_ne!(run.env.dirty & k::DIRTY_VEL_X, 0);
+    assert_eq!(run.env.dirty & k::DIRTY_VEL_Y, 0);
+}

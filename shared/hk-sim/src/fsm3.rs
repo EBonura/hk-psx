@@ -33,6 +33,8 @@ pub const PH_COLLISION_STAY: u8 = 5;
 /// A handler's result: bit 0 = the action finished, the rest = 1 + the event it raises (0 = none).
 pub const R_CONT: u16 = 0;
 pub const R_FIN: u16 = 1;
+/// GotoPreviousState: go back to the state the FSM left last (above the event bits, which reach bit 9).
+pub const R_PREV: u16 = 1 << 15;
 #[inline(always)]
 pub const fn r_event(event: u8) -> u16 {
     ((event as u16) + 1) << 1
@@ -148,6 +150,8 @@ pub struct Env {
     pub can_see_hero: bool,
     pub in_alert_range: bool,
     pub alert_range: i32,
+    /// BoundsBoxCollider's answer, supplied by the actor: the size (x, y; Q16.16) of the collider the tree names.
+    pub bounds: [i32; 2],
     /// Ticks left in the clip being played (0xffff loops, 0 = it has completed).
     pub anim_left: u16,
     /// Clips asked for this step, in order: (a cooked string id, the tick to start at). `play_count` of them.
@@ -371,6 +375,7 @@ impl Env {
             can_see_hero: false,
             in_alert_range: false,
             alert_range: 0,
+            bounds: [0; 2],
             anim_left: 0xffff,
             plays: [(NO_PLAY, 0); 3],
             play_count: 0,
@@ -791,9 +796,14 @@ impl<'a> Tree<'a> {
                 g += 2;
             }
         }
-        if target == NONE8 {
-            return false;
-        }
+        target != NONE8 && self.jump(f, target, event)
+    }
+
+    /// Move FSM `f` to state `target` on `event` (NONE8: GotoPreviousState), the state it leaves becoming the previous one.
+    /// Returns false when the step's transition budget is spent, which kills the FSM.
+    #[inline(never)]
+    unsafe fn jump(&mut self, f: u8, target: u8, event: u8) -> bool {
+        let h = self.fh(f);
         if self.budget == 0 {
             *h.add(2) |= DEAD;
             *self.mem.add(5) = (*self.mem.add(5)).saturating_add(1);
@@ -856,11 +866,14 @@ impl<'a> Tree<'a> {
                     *fin.add((i >> 3) as usize) |= 1 << (i & 7);
                     trace!(trace::Ev::ActionFinish { fsm: f, state: *h, index: i });
                 }
-                let ev = (r >> 1) as u8;
+                let ev = (r >> 1) as u8; // R_PREV sits above the byte
                 if ev != 0 {
                     trace!(trace::Ev::Event { fsm: f, state: *h, event: ev - 1, cause: trace::Cause::Action(i) });
                 }
                 if ev != 0 && self.transition(f, ev - 1) {
+                    return true;
+                }
+                if r & R_PREV != 0 && self.jump(f, *h.add(1), NONE8) {
                     return true;
                 }
             }

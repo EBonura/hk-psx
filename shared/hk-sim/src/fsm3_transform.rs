@@ -61,6 +61,8 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             }
         }
         r_stateless(c.flags)
+    } else if op == transform::ACCELERATE_VELOCITY {
+        accelerate_velocity(c)
     } else if op == transform::GET_VELOCITY2D {
         // GetVelocity2d [gameObject, vector, x, y, space]: store the components that name a variable.
         let b = c.skip();
@@ -497,5 +499,30 @@ fn rotate_to(c: &mut Ctx<'_, '_>) -> u16 {
             e.rotation = euler(target);
         }
     }
+    R_CONT
+}
+
+/// AccelerateVelocity [gameObject, xAccel, yAccel, xMaxSpeed, yMaxSpeed]: each fixed step, each axis that is not None gains
+/// its acceleration and is clamped to +-max (DoSetVelocity, OnFixedUpdate, IL). It never finishes.
+#[inline(never)]
+fn accelerate_velocity(c: &mut Ctx<'_, '_>) -> u16 {
+    let b = c.skip();
+    if c.phase != PH_FIXED || c.target() != ENT_SELF {
+        return R_CONT;
+    }
+    let mut v = c.env().vel;
+    let mut dirty = crate::fsm3::DIRTY_VEL;
+    for (k, bit) in [(0u8, crate::fsm3::DIRTY_VEL_X), (1, crate::fsm3::DIRTY_VEL_Y)] {
+        if !c.is_none(b + k) {
+            let m = c.fixed(b + 2 + k);
+            // Mathf.Clamp(v, -m, m): the lower bound is tested first.
+            let x = v[k as usize] + c.fixed(b + k);
+            v[k as usize] = if x < -m { -m } else if x > m { m } else { x };
+            dirty |= bit;
+        }
+    }
+    let e = c.env();
+    e.vel = v;
+    e.dirty |= dirty;
     R_CONT
 }
