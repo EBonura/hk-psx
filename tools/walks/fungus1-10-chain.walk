@@ -1,6 +1,7 @@
 # Fungus1_10 to the gate into Fungus1_30.
 # Planned with hk-walkplan room on the disc (HK_WALKPLAN_MARGIN=0.4, sync poll) with the whole run before it as the pre, 2026-11-03.
 at 179.50 12.40
+heal   # arrive with full masks if soul allows: build37 entered with 2 and died at x 71
 clear d10-h001-arc 167.470 8.390
 loop d10-h001 until expr (abs(i32(HK_PLAYER_X) - 10975314) <= 58982 || (i32(HK_PLAYER_X) >= 10732831 && i32(HK_PLAYER_X) <= 11027087)) && abs(i32(HK_PLAYER_Y) - 549847) <= 19661 max 3 timeout 900
 walk 177.56
