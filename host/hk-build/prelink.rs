@@ -101,15 +101,15 @@ pub(crate) fn start(root: &Path) -> Result<Option<Prelink>> {
     }
     let log = dir.join("log.txt");
     let out = std::fs::File::create(&log)?;
-    let child = Command::new(root.join(".venv/bin/python"))
+    let mut command = Command::new(root.join(".venv/bin/python"));
+    command
         .arg(tree.join("host/build_guest.py"))
         .arg("--no-prepass")
         .current_dir(&tree)
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
-        .stderr(out)
-        .process_group(0)
-        .spawn()?;
+        .stderr(out);
+    let child = spawn_low(&mut command)?;
     println!(
         "[t+{:7.1}s]   prelink: started from the last cook ({copied} files refreshed in {:.1}s), log {}",
         crate::build_clock(),
@@ -219,6 +219,27 @@ pub(crate) enum At {
 /// `Prelink::check` when there is one.
 pub(crate) fn boundary(prelink: &mut Option<Prelink>, root: &Path, at: At) -> Result<()> {
     prelink.as_mut().map_or(Ok(()), |p| p.check(root, at))
+}
+
+/// How nice the prelink runs: it takes the CPU the cook, the host tests and the other lanes leave idle.
+const NICENESS: libc::c_int = 15;
+
+/// Spawn `command` in a process group of its own (so it can be stopped whole) at `NICENESS`, which
+/// cargo, rustc and the publisher inherit.
+fn spawn_low(command: &mut Command) -> std::io::Result<Child> {
+    command.process_group(0);
+    // SAFETY: setpriority(2) is async-signal-safe and touches only the forked child.
+    unsafe {
+        command.pre_exec(|| {
+            // Never below the driver's own niceness: raising priority back needs root.
+            let nice = libc::getpriority(libc::PRIO_PROCESS, 0).max(NICENESS);
+            if libc::setpriority(libc::PRIO_PROCESS, 0, nice) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    command.spawn()
 }
 
 /// Stop a running prelink and everything it started (cargo, rustc, the publisher).
@@ -380,8 +401,10 @@ mod tests {
     fn a_prelink_still_running_when_the_guest_step_is_due_is_abandoned() {
         let root = std::env::temp_dir().join(format!("hk-prelink-test-{}", std::process::id()));
         std::fs::create_dir_all(root.join(DIR)).unwrap();
-        let child = Command::new("sh").args(["-c", "sleep 30 & wait"]).process_group(0).spawn().unwrap();
+        let child = spawn_low(Command::new("sh").args(["-c", "sleep 30 & wait"])).unwrap();
         let group = child.id() as i32;
+        // SAFETY: getpriority(2) reads the child's nice value.
+        assert!(unsafe { libc::getpriority(libc::PRIO_PROCESS, group as libc::id_t) } >= NICENESS, "the prelink runs niced");
         let mut prelink =
             Prelink { child: Some(child), start: Instant::now(), log: root.join("log"), tree: root.clone(), verdict: None };
         let start = Instant::now();
