@@ -298,6 +298,7 @@ def locate_region(regions, scene_id, xy):
 
 
 _ENTRY_TERRAIN = {}
+_ENTRY_TERRAIN_CODE = {}
 _HERO_ELEVATION = []
 
 
@@ -320,32 +321,105 @@ def hero_ground_elevation():
     return _HERO_ELEVATION[0]
 
 
+def _code_closure(*roots):
+    """sha256 over the checkout files of `roots` and every checkout module they reach through
+    their globals (imported modules, and the modules of imported functions and classes)."""
+    import hashlib, inspect, types
+    host = Path(__file__).resolve().parents[1]
+    venv = host / '.venv'
+    seen, todo, files = set(), list(roots), set()
+    while todo:
+        module = todo.pop()
+        if module.__name__ in seen:
+            continue
+        seen.add(module.__name__)
+        path = getattr(module, '__file__', None)
+        if not path:
+            continue
+        path = Path(path).resolve()
+        if not path.is_relative_to(host) or path.is_relative_to(venv):
+            continue
+        files.add(path)
+        for value in list(vars(module).values()):
+            target = value if isinstance(value, types.ModuleType) else sys.modules.get(getattr(value, '__module__', None) or '')
+            if isinstance(target, types.ModuleType) and target.__name__ not in seen:
+                todo.append(target)
+    digest = hashlib.sha256()
+    for path in sorted(files):
+        digest.update(str(path.relative_to(host)).encode());digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
 def entry_terrain(scene_file):
-    """The solid terrain edges (layer 8, enabled, not a trigger) of one source scene, as world segments."""
-    if scene_file not in _ENTRY_TERRAIN:
-        from source import Source
-        from scene import Scene
-        sc = Scene(Source(), scene_file)
-        edges = []
-        for kind, tree in sc.objects.values():
-            if kind not in ('BoxCollider2D', 'PolygonCollider2D', 'EdgeCollider2D'):
-                continue
-            gid = tree['m_GameObject']['m_PathID']
-            if not tree['m_Enabled'] or tree['m_IsTrigger'] or not sc.active(gid) or sc.gos[gid]['m_Layer'] != 8:
-                continue
-            offset = tree['m_Offset']
-            if kind == 'BoxCollider2D':
-                x, y = tree['m_Size']['x'] / 2, tree['m_Size']['y'] / 2
-                paths = [[{'x': u, 'y': v} for u, v in [(-x, -y), (x, -y), (x, y), (-x, y), (-x, -y)]]]
-            elif kind == 'EdgeCollider2D':
-                paths = [tree['m_Points']]
-            else:
-                paths = [path + path[:1] for path in tree['m_Points']['m_Paths']]
-            for path in paths:
-                points = [sc.point(gid, p['x'] + offset['x'], p['y'] + offset['y']) for p in path]
-                edges.extend(zip(points, points[1:]))
-        _ENTRY_TERRAIN[scene_file] = edges
-    return _ENTRY_TERRAIN[scene_file]
+    """The solid terrain edges (layer 8, enabled, not a trigger) of one source scene, as world segments.
+
+    Answered from the cook memo (entry-terrain/ under host/quantize.py memo_root) when the retail
+    install's stamp, the scene file, this function's code and the code of host/scene.py and every
+    checkout module it reaches are unchanged: reading the 59 scenes was about 20 s of both the
+    region cook's world.generate and the prepass. HK_COOK_MEMO=off disables it;
+    HK_COOK_MEMO_VERIFY=1 recomputes every hit and fails on a difference."""
+    if scene_file in _ENTRY_TERRAIN:
+        return _ENTRY_TERRAIN[scene_file]
+    import hashlib, inspect, os, pickle
+    from source import Source
+    from quantize import memo_root
+    import scene as scene_module
+    source = Source()
+    root = memo_root()
+    path = None
+    if root is not None:
+        digest = hashlib.sha256(b'HKET1')
+        digest.update(scene_module._retail_stamp(source.directory).encode())
+        digest.update(scene_file.encode())
+        digest.update(inspect.getsource(entry_terrain_cooked).encode())
+        if 'closure' not in _ENTRY_TERRAIN_CODE:
+            _ENTRY_TERRAIN_CODE['closure'] = _code_closure(scene_module, sys.modules['source'])
+        digest.update(_ENTRY_TERRAIN_CODE['closure'].encode())
+        digest.update((Path(__file__).resolve().parent / 'requirements.lock').read_bytes())
+        digest.update(sys.version.encode())
+        key = digest.hexdigest()
+        path = root / 'entry-terrain' / key[:2] / key
+        try:
+            edges = pickle.loads(path.read_bytes())
+        except (OSError, pickle.UnpicklingError, EOFError):
+            edges = None
+        if edges is not None:
+            if os.environ.get('HK_COOK_MEMO_VERIFY') == '1' and entry_terrain_cooked(source, scene_file) != edges:
+                raise ValueError(f'entry terrain memo entry {key} ({scene_file}) differs from a fresh read')
+            _ENTRY_TERRAIN[scene_file] = edges
+            return edges
+    edges = entry_terrain_cooked(source, scene_file)
+    if path is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
+        temp.write_bytes(pickle.dumps(edges, protocol=5));temp.replace(path)
+    _ENTRY_TERRAIN[scene_file] = edges
+    return edges
+
+
+def entry_terrain_cooked(source, scene_file):
+    """entry_terrain without the memo."""
+    from scene import Scene
+    sc = Scene(source, scene_file)
+    edges = []
+    for kind, tree in sc.objects.values():
+        if kind not in ('BoxCollider2D', 'PolygonCollider2D', 'EdgeCollider2D'):
+            continue
+        gid = tree['m_GameObject']['m_PathID']
+        if not tree['m_Enabled'] or tree['m_IsTrigger'] or not sc.active(gid) or sc.gos[gid]['m_Layer'] != 8:
+            continue
+        offset = tree['m_Offset']
+        if kind == 'BoxCollider2D':
+            x, y = tree['m_Size']['x'] / 2, tree['m_Size']['y'] / 2
+            paths = [[{'x': u, 'y': v} for u, v in [(-x, -y), (x, -y), (x, y), (-x, y), (-x, -y)]]]
+        elif kind == 'EdgeCollider2D':
+            paths = [tree['m_Points']]
+        else:
+            paths = [path + path[:1] for path in tree['m_Points']['m_Paths']]
+        for path in paths:
+            points = [sc.point(gid, p['x'] + offset['x'], p['y'] + offset['y']) for p in path]
+            edges.extend(zip(points, points[1:]))
+    return edges
 
 
 FIND_GROUND_POINT_DISTANCE = 10
