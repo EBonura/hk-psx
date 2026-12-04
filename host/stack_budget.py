@@ -18,6 +18,13 @@ RAM_TOP = 0x80000000 + RAM_SIZE
 STACK_INIT = RAM_TOP - 0x100
 
 
+def check_core_window():
+    """The scene core ABI (CORE-ABI.md 4.1) fixes the window at 8,192 B. build_guest.py checks this before it links,
+    and the build driver before the cook, so a wrong HK_CORE_WINDOW_BYTES fails in seconds."""
+    if CORE_WINDOW_BYTES != 0x2000:
+        raise ValueError(f'HK_CORE_WINDOW_BYTES {CORE_WINDOW_BYTES}: the scene core ABI fixes the window at 8,192 B')
+
+
 def prepare_linker(root, output):
     """The pinned SDK linker script, unchanged, behind one line: the SDK's own `STACK_RESERVE_OVERRIDE` hook.
 
