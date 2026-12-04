@@ -27,4 +27,6 @@ loop mosquito-round until expr u32(HK_ENEMY_KILLS) >= 1 || u32(HK_HEALTH) <= 2 |
 end
 wait 60
 show fought HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_ENEMY_KILLS HK_INPUT_POLLS
-check mosquito-tree HK_WALKER_TREE_TICKS ge 300 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ENEMY_HITS ge 1
+# A Mosquito dies to two strikes, so its tree drives it a few seconds (274 ticks on d95888889293): the check asks for the
+# lunges to have been the tree's (200 ticks) and for the kill.
+check mosquito-tree HK_WALKER_TREE_TICKS ge 200 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ENEMY_HITS ge 1 ; HK_ENEMY_KILLS ge 1
