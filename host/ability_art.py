@@ -177,9 +177,9 @@ WAKE_GROUND = 'Wake Up Ground'
 WAKE_GROUND_LIE_FRAMES = 25
 # Its frames are large, so they are cooked at half texel density to fit the shared palette sheets.
 GROUND_SHRINK = 2
-# The slashes are soft white wisps, drawn additively like the Focus effects: cut to a third of their
-# length (a slot is 64 texels wide) and kept at full height, so they stay thin.
-SLASH_SHRINK = (3, 1)
+# The slashes are soft white wisps, drawn additively like the Focus effects, cooked at full texel
+# density both ways: cut to a third of their length they read as blocky smears.
+SLASH_SHRINK = (1, 1)
 
 def knight_animation(source):
     """The Knight's own tk2d animation table, found by the clips it carries."""
