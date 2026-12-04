@@ -20,8 +20,8 @@ mod intro;
 mod pacing;
 mod phase_sweep;
 mod region_cache;
-mod retail_hash;
 mod repin;
+mod retail_hash;
 mod routes;
 mod scene_gate;
 mod scene_specs;
@@ -409,7 +409,9 @@ fn selected_source(root: &Path) -> Result<PathBuf> {
     ))
 }
 
-/// A file `fingerprints` (this build's `source_input_fingerprints`, or null) holds is not read again.
+/// A file `fingerprints` (this build's `source_input_fingerprints`, or null) holds is not read again:
+/// its sha is trusted as that walk computed it, which may be a hash reused from the retail hash cache
+/// on an unchanged stat key (retail_hash.rs), not a read of the file now.
 fn inputs_unchanged(source: &Path, provenance: &Value, fingerprints: &Value) -> bool {
     provenance["inputs"].as_object().is_some_and(|inputs| {
         inputs.iter().all(|(p, meta)| {
@@ -472,7 +474,10 @@ fn source_input_fingerprints(root: &Path, source: &Path) -> Result<Value> {
     let mut cache = retail_hash::Cache::open(&root.join(retail_hash::CACHE));
     let mut inputs = BTreeMap::new();
     visit(&source, &source, &mut inputs, &mut cache)?;
-    cache.save()?;
+    // The cache only saves time: failing to write it (read-only .hkpsx, full disk) is not a failed cook.
+    if let Err(error) = cache.save() {
+        println!("warning: retail hash cache not saved: {error}");
+    }
     println!(
         "Retail fingerprints: {} files, {} from the stat cache, {} read, {:.1} s",
         inputs.len(),
@@ -589,7 +594,8 @@ fn cook_cached(root: &Path, force: bool) -> Result<()> {
     hk_cook::shaman_runner_scene::cook(root)?;
     // Hornet's sprite clips join Fungus1_04's banks once the scene is admitted (host/hk-cook hornet_scene.rs).
     hk_cook::hornet_scene::cook(root)?;
-    if source_input_fingerprints(root, &source)? != source_inputs || code_fingerprint(root)? != code {
+    if source_input_fingerprints(root, &source)? != source_inputs || code_fingerprint(root)? != code
+    {
         return Err("retail source or cooker code changed during region cook".into());
     }
     // The asset stage rewrites data/regions.json (the arena waves, see
@@ -3377,6 +3383,30 @@ mod tests {
         assert!(region_cook_args(&provenance).is_empty());
         std::fs::write(&provenance, "{}\n").unwrap();
         assert!(region_cook_args(&provenance).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn inputs_unchanged_trusts_the_walk_s_fingerprints() {
+        let dir = tree("inputs-unchanged");
+        let source = dir.join("retail");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("data"), b"now").unwrap();
+        let recorded = "1".repeat(64);
+        let prov = serde_json::json!({"inputs": {"data": {"sha256": recorded}}});
+        // The walk's sha is taken as is, without reading the file again.
+        let walked = serde_json::json!({"inputs": {"data": recorded}});
+        assert!(inputs_unchanged(&source, &prov, &walked));
+        // A file the walk does not hold is read.
+        assert!(!inputs_unchanged(&source, &prov, &Value::Null));
+        let actual = sha256_file(&source.join("data")).unwrap();
+        let prov = serde_json::json!({"inputs": {"data": {"sha256": actual}}});
+        assert!(inputs_unchanged(&source, &prov, &Value::Null));
+        std::fs::remove_file(source.join("data")).unwrap();
+        assert!(
+            !inputs_unchanged(&source, &prov, &walked),
+            "a missing file is never unchanged"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
