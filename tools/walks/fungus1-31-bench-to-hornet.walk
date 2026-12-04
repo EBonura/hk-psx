@@ -11,6 +11,8 @@ include fungus1-21-chain.walk
 # Load time of the gate into Hornet's arena (ADVERSARIAL-PASS2 row 16): HK_SPLIT_GATES +1 (two windows); HK_SPILL_RESTORED +1 when
 # the first window's remainder was spilled into Fungus1_21's spare VRAM pages ahead of the gate.
 probe gate-21-04 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_MAP_RELOADS HK_BANK_AHEAD_USED HK_BANK_GATE_READS HK_SPLIT_GATES HK_PREFETCH_HIT_SECTORS HK_SPILL_RESTORED
+# Every kill on the way stopped the world for FreezeMoment(1) (EnemyDeathEffects' doKillFreeze, game/src/hit_stop.rs).
+check kill-stops expr u32(HK_ENEMY_KILLS) == 0 || (u32(HK_HIT_STOPS) >= 1 && u32(HK_HIT_STOP_TICKS) >= 4)
 wait until HK_WALK_READY == 1 timeout 300
 heal                                                                 # masks topped up as far as SOUL pays before her arena (no foe near this gate)
 include fungus1-04.walk
@@ -30,6 +32,7 @@ end
 wait until HK_HORNET_PHASE == 3 timeout 900
 wait until expr u16(HK_HORNET_CLOAK_WAIT) == 0 timeout 900
 check hornet-gone HK_HORNET_HP == 0 ; HK_ARENA_GATE_OPENS >= 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HORNET_ENCOUNTERS == 1
+check card-and-kill-stop HK_TITLE_CARD == 9 ; expr u32(HK_HIT_STOPS) >= 3 && u32(HK_HIT_STOP_TICKS) >= 28   # her card, and her death's stops (game/src/hit_stop.rs)
 walk 23.2
 wait until HK_WALK_READY == 1 timeout 300
 repeat 3 press up rest 45

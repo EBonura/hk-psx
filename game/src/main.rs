@@ -105,6 +105,7 @@ mod great_door;
 mod gruz_art;
 mod hard_landing;
 mod hit_fx;
+mod hit_stop;
 // The last-mask burst and steam, and with `death-fx` the death's flare, thrown parts and ash: about 3.6 and 3.2 KB of
 // resident RAM, which the image does not have to spare (docs/DEATH.md), so both are features.
 #[cfg(feature = "last-mask-fx")]
@@ -724,7 +725,12 @@ pub(crate) fn grant_item(grant: pickups::Grant, name: &'static str, touch: bool)
             }
         }
         pickups::Grant::CityKey => persist::set_player(persist::HAS_CITY_KEY),
-        pickups::Grant::Ability(bit) => persist::set_player(bit as u32),
+        pickups::Grant::Ability(bit, also) => {
+            persist::set_player(bit as u32);
+            if also != 0 {
+                player_data::store().put(also as player_data::Field, true);
+            }
+        }
         pickups::Grant::MaskShard => shop::pick_up(|s| {
             s.add_mask_shard();
         }),
@@ -738,7 +744,7 @@ pub(crate) fn grant_item(grant: pickups::Grant, name: &'static str, touch: bool)
     }
     // An ability is `Shiny Control`'s big item: its own item-get panel names it (the Cloak's is
     // enemies/hornet.rs), so the corner banner of the charm and relic route must not name it too.
-    if !matches!(grant, pickups::Grant::Ability(_)) {
+    if !matches!(grant, pickups::Grant::Ability(..)) {
         title_card::show_item(name);
     }
     scene_sfx::play(if touch {
@@ -1616,7 +1622,13 @@ fn main() {
                     } else if !game.paused && !ui_consumed && {
                         // `Death Crack` runs through the hit stop: it is not scaled by time.
                         hurt_fx::tick_unscaled();
-                        !game.vitals.tick()
+                        // A world stop (`hit_stop`) and the Knight's own freeze run on real time side by side.
+                        if hit_stop::tick() {
+                            game.vitals.freeze_ticks = game.vitals.freeze_ticks.saturating_sub(1);
+                            false
+                        } else {
+                            !game.vitals.tick()
+                        }
                     } {
                         frame::simulate(
                             &mut game,

@@ -8933,6 +8933,13 @@ impl EnemyWorld {
                                 }
                                 _ => recoil_speed,
                             };
+                            // `Recoil.RecoilByDirection` scales the speed by the hit's `magnitudeMult`: Heavy Blow's on the
+                            // nail slashes (charm 15), else 1.
+                            let recoil_speed = psx_math::int32::mul_shr_i32(
+                                recoil_speed,
+                                crate::hero_params::get(cheats).nail_magnitude,
+                                16,
+                            );
                             actor.recoil_left = recoil_ticks;
                             actor.recoil = match hit.kind {
                                 2 => [0, recoil_speed],

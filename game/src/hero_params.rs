@@ -30,6 +30,7 @@ pub const BASE: HeroParams = HeroParams {
     fury: (0, 1, 0),
     thorns: 0,
     womb: hk_sim::hatchling::WombParams::OFF,
+    nail_magnitude: hk_sim::ONE,
 };
 /// `StartSoulLimiter` sets `maxMP` to 66 while a Shade is owed, and `EndSoulLimiter` back to 99.
 const SOUL_LIMITED: u16 = 66;

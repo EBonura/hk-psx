@@ -25,6 +25,18 @@ pub const FK_FIRE: usize = 0xD042;
 pub const BOSS_BLEED: usize = 0xD043;
 pub const BOSS_BURST: usize = 0xD044;
 pub const BOSS_HIT: usize = 0xD045;
+/// Hornet's own (host/hk-cook break_effects/fx.rs `collect_hornet`): the ghost streaks of a hit to the right, up, left and
+/// down, her stagger, her hard landing, her corpse's grass as it leaps away, and the corpse's two ghost bursts.
+pub const HORNET_GHOST_RIGHT: usize = 0xD046;
+pub const HORNET_GHOST_UP: usize = 0xD047;
+pub const HORNET_GHOST_LEFT: usize = 0xD048;
+pub const HORNET_GHOST_DOWN: usize = 0xD049;
+pub const HORNET_STUN: usize = 0xD04A;
+pub const HORNET_DUST: usize = 0xD04B;
+pub const HORNET_GRASS: usize = 0xD04C;
+pub const HORNET_ESCAPE: usize = 0xD04D;
+pub const HORNET_GHOSTS_1: usize = 0xD04E;
+pub const HORNET_GHOSTS_2: usize = 0xD04F;
 /// King's Pass's opening crows (`Initial Fall Impact`'s `Flock`), cooked in place: raised at no offset.
 pub const OPENING_FLOCK: usize = 0xD050;
 /// The Knight's `Hard Land Effect`, its scene's surface variant (host/hk-cook break_effects.rs

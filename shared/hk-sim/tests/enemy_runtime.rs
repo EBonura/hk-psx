@@ -28,6 +28,13 @@ mod hero_params {
     pub fn nail_response() -> hk_sim::NailResponseParams {
         crate::NAIL_RESPONSE_PARAMS
     }
+    /// No charms here: the nail's `magnitudeMult` is 1.
+    pub struct Params {
+        pub nail_magnitude: i32,
+    }
+    pub fn get(_cheats: crate::cheats::Settings) -> &'static Params {
+        &Params { nail_magnitude: hk_sim::ONE }
+    }
     // No reserve vessels here: SoulGain into the vessel alone.
     pub fn soul_gain(v: &mut hk_sim::Vitals, cheats: crate::cheats::Settings) {
         v.gain_soul_on_nail_hit(vitals(cheats));
@@ -601,6 +608,7 @@ mod title_card {
     pub const FALSE_KNIGHT: u8 = 0;
     pub const MAWLEK: u8 = 1;
     pub const BIGFLY: u8 = 2;
+    pub const MEGA_MOSS: u8 = 3;
     pub fn show_boss(_title: u8, _delay: u16) {}
 }
 /// Each actor carries the off-view resolver's cached answer; these fixtures

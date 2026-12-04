@@ -377,7 +377,7 @@ pub fn hornet_extra(source: &Source, boss: i64, cooked: &Cooked) -> Result<Strin
     let _ = writeln!(out, "/// `ConstrainPosition`: the arena's x range, which the body never leaves.");
     let _ = writeln!(out, "pub const ARENA_X: [i32; 2] = [{}, {}];", q(num(&constrain, "xMin")?), q(num(&constrain, "xMax")?));
     out.push_str(&string_consts(&cooked.strings));
-    for name in ["TOOK DAMAGE", "ATTACKED", "CONVO_FINISH", "WAKE", "START", "HORNET KILLED", "HORNET LEAVE", "BG CLOSE", "EnemyKillShake", "AverageShake"] {
+    for name in ["TOOK DAMAGE", "STUN DAMAGE", "ATTACKED", "CONVO_FINISH", "WAKE", "START", "HORNET KILLED", "HORNET LEAVE", "BG CLOSE", "EnemyKillShake", "AverageShake"] {
         if let Some(i) = cooked.events.iter().position(|e| e == name) {
             let _ = writeln!(out, "pub const EV_{}: u8 = {i};", const_name(name));
         }
@@ -386,6 +386,11 @@ pub fn hornet_extra(source: &Source, boss: i64, cooked: &Cooked) -> Result<Strin
         let _ = writeln!(out, "/// The Encounter FSM, which a nail strike on its box starts.");
         let _ = writeln!(out, "pub const FSM_ENCOUNTER: u8 = {i};");
     }
+    // HealthManager.Start keeps the boss object's FSM named `Stun Control` (or `Stun`); TakeDamage sends it `STUN DAMAGE` after
+    // every hit that leaves the boss alive.
+    let stun = cooked.names.iter().position(|n| n == "Stun Control" || n == "Stun").ok_or("Hornet has no Stun Control FSM")?;
+    let _ = writeln!(out, "/// The Stun Control FSM, which `HealthManager.TakeDamage` sends `STUN DAMAGE` after a hit she lives through.");
+    let _ = writeln!(out, "pub const FSM_STUN_CONTROL: u8 = {stun};");
     let detect = attack_detect_box(source)?;
     let _ = writeln!(out, "/// The Encounter's `Attack Detect` children (their `Detect` FSM): the world box a `Hero Spell` entering sends `ATTACKED` to");
     let _ = writeln!(out, "/// the Encounter from (min x, min y, max x, max y).");
@@ -482,20 +487,24 @@ fn const_name(name: &str) -> String {
     out
 }
 
-/// The tree string ids of the names the adapter classifies native calls by (`CallMethodProper`'s behaviour and method).
+/// The tree string ids of the names the adapter classifies native calls by (`CallMethodProper`'s behaviour and method,
+/// `SendMessage`'s method). `FreezeMoment` (GameManager's hit stop, sent by the corpse's `Blow`) is written for every tree, as
+/// -2 (no string has that id) when the tree never names it, so the adapter can test any tree's calls for it.
 fn string_consts(strings: &[String]) -> String {
     use std::fmt::Write;
     let mut out = String::new();
-    for name in ["HeroController", "RelinquishControl", "RegainControl", "DialogueBox", "StartConversation", "GameManager", "AwardAchievement"] {
+    for name in ["HeroController", "RelinquishControl", "RegainControl", "DialogueBox", "StartConversation", "GameManager", "AwardAchievement", "FreezeMoment"] {
+        let upper: String = name.chars().enumerate().fold(String::new(), |mut a, (k, c)| {
+            if c.is_uppercase() && k > 0 {
+                a.push('_');
+            }
+            a.push(c.to_ascii_uppercase());
+            a
+        });
         if let Some(i) = strings.iter().position(|s| s == name) {
-            let upper: String = name.chars().enumerate().fold(String::new(), |mut a, (k, c)| {
-                if c.is_uppercase() && k > 0 {
-                    a.push('_');
-                }
-                a.push(c.to_ascii_uppercase());
-                a
-            });
             let _ = writeln!(out, "pub const S_{upper}: i32 = {i};");
+        } else if name == "FreezeMoment" {
+            let _ = writeln!(out, "pub const S_{upper}: i32 = -2;");
         }
     }
     out

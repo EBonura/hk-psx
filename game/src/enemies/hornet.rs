@@ -22,6 +22,31 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/hornet_convo.rs"));
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/hornet_sfx.rs"));
 
 const MAGIC: u32 = 0x484f_524e;
+/// `EnemyHitEffectsUninfected` calls `SpriteFlash.flashFocusHeal`: white at 0.85, back over 0.35 s.
+const FLASH_TICKS: u8 = 21;
+/// The flash's level in the shared white flash's units (`super::white`, full at 16): 0.85 of it, scaled down with the ticks
+/// left.
+const fn flash_level(left: u8) -> u8 {
+    ((left as u32 * 16 * 85 + FLASH_TICKS as u32 * 100 - 1) / (FLASH_TICKS as u32 * 100)) as u8
+}
+/// An effect raised where the tree says (host/hk-cook break_effects/fx.rs `collect_hornet`): an owner, the tree and object it
+/// is anchored on (`ANYWHERE`: at `at`), and the place.
+#[derive(Clone, Copy)]
+struct Raise {
+    owner: u16,
+    tree: u8,
+    object: u8,
+    at: [i32; 2],
+}
+const ANYWHERE: u8 = u8::MAX;
+const MAX_RAISES: usize = 8;
+/// What of hers the fx pool raises, by (tree, handle) as the trees ask: `Hard Land`'s `Dust HardLand` (fight object 19), the
+/// corpse's `Grass` (5, its `Jump`) and `Grass Escape` (8, its `End`).
+const PARTICLES: [(u8, u8, usize); 3] = [(0, 19, crate::fx::HORNET_DUST), (1, 5, crate::fx::HORNET_GRASS), (1, 8, crate::fx::HORNET_ESCAPE)];
+/// Pool prefabs by (tree, pool handle): `Stun Start`'s `Stun Effect` (fight 20) and `Blow`'s `White Wave` (corpse 4).
+const SPAWNS: [(u8, i32, usize); 2] = [(0, 20, crate::fx::HORNET_STUN), (1, 4, crate::fx::BOSS_BURST)];
+/// `Blow`'s flings by (tree, prefab handle): `Slash Effect Ghost1` (corpse 2) and `Ghost2` (3).
+const FLINGS: [(u8, i32, usize); 2] = [(1, 2, crate::fx::HORNET_GHOSTS_1), (1, 3, crate::fx::HORNET_GHOSTS_2)];
 /// `Charm Effects/Thorn Hit/Hit R` (and U, L, D): `damages_enemy` `magnitudeMult` 1.5 (resources.assets, read 11-30).
 const THORN_MAGNITUDE: i32 = 3 * crate::ONE / 2;
 
@@ -44,6 +69,8 @@ pub struct State {
     boss: crate::boss_bank::Mem,
     /// The panel closed since the fight last looked: `CONVO_FINISH`.
     done: bool,
+    /// Ticks left of her hit flash (`FLASH_TICKS` on a hit).
+    flash: u8,
 }
 /// An object's world transform and whether it and every ancestor are active.
 #[derive(Clone, Copy)]
@@ -102,6 +129,10 @@ fn saved() -> [i32; 8] {
     let mut pd = [0; 8];
     pd[hf::field::HORNET1_DEFEATED as usize] = crate::persist::player(crate::persist::HORNET_1_DEFEATED) as i32;
     pd[hf::field::HAS_DASH as usize] = crate::persist::player(crate::persist::HAS_DASH) as i32;
+    // `Encounter`'s `Point` and `Leap Back` write 4; `Control`'s `Inert` reads it for the refight without the greeting.
+    pd[hf::field::HORNET_GREENPATH as usize] = crate::persist::int(crate::player_data::HORNET_GREENPATH);
+    // `Stun Control`'s `Heavy Blow` lowers her stun thresholds while the charm is worn.
+    pd[hf::field::EQUIPPED_CHARM_15 as usize] = crate::charms::state().equipped(15) as i32;
     pd
 }
 
@@ -193,14 +224,14 @@ pub fn tick(
         return;
     }
     // She answers the nail, Thorns of Agony's strike (attack type Generic) and Vengeful Spirit's ball (Spell), each with its
-    // `damages_enemy` `magnitudeMult`: the slashes' 1, `Thorn Hit`'s 1.5 (hand-read: charms.py cooks no Thorns numbers yet),
+    // `damages_enemy` `magnitudeMult`: the slashes' 1 (Heavy Blow's with charm 15), `Thorn Hit`'s 1.5 (hand-read: charms.py cooks no Thorns numbers yet),
     // the ball's as cooked. The Dream Nail passes through her.
     let strike = attacks.slash().map(|hit| Strike {
         polygon: hit.points(),
         kind: hit.kind as u8,
         damage: hit.damage as i32,
         facing: hit.facing,
-        magnitude: crate::ONE,
+        magnitude: crate::hero_params::current().nail_magnitude,
     });
     // A Glowing Womb hatchling's `Damager` is Generic as well (its `magnitudeMult` 0: no recoil), and takes the same slot on
     // a tick Thorns did not strike.
@@ -238,6 +269,28 @@ pub fn tick(
     // Which tree a sound comes from: the corpse's from the tick she dies (`Died` comes first, and the corpse's first requests
     // follow it in the same tick).
     let mut tree = u8::from(s.fight.phase == Phase::Dying);
+    let mut raises = [Raise { owner: 0, tree: 0, object: ANYWHERE, at: [0; 2] }; MAX_RAISES];
+    let mut raised = 0usize;
+    let mut queue = |r: Raise| {
+        if raised < MAX_RAISES {
+            raises[raised] = r;
+            raised += 1;
+        }
+    };
+    // The ghosts of a hit fly the way it went (`EnemyHitEffectsUninfected`'s four directions): the slash's, the ball's, or
+    // for Thorns' strike away from the Knight.
+    let slash_dir = input.strike.as_ref().map_or(0, |h| match h.kind {
+        2 => crate::fx::HORNET_GHOST_UP,
+        3 => crate::fx::HORNET_GHOST_DOWN,
+        _ if h.facing > 0 => crate::fx::HORNET_GHOST_RIGHT,
+        _ => crate::fx::HORNET_GHOST_LEFT,
+    });
+    let spell_dir = if input.spell.as_ref().is_some_and(|h| h.facing < 0) {
+        crate::fx::HORNET_GHOST_LEFT
+    } else {
+        crate::fx::HORNET_GHOST_RIGHT
+    };
+    let mut ghost = 0usize;
     let scene = region.scene;
     // The terrain as the actors read it (one copy per room and epoch, `actor_edges`): `State::edge` is used by nothing else, and
     // keeping it linked for her cost 1,768 bytes of resident code.
@@ -249,7 +302,9 @@ pub fn tick(
     }
     s.fight.step(&input, room.counts[5], &edge, &mut |e| {
         if let Effect::Persist { field, value } = e {
-            if field == hf::field::HORNET1_DEFEATED && value != 0 {
+            if field == hf::field::HORNET_GREENPATH {
+                crate::persist::set_int(crate::player_data::HORNET_GREENPATH, value);
+            } else if field == hf::field::HORNET1_DEFEATED && value != 0 {
                 crate::persist::set_player(crate::persist::HORNET_1_DEFEATED);
                 // Her death in the journal (`Hornet Boss 1`'s EnemyDeathEffectsUninfected, playerDataName Hornet): her
                 // fight is this module, not an actor of the bank, so it records her itself.
@@ -262,6 +317,27 @@ pub fn tick(
             if attack == AttackType::Spell {
                 unsafe { super::HK_HORNET_SPELL_HITS += 1 };
             }
+            ghost = match attack {
+                AttackType::Nail => slash_dir,
+                AttackType::Spell => spell_dir,
+                _ => 0,
+            };
+        } else if let Effect::FreezeMoment { kind } = e {
+            crate::hit_stop::freeze_moment(kind);
+        } else if let Effect::Particles { object, on, emit } = e {
+            if on || emit > 0 {
+                if let Some(&(_, _, owner)) = PARTICLES.iter().find(|p| p.0 == tree && p.1 == object) {
+                    queue(Raise { owner: owner as u16, tree, object, at: [0; 2] });
+                }
+            }
+        } else if let Effect::Spawn { pool, at, .. } = e {
+            if let Some(&(_, _, owner)) = SPAWNS.iter().find(|p| p.0 == tree && p.1 == pool) {
+                queue(Raise { owner: owner as u16, tree, object: ANYWHERE, at });
+            }
+        } else if let Effect::Fling { prefab, at, .. } = e {
+            if let Some(&(_, _, owner)) = FLINGS.iter().find(|p| p.0 == tree && p.1 == prefab) {
+                queue(Raise { owner: owner as u16, tree, object: ANYWHERE, at });
+            }
         } else if let Effect::Tink = e {
             crate::scene_sfx::tink();
         } else if let Effect::Audio { clip, .. } = e {
@@ -270,6 +346,8 @@ pub fn tick(
             // `Control`'s `Music` state, after her leap back and landing: cue `BossHornet` (S45 HORNET-110), the only cue
             // either tree applies.
             crate::music::boss_track(crate::music::HORNET_TRACK);
+            // `Flourish`, the same tick: her `AreaTitle` with `Area Event` HORNET.
+            crate::title_card::show_boss(crate::title_card::HORNET, 0);
         } else if let Effect::Snapshot { .. } = e {
             // The corpse's `Blow`: the mixer to `Silent` over 1 s. The fight's own snapshots (`Normal`) change nothing here.
             if tree == 1 {
@@ -303,6 +381,34 @@ pub fn tick(
     // entry only and stops it explicitly on three of Run's exits, so the state itself is what keys it here.
     if s.fight.phase == Phase::Fighting && s.fight.boss.tree().state(0) == HORNET_RUN_STATE {
         crate::scene_sfx::loop_offer(crate::scene_sfx::HORNET_RUN_LOOP, 4096, 4096);
+    }
+    // Her hit's own effects at her (`effectOrigin` is zero): the flash, `Uninfected Hit Pt` and the ghosts. A Thorns or
+    // hatchling strike flings its ghosts away from the Knight.
+    let her = {
+        let p = s.fight.boss.world.world_of(0).0;
+        [p[0], p[1]]
+    };
+    if hits != 0 {
+        s.flash = FLASH_TICKS;
+        crate::fx::raise(scene, crate::fx::BOSS_HIT, her);
+        if ghost == 0 && hits > nail_hits {
+            ghost = if player.x < her[0] { crate::fx::HORNET_GHOST_RIGHT } else { crate::fx::HORNET_GHOST_LEFT };
+        }
+        if ghost != 0 {
+            crate::fx::raise(scene, ghost, her);
+        }
+    } else {
+        s.flash = s.flash.saturating_sub(1);
+    }
+    for r in &raises[..raised] {
+        let at = if r.object == ANYWHERE {
+            r.at
+        } else {
+            let w = if r.tree == 0 { &s.fight.boss.world } else { s.fight.corpse_world() };
+            let p = w.world_of(r.object).0;
+            [p[0], p[1]]
+        };
+        crate::fx::raise(scene, r.owner as usize, at);
     }
     if convo {
         if HORNET_CONVO.is_empty() {
@@ -351,8 +457,8 @@ pub fn draw(_draws: &mut Draws, room: &Room, camera: (i32, i32)) {
         return;
     }
     // `EnemyHitEffectsUninfected.RecieveHitEffect` calls `SpriteFlash.flashFocusHeal`: white (amount 0.85, 0.35 s down), not
-    // the infected orange. The port's white flash is the False Knight's (full white, the shared 16-tick fade).
-    let flash = super::white(s.fight.health.flash);
+    // the infected orange.
+    let flash = super::white(flash_level(s.flash));
     let (tree, world) = match s.fight.phase {
         Phase::Asleep | Phase::Fighting => (0u8, &s.fight.boss.world),
         Phase::Dying => (1u8, s.fight.corpse_world()),

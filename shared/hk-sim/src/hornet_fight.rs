@@ -48,8 +48,11 @@ pub enum Effect {
     Conversation { id: i32 },
     /// A pooled object spawned at a place; `handle` is the tree handle the adapter gave it.
     Spawn { pool: i32, at: [i32; 2], handle: u8 },
-    /// Spawned pieces flung from an object (`SpawnRandomObjectsV2`).
-    Fling { prefab: i32, count: i32, speed: i32 },
+    /// Pieces of a pool prefab (its tree handle) flung from `at` (`SpawnRandomObjectsV2`): `count` of them, each at a speed in
+    /// `speed` (units a second, Q16) and an angle in `angle` (degrees, Q16, counter-clockwise from +x).
+    Fling { prefab: i32, count: i32, at: [i32; 2], speed: [i32; 2], angle: [i32; 2] },
+    /// `GameManager.FreezeMoment(kind)` (`SendMessage` or `CallMethodProper`): the world's hit stop of that type.
+    FreezeMoment { kind: i32 },
     Destroy { object: u8 },
     /// `HeroController.RelinquishControl` / `RegainControl`.
     HeroControl { regain: bool },
@@ -422,10 +425,13 @@ impl Fight {
                 self.recoil_left = psx_math::int32::mul_shr_i32(fight::RECOIL_TIME, 60, 16) as u16 + 1;
                 self.recoil_vx = psx_math::int32::mul_shr_i32(away, self.recoil_speed, 16);
                 sink(Effect::Struck { hp: self.health.hp as i32, attack });
-                // HealthManager.TakeDamage: `TOOK DAMAGE` to every FSM on the boss object.
+                // HealthManager.TakeDamage: `TOOK DAMAGE` to every FSM on the boss object, then, if she lives, `STUN DAMAGE`
+                // to her `Stun Control` (the FSM HealthManager.Start found by that name), which counts toward her stagger.
                 self.send_to_owner_fsms(0, fight::EV_TOOK_DAMAGE);
                 if self.health.dead {
                     self.die(sink);
+                } else {
+                    self.boss.tree().event(fight::FSM_STUN_CONTROL, fight::EV_STUN_DAMAGE);
                 }
             }
             Hit::Blocked | Hit::Ignored => {}
@@ -516,8 +522,13 @@ impl Fight {
                 sink(Effect::GatesOpen);
             } else if kind == k::MESSAGE && (r[1] == corpse::EV_ENEMY_KILL_SHAKE as i32 || r[1] == corpse::EV_AVERAGE_SHAKE as i32) {
                 sink(Effect::Shake { average: r[1] == corpse::EV_AVERAGE_SHAKE as i32 });
+            } else if kind == k::SPAWN {
+                // `Blow`'s `CreateObject White Wave`.
+                sink(Effect::Spawn { pool: r[1], at: [r[2], r[3]], handle: NONE8 });
+            } else if kind == k::SPAWN_RANDOM {
+                fling(&self.boss.world, i, sink);
             } else {
-                map_request(r, sink, &self.boss.world, object);
+                map_request(r, sink, object, corpse::S_FREEZE_MOMENT);
             }
         }
         self.boss.world.req_n = 0;
@@ -544,6 +555,8 @@ impl Fight {
             } else if kind == k::SPAWN {
                 let handle = self.spawn(r[1], [r[2], r[3]]);
                 sink(Effect::Spawn { pool: r[1], at: [r[2], r[3]], handle });
+            } else if kind == k::SPAWN_RANDOM {
+                fling(&self.boss.world, i, sink);
             } else if kind == k::DESTROY {
                 if let Some(e) = self.boss.world.get_mut(object) {
                     e.set(flag::ACTIVE, false);
@@ -552,7 +565,9 @@ impl Fight {
                 crate::fsm3b::object::sync_tree(&mut tree);
                 sink(Effect::Destroy { object });
             } else {
-                map_request(r, sink, &self.boss.world, object);
+                // The tick she dies the corpse's first requests (`Set PD`, `Blow`) come through here, under its own ids.
+                let freeze = if self.phase == Phase::Dying { corpse::S_FREEZE_MOMENT } else { fight::S_FREEZE_MOMENT };
+                map_request(r, sink, object, freeze);
             }
         }
         self.boss.world.req_n = 0;
@@ -721,8 +736,21 @@ fn animate(w: &mut crate::fsm3_world::World) {
 }
 
 #[cfg_attr(target_arch = "mips", optimize(size))]
-/// The requests with nothing of the fight's state in them become effects as they are.
-fn map_request(r: [i32; 4], sink: &mut impl FnMut(Effect), _w: &crate::fsm3_world::World, object: u8) {
+/// `SpawnRandomObjectsV2`'s three records from `i` on (fsm3_world `k::SPAWN_RANDOM`) as one fling: only the first record of the
+/// three makes an effect, and a run cut short by a full queue makes none.
+fn fling(w: &crate::fsm3_world::World, i: usize, sink: &mut impl FnMut(Effect)) {
+    let n = w.req_n as usize;
+    if (w.req[i][0] >> 16) as u8 != 0 || i + 2 >= n {
+        return;
+    }
+    let (a, b, c) = (w.req[i], w.req[i + 1], w.req[i + 2]);
+    sink(Effect::Fling { prefab: a[1], count: a[2], at: [a[3], b[3]], speed: [b[1], b[2]], angle: [c[1], c[2]] });
+}
+
+#[cfg_attr(target_arch = "mips", optimize(size))]
+/// The requests with nothing of the fight's state in them become effects as they are. `freeze` is the tree's string id of
+/// `FreezeMoment`.
+fn map_request(r: [i32; 4], sink: &mut impl FnMut(Effect), object: u8, freeze: i32) {
     let (kind, flags) = (r[0] as u8, (r[0] >> 16) as u8);
     let (a, b, c) = (r[1], r[2], r[3]);
     if kind == k::AUDIO {
@@ -742,15 +770,13 @@ fn map_request(r: [i32; 4], sink: &mut impl FnMut(Effect), _w: &crate::fsm3_worl
     } else if kind == k::HERO {
         sink(Effect::HeroControl { regain: flags & 1 != 0 });
     } else if kind == k::CALL {
-        sink(classify_call(object, a, b, c));
-    } else if kind == k::SPAWN_RANDOM {
-        sink(Effect::Fling { prefab: a, count: b, speed: c });
+        sink(if b == freeze { Effect::FreezeMoment { kind: c } } else { classify_call(object, a, b, c) });
     }
 }
 
 #[cfg_attr(target_arch = "mips", optimize(size))]
 /// A native component call by the names the cooker gave the behaviour and method: the fight's string ids (the corpse's table
-/// has the same names under its own ids, but it calls only `GameManager.AwardAchievement`, which is nothing here).
+/// has the same names under its own ids; of its calls only `FreezeMoment`, tested by `map_request`, is anything here).
 fn classify_call(object: u8, behaviour: i32, method: i32, arg: i32) -> Effect {
     if behaviour == fight::S_HERO_CONTROLLER && method == fight::S_RELINQUISH_CONTROL {
         Effect::HeroControl { regain: false }

@@ -92,9 +92,11 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         let at = super::position_of(c, point);
         let (lo, hi) = (c.int(3), c.int(4));
         let count = lo + ((c.rand() >> 8) as i32 % (hi - lo + 1).max(1));
+        // Three records, read together by the adapter: the prefab and count with x, the speed range with y, the angle range.
         c.world().request(k::SPAWN_RANDOM, point, 0, [prefab as i32, count, at[0]]);
-        let (speed_lo, a_lo) = (c.fixed(5), c.fixed(7));
-        c.world().request(k::SPAWN_RANDOM, point, 1, [speed_lo, a_lo, at[1]]);
+        let (speed, angle) = ([c.fixed(5), c.fixed(6)], [c.fixed(7), c.fixed(8)]);
+        c.world().request(k::SPAWN_RANDOM, point, 1, [speed[0], speed[1], at[1]]);
+        c.world().request(k::SPAWN_RANDOM, point, 2, [angle[0], angle[1], 0]);
     } else if op == object::SPAWN_OBJECT_FROM_GLOBAL_POOL {
         // SpawnObjectFromGlobalPool [gameObject, spawnPoint, position, rotation, store]: pool object `prefab` at the spawn
         // point plus the offset (a vector at its first component).

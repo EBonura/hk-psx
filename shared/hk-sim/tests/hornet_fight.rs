@@ -288,3 +288,85 @@ fn the_sphere_flash_plays_once_and_its_object_goes_out() {
     assert!(shown > 0, "no Sphere in 90 s");
     assert!(longest < 60, "the flash stayed up {longest} ticks");
 }
+
+/// A Knight who saw her greeting (`hornetGreenpath` 4, written by the Encounter's `Point` and `Leap Back`) and died comes back to a
+/// Hornet waiting to refight: the Encounter `Init` destroys itself (4 or more), `Control` `Inert` goes to `Refight Ready`, and
+/// `Refight Wake` closes the gates and goes straight to `Music`. No conversation, no hero lock.
+#[test]
+fn a_retry_skips_the_greeting() {
+    let mut f = Box::new(Fight::blank());
+    let mut pd = [0; 8];
+    pd[field::HORNET_GREENPATH as usize] = 4;
+    f.begin(7, false, pd);
+    let mut r = Run { f, effects: vec![], hero: [5 * ONE, 27 * ONE + 3000], convo: false, tick: 0 };
+    r.hero = [27 * ONE, 27 * ONE + 3000];
+    r.run(900);
+    eprintln!("effects {:?}", &r.effects[..r.effects.len().min(30)]);
+    assert!(!r.effects.iter().any(|e| matches!(e, Effect::Conversation { .. })), "a retry replayed the greeting");
+    assert!(!r.effects.iter().any(|e| matches!(e, Effect::HeroControl { regain: false })), "a retry locked the Knight");
+    assert!(r.effects.iter().any(|e| matches!(e, Effect::GatesClose)), "Refight Wake never closed the gates");
+    assert!(r.effects.iter().any(|e| matches!(e, Effect::Music { .. })), "the refight never reached Music");
+    assert_eq!(r.f.boss.world.unhandled, 0);
+}
+
+/// Her death as the corpse's `Blow` asks for it (review 12-04 GHK-3, GHK-4): `FreezeMoment(0)` twice, the ghost flings with
+/// the numbers host/hk-cook break_effects/fx.rs `collect_hornet` cooks, `White Wave` from pool 4, and the grass emitters
+/// (handles 5 and 8) as she leaps away.
+#[test]
+fn her_death_freezes_flings_ghosts_and_leaves_through_the_grass() {
+    let mut r = Run::new();
+    r.hero = [27 * ONE, 27 * ONE + 3000];
+    r.run(900);
+    let mut guard = 0;
+    while r.f.phase != Phase::Dying && r.f.phase != Phase::Gone {
+        let at = r.f.boss.world.world_of(0).0;
+        let poly = [[at[0] - ONE, at[1] - 2 * ONE], [at[0] + ONE, at[1] - 2 * ONE], [at[0] + ONE, at[1] + ONE], [at[0] - ONE, at[1] + ONE]];
+        r.tick(Some(Strike { polygon: &poly, kind: 0, damage: 5, facing: 1, magnitude: ONE }));
+        r.run(19);
+        guard += 1;
+        assert!(guard < 400);
+    }
+    let start = r.effects.iter().position(|e| matches!(e, Effect::Died)).unwrap();
+    r.run(60 * 40);
+    let after = &r.effects[start..];
+    assert_eq!(after.iter().filter(|e| matches!(e, Effect::FreezeMoment { kind: 0 })).count(), 2);
+    let flings: Vec<_> = after
+        .iter()
+        .filter_map(|e| match *e {
+            Effect::Fling { prefab, count, speed, angle, .. } => Some((prefab, count, speed, angle)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(flings.len(), 2, "{flings:?}");
+    let (speed, angle) = ([2 * ONE, 35 * ONE], [0, 360 * ONE]);
+    assert_eq!(flings[0], (2, 8, speed, angle));
+    assert!(flings[1].0 == 3 && (2..=3).contains(&flings[1].1) && flings[1].2 == speed && flings[1].3 == angle, "{flings:?}");
+    assert!(after.iter().any(|e| matches!(e, Effect::Spawn { pool: 4, .. })));
+    for object in [5, 8] {
+        assert!(after.iter().any(|e| matches!(*e, Effect::Particles { object: o, .. } if o == object)), "no emitter {object}");
+    }
+}
+
+/// `TakeDamage` sends `STUN DAMAGE` to `Stun Control` after a hit she survives, so enough hits stagger her: `Stun Start`
+/// spawns `Stun Effect` (pool 20). Before the event reached her she was never stunned (GHK-5).
+#[test]
+fn enough_hits_stagger_her_with_the_stun_effect() {
+    let mut r = Run::new();
+    r.hero = [27 * ONE, 27 * ONE + 3000];
+    let mut stunned = false;
+    for t in 0..60 * 240 {
+        if t > 900 && r.f.phase != Phase::Dying && t % 12 == 0 && r.f.health.hp > 30 {
+            let at = r.f.boss.world.world_of(0).0;
+            r.hero = [at[0] - 2 * ONE, r.hero[1]];
+            let poly = [[at[0] - ONE, at[1] - 2 * ONE], [at[0] + ONE, at[1] - 2 * ONE], [at[0] + ONE, at[1] + ONE], [at[0] - ONE, at[1] + ONE]];
+            r.tick(Some(Strike { polygon: &poly, kind: 0, damage: 1, facing: 1, magnitude: ONE }));
+        } else {
+            r.tick(None);
+        }
+        if r.effects.iter().any(|e| matches!(e, Effect::Spawn { pool: 20, .. })) {
+            stunned = true;
+            break;
+        }
+    }
+    assert!(stunned, "no Stun Effect in four minutes of hits");
+}

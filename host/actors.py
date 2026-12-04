@@ -377,6 +377,11 @@ def actor_sources(sc, bounds=None, summons=True):
         deaths = [tree.get('playerDataName') for _, kind, tree in records if kind.startswith('EnemyDeathEffects')]
         if len(deaths) > 1:
             raise ValueError('an actor with more than one EnemyDeathEffects: ' + actor['source'])
+        # `RecieveDeathEvent` stops the world for `FreezeMoment(1)` when `doKillFreeze`; the guest stops it on every kill
+        # (game/src/hit_stop.rs), so an actor without it would need a flag of its own.
+        for _, kind, tree in records:
+            if kind.startswith('EnemyDeathEffects') and tree.get('doKillFreeze', 1) != 1:
+                raise ValueError('an EnemyDeathEffects without doKillFreeze: ' + actor['source'])
         actor['journal_name'] = deaths[0] if deaths and deaths[0] else None
         fsms = []
         for ref in sc.gos[gid]['m_Component']:
