@@ -777,8 +777,7 @@ mod tests {
         assert!(prelink.verdict.is_none(), "a boundary never waits");
         prelink.check(At::GuestStep).unwrap();
         assert!(start.elapsed().as_secs() < 5, "the guest step did not wait");
-        // SAFETY: signal 0 only asks whether the group still has a process.
-        assert_ne!(unsafe { libc::kill(-group, 0) }, 0, "the whole group is gone, the sleep included");
+        assert!(group_gone(group), "the whole group is gone, the sleep included");
         let history = std::fs::read_to_string(root.join(DIR).join("history.jsonl")).unwrap();
         assert!(history.contains("\"verdict\":\"abandoned\""), "{history}");
         let _ = std::fs::remove_dir_all(&root);
@@ -798,13 +797,25 @@ mod tests {
         stop_leftover(&root, &tree).unwrap();
         let mut child = child;
         let _ = child.wait();
-        // SAFETY: signal 0 only asks whether the group still has a process.
-        assert_ne!(unsafe { libc::kill(-group, 0) }, 0);
+        assert!(group_gone(group));
         assert!(!root.join("run.pid").exists());
         // A pid that is not this tree's prelink is left alone.
         std::fs::write(root.join("run.pid"), std::process::id().to_string()).unwrap();
         stop_leftover(&root, &tree).unwrap();
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Whether the group has no process left within two seconds (the signal reaches a grandchild
+    /// a moment after its parent has been reaped).
+    fn group_gone(group: i32) -> bool {
+        (0..40).any(|_| {
+            // SAFETY: signal 0 only asks whether the group still has a process.
+            let gone = unsafe { libc::kill(-group, 0) } != 0;
+            if !gone {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            gone
+        })
     }
 
     fn temp(name: &str) -> PathBuf {
