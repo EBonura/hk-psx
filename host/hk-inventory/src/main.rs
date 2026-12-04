@@ -213,7 +213,7 @@ impl Out {
         let heads: &[(&str, &str)] = &[
             ("scenes", "scene\tlevel\tarea\tfile_bytes\tgameobjects\tcomponents\tfsm_components\tplacements\tmap_zone\tenvironment\tdarkness\tadditive_of\terrors"),
             ("gates", "scene\tsource_sid\tgate\tkind\tenabled\tactive_fresh\ttarget_scene\tentry\tdynamic\tvia"),
-            ("objects", "scene\tsid\tpath\tname\tfamily\tcategory\towner_sid\tactive_fresh\tauthored_active\tcomponents\tfsms\tcomponent_sids"),
+            ("objects", "scene\tsid\tpath\tname\tfamily\tcategory\towner_sid\tactive_fresh\tauthored_active\tcomponents\tfsms\tcomponent_sids\tancestors"),
             ("fsm_instances", "scene\tcomponent_sid\tgo_sid\towner_sid\tfsm_name\tdef\ttemplate\tenabled"),
             ("fsm_defs", "def\tfsm_name\ttemplate\tstates\tactions_enabled\tactions_disabled\taction_types\tevents\tglobal_transitions\tfirst_seen"),
             ("fsm_states", "def\tstate\ttransitions\tactions"),
@@ -513,6 +513,7 @@ fn scene_rows(
                     &types.join(";"),
                     &fsms.join(";"),
                     &format!("[{}]", idx.iter().map(|&i| format!("\"{}\"", sc.sid(sc.objects[i].id))).collect::<Vec<_>>().join(",")),
+                    &sc.ancestor_gos(g).into_iter().map(|a| sc.sid(a)).collect::<Vec<_>>().join(","),
                 ],
             );
         }
@@ -831,7 +832,12 @@ fn action_detail(
     let write = ["Set", "Increment", "Decrement", "Add", "Toggle"].iter().any(|p| short.starts_with(p)) || short.contains("IntAdd");
     for (k, v) in &fields {
         let (val, uv, vn) = fstr(v);
-        let Some(val) = val.or(if uv { Some(format!("${vn}")) } else { None }) else { continue };
+        if val.is_none() && !uv {
+            continue;
+        }
+        // A field bound to a variable names the variable's value (the component's own
+        // override first), as the scene loads above do.
+        let val = resolve(val, uv, &vn);
         if val.is_empty() || k == "gameObject" {
             continue;
         }

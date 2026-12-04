@@ -6,11 +6,21 @@
 //! A placement (an object row with no owner, category enemy, npc or battle) runs from its
 //! original data when every enabled action of every FSM on it and below it is an action type
 //! the port's interpreter implements: the cooker accepts it (ops.rs ARITY) and a guest tier
-//! handles it. Writes:
+//! handles it.
+//!
+//! Only placements the scope's route can meet are counted. The route sets a PlayerData value
+//! when a scene it reaches writes it (any write, any condition: an over-estimate). A scene in
+//! the scope file is reached, except an additive alternative (altSceneNameToLoad), which is
+//! reached when its loader's scene is and the route sets the loader's needsPlayerDataBool.
+//! A placement is met when its scene is reached and it is active on a fresh save, or when
+//! the route sets a PlayerData bool that a gate on it or an ancestor tests (Deactivate or
+//! ActivateIfPlayerdata components, PlayerDataBoolTest in an FSM). The rest go to gated.tsv,
+//! not to the gaps. Writes:
 //!   blockers.tsv  per unimplemented type: FSM definitions, FSM instances and placements in
 //!                 scope that use it, and placements for which it is the only missing type;
 //!   greedy.tsv    the order that unblocks the most placements per type implemented;
-//!   placements.tsv each placement in scope with its missing types.
+//!   placements.tsv each placement met, with its missing types and the flags it waits on;
+//!   gated.tsv     each placement in scope the route does not meet, and why.
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::path::Path;
@@ -49,12 +59,35 @@ pub fn run(inv: &Path, port: &Path, rev: &str, scope: &Path, out: &Path) -> Res<
     }
     // Placements in scope.
     let (h, rows) = read_tsv(&inv.join("raw/objects.tsv"))?;
-    let (os, osid, ocat, oown, oname, oact) = (col(&h, "scene")?, col(&h, "sid")?, col(&h, "category")?, col(&h, "owner_sid")?, col(&h, "name")?, col(&h, "active_fresh")?);
+    let (os, osid, ocat, oown, oname, oact, oanc) =
+        (col(&h, "scene")?, col(&h, "sid")?, col(&h, "category")?, col(&h, "owner_sid")?, col(&h, "name")?, col(&h, "active_fresh")?, col(&h, "ancestors")?);
+    let objects = rows;
+    let route = Route::new(inv, &scenes)?;
     let mut placements: BTreeMap<(String, String), (String, String, String)> = BTreeMap::new();
-    for r in &rows {
-        if scenes.contains(&r[os]) && r[oown].is_empty() && matches!(r[ocat].as_str(), "enemy" | "npc" | "battle") {
-            placements.insert((r[os].clone(), r[osid].clone()), (r[ocat].clone(), r[oname].clone(), r[oact].clone()));
+    let mut after: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut gated: Vec<[String; 6]> = vec![];
+    for r in &objects {
+        if !(scenes.contains(&r[os]) && r[oown].is_empty() && matches!(r[ocat].as_str(), "enemy" | "npc" | "battle")) {
+            continue;
         }
+        let key = (r[os].clone(), r[osid].clone());
+        let mut gate = |why: &str, flags: String| gated.push([key.0.clone(), key.1.clone(), r[ocat].clone(), r[oname].clone(), why.to_owned(), flags]);
+        if let Some(need) = route.unreached.get(&r[os]) {
+            gate("scene loads only after a flag the route does not set", need.clone());
+            continue;
+        }
+        if r[oact] != "1" {
+            let chain = std::iter::once(r[osid].as_str()).chain(r[oanc].split(',').filter(|s| !s.is_empty()));
+            let tested: BTreeSet<&String> = chain.flat_map(|g| route.tests.get(&(r[os].clone(), g.to_owned())).into_iter().flatten()).collect();
+            let set: Vec<&str> = tested.iter().filter(|f| route.set.contains(**f)).map(|f| f.as_str()).collect();
+            if set.is_empty() {
+                let why = if tested.is_empty() { "inactive on a fresh save, no PlayerData gate found" } else { "behind a flag the route does not set" };
+                gate(why, tested.iter().map(|f| f.as_str()).collect::<Vec<_>>().join(","));
+                continue;
+            }
+            after.insert(key.clone(), set.join(","));
+        }
+        placements.insert(key, (r[ocat].clone(), r[oname].clone(), r[oact].clone()));
     }
     // FSM definitions per placement (instances owned by it).
     let (h, rows) = read_tsv(&inv.join("raw/fsm_instances.tsv"))?;
@@ -161,12 +194,73 @@ pub fn run(inv: &Path, port: &Path, rev: &str, scope: &Path, out: &Path) -> Res<
         writeln!(g, "{step}	{}	{total_types}	{}	{e}	{n}	{}	{}		{}", add.len(), newly.len(), count(&done), fsm_driven.len(), add.iter().cloned().collect::<Vec<_>>().join(","))?;
     }
     let mut p = std::io::BufWriter::new(std::fs::File::create(out.join("placements.tsv"))?);
-    writeln!(p, "scene\tsid\tcategory\tname\tactive_fresh\tfsm_defs\tmissing_types")?;
+    writeln!(p, "scene\tsid\tcategory\tname\tactive_fresh\tafter_flags\tfsm_defs\tmissing_types")?;
     for (k, m) in &missing {
         let (c, n, a) = &placements[k];
         let nd = defs_of.get(k).map_or(0, BTreeSet::len);
-        writeln!(p, "{}\t{}\t{c}\t{n}\t{a}\t{nd}\t{}", k.0, k.1, m.iter().cloned().collect::<Vec<_>>().join(","))?;
+        let f = after.get(k).map_or("", String::as_str);
+        writeln!(p, "{}\t{}\t{c}\t{n}\t{a}\t{f}\t{nd}\t{}", k.0, k.1, m.iter().cloned().collect::<Vec<_>>().join(","))?;
     }
-    eprintln!("implemented types {}, placements {}, missing types {}", implemented.len(), missing.len(), all_missing.len());
+    let mut q = std::io::BufWriter::new(std::fs::File::create(out.join("gated.tsv"))?);
+    writeln!(q, "scene\tsid\tcategory\tname\treason\tflags")?;
+    for g in &gated {
+        writeln!(q, "{}", g.join("\t"))?;
+    }
+    eprintln!(
+        "implemented types {}, placements met {}, gated {}, missing types {}, route flags {}",
+        implemented.len(),
+        missing.len(),
+        gated.len(),
+        all_missing.len(),
+        route.set.len()
+    );
     Ok(())
+}
+
+/// What the route through the scope reaches: the PlayerData values it sets, the scenes it
+/// cannot load, and the PlayerData bools each GameObject's gates test.
+struct Route {
+    set: BTreeSet<String>,
+    /// Scene -> the loader flag it waits on.
+    unreached: BTreeMap<String, String>,
+    /// (scene, GameObject sid) -> PlayerData bools tested there.
+    tests: HashMap<(String, String), BTreeSet<String>>,
+}
+
+impl Route {
+    fn new(inv: &Path, scenes: &BTreeSet<String>) -> Res<Route> {
+        let (h, flags) = read_tsv(&inv.join("raw/flags.tsv"))?;
+        let (fs, fg, fv, fk, fn_, fa) = (col(&h, "scene")?, col(&h, "go_sid")?, col(&h, "via")?, col(&h, "flag_kind")?, col(&h, "name")?, col(&h, "access")?);
+        let pd: Vec<&Vec<String>> = flags.iter().filter(|r| r[fk] == "playerdata").collect();
+        let mut tests: HashMap<(String, String), BTreeSet<String>> = HashMap::new();
+        let mut loader: HashMap<String, String> = HashMap::new();
+        for r in &pd {
+            let v = &r[fv];
+            if r[fa] == "read" && (v.ends_with(":PlayerDataBoolTest") || v.starts_with("DeactivateIfPlayerdata") || v.starts_with("ActivateIfPlayerdata")) {
+                tests.entry((r[fs].clone(), r[fg].clone())).or_default().insert(r[fn_].clone());
+            }
+            if v == "SceneAdditiveLoadConditional.needsPlayerDataBool" {
+                loader.insert(r[fs].clone(), r[fn_].clone());
+            }
+        }
+        // Additive alternatives: (alt scene, loader scene).
+        let (h, gates) = read_tsv(&inv.join("raw/gates.tsv"))?;
+        let (gs, gk, gt, gv) = (col(&h, "scene")?, col(&h, "kind")?, col(&h, "target_scene")?, col(&h, "via")?);
+        let alts: Vec<(String, String)> = gates
+            .iter()
+            .filter(|r| r[gk] == "additive" && r[gv] == "SceneAdditiveLoadConditional.altSceneNameToLoad" && scenes.contains(&r[gt]))
+            .map(|r| (r[gt].clone(), r[gs].clone()))
+            .collect();
+        let mut unreached: BTreeMap<String, String> = alts.iter().map(|(a, l)| (a.clone(), loader.get(l).cloned().unwrap_or_default())).collect();
+        let set = loop {
+            let set: BTreeSet<String> = pd.iter().filter(|r| r[fa].contains("write") && scenes.contains(&r[fs]) && !unreached.contains_key(&r[fs])).map(|r| r[fn_].clone()).collect();
+            let before = unreached.len();
+            let blocked: BTreeSet<String> = unreached.keys().cloned().collect();
+            unreached.retain(|alt, need| !(set.contains(need) && alts.iter().any(|(a, l)| a == alt && scenes.contains(l) && !blocked.contains(l))));
+            if unreached.len() == before {
+                break set;
+            }
+        };
+        Ok(Route { set, unreached, tests })
+    }
 }
