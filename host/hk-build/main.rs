@@ -2759,10 +2759,11 @@ fn closed_routes(root: &Path, options: &Options, measure: bool) -> Result<()> {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: cargo hk-build <cook|build|pgo|validate|routes|cuts|tape-hold|tape-stall|tape-extend|phase-sweep|pace-pins|earned-focus|gate-receipt|disc|card-check|intro-cook|walk-compile|scene-specs|store|determinism|help> [--recook] [--telemetry] [--no-validate]\n       \
+        "usage: cargo hk-build <cook|build|prelink|pgo|validate|routes|cuts|tape-hold|tape-stall|tape-extend|phase-sweep|pace-pins|earned-focus|gate-receipt|disc|card-check|intro-cook|walk-compile|scene-specs|store|determinism|help> [--recook] [--telemetry] [--no-validate]\n       \
          [--hollow-knight DIR] [--sdk-source DIR] [--emulator-source DIR] [--frontend PATH] [--tape PATH]... [--jobs N] [--prune] [--repin] [--resume]\n\
          cook      verify source and SDK, then cook regions only; stop before guest work\n\
          build     cook (cached), build the guest, replace 'Hollow Knight (hk-psx)'.bin/.cue in --library, report, then validate\n\
+         prelink   link and publish the guest against the last cook's data, without cooking (host/hk-build/prelink.rs)\n\
          pgo       build, with the guest optimised by a profile of --tape replays (default: kings-climb\n          \
          and crossroads-gate), replayed on the emulator pinned in emulator.lock.json (built once\n          \
          from --emulator-source, default ../PSoXide-emulator); needs a checkout path without spaces\n\
@@ -3099,6 +3100,8 @@ fn main() {
     let result = match action.as_str() {
         "cook" => build(&root, &options, BuildMode::CookOnly),
         "build" => build(&root, &options, BuildMode::Normal),
+        // The guest link before the cook on its own: a code change against the last cook, in minutes.
+        "prelink" => prelink::start(&root).and_then(|mut p| prelink::boundary(&mut p, &root, true)),
         "test-split" => prepare_tools(&root, &options).and_then(|()| host_tests::classify(&root)),
         "pgo" => build(&root, &options, BuildMode::Pgo),
         "validate" => validate(&root, &options),
