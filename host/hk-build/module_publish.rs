@@ -794,6 +794,13 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
             .collect();
         eprintln!("pool fit: optional carried (asked for only where they fit): {}", listed.join(" "));
     }
+    // A room whose own modules exceed the pool cannot be admitted at its gate (the load fails and the game traps), in a dev
+    // build as much as a shipping one: refused always (2026-12-04, Fungus1_01 at 106,636 of 106,496 B).
+    if let Some((need, index, listed, _)) = table.iter().max_by_key(|e| e.0) {
+        if *need > limit {
+            return Err(format!("room {index} alone exceeds the module pool: {need} of {limit} B ({})", listed.join(" ")).into());
+        }
+    }
     if let Some((need, _, _, shadeless)) = table.first() {
         let total = need.checked_add(carried_in(*shadeless)).ok_or("carried sum")?;
         if total > limit {

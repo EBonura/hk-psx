@@ -57,7 +57,17 @@
   [
     "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
     "actor_fsm",
+    "hk_psx::enemies::Actor::advance_fsm_actor::world::terrain::EnemyWorld::tick::runner_event::frame::simulate"
+  ],
+  [
+    "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
+    "actor_fsm",
     "hk_psx::enemies::Actor::advance_fsm_dead"
+  ],
+  [
+    "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
+    "actor_fsm",
+    "hk_sim::fsm_actor::gravity"
   ],
   [
     "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
@@ -210,6 +220,21 @@
     "hk_psx::enemies::Actor::advance_vengefly::world::terrain"
   ],
   [
+    "hk_psx::enemies::Actor::blocking_params",
+    "actor_fsm",
+    "hk_sim::fsm_actor::blocks"
+  ],
+  [
+    "hk_psx::enemies::Actor::blocking_params",
+    "actor_fsm",
+    "hk_sim::fsm_actor::blocks_from"
+  ],
+  [
+    "hk_psx::enemies::Actor::fsm_blocks_from",
+    "actor_fsm",
+    "hk_sim::fsm_actor::blocks_from"
+  ],
+  [
     "hk_psx::enemies::Actor::horizontal_recoil::world::terrain",
     "fsm3_body",
     "hk_sim::walker_fsm::WalkerFsm::horizontal_recoil"
@@ -256,8 +281,28 @@
   ],
   [
     "hk_psx::enemies::Actor::new",
+    "aspid",
+    "hk_sim::aspid_fsm::AspidFsm::new"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
+    "aspid",
+    "hk_sim::aspid_fsm::family_of"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
     "crawler",
     "hk_sim::crawler_fsm::Crawler::new"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
+    "fat_fly",
+    "hk_sim::fat_fly_fsm::FatFlyFsm::new"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
+    "fat_fly",
+    "hk_sim::fat_fly_fsm::family_of"
   ],
   [
     "hk_psx::enemies::Actor::new",
@@ -268,6 +313,21 @@
     "hk_psx::enemies::Actor::new",
     "gruzzer",
     "hk_sim::gruzzer::Gruzzer::new"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
+    "hatcher",
+    "hk_sim::hatcher_fsm::BabyFsm::new"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
+    "hatcher",
+    "hk_sim::hatcher_fsm::HatcherFsm::new"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
+    "hatcher",
+    "hk_sim::hatcher_fsm::family_of"
   ],
   [
     "hk_psx::enemies::Actor::new",
@@ -300,9 +360,44 @@
     "hk_sim::vengefly::Vengefly::new"
   ],
   [
+    "hk_psx::enemies::Actor::parked_baby",
+    "hatcher",
+    "hk_sim::hatcher_fsm::BabyFsm::phase"
+  ],
+  [
     "hk_psx::enemies::Actor::step_walker_tree::world::terrain",
     "fsm3_body",
     "hk_sim::walker_fsm::WalkerFsm::step"
+  ],
+  [
+    "hk_psx::enemies::AspidRuntime::die",
+    "aspid",
+    "hk_sim::aspid_fsm::AspidFsm::die"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::apply_arena",
+    "hatcher",
+    "hk_sim::hatcher_fsm::BabyFsm::park"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::apply_arena",
+    "hatcher",
+    "hk_sim::hatcher_fsm::BabyFsm::phase"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "actor_fsm",
+    "hk_sim::fsm_actor::FsmActor::blocked_down"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "actor_fsm",
+    "hk_sim::fsm_actor::bounce_high"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "actor_fsm",
+    "hk_sim::fsm_actor::shell"
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
@@ -313,6 +408,11 @@
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
     "fat_fly",
     "hk_sim::fat_fly::FatFly::took_damage"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "fat_fly",
+    "hk_sim::fat_fly_fsm::FatFlyFsm::took_damage"
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
@@ -333,6 +433,21 @@
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
     "gruzzer",
     "hk_sim::gruzzer::Gruzzer::die"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "hatcher",
+    "hk_sim::hatcher_fsm::BabyFsm::park"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "hatcher",
+    "hk_sim::hatcher_fsm::BabyFsm::phase"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "hatcher",
+    "hk_sim::hatcher_fsm::BabyFsm::release"
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
@@ -398,6 +513,16 @@
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
     "vengefly",
     "hk_sim::vengefly::Vengefly::took_damage"
+  ],
+  [
+    "hk_psx::enemies::FatFlyRuntime::die",
+    "fat_fly",
+    "hk_sim::fat_fly_fsm::FatFlyFsm::die"
+  ],
+  [
+    "hk_psx::enemies::HatcherRuntime::die",
+    "hatcher",
+    "hk_sim::hatcher_fsm::HatcherFsm::die"
   ],
   [
     "hk_psx::enemies::PigeonRuntime::die",

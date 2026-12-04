@@ -49,6 +49,8 @@ HIGH_END = 0x80800000
 #   reads it; its size is the cook's COVERAGE_ARENA_BYTES (data/scene_coverage_manifest.rs), read at link time;
 # * the texture templates (render.rs TEMPLATES): a CPU table rewritten for every texture at each scene load, whose
 #   power-on zeros are its ZERO; SCENE_TEXTURE_CAPACITY (data/scene_manifest.rs) quads of 40 bytes.
+# * the alpha scissor cache (render.rs SCISSOR_CACHE): a CPU table whose power-on zeros are Entry::EMPTY (count
+#   UNPREPARED), invalidated at every scene change including the first; SCENE_DRAW_CAPACITY entries of 40 bytes.
 # Another buffer joins the list only when the overrun outgrows these.
 FIXED_BUFFERS = (('HK_MUSIC_FIFO', 90_112),)
 COVERAGE_SYMBOL = 'HK_COVERAGE_BUFFER'
@@ -85,9 +87,28 @@ def template_bytes(root=None):
     return int(m[1]) * TEMPLATE_BYTES
 
 
+SCISSOR_SYMBOL = 'HK_SCISSOR_CACHE'
+# alpha_scissor_cache.rs asserts size_of::<Entry>() == 40.
+SCISSOR_ENTRY_BYTES = 40
+
+
+def scissor_bytes(root=None):
+    """render.rs SCISSOR_CACHE: SCENE_DRAW_CAPACITY entries (0 before the cook has written its manifest)."""
+    import re
+    from pathlib import Path
+    path = Path(root or Path(__file__).resolve().parents[1]) / 'data' / 'scene_manifest.rs'
+    if not path.exists():
+        return 0
+    m = re.search(r'pub const SCENE_DRAW_CAPACITY:\s*usize\s*=\s*(\d+);', path.read_text())
+    if not m:
+        raise ValueError(f'{path}: no SCENE_DRAW_CAPACITY')
+    return int(m[1]) * SCISSOR_ENTRY_BYTES
+
+
 def high_buffers(root=None):
     """(symbol, bytes) of every buffer linked above 2 MiB, in address order."""
-    return FIXED_BUFFERS + ((COVERAGE_SYMBOL, coverage_bytes(root)), (TEMPLATES_SYMBOL, template_bytes(root)))
+    return FIXED_BUFFERS + ((COVERAGE_SYMBOL, coverage_bytes(root)), (TEMPLATES_SYMBOL, template_bytes(root)),
+                            (SCISSOR_SYMBOL, scissor_bytes(root)))
 
 
 def high_bytes(root=None):

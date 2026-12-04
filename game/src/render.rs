@@ -313,8 +313,30 @@ pub static mut HK_FLASH_SKIPPED: u32 = 0;
 static mut COVERS: [[u8; 20]; MAX_TEXTURES] = [[0; 20]; MAX_TEXTURES];
 // One entry per admitted draw. Geometry spans may change by one pixel with camera
 // rounding; the entry key captures both signed spans and the texture identity.
+#[cfg(not(feature = "dev-ram-8m"))]
 static mut SCISSOR_CACHE: [alpha_scissor_cache::Entry; MAX_DRAWS] =
     [alpha_scissor_cache::Entry::EMPTY; MAX_DRAWS];
+// A dev 8 MiB build (host/dev_ram.py high_buffers) links the scissor cache at an absolute address above 2 MiB: a
+// CPU-only table whose power-on zeros are Entry::EMPTY (count UNPREPARED), and which the first scene load
+// invalidates anyway (TEXTURE_COUNT == 0 makes it a scene change).
+#[cfg(feature = "dev-ram-8m")]
+unsafe extern "C" {
+    #[link_name = "HK_SCISSOR_CACHE"]
+    static mut SCISSOR_CACHE: [alpha_scissor_cache::Entry; MAX_DRAWS];
+}
+/// The per-draw scissor cache; a resident call in a dev 8 MiB build for the reason `templates` gives.
+#[cfg(feature = "dev-ram-8m")]
+#[inline(never)]
+fn scissor_cache() -> &'static mut [alpha_scissor_cache::Entry; MAX_DRAWS] {
+    // SAFETY: single-threaded guest; the linker gives HK_SCISSOR_CACHE its own range (host/dev_ram.py).
+    unsafe { &mut *(&raw mut SCISSOR_CACHE) }
+}
+#[cfg(not(feature = "dev-ram-8m"))]
+#[inline(always)]
+fn scissor_cache() -> &'static mut [alpha_scissor_cache::Entry; MAX_DRAWS] {
+    // SAFETY: single-threaded guest.
+    unsafe { &mut *(&raw mut SCISSOR_CACHE) }
+}
 static mut SCISSOR_SECONDARY: alpha_scissor_cache::Secondary =
     alpha_scissor_cache::Secondary::EMPTY;
 static mut EXTRA_ALLOWANCE: usize = 0;
@@ -417,7 +439,7 @@ pub fn init(
             // bank. Cache keys already include exact texture and signed spans,
             // so region changes can retain matching entries. Clear every slot
             // on a bank change, including slots beyond the new draw count.
-            for entry in &mut SCISSOR_CACHE {
+            for entry in scissor_cache().iter_mut() {
                 entry.invalidate();
             }
             (&mut *(&raw mut SCISSOR_SECONDARY)).invalidate();
@@ -2227,7 +2249,7 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
                 let mut alpha_storage = core::mem::MaybeUninit::uninit();
                 let scissors = if flags & SCISSOR_CANDIDATE != 0 {
                     let out = alpha_scissor_cache::MappedScissors::initialize(&mut alpha_storage);
-                    if SCISSOR_CACHE[i].map_cached_into(
+                    if scissor_cache()[i].map_cached_into(
                         xy,
                         d.texture() as u16,
                         uv.w,
