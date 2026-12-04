@@ -91,6 +91,15 @@ guard 2
 retreat 68.29 89.69
 heal
 clear d19-h003-arc 61.010 8.390 68.29 89.69
+# d19-h003 drops from 71.5 to 61.0 through the Obble's path: it idles at x 56.6, y 15 and wakes as the Knight walks west, drifting east
+# at about 0.04 a tick across the drop (new-game on d1d6f0898cb9 lost a mask to it by two ticks where disc-9368 missed it by two, and the
+# knock-back cost two more). So wake it from the take-off floor and fight it out there before the drop.
+walk 73.00
+loop d19-h003-obble until expr !any(i in 0..33: let ax = i32($row), ay = i32($row + 4) in $live && ax != 2147483647 && ax >= 3932160 && ax <= 4980736 && ay >= 753664 && ay <= 1310720) || u32(HK_DEATHS) > 0 max 200 timeout 2400
+fight 1 68.29 89.69
+wait 2
+end
+heal
 loop d19-h003 until expr (abs(i32(HK_PLAYER_X) - 3998351) <= 58982 || (i32(HK_PLAYER_X) >= 3723124 && i32(HK_PLAYER_X) <= 4146668)) && abs(i32(HK_PLAYER_Y) - 549847) <= 19661 max 3 timeout 900
 if expr i32(HK_PLAYER_X) >= 4076339 && i32(HK_PLAYER_X) <= 4276113 && abs(i32(HK_PLAYER_Y) - 222208) <= 19661   # d19-h003: back from the floor at y 3.39 (x 62.2 to 65.2)
 walk 64.78   # take-off
