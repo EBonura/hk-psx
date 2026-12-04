@@ -13,8 +13,13 @@
 //! share one age, so a frame needs two animation keys, not sixteen. Position is the origin plus the
 //! velocity times the age, which keeps each slash to six bytes.
 //!
-//! Not presented: `Hit Crack` and `Hit Pt 1/2` (Unity Animator and particle systems rather than
-//! tk2d). The low-health burst and leak and what the death throws are hurt_fx.rs.
+//! The slash sprites are white wisps the prefabs tint black (tk2dSprite colour 0, 0, 0), so they are
+//! subtracted. The white of the hit is `Damage Effect/Hit Crack`, which `Gen` turns on at the Knight:
+//! a SpriteRenderer whose Animator clip `hit_crack_simple` steps through three sprites of streaks
+//! and sparks while it grows and fades (`CRACK_KEYS`).
+//!
+//! Not presented: `Hit Pt 1/2` (particle systems). The low-health burst and leak and what the death
+//! throws are hurt_fx.rs.
 use psx_fx::NrLcg;
 use crate::ability_art;
 
@@ -56,6 +61,28 @@ static mut BURST: Burst = Burst {
     slashes: [NONE; MAX_SLASHES],
 };
 static mut SEED: u32 = 0x2545_f491;
+/// `hit_crack_simple` (resources.assets 1131, 20 samples a second, 0.15 s) at the 60 Hz tick: the sprite steps 0, 1, 2
+/// every 0.05 s, the scale (sixteenths, the prefab's own 2.107 included) is keyed 2.107, 2.466 and 2.737 at 0, 0.05
+/// and 0.1 s, and the colour's alpha (Q7) holds 1 until 0.1 s and falls to 0 at 0.15 s. Linear between keys (the
+/// clip's own are cubic); the last key holds.
+const CRACK_TICKS: u8 = 9;
+const CRACK_KEYS: [(u8, i32); 3] = [(0, 34), (3, 39), (6, 44)];
+/// `Damage Effect/Hit Crack`'s local position under the Knight, Q16 units.
+const CRACK_Y: i32 = -32768;
+struct Crack {
+    origin: [i32; 2],
+    facing: i32,
+    /// Ticks since the hit; `CRACK_TICKS` when none shows.
+    age: u8,
+}
+static mut CRACK: Crack = Crack {
+    origin: [0; 2],
+    facing: 1,
+    age: CRACK_TICKS,
+};
+fn crack() -> &'static mut Crack {
+    unsafe { &mut *(&raw mut CRACK) }
+}
 /// Bursts thrown so far, for the route pins.
 #[no_mangle]
 pub static mut HK_HIT_FX_BURSTS: u32 = 0;
@@ -92,8 +119,13 @@ fn start(at: [i32; 2]) -> &'static mut Burst {
     }
     b
 }
-/// `Knight Damage`'s `Gen`: two or three of each kind to the left and to the right.
-pub fn hit(at: [i32; 2]) {
+/// `Knight Damage`'s `Gen`: two or three of each kind to the left and to the right, and the crack at
+/// the Knight, mirrored by his `facing` as a child of his is.
+pub fn hit(at: [i32; 2], facing: i32) {
+    let c = crack();
+    c.origin = at;
+    c.facing = facing;
+    c.age = 0;
     let b = start(at);
     for kind in 0..2 {
         for _ in 0..random(2, 3) {
@@ -116,9 +148,12 @@ pub fn death(at: [i32; 2]) {
 /// A scene left or a respawn: nothing outlives it.
 pub fn clear() {
     burst().count = 0;
+    crack().age = CRACK_TICKS;
 }
 /// One 60 Hz simulation tick.
 pub fn tick() {
+    let c = crack();
+    c.age = (c.age + 1).min(CRACK_TICKS);
     let b = burst();
     if b.count == 0 {
         return;
@@ -162,6 +197,45 @@ pub fn request(needed: &mut [u16], needed_len: &mut usize) -> bool {
         *needed_len += 1;
     }
     true
+}
+/// The crack's frame (0 to 2) and its parts at its age, while it shows.
+fn crack_frame() -> Option<core::ops::Range<usize>> {
+    let age = crack().age;
+    (age < CRACK_TICKS).then(|| ability_art::crack_parts(usize::from(age / 3)))
+}
+/// Ask for the crack's parts, all or none, as `request` does for the slashes.
+pub fn request_crack(needed: &mut [u16], needed_len: &mut usize) -> bool {
+    crack_frame().is_some_and(|parts| ability_art::request_parts(parts, needed, needed_len))
+}
+/// Draw the crack. Only after `request_crack` said yes this frame.
+#[cfg(not(test))]
+pub fn draw_crack(camera: (i32, i32)) -> u32 {
+    let Some(parts) = crack_frame() else {
+        return 0;
+    };
+    let c = crack();
+    let age = i32::from(c.age);
+    // The scale between the keys, then held; the alpha from 0.1 s to its end.
+    let mut scale = CRACK_KEYS[CRACK_KEYS.len() - 1].1;
+    for pair in CRACK_KEYS.windows(2) {
+        let ((t0, s0), (t1, s1)) = (pair[0], pair[1]);
+        let (t0, t1) = (i32::from(t0), i32::from(t1));
+        if age < t1 {
+            scale = s0 + (s1 - s0) * (age - t0) / (t1 - t0);
+            break;
+        }
+    }
+    let fade_from = i32::from(CRACK_KEYS[CRACK_KEYS.len() - 1].0);
+    let level = if age <= fade_from {
+        128
+    } else {
+        128 * (i32::from(CRACK_TICKS) - age) / (i32::from(CRACK_TICKS) - fade_from)
+    };
+    let tint = level as u8;
+    let at = [c.origin[0], c.origin[1] + CRACK_Y];
+    parts
+        .map(|i| ability_art::draw_scaled_light(i, at, c.facing, scale, camera, tint))
+        .sum()
 }
 /// Draw the burst. Only after `request` said yes this frame.
 #[cfg(not(test))]

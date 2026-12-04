@@ -105,11 +105,12 @@ SPELL_CLIPS = ('Quake Antic', 'Quake Fall', 'Quake Land', 'Scream Start', 'Screa
 SPELL_PALETTE_CLIP = 'Fireball1 Cast'
 # Thorns of Agony's counter (`Thorn Counter`'s `Counter Start` plays it on the Knight): six frames at 20 fps of the Knight
 # and the vines around him, cooked after the spell poses into the `art_thorns` pack (carried while the charm is worn) with
-# the same body palette. Its frames are up to 143x149 texels at the Knight's density, so they are cooked at the density
-# that just fits one 64x64 animation slot (THORN_SLOT_SIDE), as the large wake-up frames are shrunk (GROUND_SHRINK), and
-# drawn grown back to their size like any body frame.
+# the same body palette. Its frames are up to 143x149 texels at the Knight's density. Squeezed into one 64x64 animation slot
+# (a shrink of 2.3) the vines read as coarse blocks, so the clip is cooked at the least shrink that fits its largest frame
+# in THORN_SLOTS_A_SIDE slots a side (about 1.17) and each frame is cut into parts of at most one slot (`body_parts`),
+# drawn side by side as one pose (game/src/frame.rs `thorns_parts`). Full density would take nine slots a frame.
 THORN_CLIPS = ('Thorn Attack',)
-THORN_SLOT_SIDE = 64
+THORN_SLOTS_A_SIDE = 2
 # Glowing Womb's hatchlings (game/src/womb.rs): the `Knight Hatchling` prefab (resources.assets 4832), whose tk2d library
 # (WOMB_LIBRARY) carries its normal clips and the Defender's Crest `D ...` set (charm 10, which the port has no system for:
 # not cooked). WOMB_CLIPS are the clips `KnightHatchling` plays, in hk_sim::hatchling::Clip's order; every distinct sprite of
@@ -160,7 +161,8 @@ STREAM_RECORD = '<IHHIiiii'
 # Effects from other tk2d libraries of resources.assets, as (name, library path id, clip, scale):
 # the `Slash Effect GhostDark1/2` the Knight Damage FSM flings on every hit and the Hero Death
 # FSM bursts on a death (`Slash Ghost 1/2`, prefab scale 2). The `Hit Crack` and `Death Crack`
-# tk2d clips are one-pixel placeholders: the visible cracks are Unity Animator sprites, not cooked.
+# tk2d clips are one-pixel placeholders: the visible cracks are Unity Animator sprites (HIT_CRACK below; the
+# death's is hurt_fx.rs's flare).
 # A trailing blank frame (sprite 77) only hides the effect and is not cooked: the clip's end does.
 EFFECT_LIBRARY_CLIPS = (('Slash Ghost 1', 21298, 'Slash Ghost 1', 2.0),
                         ('Slash Ghost 2', 21298, 'Slash Ghost 2', 2.0))
@@ -170,6 +172,14 @@ BLANK_SPRITE = 77
 # the head states create `Corpse Head` (6436), a tk2d sprite (collection 20598, sprite 111). Both are drawn
 # with the palette of the body sheet the spell poses use (`coverage_texels`), so no palette is added.
 CORPSE_CLIPS = (('Corpse Nail', 6648, 2420), ('Corpse Head', 6436, (20598, 111)))
+# `Knight Damage`'s `Gen` turns on the Knight's `Damage Effect/Hit Crack` (resources.assets 8400, local (0, -0.5)) on every
+# hit: a SpriteRenderer whose Animator clip `hit_crack_simple` (1131) shows these three Unity sprites, white streaks and
+# sparks at the Knight, while it grows and fades (game/src/hit_fx.rs `CRACK_KEYS`). They are linked after the corpse parts,
+# cut to parts of one animation slot like the ability effects (`fx_parts`) at HIT_CRACK_DENSITY screen pixels a texel of
+# their unit size, and each texel takes the nearest entry of the bright palette, as the effect parts do, without fitting it.
+HIT_CRACK = 'Hit Crack'
+HIT_CRACK_SPRITES = (3504, 2812, 3031)
+HIT_CRACK_DENSITY = 1
 # The respawn at the new-game spawn (`HeroController.Respawn`, respawn type 0) plays `Wake Up Ground`:
 # 25 frames of one lying pose, 20 more getting up, and a one-pixel closing sprite. The lying pose is
 # cooked once and held (`Wake Up Ground Lie`), the rest as `Wake Up Ground Rise`.
@@ -177,7 +187,7 @@ WAKE_GROUND = 'Wake Up Ground'
 WAKE_GROUND_LIE_FRAMES = 25
 # Its frames are large, so they are cooked at half texel density to fit the shared palette sheets.
 GROUND_SHRINK = 2
-# The slashes are soft white wisps, drawn additively like the Focus effects. Cut to a third of their
+# The slashes are soft white wisps, which the prefabs tint black: cooked as light and subtracted. Cut to a third of their
 # length they read as blocky smears, so each is cooked at full texel density and narrowed only as far
 # as one 64-texel slot needs (the quad keeps the frame's full size).
 SLASH_SHRINK = 'fit'
@@ -246,10 +256,11 @@ def knight_child_effect(source, path):
     library = source.read(source.ref(file, animator['library']))
     return local['x'], local['y'], k['x'], k['y'], library['clips']
 
-def coverage_texels(image, palette):
+def coverage_texels(image, palette, origin=(0, 0)):
     """`image` as 4bpp texels (rows padded to whole halfwords) of an existing `quantize_alpha_coverage` palette:
     each texel's coverage class as that quantizer decides it at full opacity, then the nearest colour of the class
-    (half-covered entries carry the semi-transparency bit, opaque ones do not)."""
+    (half-covered entries carry the semi-transparency bit, opaque ones do not). `origin` is the image's place in a
+    larger frame it was cut from, so the coverage dither runs on across the cut."""
     from materials import alpha_coverage
     words = struct.unpack('<16H', palette)
     rgb = lambda w: tuple((w >> shift & 31) * 255 // 31 for shift in (0, 5, 10))
@@ -262,7 +273,7 @@ def coverage_texels(image, palette):
     cache = {}
     rgba = image.convert('RGBA')
     for i, (r, g, b, a) in enumerate(rgba.get_flattened_data() if hasattr(rgba, 'get_flattened_data') else rgba.getdata()):
-        level = alpha_coverage(a, 128, i % w, i // w)
+        level = alpha_coverage(a, 128, i % w + origin[0], i // w + origin[1])
         if level == 0:
             continue
         key = (level, r, g, b)
@@ -421,6 +432,28 @@ def fx_parts(image, box, scale, density, premultiplied=False, tone=None):
             parts.append((part, [across(left), down(bottom), across(right), down(top)]))
     return parts
 
+def body_parts(image, box, scale, shrink):
+    """One body frame (straight alpha, drawn blended like the Knight) at `shrink` texels of the Knight's density a texel,
+    split into parts of at most FX_PART texels a side, each cut to the box of its covered texels (a part with none is
+    dropped). Returns [(part image, its box, its origin in the frame)]: parts abut exactly, as `fx_parts`' do."""
+    w = max(1, math.ceil((box[2] - box[0]) * scale / shrink))
+    h = max(1, math.ceil((box[3] - box[1]) * scale / shrink))
+    frame = image.convert('RGBA').resize((w, h), Image.Resampling.LANCZOS)
+    nx, ny = -(-w // FX_PART), -(-h // FX_PART)
+    tw, th = -(-w // nx), -(-h // ny)
+    parts = []
+    for ty in range(0, h, th):
+        for tx in range(0, w, tw):
+            cell = frame.crop((tx, ty, min(w, tx + tw), min(h, ty + th)))
+            covered = cell.getchannel('A').point(lambda a: 255 if a else 0).getbbox()
+            if covered is None:
+                continue
+            left, top, right, bottom = tx + covered[0], ty + covered[1], tx + covered[2], ty + covered[3]
+            across = lambda t: box[0] + (box[2] - box[0]) * t / w
+            down = lambda t: box[3] + (box[1] - box[3]) * t / h
+            parts.append((frame.crop((left, top, right, bottom)), [across(left), down(bottom), across(right), down(top)], (left, top)))
+    return parts
+
 def shelf(sizes, limit=256):
     """Shelf packing into one quantizer sheet; None when the set does not fit."""
     order = sorted(range(len(sizes)), key=lambda i: -sizes[i][1])
@@ -570,6 +603,26 @@ def cook():
         assert len(images) == start + 1, f'{name}: one frame'
         clips.append(dict(name=name, start=start, count=1, fps=1, wrap=2, loop=0))
 
+    # The hit's crack (HIT_CRACK), linked after the corpse parts. Each sprite is the trimmed texture of a 699x140 rect
+    # pivoted at its centre: its box comes from where the trim sits in the rect.
+    crack_frame_first = []
+    start = len(images)
+    for art in HIT_CRACK_SPRITES:
+        obj = resources.objects[art]
+        data, tree = obj.read(), obj.read_typetree()
+        ppu, rect, pivot = tree['m_PixelsToUnits'], tree['m_Rect'], tree['m_Pivot']
+        trim, at = tree['m_RD']['textureRect'], tree['m_RD']['textureRectOffset']
+        x0 = (at['x'] - pivot['x'] * rect['width']) / ppu
+        y0 = (at['y'] - pivot['y'] * rect['height']) / ppu
+        box = [x0, y0, x0 + trim['width'] / ppu, y0 + trim['height'] / ppu]
+        crack_frame_first.append(len(images))
+        for part, part_box in fx_parts(data.image, box, scale, HIT_CRACK_DENSITY):
+            images.append(part)
+            boxes.append(part_box)
+            art_sources.append(source.sid(obj))
+    crack_frame_first.append(len(images))
+    clips.append(dict(name=HIT_CRACK, start=start, count=len(HIT_CRACK_SPRITES), parts=len(images) - start, fps=20, wrap=2, loop=0))
+
     for name in DEATH_CLIPS:
         clip = by_name[name]
         start = len(images)
@@ -644,22 +697,29 @@ def cook():
         clips.append(dict(name=name, start=start, count=len(clip['frames']),
                           fps=int(clip['fps']), wrap=clip['wrapMode'], loop=int(clip.get('loopStart', 0))))
 
-    # Thorns of Agony's counter (THORN_CLIPS), after the spell poses: the last streamed pack. One density for the clip,
-    # the least shrink that puts its largest frame in one animation slot.
+    # Thorns of Agony's counter (THORN_CLIPS), after the spell poses: one density for the clip, each frame cut to parts of one
+    # animation slot. `thorn_frame_first` says where each frame's parts start, as `fx_frame_first` does for the effects.
+    thorn_frame_first, thorn_origins = [], {}
     for name in THORN_CLIPS:
         clip = by_name[name]
         assert clip['wrapMode'] == 2, f'{name} no longer plays once'
-        side = 0
+        sprites = []
         for frame in clip['frames']:
             obj = source.ref(resources, frame['spriteCollection'])
-            _, box = tk_sprite(source, obj.assets_file, source.read(obj), frame['spriteId'], textures)
-            side = max(side, (box[2] - box[0]) * scale, (box[3] - box[1]) * scale)
-        shrink = side / (THORN_SLOT_SIDE - 0.5)  # ceil() of the largest side stays inside the slot
+            sprites.append((obj, frame['spriteId'], *tk_sprite(source, obj.assets_file, source.read(obj), frame['spriteId'], textures)))
+        side = max(max(box[2] - box[0], box[3] - box[1]) * scale for _, _, _, box in sprites)
+        shrink = max(1.0, side / (THORN_SLOTS_A_SIDE * FX_PART - 0.5))  # ceil() of the largest side stays inside the slots
         start = len(images)
-        for frame in clip['frames']:
-            sprite(frame['spriteCollection'], frame['spriteId'], None, max(1.0, shrink))
-        clips.append(dict(name=name, start=start, count=len(clip['frames']),
+        for obj, sprite_id, image, box in sprites:
+            thorn_frame_first.append(len(images))
+            for part, part_box, origin in body_parts(image, box, scale, shrink):
+                thorn_origins[len(images)] = origin
+                images.append(part)
+                boxes.append(part_box)
+                art_sources.append(f'{source.sid(obj)}:{sprite_id}')
+        clips.append(dict(name=name, start=start, count=len(clip['frames']), parts=len(images) - start,
                           fps=int(clip['fps']), wrap=clip['wrapMode'], loop=int(clip.get('loopStart', 0))))
+    thorn_frame_first.append(len(images))
 
     # Glowing Womb's hatchling (WOMB_CLIPS), after Thorns' counter: the last streamed pack. Each distinct sprite once, at the
     # hatchling's own origin and unit scale.
@@ -689,7 +749,7 @@ def cook():
     groups, current = [], []
     corpse_names = {name for name, _, _ in CORPSE_CLIPS}
     for clip in clips:
-        if clip['name'] in effect_names or clip['name'] in fx_names or clip['name'] in SPELL_CLIPS + THORN_CLIPS + (WOMB_CLIP,) or clip['name'] in corpse_names:
+        if clip['name'] in effect_names or clip['name'] in fx_names or clip['name'] in SPELL_CLIPS + THORN_CLIPS + (WOMB_CLIP, HIT_CRACK) or clip['name'] in corpse_names:
             continue
         indices = list(range(clip['start'], clip['start'] + clip['count']))
         if shelf([images[i].size for i in current + indices]) is None:
@@ -803,15 +863,36 @@ def cook():
             target.extend(coded)
             raw_bytes += len(texels)
 
+    # The crack's parts the same way, into the linked blob.
+    crack = by_clip[HIT_CRACK]
+    for i in range(crack['start'], crack['start'] + crack['parts']):
+        assert i < resident_frames, 'the crack is not linked'
+        image = images[i]
+        w, h = image.size
+        data = list(image.getdata())
+        stride = (w + 3) // 4 * 2
+        texels = bytearray(stride * h)
+        for y in range(h):
+            for x in range(w):
+                colour = data[y * w + x]
+                if light(colour) >= FX_THRESHOLD:
+                    texels[y * stride + x // 2] |= nearest_entry(colour, entries, nearest_cache) << ((x & 1) * 4)
+        coded = packbits(bytes(texels))
+        assert unpackbits(coded) == bytes(texels)
+        assert len(texels) <= SLOT_BYTES and w <= FX_PART and h <= FX_PART, f'crack part {i} ({w}x{h}) exceeds one 64x64 animation slot'
+        frames[i] = dict(offset=len(blob), width=w, height=h, bounds=boxes[i], clut=bright_clut)
+        blob.extend(coded)
+        raw_bytes += len(texels)
+
     # The spell poses take the palette of the body sheet holding SPELL_PALETTE_CLIP: each texel's coverage class as
     # `quantize_alpha_coverage` decides it, then the nearest colour of that class in the palette.
     anchor = by_clip[SPELL_PALETTE_CLIP]['start']
     spell_clut = next(k for k, group in enumerate(groups) if anchor in group)
     for name in SPELL_CLIPS + THORN_CLIPS + (WOMB_CLIP,):
         clip = by_clip[name]
-        for i in range(clip['start'], clip['start'] + clip['count']):
+        for i in range(clip['start'], clip['start'] + clip.get('parts', clip['count'])):
             image = images[i]
-            texels = coverage_texels(image, palettes[spell_clut])
+            texels = coverage_texels(image, palettes[spell_clut], thorn_origins.get(i, (0, 0)))
             coded = packbits(texels)
             assert unpackbits(coded) == texels
             assert len(texels) <= SLOT_BYTES and image.width <= 64 and image.height <= 64, f'spell frame {i} exceeds one animation slot'
@@ -871,6 +952,9 @@ def cook():
     lines.append(f'pub const FX_FIRST_CLIP:usize={clips.index(by_clip[FX_CLIPS[0][0]])};')
     lines.append('pub const FX_CLIP_FRAMES:&[u16]=&[' + ','.join(map(str, fx_clip_frames)) + '];')
     lines.append('pub const FX_FRAMES:&[u16]=&[' + ','.join(map(str, fx_frame_first)) + '];')
+    # Thorns of Agony's frames the same way: frame `n` of the clip is `THORN_FRAMES[n]..THORN_FRAMES[n + 1]` of its parts.
+    lines.append('pub const THORN_FRAMES:&[u16]=&[' + ','.join(map(str, thorn_frame_first)) + '];')
+    lines.append('pub const HIT_CRACK_FRAMES:&[u16]=&[' + ','.join(map(str, crack_frame_first)) + '];')
     code = '\n'.join(lines) + '\n'
     (ROOT / 'data/ability-art.rs').write_text(code)
     report = {'clips': clips, 'frames': len(frames), 'palettes': len(palettes),
