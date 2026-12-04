@@ -42,10 +42,11 @@
 //! card       FILE [loads N]              boot from tools/cards/FILE (a resume point: a bench save a `snapshot` took);
 //!                                        `loads N` takes N off every HK_SCENE_LOADS constant that follows (the loads the card's run had made)
 //! raw        TOML                        one verbatim line of step TOML (rare)
-//! retry      PER TOTAL [until COND]      a bot's route: every `at` saves the game as a room (named after the walk file it is in), and
-//!                                        a step that fails after it, or COND turning true (a death), puts the room back and plays it
-//!                                        again, at most PER times a room and TOTAL times in all (psoxide-gate room retries); each retry
-//!                                        is named in the verdict line. Not for card walks: they stay one deterministic try
+//! retry      PER TOTAL [rest N] [until COND]  a bot's route: every `at` saves the game as a room (named after the walk file it is in),
+//!                                        and a step that fails after it, or COND turning true (a death), puts the room back and plays it
+//!                                        again after N ticks of rest per try (the same state played the same way fails the same way), at
+//!                                        most PER times a room and TOTAL times in all (psoxide-gate room retries); each retry is named in
+//!                                        the verdict line. Not for card walks: they stay one deterministic try
 //! ```
 //!
 //! `BUTTONS` are the gate's names joined by `+` (`right+cross`). `COND` is `WORD OP VALUE`,
@@ -280,7 +281,7 @@ pub fn compile(text: &str, setup: &Setup) -> Result<String> {
     let mut title = None;
     let mut card = None;
     let mut max_ticks = 3_000_000u64;
-    let mut retry: Option<(u64, u64, Option<Cond>)> = None;
+    let mut retry: Option<(u64, u64, u64, Option<Cond>)> = None;
     // HK_WALK_SYNC=poll turns it on for every script (a planner run or a whole validate), the `sync` directive per script.
     let mut sync = std::env::var("HK_WALK_SYNC").is_ok_and(|v| v == "poll");
     let mut body = String::new();
@@ -460,14 +461,21 @@ pub fn compile(text: &str, setup: &Setup) -> Result<String> {
                 }
             }
             "retry" => {
-                const USAGE: &str = "retry PER TOTAL [until COND]";
-                let (per, total, cond) = match rest {
-                    [per, total] => (per, total, None),
-                    [per, total, "until", cond @ ..] => (per, total, Some(parse_cond(cond, &words).map_err(located)?)),
+                const USAGE: &str = "retry PER TOTAL [rest N] [until COND]";
+                let (counts, cond) = match rest.iter().position(|t| *t == "until") {
+                    Some(at) => (&rest[..at], Some(parse_cond(&rest[at + 1..], &words).map_err(located)?)),
+                    None => (rest, None),
+                };
+                let number = |t: &str| t.parse::<u64>().ok().ok_or(located(USAGE.into()));
+                let (per, total, pause) = match counts {
+                    [per, total] => (number(per)?, number(total)?, 0),
+                    [per, total, "rest", n] => (number(per)?, number(total)?, number(n)?),
                     _ => return Err(located(USAGE.into())),
                 };
-                let number = |t: &str| t.parse::<u64>().ok().filter(|n| *n > 0).ok_or(located(USAGE.into()));
-                retry = Some((number(per)?, number(total)?, cond));
+                if per == 0 || total == 0 {
+                    return Err(located(USAGE.into()));
+                }
+                retry = Some((per, total, pause, cond));
             }
             "room" => {
                 let [room] = rest else {
@@ -545,8 +553,8 @@ pub fn compile(text: &str, setup: &Setup) -> Result<String> {
     if let Some((path, sha)) = card {
         let _ = writeln!(toml, "card_fixture = {{ path = \"{}\", sha256 = \"{sha}\" }}", path.display());
     }
-    if let Some((per, total, cond)) = retry {
-        let _ = writeln!(toml, "\n[retry]\nper_room = {per}\ntotal = {total}");
+    if let Some((per, total, pause, cond)) = retry {
+        let _ = writeln!(toml, "\n[retry]\nper_room = {per}\ntotal = {total}\nrest = {pause}");
         if let Some(cond) = cond {
             write_cond(&mut toml, "retry.fail", &cond, None);
         }
@@ -1409,9 +1417,9 @@ mod tests {
 
     #[test]
     fn retry_names_a_room_at_each_top_level_at_and_nothing_without_it() {
-        let text = "name t\nretry 3 6 until HK_DEATHS gt 0\n#@ file f19\nat 1 2\nat 3 4\nloop l until x ge 5 max 2 timeout 9\nat 5 6\nend\n";
+        let text = "name t\nretry 3 6 rest 11 until HK_DEATHS gt 0\n#@ file f19\nat 1 2\nat 3 4\nloop l until x ge 5 max 2 timeout 9\nat 5 6\nend\n";
         let toml = compile_text(text).unwrap();
-        assert!(toml.contains("[retry]\nper_room = 3\ntotal = 6\n[retry.fail]\nkind = \"ram\"\nsym = \"HK_DEATHS\""), "{toml}");
+        assert!(toml.contains("[retry]\nper_room = 3\ntotal = 6\nrest = 11\n[retry.fail]\nkind = \"ram\"\nsym = \"HK_DEATHS\""), "{toml}");
         assert!(toml.contains("room = \"f19\"") && toml.contains("room = \"f19.2\""), "{toml}");
         assert_eq!(toml.matches("\nroom = ").count(), 2, "{toml}");
         let plain = compile_text("name t\n#@ file f19\nat 1 2\n").unwrap();
