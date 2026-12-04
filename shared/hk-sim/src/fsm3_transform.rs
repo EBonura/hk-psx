@@ -189,6 +189,8 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         r_stateless(c.flags)
     } else if op == transform::I_TWEEN_ROTATE_TO {
         i_tween_rotate_to(c)
+    } else if op == transform::I_TWEEN_MOVE_BY {
+        i_tween_move_by(c)
     } else if op == transform::LOOK_AT2D_GAME_OBJECT_SMOOTH {
         look_at_smooth(c)
     } else if op == transform::ROTATE_TO {
@@ -371,7 +373,7 @@ fn add_force2d(c: &mut Ctx<'_, '_>) -> u16 {
     }
 }
 
-/// iTween's ease functions the cook admits (`iTween.EaseType`: 19 easeOutCirc, 20 easeInOutCirc, 21 linear), from
+/// iTween's ease functions the cook admits (`iTween.EaseType`: 14 easeInOutSine, 19 easeOutCirc, 20 easeInOutCirc, 21 linear), from
 /// Assembly-CSharp.dll: `start + (end - start) * f(p)` with p in [0, 1], Q16.16.
 #[inline(never)]
 pub fn ease(kind: i32, start: i32, end: i32, p: i32) -> i32 {
@@ -385,6 +387,11 @@ pub fn ease(kind: i32, start: i32, end: i32, p: i32) -> i32 {
     };
     let span = end - start;
     match kind {
+        // easeInOutSine: -end / 2 * (cos(pi * value) - 1) + start; pi * value is p half turns, 2048 table units.
+        14 => {
+            let cos = (psx_math::sincos::cos_q12((mul_shr_i32(p, 2048, 16) as u16) & 4095) as i32) << 4;
+            start - mul_shr_i32(span / 2, cos - (1 << 16), 16)
+        }
         // easeOutCirc: value -= 1; end * sqrt(1 - value * value) + start.
         19 => {
             let v = p - (1 << 16);
@@ -449,6 +456,54 @@ fn i_tween_rotate_to(c: &mut Ctx<'_, '_>) -> u16 {
     let kind = c.int(b + 6);
     c.env().rotation = euler(ease(kind, start, end, p));
     let dt = if c.bit(b + 11) { c.env().dt_real } else { c.env().dt_scaled };
+    c.set_scratch32(slot, elapsed.saturating_add(dt));
+    R_CONT
+}
+
+/// iTweenMoveBy of the owner [id, vector, time, delay, speed, easeType, loopType, space, orientToPath, lookAtObject,
+/// lookAtVector, lookTime, axis, startEvent, finishEvent, realTime, stopOnExit, loopDontFinish, scratch] (Assembly-CSharp.dll
+/// `iTweenMoveBy.DoiTween`, `iTween.GenerateMoveByTargets`, `ApplyMoveByTargets`): the tween lasts `time` (1 s when None), or
+/// the vector's length over `speed` when a speed is given. Each update applies the eased offset at the running time, then
+/// adds the frame's time; the actor moves by the change in the offset since the last update (iTween translates, so other
+/// motion composes with it). At the end the whole vector has been applied and the finish event is sent. The cook admits it
+/// only on the owner, in world space, with no delay, no loop, no orientation or look target, and stopOnExit set.
+/// Scratch: elapsed, total (Q16.16 frames), the offset applied so far in x and y.
+#[inline(never)]
+fn i_tween_move_by(c: &mut Ctx<'_, '_>) -> u16 {
+    let slot = c.int(18) as u8;
+    let v = [c.comp(1, 0), c.comp(1, 1), c.comp(1, 2)];
+    if c.phase == PH_ENTER {
+        let total = if c.is_none(4) {
+            (if c.is_none(2) { 1 << 16 } else { c.fixed(2).max(0) }) * 60
+        } else {
+            let w = |x: i32| psx_math::WideU::mul(x.unsigned_abs(), x.unsigned_abs());
+            let len = w(v[0]).add(w(v[1])).add(w(v[2])).isqrt().min(i32::MAX as u32) as i32;
+            psx_math::int32::mul_div_i32(len, 60 << 16, c.fixed(4).max(1))
+        };
+        c.set_scratch32(slot, 0);
+        c.set_scratch32(slot + 4, total.max(1));
+        c.set_scratch32(slot + 8, 0);
+        c.set_scratch32(slot + 12, 0);
+        return R_CONT;
+    }
+    if c.phase != PH_UPDATE {
+        return R_CONT;
+    }
+    let (elapsed, total) = (c.scratch32(slot), c.scratch32(slot + 4));
+    let done = elapsed >= total;
+    let p = if done { 1 << 16 } else { psx_math::int32::mul_div_i32(elapsed, 1 << 16, total) };
+    let kind = c.int(5);
+    let now = [ease(kind, 0, v[0], p), ease(kind, 0, v[1], p)];
+    let was = [c.scratch32(slot + 8), c.scratch32(slot + 12)];
+    c.set_scratch32(slot + 8, now[0]);
+    c.set_scratch32(slot + 12, now[1]);
+    let e = c.env();
+    e.pos[0] += now[0] - was[0];
+    e.pos[1] += now[1] - was[1];
+    if done {
+        return r_with(true, c.event(14));
+    }
+    let dt = if c.bit(15) { c.env().dt_real } else { c.env().dt_scaled };
     c.set_scratch32(slot, elapsed.saturating_add(dt));
     R_CONT
 }

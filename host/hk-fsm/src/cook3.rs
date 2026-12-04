@@ -39,6 +39,8 @@ impl Cooked {
 }
 
 /// Action types that queue an event for later or for another FSM; each site may have one pending.
+/// The iTween ease types the light tier's `ease` knows: 14 easeInOutSine, 19 easeOutCirc, 20 easeInOutCirc, 21 linear.
+const LIGHT_EASES: [u32; 4] = [14, 19, 20, 21];
 const SENDERS: &[&str] = &["SendEventByName", "SendEvent", "SendRandomEvent", "SendTrigger2DEventByName"];
 
 /// Lower and serialize the FSMs of one actor tree. `owners` gives each FSM's GameObject path id (the
@@ -355,7 +357,7 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                     let b = (a.flags & F_OWNER == 0) as usize;
                     let none = opd(T_NONE, 0)?;
                     let ease = a.operands[b + 6];
-                    let known_ease = [19, 20, 21].iter().any(|k| opd(T_INLINE, *k).ok() == Some(ease));
+                    let known_ease = LIGHT_EASES.iter().any(|k| opd(T_INLINE, *k).ok() == Some(ease));
                     if a.operands[b + 1] != none
                         || a.operands[b + 4] != opd(T_INLINE, 0)?
                         || a.operands[b + 5] != none
@@ -365,6 +367,32 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                         return Err(
                             "iTweenRotateTo with a transform target, a delay, a speed, a loop or an ease the light tier lacks".into()
                         );
+                    }
+                }
+                if key == op_of("iTweenMoveBy") && !ctx.boss {
+                    // [id, vector, time, delay, speed, easeType, loopType, space, orientToPath, lookAtObject, lookAtVector, lookTime,
+                    // axis, startEvent, finishEvent, realTime, stopOnExit, loopDontFinish]: the light handler moves the owner in
+                    // world space with an ease it knows, no delay, no loop, no orientation or look target, no start event, and
+                    // stops with the state (it does not run on after the state exits).
+                    let none = opd(T_NONE, 0)?;
+                    let off = |w: u16| w == none || w == opd(T_INLINE, 0).unwrap_or(0);
+                    let zero = |w: u16| off(w) || (w >> 13 == T_CONST && ir.pool.get((w & 0x1fff) as usize) == Some(&0));
+                    let ease = a.operands[5];
+                    let known_ease = LIGHT_EASES.iter().any(|k| opd(T_INLINE, *k).ok() == Some(ease));
+                    if a.flags & F_OWNER == 0
+                        || !zero(a.operands[3])
+                        || a.operands[6] != opd(T_INLINE, 0)?
+                        || a.operands[7] != opd(T_INLINE, 0)?
+                        || !off(a.operands[8])
+                        || a.operands[9] != none
+                        || a.operands[10] != none
+                        || a.operands[13] != none
+                        || a.operands[16] != opd(T_INLINE, 1)?
+                        || !known_ease
+                    {
+                        return Err("iTweenMoveBy off the owner, with a delay, a loop, self space, an orientation or look target, a start \
+                                    event, running past the state, or an ease the light tier lacks"
+                            .into());
                     }
                 }
                 if key == op_of("FireAtTarget") && !ctx.boss {

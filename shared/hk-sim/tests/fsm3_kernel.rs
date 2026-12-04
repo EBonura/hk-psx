@@ -1671,3 +1671,62 @@ fn rotate_turns_the_actor_once_or_every_update() {
     run.tree().step(k::PH_FIXED);
     assert_eq!(run.env.rotation, 210 << 16, "not in the fixed pass");
 }
+
+#[test]
+fn acid_flyer_tween_sets_its_vector_then_moves_by_it_at_its_speed() {
+    const U: i32 = 1 << 16;
+    // The Acid Flyer's Tween FSM, cut down: SetVector3Value [cell0..2 <- (0, 3, 0)], then iTweenMoveBy (owner) [id, cell0..2,
+    // time, delay 0, speed 6, easeInOutSine (14), loop 0, space 0, orientToPath 0, lookAtObject, lookAtVector, lookTime 0,
+    // axis 0, startEvent, finishEvent E1, realTime 0, stopOnExit 1, loopDontFinish 1, scratch 0], then E1 -> state 2.
+    let tween = vec![
+        none(),
+        cell(0),
+        none(),
+        lit(0),
+        op(T_CONST, 3),
+        lit(14),
+        lit(0),
+        lit(0),
+        lit(0),
+        none(),
+        none(),
+        lit(0),
+        lit(0),
+        none(),
+        ev(1),
+        lit(0),
+        lit(1),
+        lit(1),
+        lit(0),
+    ];
+    let mut f = Fsm {
+        cells: 3,
+        scratch: 24,
+        ..fsm(vec![
+            state(&[(0, 1)], vec![act(1, ops::math::SET_VECTOR3_VALUE, 0, vec![cell(0), op(T_CONST, 0)])]),
+            state(&[(1, 2)], vec![act(4, ops::transform::I_TWEEN_MOVE_BY, f3::F_OWNER | F_UPDATE, tween)]),
+            state(&[], vec![]),
+        ])
+    };
+    f.pool = vec![0, 3 * U, 0, 6 * U];
+    let mut run = Run::new(&[f], 2, 0);
+    run.env.pos = [10 * U, 20 * U, 0];
+    run.tree().step(PH_UPDATE);
+    assert_eq!(run.tree().state(0), 1, "SetVector3Value finishes on entry");
+    assert_eq!((run.tree().cell(0, 0), run.tree().cell(0, 1), run.tree().cell(0, 2)), (0, 3 * U, 0));
+    let mut steps = 0;
+    let mut saw_half = false;
+    while run.tree().state(0) == 1 && steps < 60 {
+        run.tree().step(PH_UPDATE);
+        let y = run.env.pos[1] - 20 * U;
+        saw_half |= (y - 3 * U / 2).abs() < U / 16;
+        if steps == 5 {
+            // Something else moves the actor mid-tween: iTween translates, so the push stays.
+            run.env.pos[0] += 2 * U;
+        }
+        steps += 1;
+    }
+    assert!(saw_half, "easeInOutSine passes half the way at half time");
+    assert!((30..=32).contains(&steps), "3 units at 6 a second is 0.5 s of ticks, then the finish event ({steps})");
+    assert_eq!(run.env.pos, [12 * U, 23 * U, 0], "the whole vector is applied and the push composes");
+}

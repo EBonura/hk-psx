@@ -59,6 +59,12 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             let v = mul_shr_i32(c.comp(0, i), k, 16);
             c.set_comp(0, i, v);
         }
+    } else if op == math::SET_VECTOR3_VALUE {
+        // SetVector3Value [vector3Variable, vector3Value]
+        for k in 0..3u8 {
+            let v = c.comp(1, k);
+            c.set_comp(0, k, v);
+        }
     } else if op == math::RANDOM_INT {
         // RandomInt [min, max, storeResult, inclusiveMax]: Random.Range(min, max), or max + 1 with inclusiveMax. It always
         // finishes.
