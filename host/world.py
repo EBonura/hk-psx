@@ -298,7 +298,6 @@ def locate_region(regions, scene_id, xy):
 
 
 _ENTRY_TERRAIN = {}
-_ENTRY_TERRAIN_CODE = {}
 _HERO_ELEVATION = []
 
 
@@ -321,80 +320,123 @@ def hero_ground_elevation():
     return _HERO_ELEVATION[0]
 
 
-def _code_closure(*roots):
-    """sha256 over the checkout files of `roots` and every checkout module they reach through
-    their globals (imported modules, and the modules of imported functions and classes)."""
-    import hashlib, inspect, types
-    host = Path(__file__).resolve().parents[1]
-    venv = host / '.venv'
-    seen, todo, files = set(), list(roots), set()
-    while todo:
-        module = todo.pop()
-        if module.__name__ in seen:
-            continue
-        seen.add(module.__name__)
-        path = getattr(module, '__file__', None)
-        if not path:
-            continue
-        path = Path(path).resolve()
-        if not path.is_relative_to(host) or path.is_relative_to(venv):
-            continue
-        files.add(path)
-        for value in list(vars(module).values()):
-            target = value if isinstance(value, types.ModuleType) else sys.modules.get(getattr(value, '__module__', None) or '')
-            if isinstance(target, types.ModuleType) and target.__name__ not in seen:
-                todo.append(target)
-    digest = hashlib.sha256()
-    for path in sorted(files):
-        digest.update(str(path.relative_to(host)).encode());digest.update(path.read_bytes())
+ENTRY_TERRAIN_MEMO_FORMAT = b'HKET2'
+# Environment that never changes terrain: the memo's own switches and the worker count.
+_ENTRY_TERRAIN_ENV_SKIP = {'HK_COOK_MEMO', 'HK_COOK_MEMO_VERIFY', 'HK_COOK_JOBS', 'HK_REGION_CACHE_HELPER',
+                           'HK_SOURCE_FINGERPRINT_CHECKED'}
+
+
+def _entry_terrain_key(source, scene_file):
+    """What one scene's terrain is computed from besides checkout code and files (the entry's
+    receipt): the scene file, the retail install's stamp, the locked packages, the Python version
+    and the HK_/PSOXIDE_ environment. Not in it: PATH, PYTHONHASHSEED and the venv's contents
+    beyond host/requirements.lock."""
+    import hashlib, os
+    from cook_receipt import ROOT as checkout
+    from scene import _retail_stamp
+    digest = hashlib.sha256(ENTRY_TERRAIN_MEMO_FORMAT)
+    digest.update(json.dumps([scene_file, sys.version]).encode())
+    digest.update(_retail_stamp(source.directory).encode())
+    digest.update((checkout / 'host/requirements.lock').read_bytes())
+    digest.update(json.dumps(sorted((k, v) for k, v in os.environ.items()
+                                    if k.startswith(('HK_', 'PSOXIDE_')) and k not in _ENTRY_TERRAIN_ENV_SKIP)).encode())
     return digest.hexdigest()
 
 
-def entry_terrain(scene_file):
-    """The solid terrain edges (layer 8, enabled, not a trigger) of one source scene, as world segments.
-
-    Answered from the cook memo (entry-terrain/ under host/quantize.py memo_root) when the retail
-    install's stamp, the scene file, this function's code and the code of host/scene.py and every
-    checkout module it reaches are unchanged: reading the 59 scenes was about 20 s of both the
-    region cook's world.generate and the prepass. HK_COOK_MEMO=off disables it;
-    HK_COOK_MEMO_VERIFY=1 recomputes every hit and fails on a difference."""
-    if scene_file in _ENTRY_TERRAIN:
-        return _ENTRY_TERRAIN[scene_file]
-    import hashlib, inspect, os, pickle
+def _entry_terrain_alone(scene_file):
+    """entry_terrain_cooked in a receipt worker."""
     from source import Source
+    return entry_terrain_cooked(Source(), scene_file)
+
+
+def entry_terrain_prefetch(scene_files):
+    """Load the terrain of `scene_files` for entry_terrain: from the cook memo (entry-terrain/
+    under host/quantize.py memo_root) when the scene's key (_entry_terrain_key) and every module
+    and file its computation read are unchanged (a receipt, host/cook_receipt.py), the others
+    computed in fresh worker processes, which record that receipt. Reading the 59 scenes was about
+    20 s of both the region cook's world.generate and the prepass. An entry that does not load
+    or check is a miss; a worker that fails leaves its scene to entry_terrain, unrecorded.
+    HK_COOK_MEMO=off does nothing here; HK_COOK_MEMO_VERIFY=1 recomputes every hit and fails on a
+    difference."""
+    import hashlib, os, pickle, time, zlib
     from quantize import memo_root
-    import scene as scene_module
-    source = Source()
     root = memo_root()
-    path = None
-    if root is not None:
-        digest = hashlib.sha256(b'HKET1')
-        digest.update(scene_module._retail_stamp(source.directory).encode())
-        digest.update(scene_file.encode())
-        digest.update(inspect.getsource(entry_terrain_cooked).encode())
-        if 'closure' not in _ENTRY_TERRAIN_CODE:
-            _ENTRY_TERRAIN_CODE['closure'] = _code_closure(scene_module, sys.modules['source'])
-        digest.update(_ENTRY_TERRAIN_CODE['closure'].encode())
-        digest.update((Path(__file__).resolve().parent / 'requirements.lock').read_bytes())
-        digest.update(sys.version.encode())
-        key = digest.hexdigest()
-        path = root / 'entry-terrain' / key[:2] / key
+    if root is None:
+        return
+    import cook_receipt
+    from source import Source
+    started = time.monotonic()
+    root = root / 'entry-terrain'
+    verify = os.environ.get('HK_COOK_MEMO_VERIFY') == '1'
+    source = Source()
+    deps = cook_receipt.Deps()
+    files = sorted(set(scene_files) - set(_ENTRY_TERRAIN))
+    keys, hits = {}, {}
+    for scene_file in files:
+        keys[scene_file] = key = _entry_terrain_key(source, scene_file)
         try:
-            edges = pickle.loads(path.read_bytes())
-        except (OSError, pickle.UnpicklingError, EOFError):
-            edges = None
-        if edges is not None:
-            if os.environ.get('HK_COOK_MEMO_VERIFY') == '1' and entry_terrain_cooked(source, scene_file) != edges:
-                raise ValueError(f'entry terrain memo entry {key} ({scene_file}) differs from a fresh read')
-            _ENTRY_TERRAIN[scene_file] = edges
-            return edges
-    edges = entry_terrain_cooked(source, scene_file)
-    if path is not None:
+            blob = (root / key[:2] / key).read_bytes()
+            payload = zlib.decompress(blob[32:])
+            if hashlib.sha256(payload).digest() != blob[:32]:
+                raise ValueError('damaged')
+            entry = pickle.loads(payload)
+            if entry['format'] == ENTRY_TERRAIN_MEMO_FORMAT and deps.hold(entry['deps']):
+                hits[scene_file] = entry
+        except Exception:
+            pass
+    run = [f for f in files if verify or f not in hits]
+    receipts = cook_receipt.run({f: ('world:_entry_terrain_alone', (f,)) for f in run})
+    unrecorded = []
+    for scene_file in files:
+        receipt = receipts.get(scene_file)
+        if scene_file in hits:
+            if isinstance(receipt, BaseException):
+                raise receipt
+            if receipt is not None and receipt['result'] != hits[scene_file]['edges']:
+                raise ValueError(f'entry terrain memo entry {keys[scene_file]} ({scene_file}) differs from a fresh read')
+            _ENTRY_TERRAIN[scene_file] = hits[scene_file]['edges']
+            continue
+        if isinstance(receipt, BaseException):
+            unrecorded.append(f'{scene_file} ({type(receipt).__name__})')
+            continue
+        _ENTRY_TERRAIN[scene_file] = receipt['result']
+        if receipt['unclean'] or receipt['written']:
+            unrecorded.append(f'{scene_file} ({receipt["unclean"] or "wrote files"})')
+            continue
+        payload = pickle.dumps({'format': ENTRY_TERRAIN_MEMO_FORMAT, 'edges': receipt['result'], 'deps': receipt['deps']}, protocol=5)
+        path = root / keys[scene_file][:2] / keys[scene_file]
         path.parent.mkdir(parents=True, exist_ok=True)
         temp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
-        temp.write_bytes(pickle.dumps(edges, protocol=5));temp.replace(path)
-    _ENTRY_TERRAIN[scene_file] = edges
-    return edges
+        temp.write_bytes(hashlib.sha256(payload).digest() + zlib.compress(payload, 1)); temp.replace(path)
+    print(f'Entry terrain: {len(hits)} from the memo, {len(files) - len(hits)} computed'
+          f'{" (hits verified)" if verify and hits else ""} in {time.monotonic() - started:.1f}s'
+          f'{"; not recorded: " + ", ".join(unrecorded) if unrecorded else ""}', flush=True)
+
+
+def entry_terrain_targets(report):
+    """The scene files resolve_gates will ask entry_terrain for: the targets of enabled gates with
+    trigger bounds whose entry point is one left, right or door gate with a position. Only what
+    is loaded ahead depends on this; a file it misses is read when asked."""
+    by_name = {scene['scene_name']: scene for scene in report['scenes']}
+    files = set()
+    for scene in report['scenes']:
+        for gate in scene['gates']:
+            target = by_name.get(gate['target_scene'])
+            if not gate['enabled'] or 'trigger_bounds' not in gate or target is None:
+                continue
+            matches = [g for g in target['gates'] if g['name'] == gate['entry_point']]
+            if len(matches) == 1 and matches[0]['name'].startswith(('left', 'right', 'door')) and 'position' in matches[0]:
+                files.add(target['file'])
+    return files
+
+
+def entry_terrain(scene_file):
+    """The solid terrain edges (layer 8, enabled, not a trigger) of one source scene, as world
+    segments: as entry_terrain_prefetch loaded them, else read here."""
+    if scene_file not in _ENTRY_TERRAIN:
+        from source import Source
+        _ENTRY_TERRAIN[scene_file] = entry_terrain_cooked(Source(), scene_file)
+    return _ENTRY_TERRAIN[scene_file]
 
 
 def entry_terrain_cooked(source, scene_file):
@@ -651,6 +693,7 @@ def generate(report, out_path=None):
     # Gates ride in each scene's metadata bank rather than a linked table; the
     # resolution is attached to the scene here because it needs every scene and
     # every region at once, which the per-scene encoder never sees.
+    entry_terrain_prefetch(entry_terrain_targets(report))
     for scene in report['scenes']:
         scene['resolved_gates'] = resolve_gates(report, regions, scene)
     print(census_line(report['scenes']))
