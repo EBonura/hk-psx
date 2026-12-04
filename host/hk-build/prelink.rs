@@ -25,21 +25,11 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const DIR: &str = ".hkpsx/prelink";
 
-/// What the snapshot holds, repo-relative: the guest's sources, the host scripts and tools that
-/// link and publish it, and the last cook's outputs. `.psoxide` and `.venv` are linked, not copied:
+/// What the snapshot holds, repo-relative: every file at the top of the repository (the manifests,
+/// the toolchain, the gate and SDK pins), the guest's sources, the host scripts and tools that link
+/// and publish it, and the last cook's outputs. `.psoxide` and `.venv` are linked, not copied:
 /// nothing in the guest build writes the SDK sources or the interpreter.
-const SOURCES: &[&str] = &[
-    "game",
-    "shared",
-    "host",
-    "tools",
-    "data",
-    ".hkpsx",
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "sdk.lock.json",
-];
+const SOURCES: &[&str] = &["game", "shared", "host", "tools", "intro", "data", ".hkpsx"];
 const LINKED: &[&str] = &[".psoxide", ".venv", ".cargo"];
 
 /// Directories never copied: cargo targets, Python caches, the prelink's own state and the cook memo.
@@ -90,6 +80,13 @@ pub(crate) fn start(root: &Path) -> Result<Option<Prelink>> {
     let tree = dir.join("tree");
     std::fs::create_dir_all(&tree)?;
     let mut copied = 0usize;
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            copied += sync(&entry.path(), &tree.join(&name), &name)?;
+        }
+    }
     for rel in SOURCES {
         copied += sync(&root.join(rel), &tree.join(rel), rel)?;
     }
