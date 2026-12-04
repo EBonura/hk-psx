@@ -90,9 +90,29 @@ pub fn run(inv: &Path, port: &Path, rev: &str, scope: &Path, out: &Path) -> Res<
         }
         placements.insert(key, (r[ocat].clone(), r[oname].clone(), r[oact].clone()));
     }
+    // The port's inert FSMs (port_inert.tsv): on a placement of the family, an FSM of that name on the root ("" on) or on the
+    // named child is one the port drops on purpose, so its types are not wanted.
+    let name_of: HashMap<&str, &str> = objects.iter().map(|r| (r[osid].as_str(), r[oname].as_str())).collect();
+    let inert: Vec<(Vec<String>, Vec<String>, String, String)> = match read_tsv(&port.join("port_inert.tsv")) {
+        Ok((h, rows)) => {
+            let (cr, cp, ce, co, cf) = (col(&h, "ref")?, col(&h, "name_prefixes")?, col(&h, "exclude_prefixes")?, col(&h, "on")?, col(&h, "fsm_name")?);
+            let split = |x: &str| x.split('|').filter(|s| !s.is_empty()).map(str::to_owned).collect::<Vec<_>>();
+            rows.iter().filter(|r| r[cr] == rev).map(|r| (split(&r[cp]), split(&r[ce]), r[co].clone(), r[cf].clone())).collect()
+        }
+        Err(_) => vec![],
+    };
+    let dropped = |owner: &str, go: &str, fsm: &str| {
+        let (on, placed) = (name_of.get(go).copied().unwrap_or(""), name_of.get(owner).copied().unwrap_or(""));
+        inert.iter().any(|(pre, ex, child, name)| {
+            name == fsm
+                && pre.iter().any(|p| placed.starts_with(p.as_str()))
+                && !ex.iter().any(|e| placed.starts_with(e.as_str()))
+                && if child.is_empty() { go == owner } else { on == child }
+        })
+    };
     // FSM definitions per placement (instances owned by it).
     let (h, rows) = read_tsv(&inv.join("raw/fsm_instances.tsv"))?;
-    let (is, iown, idef) = (col(&h, "scene")?, col(&h, "owner_sid")?, col(&h, "def")?);
+    let (is, iown, idef, igo, iname) = (col(&h, "scene")?, col(&h, "owner_sid")?, col(&h, "def")?, col(&h, "go_sid")?, col(&h, "fsm_name")?);
     let mut defs_of: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
     let mut inst_of_def: HashMap<String, usize> = HashMap::new();
     for r in &rows {
@@ -101,7 +121,7 @@ pub fn run(inv: &Path, port: &Path, rev: &str, scope: &Path, out: &Path) -> Res<
         }
         *inst_of_def.entry(r[idef].clone()).or_default() += 1;
         let key = (r[is].clone(), r[iown].clone());
-        if placements.contains_key(&key) {
+        if placements.contains_key(&key) && !dropped(&r[iown], &r[igo], &r[iname]) {
             defs_of.entry(key).or_default().insert(r[idef].clone());
         }
     }

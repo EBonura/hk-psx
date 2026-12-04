@@ -156,6 +156,19 @@ pub fn run(repo: &Path, rev: &str, cook: Option<&Path>, out: &Path) -> Res<()> {
             i += 1;
         }
     }
+    // The compact tier's inert FSMs (host/enemy_families.json): a family placement whose FSM the port drops on purpose.
+    let mut f = create(out, "port_inert.tsv", "ref\tfamily\tname_prefixes\texclude_prefixes\ton\tfsm_name")?;
+    if let Ok(text) = git_show(repo, rev, "host/enemy_families.json") {
+        let v: serde_json::Value = serde_json::from_str(&text)?;
+        let list = |x: &serde_json::Value| x.as_array().map(|a| a.iter().filter_map(|s| s.as_str()).collect::<Vec<_>>().join("|")).unwrap_or_default();
+        for fam in v["families"].as_array().into_iter().flatten() {
+            for fsm in fam["fsms"].as_array().into_iter().flatten().filter(|x| x.get("inert").is_some()) {
+                let name = fam["name"].as_str().unwrap_or("");
+                let (pre, ex) = (list(&fam["name_prefixes"]), list(&fam["exclude_prefixes"]));
+                row(&mut f, &[rev, name, &pre, &ex, fsm["on"].as_str().unwrap_or(""), fsm["name"].as_str().unwrap_or("")])?;
+            }
+        }
+    }
     // FSM action types: census family (families.rs MAP), cooker acceptance (ops.rs ARITY
     // != 0xff), guest handlers (`<family>::CONST` references in shared/hk-sim fsm3 files).
     let fams = git_show(repo, rev, "host/hk-fsm/src/families.rs")?;
