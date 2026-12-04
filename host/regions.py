@@ -1149,6 +1149,10 @@ def _actor_bank_key(info,rows_blob):
 # (platform's `file`, archspec's `sysctl`) and openssl, which decrypts the game text from stdin.
 _ACTOR_BANK_PURE_TOOLS={'file','sysctl','openssl'}
 _ACTOR_BANK_COOK='host/target/release/hk-cook'
+# Third-party modules the bank workers import, loaded once in the forkserver the workers fork
+# from: none is a checkout file, so a worker still sees every checkout module and file it uses.
+_ACTOR_BANK_PRELOAD=['numpy','PIL.Image','UnityPy','UnityPy.export.Texture2DConverter','fmod_toolkit',
+                     'etcpak','astc_encoder','texture2ddecoder','lz4.block','brotli']
 
 
 def _actor_bank_worker(scene_index,rows_blob):
@@ -1221,7 +1225,10 @@ def _actor_bank_worker(scene_index,rows_blob):
         except Exception:
             pass
     sys.addaudithook(hook)
+    import time
+    began=time.monotonic()
     result=_actor_bank_scene_alone(scene_index,rows_blob)
+    result['seconds']=round(time.monotonic()-began,2)
     state['busy']=True
     deps=dict(loaded_repo_modules());deps.update(read_repo_files())
     for full,sha in reads.items():
@@ -1284,12 +1291,22 @@ def actor_bank_memo(report):
                 and all(object_path(sha).is_file() for sha in entry['written'].values())):
             entries[index]=entry
     misses=[index for index in scene_rows if index not in entries]
-    run=sorted(set(misses)|(set(entries) if verify else set()))
+    # Longest first, by the seconds each scene took last time (actor-bank/times.json); a scene not
+    # timed yet that has a compact art bank (host/actor_banks.json) runs hk-cook, the longest by far.
+    import actor_bank
+    try:times=json.loads((root/'times.json').read_text())
+    except (OSError,ValueError):times={}
+    def expected(index):
+        name=SCENES[index]['scene_name']
+        return times.get(name,1e6 if actor_bank.entry(name) else 0.0)
+    run=sorted(set(misses)|(set(entries) if verify else set()),key=lambda index:(-expected(index),index))
     from concurrent.futures.process import BrokenProcessPool
     results={};broken=[]
     if run:
         jobs=min(cook_jobs(),len(run))
-        with ProcessPoolExecutor(max_workers=jobs,mp_context=multiprocessing.get_context('spawn'),max_tasks_per_child=1) as pool:
+        context=multiprocessing.get_context('forkserver')
+        context.set_forkserver_preload(_ACTOR_BANK_PRELOAD)
+        with ProcessPoolExecutor(max_workers=jobs,mp_context=context,max_tasks_per_child=1) as pool:
             futures={index:pool.submit(_actor_bank_worker,index,blobs[index]) for index in run}
             # The hits' files are written meanwhile: no two scenes share a view, so no two write one file.
             for index,entry in entries.items():
@@ -1329,6 +1346,10 @@ def actor_bank_memo(report):
             if not object_path(sha).is_file():put(object_path(sha),zlib.compress((ROOT/rel).read_bytes(),1))
         entry={'format':ACTOR_BANK_MEMO_FORMAT,**{name:result[name] for name in ('rows','refused','provenance','written','deps')}}
         put(root/keys[index][:2]/keys[index],zlib.compress(pickle.dumps(entry,protocol=5),1))
+    if results:
+        times.update({SCENES[index]['scene_name']:result['seconds'] for index,result in results.items() if 'seconds' in result})
+        root.mkdir(parents=True,exist_ok=True)
+        put(root/'times.json',json.dumps(times,indent=0,sort_keys=True).encode())
     seen={}
     provenance=None
     for index,rows in scene_rows.items():
