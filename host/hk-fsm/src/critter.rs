@@ -17,17 +17,20 @@ use std::fmt::Write;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-/// The FSM named `name` on GameObject `gid` of the scene, with its owner.
-fn fsm_on(sc: &Scene, gid: i64, name: &str) -> Result<(i64, Value)> {
-    let hits: Vec<Value> = records(sc, gid)
+/// The FSM named `name` on GameObject `gid` of the scene, with its owner; with `every`, each FSM of that name, in the
+/// object's component order (at least one).
+fn fsm_on(sc: &Scene, gid: i64, name: &str, every: bool) -> Result<Vec<(i64, Value)>> {
+    let hits: Vec<(i64, Value)> = records(sc, gid)
         .into_iter()
         .filter(|r| r.1 == "PlayMakerFSM")
         .filter_map(|r| r.2.get("fsm").cloned())
         .filter(|f| f.get("name").and_then(Value::str).as_deref() == Some(name))
+        .map(|f| (gid, f))
         .collect();
-    match hits.as_slice() {
-        [one] => Ok((gid, one.clone())),
-        _ => Err(format!("{} FSMs named {name} on object {gid}", hits.len()).into()),
+    if hits.len() == 1 || (every && !hits.is_empty()) {
+        Ok(hits)
+    } else {
+        Err(format!("{} FSMs named {name} on object {gid}", hits.len()).into())
     }
 }
 
@@ -82,17 +85,21 @@ pub fn cook_critters(root: &std::path::Path) -> Result<()> {
             row[k].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default()
         };
         let (clip_names, event_names, state_names) = (list("clips"), list("events"), list("states"));
-        if clip_names.len() > 4 || event_names.len() > 4 || state_names.len() > 8 {
-            return Err(format!("{name}: more than 4 clips, 4 events or 8 states").into());
+        if clip_names.len() > 8 || event_names.len() > 4 || state_names.len() > 8 {
+            return Err(format!("{name}: more than 8 clips, 4 events or 8 states").into());
         }
-        let wanted: Vec<(String, String)> = row["fsms"]
+        // `every`: the object may carry more than one FSM of that name (the Acid Flyer's lead `Tween`); all of them, in order.
+        let wanted: Vec<(String, String, bool)> = row["fsms"]
             .as_array()
             .ok_or("critter fsms")?
             .iter()
-            .map(|f| (f["on"].as_str().unwrap_or("").to_owned(), f["name"].as_str().unwrap_or("").to_owned()))
+            .map(|f| {
+                let every = f["every"].as_bool().unwrap_or(false);
+                (f["on"].as_str().unwrap_or("").to_owned(), f["name"].as_str().unwrap_or("").to_owned(), every)
+            })
             .collect();
         let trigger_fsm = match row["trigger_on"].as_str() {
-            Some(on) => wanted.iter().position(|(o, _)| o == on).ok_or("trigger_on names no FSM of the row")? as u8,
+            Some(on) => wanted.iter().position(|(o, _, _)| o == on).ok_or("trigger_on names no FSM of the row")? as u8,
             None => 255,
         };
         let mut selected = BTreeMap::new();
@@ -124,13 +131,13 @@ pub fn cook_critters(root: &std::path::Path) -> Result<()> {
             let sc = &scenes[file];
             let kids = children(sc, *gid)?;
             let mut trees = vec![];
-            for (on, fsm_name) in &wanted {
+            for (on, fsm_name, every) in &wanted {
                 let owner = if on.is_empty() {
                     *gid
                 } else {
                     kids.iter().find(|k| k.0 == *on).ok_or_else(|| format!("{name} {scene}:{id}: no child {on}"))?.1
                 };
-                trees.push(fsm_on(sc, owner, fsm_name).map_err(|e| format!("{name} {scene}:{id}: {e}"))?);
+                trees.extend(fsm_on(sc, owner, fsm_name, *every).map_err(|e| format!("{name} {scene}:{id}: {e}"))?);
             }
             let refs: Vec<(i64, &Value)> = trees.iter().map(|(g, f)| (*g, f)).collect();
             let cooked = cook_tree(&refs).map_err(|e| format!("{name} {scene}:{id}: {e}"))?;
@@ -162,7 +169,7 @@ pub fn cook_critters(root: &std::path::Path) -> Result<()> {
             writeln!(table.rows, "({family},{scene},{id},{},{}),", offsets[index], banks[index].bank.len())?;
         }
         let first = &banks[0];
-        let mut clips = [u32::MAX; 4];
+        let mut clips = [u32::MAX; 8];
         let mut env_clips = vec![];
         for (k, n) in clip_names.iter().enumerate() {
             // A clip the tree never names stays u32::MAX (the Pigeon names all four; a family may bind one only its caller plays).
@@ -171,6 +178,9 @@ pub fn cook_critters(root: &std::path::Path) -> Result<()> {
             if let Some(Some(ticks)) = finite.as_ref().map(|f| f[k]) {
                 env_clips.push((id, ticks));
             }
+        }
+        if env_clips.len() > 4 {
+            return Err(format!("{name}: more than 4 once-clips for Env::clips").into());
         }
         env_clips.resize(4, (u32::MAX, 0));
         let mut events = [0xffu8; 4];

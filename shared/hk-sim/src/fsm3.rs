@@ -230,6 +230,9 @@ pub struct Env {
     pub point_count: u8,
     /// The CreateObject and FireAtTarget request of this step (`Spawn::count` 0: none).
     pub spawn: Spawn,
+    /// The FSM whose iTweenMoveBy last started on the actor (NONE8: none). iTween.ConflictCheck disposes a running move of
+    /// the same object when another starts, so only this FSM's MoveBy moves it; the caller keeps it across steps.
+    pub move_tween: u8,
     /// The Hatcher cage's children still in it, a bit per child (`ENT_CAGE_CHILD` + bit): GetChildCount and GetRandomChild of
     /// `ENT_CAGE` read it. Zero for a tree with no cage.
     pub cage: u32,
@@ -472,6 +475,7 @@ impl Env {
             points: core::ptr::null(),
             point_count: 0,
             spawn: Spawn::NONE,
+            move_tween: NONE8,
             cage: 0,
             order: Order::NONE,
             trigger: 0,

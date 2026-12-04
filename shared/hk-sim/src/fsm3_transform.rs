@@ -466,8 +466,9 @@ fn i_tween_rotate_to(c: &mut Ctx<'_, '_>) -> u16 {
 /// the vector's length over `speed` when a speed is given. Each update applies the eased offset at the running time, then
 /// adds the frame's time; the actor moves by the change in the offset since the last update (iTween translates, so other
 /// motion composes with it). At the end the whole vector has been applied and the finish event is sent. The cook admits it
-/// only on the owner, in world space, with no delay, no loop, no orientation or look target, and stopOnExit set.
-/// Scratch: elapsed, total (Q16.16 frames), the offset applied so far in x and y.
+/// only on the owner, in world space, with no delay, no loop, no orientation or look target, and stopOnExit set. A MoveBy
+/// started by another FSM of the tree disposes this one (`Env::move_tween`, iTween.ConflictCheck): it stops where it is and
+/// never sends its event. Scratch: elapsed, total (Q16.16 frames), the offset applied so far in x and y.
 #[inline(never)]
 fn i_tween_move_by(c: &mut Ctx<'_, '_>) -> u16 {
     let slot = c.int(18) as u8;
@@ -484,9 +485,12 @@ fn i_tween_move_by(c: &mut Ctx<'_, '_>) -> u16 {
         c.set_scratch32(slot + 4, total.max(1));
         c.set_scratch32(slot + 8, 0);
         c.set_scratch32(slot + 12, 0);
+        let f = c.f;
+        c.env().move_tween = f;
         return R_CONT;
     }
-    if c.phase != PH_UPDATE {
+    // Another FSM's MoveBy started since: this one was disposed (iTween.ConflictCheck), so it neither moves nor finishes.
+    if c.phase != PH_UPDATE || c.env().move_tween != c.f {
         return R_CONT;
     }
     let (elapsed, total) = (c.scratch32(slot), c.scratch32(slot + 4));

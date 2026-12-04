@@ -51,8 +51,16 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     } else if op == ai::CHECK_TARGET_DIRECTION {
         check_target_direction(c)
     } else if op == ai::FACE_ANGLE {
-        // FaceAngle [gameObject, angleOffset]: the transform turned to the velocity's angle. The port draws its sprites unrotated,
-        // so the angle goes nowhere. Finished unless every frame.
+        // FaceAngle [gameObject, angleOffset]: the z angle becomes the velocity's angle plus the offset (DoAngle, IL: Atan2 of the
+        // body's velocity, 0 at rest), on entry and, every frame, each fixed step (it handles FixedUpdate; the light encoder
+        // files its everyFrame as an update, which runs it once a frame instead). The actor's own rotation only
+        // (`Env::rotation`; the Mosquito's lunge tilt). Finished unless every frame.
+        if matches!(c.phase, PH_ENTER | PH_FIXED | PH_UPDATE) && c.target() == hk_format::fsm3::ENT_SELF {
+            let offset = c.fixed(c.skip());
+            let e = c.env();
+            let z = crate::fsm3::atan2_deg(e.vel[1], e.vel[0]) + offset;
+            e.rotation = crate::fsm3::euler(z);
+        }
         r_stateless(c.flags)
     } else if op == ai::GET_ANGLE_TO_TARGET2_D {
         get_angle_to_target(c)
@@ -205,8 +213,14 @@ fn face_object(c: &mut Ctx<'_, '_>) -> u16 {
     let target = c.obj(b);
     let at = c.env().position_of(target)[0];
     let e = c.env();
-    e.facing = if at > e.pos[0] { 1 } else { -1 };
+    let (was, now) = (e.facing, if at > e.pos[0] { 1 } else { -1 });
+    e.facing = now;
     e.dirty |= crate::fsm3::DIRTY_FACING;
+    // A flip plays `newAnimationClip` when `playNewAnimation` is set (DoFace, IL); an unknown facing (0) is not a flip.
+    if was != 0 && was != now && c.bit(b + 2) {
+        let clip = c.int(b + 3) as u32;
+        c.play(clip, 0);
+    }
     r_stateless(c.flags)
 }
 

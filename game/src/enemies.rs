@@ -1024,13 +1024,31 @@ struct AcidFlyerRuntime {
     controller: hk_sim::acid_flyer::AcidFlyer,
     origin_y: i32,
     animation_tick: u32,
+    /// The placement's original trees (hk_sim::acid_flyer_fsm), which drive it instead of `controller` when
+    /// host/critter_families.json switches the `acid_flyer` row on (dev builds only): a handle on `walker_trees`.
+    #[cfg(feature = "dev-ram-8m")]
+    tree: Option<walker_trees::Handle>,
 }
 impl AcidFlyerRuntime {
+    /// Its trees when they drive it (dev builds), else None.
+    fn tree(&self) -> Option<&'static mut hk_sim::acid_flyer_fsm::AcidFlyerFsm> {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(h) = self.tree {
+            return walker_trees::get_acid_flyer(h);
+        }
+        None
+    }
     fn clip(&self, spec: &ActorSpec) -> u16 {
-        match self.controller.clip() {
+        match self.tree().map_or_else(|| self.controller.clip(), |t| t.clip()) {
             hk_sim::acid_flyer::Clip::Fly => spec.walk_clip,
             hk_sim::acid_flyer::Clip::TurnToFly => spec.turn_clip,
         }
+    }
+    fn die(&mut self) {
+        if let Some(t) = self.tree() {
+            t.die();
+        }
+        self.controller.die();
     }
 }
 /// Mosquito: the controller owns velocity, facing, the lunge and its clips;
@@ -2152,6 +2170,44 @@ fn fat_fly_tree_tick(f: &FatFlyRuntime, pos: [i32; 2], context: RunnerContext) -
 fn fat_fly_tree_tick(_: &FatFlyRuntime, _: [i32; 2], _: RunnerContext) -> Option<hk_sim::fat_fly::Step> {
     None
 }
+/// An Acid Flyer's original trees, when host/critter_families.json switches the `acid_flyer` row on (dev builds); None
+/// leaves the controller in charge, as does a room without the trees' action modules.
+#[cfg(feature = "dev-ram-8m")]
+fn acid_flyer_tree(scene: usize, source: u32, seed: u32) -> Option<walker_trees::Handle> {
+    if !crate::modules::require(crate::modules::MOSQUITO)
+        || hk_sim::acid_flyer_fsm::family_of(scene, source) != Some(true)
+        || !crate::modules::require_all(crate::modules::FSM3_ACID_FLYERS)
+    {
+        return None;
+    }
+    hk_sim::acid_flyer_fsm::AcidFlyerFsm::new(scene, source, seed).map(walker_trees::put_acid_flyer)
+}
+/// One tick of an Acid Flyer's original trees in place of its controller (dev builds): where they leave the body and the
+/// clip that starts, or None when the controller drives it. Counted in HK_WALKER_TREE_TICKS.
+#[cfg(feature = "dev-ram-8m")]
+fn acid_flyer_tree_tick(
+    f: &AcidFlyerRuntime,
+    pos: [i32; 2],
+    context: RunnerContext,
+) -> Option<([i32; 2], Option<hk_sim::acid_flyer::Clip>)> {
+    let t = f.tree()?;
+    if !crate::modules::require_all(crate::modules::FSM3_ACID_FLYERS) {
+        return None;
+    }
+    // SAFETY: the simulation is single-threaded; nothing else writes the counter.
+    unsafe {
+        HK_WALKER_TREE_TICKS = HK_WALKER_TREE_TICKS.wrapping_add(1);
+    }
+    Some(t.tick(pos, context.hero))
+}
+#[cfg(not(feature = "dev-ram-8m"))]
+fn acid_flyer_tree_tick(
+    _: &AcidFlyerRuntime,
+    _: [i32; 2],
+    _: RunnerContext,
+) -> Option<([i32; 2], Option<hk_sim::acid_flyer::Clip>)> {
+    None
+}
 /// The dev build's Walker and critter family trees (hk_sim::walker_fsm::WalkerFsm, about 150 bytes each; hk_sim::pigeon_fsm::
 /// PigeonFsm, about 280), outside the actors: a runtime slot is held to the widest controller's size (the assertion on
 /// `Runtime`), so a Runner or a Pigeon keeps a handle. One entry per live tree;
@@ -2161,6 +2217,7 @@ fn fat_fly_tree_tick(_: &FatFlyRuntime, _: [i32; 2], _: RunnerContext) -> Option
 /// controller, and a family switched over for good moves its trees to the room's state block like the compact families'.
 #[cfg(feature = "dev-ram-8m")]
 mod walker_trees {
+    use hk_sim::acid_flyer_fsm::AcidFlyerFsm;
     use hk_sim::aspid_fsm::AspidFsm;
     use hk_sim::fat_fly_fsm::FatFlyFsm;
     use hk_sim::hatcher_fsm::{BabyFsm, HatcherFsm};
@@ -2211,6 +2268,9 @@ mod walker_trees {
     // A scene holds at most five Spitters and four Fat Flies; an actor whose entry is taken goes back to its controller.
     static mut ASPIDS: Table<AspidFsm, 8> = Table::new();
     static mut FAT_FLIES: Table<FatFlyFsm, 8> = Table::new();
+    // Every admitted Acid Flyer is in Fungus1_09 (18, data/acid_flyer_fsm3.rs); an actor whose entry is taken goes back to
+    // its controller.
+    static mut ACID_FLYERS: Table<AcidFlyerFsm, 20> = Table::new();
     static mut CLOCK: u32 = 0;
     /// The edges of the room the actor being advanced is in (`advance_in_view` sets them before each actor).
     static mut TERRAIN: (*const [i32; 4], usize) = (core::ptr::null(), 0);
@@ -2287,6 +2347,15 @@ mod walker_trees {
     pub fn get_fat_fly(h: Handle) -> Option<&'static mut FatFlyFsm> {
         // SAFETY: as above.
         unsafe { (*core::ptr::addr_of_mut!(FAT_FLIES)).get(h) }
+    }
+    /// The same for the Acid Flyers' trees (hk_sim::acid_flyer_fsm).
+    pub fn put_acid_flyer(tree: AcidFlyerFsm) -> Handle {
+        // SAFETY: as above.
+        unsafe { (*core::ptr::addr_of_mut!(ACID_FLYERS)).put(tree) }
+    }
+    pub fn get_acid_flyer(h: Handle) -> Option<&'static mut AcidFlyerFsm> {
+        // SAFETY: as above.
+        unsafe { (*core::ptr::addr_of_mut!(ACID_FLYERS)).get(h) }
     }
 }
 /// One controller runtime per actor; Crawler retains its original graph state.
@@ -2562,6 +2631,12 @@ impl Actor {
     fn fsm_blocked_down(&mut self) {
         if let Runtime::FsmActor(f) = &mut self.runtime {
             f.fsm.blocked_down();
+        }
+        // The Acid Flyer's shell relays it to the root (`Block Bounce`) when its trees drive it.
+        if let Runtime::AcidFlyer(f) = &mut self.runtime {
+            if let Some(t) = f.tree() {
+                t.blocked_down([self.x, self.y], [self.x, self.y]);
+            }
         }
     }
     /// The detached `Shell`'s world box: it follows the body and never mirrors.
@@ -2939,6 +3014,8 @@ impl Actor {
                     controller: hk_sim::acid_flyer::AcidFlyer::with_lead(amount, speed, lead),
                     origin_y: placement.y,
                     animation_tick: 0,
+                    #[cfg(feature = "dev-ram-8m")]
+                    tree: acid_flyer_tree(scene, placement.source_id, seed),
                 }),
                 // `Check Type` on the placement's world rotation and y scale;
                 // `Check Dir` on its x scale, which the cook writes as the facing.
@@ -4741,6 +4818,13 @@ impl Actor {
     // Its own function so the family can stream as a code module.
     #[inline(never)]
     fn advance_acid_flyer(&mut self, fly: &mut AcidFlyerRuntime, context: RunnerContext) {
+        if let Some((position, play)) = acid_flyer_tree_tick(fly, [self.x, self.y], context) {
+            fly.animation_tick = if play.is_some() { 0 } else { fly.animation_tick.saturating_add(1) };
+            self.walk.direction = if fly.tree().is_some_and(|t| t.facing_right()) { 1 } else { -1 };
+            self.x = position[0];
+            self.y = position[1];
+            return;
+        }
         if fly.controller.tick(self.x, context.hero[0]).is_some() {
             fly.animation_tick = 0;
         } else {
@@ -8488,7 +8572,7 @@ impl EnemyWorld {
                                 Runtime::Climber(c) => c.controller.die(),
                                 Runtime::Vengefly(f) => f.controller.die(),
                                 Runtime::Gruzzer(f) => f.controller.die(),
-                                Runtime::AcidFlyer(f) => f.controller.die(),
+                                Runtime::AcidFlyer(f) => f.die(),
                                 Runtime::Mosquito(m) => m.controller.die(),
                                 Runtime::MossWalker(m) => m.controller.die(),
                                 Runtime::MossCharger(m) => m.controller.die(),

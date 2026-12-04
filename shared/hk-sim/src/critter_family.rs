@@ -9,7 +9,7 @@ pub struct CritterFamily {
     /// The events the adapter hands the tree, in the row's order (255: the tree has none of that name).
     pub events: [u8; 4],
     /// The cooked string ids of the clips that stand for the controller's, in the adapter's order (u32::MAX: unnamed).
-    pub clips: [u32; 4],
+    pub clips: [u32; 8],
     /// `(string id, length in 60 Hz ticks)` of the once-clips the animation actions wait for (`Env::clips`).
     pub env_clips: [(u32, u16); 4],
     /// State ids of the first FSM that the adapter reads, in the row's order (255: none).
