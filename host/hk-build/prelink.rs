@@ -173,6 +173,7 @@ pub(crate) fn start(root: &Path, intro: bool) -> Option<Prelink> {
 
 const OFF: &str = "HK_PRELINK=0";
 const NO_BUILD: &str = "no finished build to link against: .hkpsx/build-normal.json or data/regions.rs is missing";
+const NO_CLONES: &str = "the checkout is not on an APFS volume, so the snapshot would be a full copy of it and its cook";
 
 /// Why `start` would not start a prelink in `root`, if it would not.
 pub(crate) fn skip_reason(root: &Path) -> Option<&'static str> {
@@ -182,7 +183,24 @@ pub(crate) fn skip_reason(root: &Path) -> Option<&'static str> {
     if !root.join(".hkpsx/build-normal.json").is_file() || !root.join("data/regions.rs").is_file() {
         return Some(NO_BUILD);
     }
+    if !clones(root) {
+        return Some(NO_CLONES);
+    }
     None
+}
+
+/// Whether the volume holding `path` is APFS, which clones files: elsewhere the snapshot would be a
+/// full copy (gigabytes), so the prelink stays off.
+fn clones(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
+    // SAFETY: statfs(2) reads a NUL-terminated path and fills a zeroed struct it is handed.
+    let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(path.as_ptr(), &mut fs) } != 0 {
+        return false;
+    }
+    // SAFETY: the kernel NUL-terminates f_fstypename within its 16 bytes.
+    unsafe { std::ffi::CStr::from_ptr(fs.f_fstypename.as_ptr()) }.to_bytes() == b"apfs"
 }
 
 fn note(text: &str) {
@@ -588,9 +606,11 @@ fn spawn_low(command: &mut Command) -> std::io::Result<Child> {
 fn stop_group(mut child: Child) {
     let group = child.id() as i32;
     drain(group);
+    // Untracked at once: the group is empty, so its id may be reused, and a signal handler must
+    // never send it anything now.
+    untrack(group);
     // `drain` has reaped it already; this only settles `child`.
     let _ = child.wait();
-    untrack(group);
 }
 
 /// The process group of the prelink running now, 0 for none: what a signal that ends the driver
@@ -647,31 +667,40 @@ fn stop_tracked() {
 }
 
 /// Signal process group `group` until it is empty: SIGTERM, up to five seconds, SIGKILL, up to two
-/// more. The leader is reaped if it is this process's child, so a zombie never keeps the group
-/// alive. Async-signal-safe.
+/// more. The group is checked right before each signal and the loop ends the first time it is
+/// empty, so nothing is ever sent to the id once the system may hand it to another group.
+/// Async-signal-safe.
 fn drain(group: i32) {
-    let empty = || {
-        // SAFETY: waitpid(2) with WNOHANG reaps the leader only if it is this process's exited
-        // child; kill(2) with signal 0 only asks whether the group still has a process.
-        unsafe {
-            libc::waitpid(group, std::ptr::null_mut(), libc::WNOHANG);
-            libc::kill(-group, 0) != 0
-        }
-    };
     let pause = || {
         let tenth = libc::timespec { tv_sec: 0, tv_nsec: 100_000_000 };
         // SAFETY: nanosleep(2) reads a valid timespec.
         unsafe { libc::nanosleep(&tenth, std::ptr::null_mut()) };
     };
     for (signal, tenths) in [(libc::SIGTERM, 50), (libc::SIGKILL, 20)] {
-        // SAFETY: kill(2) on a process group the caller has checked is the prelink's.
+        if gone(group) {
+            return;
+        }
+        // SAFETY: kill(2) on a process group the caller has checked is the prelink's, and that
+        // still has a process.
         unsafe { libc::kill(-group, signal) };
         for _ in 0..tenths {
-            if empty() {
+            pause();
+            if gone(group) {
                 return;
             }
-            pause();
         }
+    }
+}
+
+/// Whether process group `group` has no process left. The leader is reaped first if it is this
+/// process's exited child, so a zombie never keeps the group alive. Only ESRCH counts as empty: a
+/// group that refuses the probe (EPERM) still exists. Async-signal-safe.
+fn gone(group: i32) -> bool {
+    // SAFETY: waitpid(2) with WNOHANG reaps the leader only if it is this process's exited child;
+    // kill(2) with signal 0 only asks whether the group still has a process.
+    unsafe {
+        libc::waitpid(group, std::ptr::null_mut(), libc::WNOHANG);
+        libc::kill(-group, 0) != 0 && *libc::__error() == libc::ESRCH
     }
 }
 
@@ -714,7 +743,9 @@ const TARGET_CAP: u64 = 1 << 30;
 /// a cargo with nothing to relink rewrites none of them. The cargo target goes whole past
 /// `TARGET_CAP`. Everything removed is under `dir`, and nothing is followed through a link.
 fn prune(dir: &Path, tree: &Path) -> Result<()> {
-    for entry in std::fs::read_dir(tree.join("build")).into_iter().flatten().flatten() {
+    let build = tree.join("build");
+    let real = std::fs::symlink_metadata(&build).is_ok_and(|meta| meta.is_dir());
+    for entry in real.then(|| std::fs::read_dir(&build)).into_iter().flatten().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let hashed = name
             .rsplit_once('.')
@@ -828,25 +859,14 @@ fn sync(src: &Path, dst: &Path, rel: &str) -> Result<usize> {
         }
         remove(dst)?;
     }
-    clone(src, dst)?;
+    // `skip_reason` has checked that the volume clones; a file that still cannot be cloned (one on
+    // another volume mounted inside the checkout) is copied on its own.
+    crate::cook_store::clone_file(src, dst)?;
+    // clonefile keeps the source's times; a fallback copy does not.
+    if std::fs::metadata(dst)?.modified()? != meta.modified()? {
+        std::fs::File::options().write(true).open(dst)?.set_modified(meta.modified()?)?;
+    }
     Ok(1)
-}
-
-/// clonefile(2), which keeps the source's times, and no fallback: on a volume without clones the
-/// snapshot would be a full copy of the checkout and its cook (gigabytes), so the prelink is off.
-fn clone(src: &Path, dst: &Path) -> Result<()> {
-    use std::os::unix::ffi::OsStrExt;
-    let from = std::ffi::CString::new(src.as_os_str().as_bytes())?;
-    let to = std::ffi::CString::new(dst.as_os_str().as_bytes())?;
-    // SAFETY: both pointers are NUL-terminated strings that outlive the call.
-    if unsafe { libc::clonefile(from.as_ptr(), to.as_ptr(), 0) } == 0 {
-        return Ok(());
-    }
-    let error = std::io::Error::last_os_error();
-    if matches!(error.raw_os_error(), Some(libc::EXDEV | libc::ENOTSUP)) {
-        return Err(format!("the volume has no file clones ({error}), so the snapshot would be a full copy").into());
-    }
-    Err(format!("clonefile {} -> {}: {error}", src.display(), dst.display()).into())
 }
 
 fn remove(path: &Path) -> Result<()> {
@@ -1153,6 +1173,24 @@ mod tests {
     }
 
     #[test]
+    fn a_group_is_gone_only_once_its_last_process_is() {
+        let mut child = spawn_low(Command::new("sh").args(["-c", "sleep 60 & exit 0"])).unwrap();
+        let group = child.id() as i32;
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!gone(group), "the sleep keeps the group alive after its leader exits");
+        stop_group(child);
+        assert!(gone(group));
+        // An exited leader left unreaped (a zombie) does not keep its empty group alive.
+        let child = spawn_low(&mut Command::new("true")).unwrap();
+        let group = child.id() as i32;
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(gone(group), "the zombie leader is reaped and the group is empty");
+        let started = Instant::now();
+        stop_group(child);
+        assert!(started.elapsed().as_millis() < 100, "an empty group is not waited on");
+    }
+
+    #[test]
     fn a_group_is_matched_by_its_members_command_lines() {
         let listing = "  412 /x/.venv/bin/python /x/.hkpsx/prelink/tree/host/build_guest.py\n\
                          412 cargo build --locked --release\n\
@@ -1261,8 +1299,21 @@ mod tests {
         std::fs::File::create(dir.join("target/big")).unwrap().set_len(TARGET_CAP + 1).unwrap();
         prune(&dir, &tree).unwrap();
         assert!(!dir.join("target").exists());
+        // A `build` that is itself a link is not read through: what it points at stays whole.
+        write(&outside.join("shared-publication-x/y"), "outside");
+        remove(&tree.join("build")).unwrap();
+        std::os::unix::fs::symlink(&outside, tree.join("build")).unwrap();
+        prune(&dir, &tree).unwrap();
+        assert!(outside.join("shared-publication-x/y").is_file(), "nothing is pruned through a linked build");
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn only_an_apfs_volume_clones() {
+        assert!(clones(&std::env::temp_dir()), "the temporary directory is on the APFS data volume");
+        assert!(!clones(Path::new("/dev")), "devfs has no clones");
+        assert!(!clones(Path::new("/no/such/path")), "an unreadable volume is taken as one without clones");
     }
 
     #[test]
