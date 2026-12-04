@@ -45,6 +45,11 @@
     "hk_psx::toll::live::prepare"
   ],
   [
+    "hk_psx::enemies::AcidFlyerRuntime::die",
+    "mosquito",
+    "hk_sim::acid_flyer_fsm::AcidFlyerFsm::die"
+  ],
+  [
     "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
     "actor_fsm",
     "hk_psx::enemies::Actor::advance_fsm_actor"
@@ -230,9 +235,29 @@
     "hk_sim::fsm_actor::blocks_from"
   ],
   [
+    "hk_psx::enemies::Actor::fsm_blocked_down",
+    "actor_fsm",
+    "hk_sim::fsm_actor::FsmActor::blocked_down"
+  ],
+  [
+    "hk_psx::enemies::Actor::fsm_blocked_down",
+    "mosquito",
+    "hk_sim::acid_flyer_fsm::AcidFlyerFsm::blocked_down"
+  ],
+  [
     "hk_psx::enemies::Actor::fsm_blocks_from",
     "actor_fsm",
     "hk_sim::fsm_actor::blocks_from"
+  ],
+  [
+    "hk_psx::enemies::Actor::fsm_frame_bounds",
+    "actor_fsm",
+    "hk_sim::fsm_actor::hurt_box"
+  ],
+  [
+    "hk_psx::enemies::Actor::fsm_frame_bounds",
+    "actor_fsm",
+    "hk_sim::fsm_actor::turned"
   ],
   [
     "hk_psx::enemies::Actor::horizontal_recoil::world::terrain",
@@ -331,6 +356,16 @@
   ],
   [
     "hk_psx::enemies::Actor::new",
+    "mosquito",
+    "hk_psx::enemies::acid_flyer_tree_new"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
+    "mosquito",
+    "hk_psx::enemies::mosquito_tree_new"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
     "moss_charger",
     "hk_psx::enemies::mega_moss_charger::seat"
   ],
@@ -383,6 +418,11 @@
     "hk_psx::enemies::EnemyWorld::apply_arena",
     "hatcher",
     "hk_sim::hatcher_fsm::BabyFsm::phase"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::sync_region",
+    "actor_fsm",
+    "hk_sim::fsm_actor::after_flag"
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
@@ -525,6 +565,11 @@
     "hk_sim::hatcher_fsm::HatcherFsm::die"
   ],
   [
+    "hk_psx::enemies::MosquitoRuntime::die",
+    "mosquito",
+    "hk_sim::mosquito_fsm::MosquitoFsm::die"
+  ],
+  [
     "hk_psx::enemies::PigeonRuntime::die",
     "pigeon",
     "hk_sim::pigeon_fsm::PigeonFsm::die"
@@ -633,6 +678,11 @@
     "hk_psx::frame::render",
     "lifeblood",
     "hk_psx::lifeblood::presentation::draw"
+  ],
+  [
+    "hk_psx::frame::render",
+    "mosquito",
+    "hk_sim::mosquito_fsm::MosquitoFsm::rotation"
   ],
   [
     "hk_psx::frame::render",
