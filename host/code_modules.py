@@ -124,7 +124,7 @@ MODULES = {
     # bank's tables): Fungus1_21 and Fungus1_32 carry it for their knights, and the resident set has no code id to
     # spare for a module of its own (31 of 31).
     'moss_walker': _sim('moss_walker', 'moss_knight') + _actor('advance_moss_walker') + ('*7enemies11moss_knight*',),
-    'fat_fly': _sim('fat_fly') + _actor('advance_fat_fly'),
+    'fat_fly': _sim('fat_fly', 'fat_fly_fsm') + _actor('advance_fat_fly') + ('*7enemies17fat_fly_tree_tick*',),
     # The Moss Charger's module also holds the Massive Moss Charger (game/src/enemies/mega_moss_charger.rs, its
     # controller and its bank's tables): Fungus1_29 carries it for the boss, and the code-id space is full (32).
     'moss_charger': _sim('moss_charger', 'mega_moss_charger') + _actor('advance_moss_charger', 'step_moss_charger')
@@ -132,7 +132,7 @@ MODULES = {
     # The Baldur's module also holds the Elder Baldur's Blocker (its rooms carry both modules, so the merge costs no pool
     # bytes anywhere): a resident mask bit for the Knight's second optional effects pack.
     'baldur': _sim('baldur', 'blocker') + _actor('advance_baldur', 'advance_blocker'),
-    'aspid': _sim('aspid') + _actor('advance_aspid'),
+    'aspid': _sim('aspid', 'aspid_fsm') + _actor('advance_aspid') + ('*7enemies15aspid_tree_tick*',),
     'hatcher': _sim('hatcher', 'hatcher_fsm') + _actor('advance_hatcher', 'advance_baby')
                + ('*7enemies17hatcher_tree_tick*', '*7enemies14baby_tree_tick*'),
     # The Pigeon's module also holds Hornet's three Greenpath sightings (game/src/enemies/hornet_encounter.rs and
@@ -633,7 +633,7 @@ def manifest_rust(packed, regions_rs, props_rs=None):
     lines.append('pub const FSM3_WALKERS:psx_math::Mask64='
                  + _mask(set().union(*(fsm3_modules(row['name'] + '3') for row in WALKER_FAMILIES))) + ';')
     # Every critter family's action modules, one mask per generated table (host/critter_families.json `table`): the Pigeon's
-    # (FSM3_CRITTERS) and the Hatcher's with its baby (FSM3_HATCHERS).
+    # (FSM3_CRITTERS), the Hatcher's with its baby (FSM3_HATCHERS), the Spitter's (FSM3_ASPIDS), the Fat Fly's (FSM3_FAT_FLYS).
     for table in sorted({row.get('table', 'critter') for row in CRITTER_FAMILIES}):
         rows = [row for row in CRITTER_FAMILIES if row.get('table', 'critter') == table]
         lines.append(f'pub const FSM3_{table.upper()}S:psx_math::Mask64='

@@ -25,7 +25,7 @@
 //! SPAWN reaches the baby a tick after the Hatcher's `Fire` (its entry ChaseObject step reads the hero then); the flings of
 //! `Fire` and `Death`, the one-shot and the pitch, `flyer_receive_direction_msg` (not part of either tree, as for the
 //! controller).
-use crate::critter_family::CritterFamily;
+use crate::critter_family::{fixed_steps, CritterFamily};
 use crate::fsm3::{Block, Env, Tree, DIRTY_FACING, DIRTY_VEL, ORDER_POS_X, ORDER_POS_Y, ORDER_VEL_X, ORDER_VEL_Y, PH_ENTER, PH_FIXED, PH_UPDATE};
 use crate::hatcher::{Action, Actions, BabyAction, BabyActions, BabyPhase, Clip, Phase};
 use hk_format::fsm3::{Bank, NONE8};
@@ -61,17 +61,6 @@ pub fn family_of(scene: usize, source: u32) -> Option<(u8, bool)> {
 
 fn graph_of(family: u8, scene: usize, source: u32) -> Option<u8> {
     GRAPHS.iter().position(|(f, s, id, _, _)| *f == family && *s as usize == scene && *id == source).map(|g| g as u8)
-}
-
-/// The 50 Hz fixed steps that fall in this 60 Hz tick (five ticks hold four), from the owed count.
-fn fixed_steps(owed: &mut u8) -> u8 {
-    *owed += 5;
-    let mut n = 0;
-    while *owed >= 6 {
-        *owed -= 6;
-        n += 1;
-    }
-    n
 }
 
 /// What the Hatcher's caller samples each tick.

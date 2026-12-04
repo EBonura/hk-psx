@@ -214,3 +214,29 @@ Fungus1_11 walker turn twice from the ledge above its acid. Not run yet.
 
 Not presented: the corpse (it is gone when it dies), the walk loop sound, the Shell's Block Hit effect, FSMActivator's staggered start.
 Enemy Range never sees another enemy, so two walkers pass through each other.
+
+## The Spitter and the Fat Fly on their original trees (12-04)
+
+Two more critter rows in host/critter_families.json, each in a table of its own and switched off (`interpreter` false), so the
+hand-written controllers still drive every build until a dev build turns a row on. `aspid` takes the 18 admitted Aspid placements
+(two distinct banks, which differ in `startAlert`): the `spitter` FSM with the `FSM` of its `Unalert Range` child.
+`hk_sim::aspid_fsm` gives the tree the LineOfSightDetector (`CheckCanSeeHero`), the `Alert Range New` circle
+(`CheckAlertRangeByName`) and the `Unalert Range` circle as the child's trigger volume, whose RayCast2d writes the Spitter's
+`Unalert Range` bool; `Fire Long`'s trigger frame is 45 ticks in, and `Fire`'s spawn request comes back as the controller's `Fire`
+(FireAtTarget at 15). `fat_fly` takes the 9 FatFly placements: `fat fly bounce` and `Fatty Fly Attack`. `hk_sim::fat_fly_fsm` hands
+the last move's contact to `Fly 2`'s Collision2dEvent in the collision pass before the fixed steps (GetCollision2dInfo reads its
+normal), TAKE DAMAGE to the attack FSM at once, and turns `Attack`'s four flings into the controller's volley. Both answer in the
+controllers' vocabulary; game/src/enemies.rs keeps their trees in `walker_trees` (8 each) behind `FSM3_ASPIDS` and
+`FSM3_FAT_FLYS`.
+
+Kernel fixes the two trees needed, each from the IL: SetVelocityAsAngle writes the velocity along the angle (it kept only the sign of x;
+a zero x keeps that sign, as the float cosine's residue does at 90 and 270), Decelerate also runs on entry (OnEnter calls
+DecelerateSelf), and the light tier runs SpawnObjectFromGlobalPool as CreateObject (it cooked but did nothing; the cook now holds
+it to CreateObject's rule, no position or rotation override).
+
+Tests: shared/hk-sim aspid_fsm (3: idle until it sees the hero in its circle, an alert Spitter fires at 15 once a cycle 45 ticks
+into Fire Long, unalert after eight seconds out of range) and fat_fly_fsm (3: asleep beyond 25 units, bounces in a box and throws
+a volley every few seconds on Attack's trigger frame, TAKE DAMAGE winds it up), on the cooked banks. No walk yet.
+
+Not carried: the pitch and one-shots, `Fire Dribble`'s spatter, the Fat Fly's shot speed variable (the volley is the controller's,
+the same 12 on the diagonals).

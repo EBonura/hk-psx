@@ -43,6 +43,8 @@ pub mod gruzzer;
 pub mod hard_landing;
 pub mod hatcher;
 pub mod hatcher_fsm;
+pub mod aspid_fsm;
+pub mod fat_fly_fsm;
 pub mod hatchling;
 pub mod hornet_encounter;
 pub mod lift;

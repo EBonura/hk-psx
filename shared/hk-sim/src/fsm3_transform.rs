@@ -8,15 +8,19 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     if op == transform::TRANSLATE {
         translate(c)
     } else if op == transform::SET_VELOCITY_AS_ANGLE {
-        // SetVelocityAsAngle [gameObject, angle, speed]: the actor's heading and speed. Only the sign of
-        // the horizontal velocity is kept, which is all FaceDirection reads.
+        // SetVelocityAsAngle [gameObject, angle, speed]: the actor's heading and speed, and the velocity `speed` along
+        // `angle` (DoSetVelocity, IL). A horizontal component that comes out zero keeps the heading's sign, as the float
+        // cosine's residue does at 90 and 270 degrees, which is what FaceDirection reads.
         let b = c.skip();
         if c.target() == ENT_SELF {
             let (angle, speed) = (c.fixed(b), c.fixed(b + 1));
+            let q12 = psx_math::int32::mul_div_i32(angle.rem_euclid(360 * crate::ONE), 4096, 360 * crate::ONE) as u16;
+            let x = psx_math::int32::mul_shr_i32(speed, psx_math::sincos::cos_q12(q12), 12);
             let e = c.env();
             e.angle = angle;
             e.speed = speed;
-            e.vel[0] = crate::fsm3::heading_sign(angle, speed);
+            e.vel[0] = if x == 0 { crate::fsm3::heading_sign(angle, speed) } else { x };
+            e.vel[1] = psx_math::int32::mul_shr_i32(speed, psx_math::sincos::sin_q12(q12), 12);
             e.dirty |= crate::fsm3::DIRTY_VEL;
         }
         r_stateless(c.flags)
@@ -195,8 +199,9 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         }
         R_CONT
     } else if op == transform::DECELERATE {
-        // Decelerate [gameObject, deceleration]: every fixed step, each axis toward zero.
-        if c.phase == PH_FIXED {
+        // Decelerate [gameObject, deceleration]: on entry (OnEnter calls DecelerateSelf) and every fixed step, each axis
+        // toward zero.
+        if c.phase == PH_ENTER || c.phase == PH_FIXED {
             let rate = c.fixed(c.skip());
             c.env().dirty |= crate::fsm3::DIRTY_VEL;
             let v = &mut c.env().vel;

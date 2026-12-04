@@ -66,11 +66,12 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             c.env().dirty |= crate::fsm3::DIRTY_DETACH_CHILDREN;
         }
         crate::fsm3::R_FIN
-    } else if op == object::CREATE_OBJECT {
-        // CreateObject [gameObject, spawnPoint, position, rotation, storeObject, networkInstantiate, networkGroup]: a request
-        // (`Env::spawn`) the adapter turns into the prefab's object at the spawn point after the pass; `storeObject` takes
-        // `ENT_SPAWNED`, which the actions after it in the step (FireAtTarget) name. The cook admits no position or rotation
-        // override (cook3.rs). It always finishes.
+    } else if op == object::CREATE_OBJECT || op == object::SPAWN_OBJECT_FROM_GLOBAL_POOL {
+        // CreateObject [gameObject, spawnPoint, position, rotation, storeObject, networkInstantiate, networkGroup] and
+        // SpawnObjectFromGlobalPool [gameObject, spawnPoint, position, rotation, storeObject]: a request (`Env::spawn`) the
+        // adapter turns into the prefab's object at the spawn point after the pass; `storeObject` takes `ENT_SPAWNED`, which
+        // the actions after it in the step (FireAtTarget) name. The cook admits no position or rotation override (cook3.rs).
+        // It always finishes.
         let (prefab, point) = (c.obj(0), c.obj(1));
         let s = &mut c.env().spawn;
         *s = crate::fsm3::Spawn { count: 1, prefab, point, ..crate::fsm3::Spawn::NONE };

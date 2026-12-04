@@ -1073,6 +1073,32 @@ impl MossWalkerRuntime {
 struct FatFlyRuntime {
     controller: hk_sim::fat_fly::FatFly,
     animation_tick: u32,
+    /// The placement's original trees (hk_sim::fat_fly_fsm), which drive it instead of `controller` when
+    /// host/critter_families.json switches the `fat_fly` row on (dev builds only): a handle on `walker_trees`.
+    #[cfg(feature = "dev-ram-8m")]
+    tree: Option<walker_trees::Handle>,
+}
+impl FatFlyRuntime {
+    /// Its trees when they drive it (dev builds), else None.
+    fn tree(&self) -> Option<&'static mut hk_sim::fat_fly_fsm::FatFlyFsm> {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(h) = self.tree {
+            return walker_trees::get_fat_fly(h);
+        }
+        None
+    }
+    fn facing(&self) -> i32 {
+        self.tree().map_or_else(|| self.controller.facing(), |t| t.facing())
+    }
+    fn clip(&self) -> hk_sim::fat_fly::Clip {
+        self.tree().map_or_else(|| self.controller.clip(), |t| t.clip())
+    }
+    fn die(&mut self) {
+        if let Some(t) = self.tree() {
+            t.die();
+        }
+        self.controller.die();
+    }
 }
 /// Moss Charger: the controller owns the tuft, the charge, the burst and the run, the
 /// clips and the frame's box; this runtime casts the rays it asks for and moves the body.
@@ -1125,8 +1151,32 @@ struct AspidRuntime {
     activation: u8,
     animation_tick: u32,
     clip: hk_sim::aspid::Clip,
+    /// The placement's original trees (hk_sim::aspid_fsm), which drive it instead of `controller` when
+    /// host/critter_families.json switches the `aspid` row on (dev builds only): a handle on `walker_trees`.
+    #[cfg(feature = "dev-ram-8m")]
+    tree: Option<walker_trees::Handle>,
 }
 impl AspidRuntime {
+    /// Its trees when they drive it (dev builds), else None.
+    fn tree(&self) -> Option<&'static mut hk_sim::aspid_fsm::AspidFsm> {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(h) = self.tree {
+            return walker_trees::get_aspid(h);
+        }
+        None
+    }
+    fn facing(&self) -> i32 {
+        self.tree().map_or_else(|| self.controller.facing(), |t| t.facing())
+    }
+    fn velocity(&self) -> [i32; 2] {
+        self.tree().map_or_else(|| self.controller.velocity(), |t| t.velocity())
+    }
+    fn die(&mut self) {
+        if let Some(t) = self.tree() {
+            t.die();
+        }
+        self.controller.die();
+    }
     fn clip(&self, spec: &ActorSpec) -> u16 {
         use hk_sim::aspid::Clip;
         let ActorController::Aspid { fire_clip, .. } = spec.controller else {
@@ -1996,6 +2046,81 @@ fn baby_tree_tick(baby: &mut BabyRuntime, pos: [i32; 2], context: RunnerContext)
 fn baby_tree_tick(_: &mut BabyRuntime, _: [i32; 2], _: RunnerContext) -> Option<hk_sim::hatcher::BabyActions> {
     None
 }
+/// A Spitter's original trees, when host/critter_families.json switches the `aspid` row on (dev builds); None leaves the
+/// controller in charge, as does a room without the trees' action modules.
+#[cfg(feature = "dev-ram-8m")]
+fn aspid_tree(scene: usize, source: u32, seed: u32) -> Option<walker_trees::Handle> {
+    if !crate::modules::require(crate::modules::ASPID)
+        || hk_sim::aspid_fsm::family_of(scene, source) != Some(true)
+        || !crate::modules::require_all(crate::modules::FSM3_ASPIDS)
+    {
+        return None;
+    }
+    hk_sim::aspid_fsm::AspidFsm::new(scene, source, seed).map(walker_trees::put_aspid)
+}
+/// One tick of a Spitter's original trees in place of its controller (dev builds), or None when the controller drives it: its
+/// LineOfSightDetector, the hero's body in the `Alert Range New` and `Unalert Range` circles (the child's raycast is the tree's
+/// own, against the room's edges). Counted in HK_WALKER_TREE_TICKS.
+#[cfg(feature = "dev-ram-8m")]
+fn aspid_tree_tick(
+    aspid: &mut AspidRuntime,
+    pos: [i32; 2],
+    context: RunnerContext,
+    can_see_hero: bool,
+    in_alert_range: bool,
+    in_unalert_range: bool,
+) -> Option<hk_sim::aspid::Actions> {
+    let t = aspid.tree()?;
+    if !crate::modules::require_all(crate::modules::FSM3_ASPIDS) {
+        return None;
+    }
+    // SAFETY: the simulation is single-threaded; nothing else writes the counter.
+    unsafe {
+        HK_WALKER_TREE_TICKS = HK_WALKER_TREE_TICKS.wrapping_add(1);
+    }
+    Some(t.tick(hk_sim::aspid_fsm::Senses {
+        position: pos,
+        hero: context.hero,
+        can_see_hero,
+        in_alert_range,
+        in_unalert_range,
+        terrain: walker_trees::terrain(),
+    }))
+}
+#[cfg(not(feature = "dev-ram-8m"))]
+fn aspid_tree_tick(_: &mut AspidRuntime, _: [i32; 2], _: RunnerContext, _: bool, _: bool, _: bool) -> Option<hk_sim::aspid::Actions> {
+    None
+}
+/// A Fat Fly's original trees, when host/critter_families.json switches the `fat_fly` row on (dev builds); None leaves the
+/// controller in charge, as does a room without the trees' action modules.
+#[cfg(feature = "dev-ram-8m")]
+fn fat_fly_tree(scene: usize, source: u32, facing_right: bool, seed: u32) -> Option<walker_trees::Handle> {
+    if !crate::modules::require(crate::modules::FAT_FLY)
+        || hk_sim::fat_fly_fsm::family_of(scene, source) != Some(true)
+        || !crate::modules::require_all(crate::modules::FSM3_FAT_FLYS)
+    {
+        return None;
+    }
+    hk_sim::fat_fly_fsm::FatFlyFsm::new(scene, source, facing_right, seed).map(walker_trees::put_fat_fly)
+}
+/// One tick of a Fat Fly's original trees in place of its controller (dev builds), or None when the controller drives it.
+/// Counted in HK_WALKER_TREE_TICKS.
+#[cfg(feature = "dev-ram-8m")]
+fn fat_fly_tree_tick(f: &FatFlyRuntime, pos: [i32; 2], context: RunnerContext) -> Option<hk_sim::fat_fly::Step> {
+    let t = f.tree()?;
+    if !crate::modules::require_all(crate::modules::FSM3_FAT_FLYS) {
+        return None;
+    }
+    // SAFETY: the simulation is single-threaded; nothing else writes the counter.
+    unsafe {
+        HK_WALKER_TREE_TICKS = HK_WALKER_TREE_TICKS.wrapping_add(1);
+    }
+    Some(t.tick(pos, context.hero))
+}
+#[cfg(not(feature = "dev-ram-8m"))]
+fn fat_fly_tree_tick(_: &FatFlyRuntime, _: [i32; 2], _: RunnerContext) -> Option<hk_sim::fat_fly::Step> {
+    None
+}
 /// The dev build's Walker and critter family trees (hk_sim::walker_fsm::WalkerFsm, about 150 bytes each; hk_sim::pigeon_fsm::
 /// PigeonFsm, about 280), outside the actors: a runtime slot is held to the widest controller's size (the assertion on
 /// `Runtime`), so a Runner or a Pigeon keeps a handle. One entry per live tree;
@@ -2005,6 +2130,8 @@ fn baby_tree_tick(_: &mut BabyRuntime, _: [i32; 2], _: RunnerContext) -> Option<
 /// controller, and a family switched over for good moves its trees to the room's state block like the compact families'.
 #[cfg(feature = "dev-ram-8m")]
 mod walker_trees {
+    use hk_sim::aspid_fsm::AspidFsm;
+    use hk_sim::fat_fly_fsm::FatFlyFsm;
     use hk_sim::hatcher_fsm::{BabyFsm, HatcherFsm};
     use hk_sim::pigeon_fsm::PigeonFsm;
     use hk_sim::walker_fsm::WalkerFsm;
@@ -2050,6 +2177,9 @@ mod walker_trees {
     // A scene holds at most four Hatchers (host/hatcher.py MAX_HATCHERS_PER_SCENE) and its cage fits the actor pool.
     static mut HATCHERS: Table<HatcherFsm, 8> = Table::new();
     static mut BABIES: Table<BabyFsm, { hk_sim::MAX_ACTORS }> = Table::new();
+    // A scene holds at most five Spitters and four Fat Flies; an actor whose entry is taken goes back to its controller.
+    static mut ASPIDS: Table<AspidFsm, 8> = Table::new();
+    static mut FAT_FLIES: Table<FatFlyFsm, 8> = Table::new();
     static mut CLOCK: u32 = 0;
     /// The edges of the room the actor being advanced is in (`advance_in_view` sets them before each actor).
     static mut TERRAIN: (*const [i32; 4], usize) = (core::ptr::null(), 0);
@@ -2109,6 +2239,23 @@ mod walker_trees {
     pub fn get_baby(h: Handle) -> Option<&'static mut BabyFsm> {
         // SAFETY: as above.
         unsafe { (*core::ptr::addr_of_mut!(BABIES)).get(h) }
+    }
+    /// The same for the Spitters' trees (hk_sim::aspid_fsm) and the Fat Flies' (hk_sim::fat_fly_fsm).
+    pub fn put_aspid(tree: AspidFsm) -> Handle {
+        // SAFETY: as above.
+        unsafe { (*core::ptr::addr_of_mut!(ASPIDS)).put(tree) }
+    }
+    pub fn get_aspid(h: Handle) -> Option<&'static mut AspidFsm> {
+        // SAFETY: as above.
+        unsafe { (*core::ptr::addr_of_mut!(ASPIDS)).get(h) }
+    }
+    pub fn put_fat_fly(tree: FatFlyFsm) -> Handle {
+        // SAFETY: as above.
+        unsafe { (*core::ptr::addr_of_mut!(FAT_FLIES)).put(tree) }
+    }
+    pub fn get_fat_fly(h: Handle) -> Option<&'static mut FatFlyFsm> {
+        // SAFETY: as above.
+        unsafe { (*core::ptr::addr_of_mut!(FAT_FLIES)).get(h) }
     }
 }
 /// One controller runtime per actor; Crawler retains its original graph state.
@@ -2779,6 +2926,8 @@ impl Actor {
                 ActorController::FatFly { .. } => Runtime::FatFly(FatFlyRuntime {
                     controller: hk_sim::fat_fly::FatFly::new(placement.start_right, seed),
                     animation_tick: 0,
+                    #[cfg(feature = "dev-ram-8m")]
+                    tree: fat_fly_tree(scene, placement.source_id, placement.start_right, seed),
                 }),
                 // `Init`: `X Min`/`X Max` are the tuft's x less/plus half the range box's width, 2 inside.
                 ActorController::MossCharger { range, scale_y, .. } => Runtime::MossCharger(MossChargerRuntime {
@@ -2815,6 +2964,8 @@ impl Actor {
                             || (scene == 17 && placement.source_id == 4931) { 255 } else { 0 },
                         animation_tick: 10,
                         clip: hk_sim::aspid::Clip::Fly,
+                        #[cfg(feature = "dev-ram-8m")]
+                        tree: aspid_tree(scene, placement.source_id, seed),
                     })
                 }
                 ActorController::Hatcher { max_hatched, .. } => {
@@ -4205,7 +4356,10 @@ impl Actor {
         else {
             return;
         };
-        let step = f.controller.tick([context.hero[0] - self.x, context.hero[1] - self.y]);
+        let step = match fat_fly_tree_tick(&f, [self.x, self.y], context) {
+            Some(step) => step,
+            None => f.controller.tick([context.hero[0] - self.x, context.hero[1] - self.y]),
+        };
         f.animation_tick = if step.play.is_some() { 0 } else { f.animation_tick.saturating_add(1) };
         // Its AudioSource loops `fly_flying`; `Fatty Fly Attack` plays the spit with the volley.
         crate::scene_sfx::loop_near(crate::scene_sfx::FLY_FLYING, [self.x, self.y], 4096, 4096);
@@ -4221,8 +4375,9 @@ impl Actor {
                 });
             }
         }
-        self.walk.direction = f.controller.facing();
-        let v = f.controller.velocity();
+        let tree = f.tree();
+        self.walk.direction = tree.as_ref().map_or_else(|| f.controller.facing(), |t| t.facing());
+        let v = tree.as_ref().map_or_else(|| f.controller.velocity(), |t| t.velocity());
         let b = spec.bounds;
         let offset = b[0] + (b[2] - b[0]) / 2;
         let mut body = Player::spawn(self.x + offset, self.y);
@@ -4242,11 +4397,24 @@ impl Actor {
         self.x = body.x - offset;
         self.y = body.y;
         // Box2D zeroes the velocity into a contact; `Collision Check` then re-aims.
-        f.controller.moved([if blocked[0] { 0 } else { v[0] }, if blocked[1] { 0 } else { v[1] }]);
-        if blocked[0] {
-            f.controller.bonk(if v[0] > 0 { ff::Side::Right } else { ff::Side::Left });
+        let left = [if blocked[0] { 0 } else { v[0] }, if blocked[1] { 0 } else { v[1] }];
+        let side = if blocked[0] {
+            Some(if v[0] > 0 { ff::Side::Right } else { ff::Side::Left })
         } else if blocked[1] {
-            f.controller.bonk(if v[1] > 0 { ff::Side::Up } else { ff::Side::Down });
+            Some(if v[1] > 0 { ff::Side::Up } else { ff::Side::Down })
+        } else {
+            None
+        };
+        if let Some(t) = tree {
+            t.moved(left);
+            if let Some(side) = side {
+                t.bonk(side);
+            }
+        } else {
+            f.controller.moved(left);
+            if let Some(side) = side {
+                f.controller.bonk(side);
+            }
         }
         self.runtime = Runtime::FatFly(f);
     }
@@ -6101,7 +6269,13 @@ impl Actor {
             in_unalert_range: in_unalert && clear,
             sight_clear: clear,
         };
-        let actions = if enabled { aspid.controller.tick(senses) } else { hk_sim::aspid::Actions::new() };
+        let actions = if !enabled {
+            hk_sim::aspid::Actions::new()
+        } else if let Some(actions) = aspid_tree_tick(aspid, pos, context, clear, in_alert, in_unalert) {
+            actions
+        } else {
+            aspid.controller.tick(senses)
+        };
         let ActorController::Aspid {
             shot_clip,
             impact_clip,
@@ -6140,7 +6314,7 @@ impl Actor {
         }
         let b = spec.bounds;
         let offset = b[0] + (b[2] - b[0]) / 2;
-        let v = aspid.controller.velocity();
+        let v = aspid.velocity();
         let mut body = Player::spawn(self.x + offset, self.y);
         let mut p = Params {
             speed: v[0].abs(),
@@ -8236,9 +8410,9 @@ impl EnemyWorld {
                                 Runtime::Mosquito(m) => m.controller.die(),
                                 Runtime::MossWalker(m) => m.controller.die(),
                                 Runtime::MossCharger(m) => m.controller.die(),
-                                Runtime::FatFly(f) => f.controller.die(),
+                                Runtime::FatFly(f) => f.die(),
                                 Runtime::Baldur(r) => r.controller.die(),
-                                Runtime::Aspid(a) => a.controller.die(),
+                                Runtime::Aspid(a) => a.die(),
                                 Runtime::Hatcher(h) => h.die(),
                                 // A baby is not removed: `Death` puts it back in
                                 // the cage, which the next tick does through
@@ -8328,6 +8502,9 @@ impl EnemyWorld {
                                 (&mut actor.runtime, crate::modules::require(crate::modules::FAT_FLY))
                             {
                                 f.controller.took_damage();
+                                if let Some(t) = f.tree() {
+                                    t.took_damage([actor.x, actor.y], [player.x, player.y]);
+                                }
                             }
                             // TAKE DAMAGE wakes a Dormant Husk Guard.
                             if let Runtime::HuskGuard(guard) = &mut actor.runtime {
@@ -8816,14 +8993,14 @@ impl EnemyWorld {
                     m.draw_pose(spec, actor.spawn_quarter).0,
                 )
             } else if let Some(f) = actor.fat_fly() {
-                let clip = match f.controller.clip() {
+                let clip = match f.clip() {
                     hk_sim::fat_fly::Clip::Fly => spec.walk_clip,
                     hk_sim::fat_fly::Clip::Attack => match spec.controller {
                         ActorController::FatFly { attack_clip, .. } => attack_clip,
                         _ => spec.walk_clip,
                     },
                 };
-                (clip, f.animation_tick, (actor.x, actor.y), f.controller.facing())
+                (clip, f.animation_tick, (actor.x, actor.y), f.facing())
             } else if let Some(m) = actor.moss_charger() {
                 // `SetMeshRenderer` off in the tuft. The art faces right at scale +1, which this
                 // draw path calls -1.
@@ -8862,7 +9039,7 @@ impl EnemyWorld {
                     aspid.clip(spec),
                     aspid.animation_tick,
                     (actor.x, actor.y),
-                    aspid.controller.facing(),
+                    aspid.facing(),
                 )
             } else if let Some(hatcher) = actor.hatcher() {
                 (

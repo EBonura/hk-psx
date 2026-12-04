@@ -349,11 +349,11 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                         return Err("FireAtTarget with a spread".into());
                     }
                 }
-                if key == op_of("CreateObject") && !ctx.boss {
+                if (key == op_of("CreateObject") || key == op_of("SpawnObjectFromGlobalPool")) && !ctx.boss {
                     // [gameObject, spawnPoint, position, rotation, storeObject, ...]: at the spawn point, no override.
                     let none = opd(T_NONE, 0)?;
                     if a.operands[2] != none || a.operands[3] != none || a.operands[4] >> 13 != T_OBJ {
-                        return Err("CreateObject with a position or rotation override, or no object store".into());
+                        return Err("CreateObject or SpawnObjectFromGlobalPool with a position or rotation override, or no object store".into());
                     }
                 }
                 if key == op_of("FaceDirection") {
