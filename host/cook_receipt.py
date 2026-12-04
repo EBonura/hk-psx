@@ -43,6 +43,16 @@ PRELOAD = ['numpy', 'PIL.Image', 'UnityPy', 'UnityPy.export.Texture2DConverter',
 IGNORED = {str(ROOT / '.hkpsx' / name) for name in
            ('typetree-cache.json', 'typetree-cache.json.lock', 'provenance.json')}
 _STATE = {'reads': {}, 'writes': set(), 'unclean': None, 'busy': False}
+# Environment that never changes a memoised answer: the memo's own switches, the worker count,
+# build bookkeeping, and the build's step cache and tracer (HK_STEP_*).
+ENV_SKIP = {'HK_COOK_MEMO', 'HK_COOK_MEMO_VERIFY', 'HK_COOK_JOBS', 'HK_REGION_CACHE_HELPER',
+            'HK_SOURCE_FINGERPRINT_CHECKED'}
+
+
+def memo_environment():
+    """The HK_ and PSOXIDE_ environment a memo key holds, as sorted (name, value) pairs."""
+    return sorted((k, v) for k, v in os.environ.items()
+                  if k.startswith(('HK_', 'PSOXIDE_')) and k not in ENV_SKIP and not k.startswith('HK_STEP_'))
 
 
 def _venvs():

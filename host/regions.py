@@ -1125,9 +1125,6 @@ def postpack_actor_bank(report, source, scenes=None):
 
 
 ACTOR_BANK_MEMO_FORMAT=b'HKAB2'
-# Environment that never changes what a bank is: the memo's own switches and the worker count.
-_ACTOR_BANK_ENV_SKIP={'HK_COOK_MEMO','HK_COOK_MEMO_VERIFY','HK_COOK_JOBS','HK_REGION_CACHE_HELPER',
-                      'HK_SOURCE_FINGERPRINT_CHECKED'}
 
 
 def _actor_bank_key(info,rows_blob):
@@ -1141,8 +1138,8 @@ def _actor_bank_key(info,rows_blob):
     digest.update(hashlib.sha256(rows_blob).digest())
     digest.update(_retail_stamp(Source().directory).encode())
     digest.update((ROOT/'host/requirements.lock').read_bytes())
-    digest.update(json.dumps(sorted((k,v) for k,v in os.environ.items()
-                                    if k.startswith(('HK_','PSOXIDE_')) and k not in _ACTOR_BANK_ENV_SKIP)).encode())
+    from cook_receipt import memo_environment
+    digest.update(json.dumps(memo_environment()).encode())
     return digest.hexdigest()
 
 

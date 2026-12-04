@@ -321,9 +321,6 @@ def hero_ground_elevation():
 
 
 ENTRY_TERRAIN_MEMO_FORMAT = b'HKET2'
-# Environment that never changes terrain: the memo's own switches and the worker count.
-_ENTRY_TERRAIN_ENV_SKIP = {'HK_COOK_MEMO', 'HK_COOK_MEMO_VERIFY', 'HK_COOK_JOBS', 'HK_REGION_CACHE_HELPER',
-                           'HK_SOURCE_FINGERPRINT_CHECKED'}
 
 
 def _entry_terrain_key(source, scene_file):
@@ -332,14 +329,13 @@ def _entry_terrain_key(source, scene_file):
     and the HK_/PSOXIDE_ environment. Not in it: PATH, PYTHONHASHSEED and the venv's contents
     beyond host/requirements.lock."""
     import hashlib, os
-    from cook_receipt import ROOT as checkout
+    from cook_receipt import ROOT as checkout, memo_environment
     from scene import _retail_stamp
     digest = hashlib.sha256(ENTRY_TERRAIN_MEMO_FORMAT)
     digest.update(json.dumps([scene_file, sys.version]).encode())
     digest.update(_retail_stamp(source.directory).encode())
     digest.update((checkout / 'host/requirements.lock').read_bytes())
-    digest.update(json.dumps(sorted((k, v) for k, v in os.environ.items()
-                                    if k.startswith(('HK_', 'PSOXIDE_')) and k not in _ENTRY_TERRAIN_ENV_SKIP)).encode())
+    digest.update(json.dumps(memo_environment()).encode())
     return digest.hexdigest()
 
 
