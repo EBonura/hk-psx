@@ -753,6 +753,15 @@ hold left+cross for 20
 hold left for 11
 wait until HK_WALK_READY == 1 timeout 300
 end
+# A Moss Walker lies buried at x 24.5 on this floor, where the hop lands, and is not a foe to the walk until it surfaces, which it
+# can do under the Knight as he lands (walk-fungus1-31 with the Fat Fly on its tree: a mask, the knockback off the floor's right
+# edge, a death on the ledge above). Jump the spot to the west and fight it on this floor once it is up.
+if expr i32(HK_PLAYER_X) >= 1507328 && abs(i32(HK_PLAYER_Y) - 2253783) <= 19661   # landed east of x 23
+hold left+cross for 20
+hold left for 8
+wait until HK_WALK_READY == 1 timeout 300
+end
+wait 40
 fight 4 20.36 25.72
 snipe
 guard 2
