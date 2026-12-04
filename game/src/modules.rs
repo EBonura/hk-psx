@@ -1268,16 +1268,24 @@ pub fn plan_code(scene: usize) {
         return;
     }
     if let Some(c) = code_chunk(scene) {
-        plan(Kind::Code, scene, c);
+        plan(Kind::Code, scene, c, false);
     }
 }
-fn plan(kind: Kind, scene: usize, c: usize) {
+fn plan(kind: Kind, scene: usize, c: usize, gate: bool) {
     if unsafe { PF_GAVE_UP } == (kind as u8, scene) {
         return;
     }
     let bytes = reserve_bytes(c);
     let keep = unsafe { PINNED }.or(wanted(scene));
-    match allocate_in(bytes, keep, kind == Kind::Code) {
+    let mut at = allocate_in(bytes, keep, kind == Kind::Code);
+    // At a gate the room's own art comes before what is carried into it: when the carried packs already resident (the
+    // Shade's art, the Knight's ability art) leave no place for it, they may go too, and the gate reads them back after it
+    // where they fit (`admit_art`). Hornet's art found no place beside them on the way in from Fungus1_21, and her fight
+    // never started.
+    if at.is_none() && gate && kind == Kind::Art && art_chunk(scene) == Some(c) {
+        at = allocate_in(bytes, scene_modules(scene), false);
+    }
+    match at {
         Some(at) => {
             unsafe {
                 RESERVE = (at, bytes);
@@ -1349,7 +1357,7 @@ fn pool_service(budget: usize) {
         let current = unsafe { CURRENT };
         if current != usize::MAX && art_missing(current) {
             if let Some(c) = missing_art_chunk(current) {
-                plan(Kind::Art, current, c);
+                plan(Kind::Art, current, c, false);
             }
         } else if let Some(next) = crate::disc::predicted_scene().filter(|&n| n != current) {
             if art_missing(next)
@@ -1357,7 +1365,7 @@ fn pool_service(budget: usize) {
                     || code_chunk(next).is_none())
             {
                 if let Some(c) = missing_art_chunk(next) {
-                    plan(Kind::Art, next, c);
+                    plan(Kind::Art, next, c, false);
                 }
             }
         }
@@ -1604,7 +1612,7 @@ pub fn art_begin(scene: usize) -> bool {
     unsafe {
         PF_GAVE_UP = (0, usize::MAX);
     }
-    plan(Kind::Art, scene, c);
+    plan(Kind::Art, scene, c, true);
     if pf().state != Pf::Want {
         return false;
     }
