@@ -26,6 +26,7 @@ use std::collections::{BinaryHeap, HashMap};
 use std::path::{Path, PathBuf};
 
 mod hop;
+mod recover;
 mod room;
 
 use hk_sim::{Player, ONE};
@@ -791,7 +792,11 @@ fn run() -> Result<(), String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let result = if args.first().is_some_and(|a| a == "room") { room::run(&args[1..]) } else { run() };
+    let result = match args.first().map(String::as_str) {
+        Some("room") => room::run(&args[1..]),
+        Some("recover") => recover::run(&args[1..]),
+        _ => run(),
+    };
     if let Err(message) = result {
         eprintln!("hk-walkplan: {message}");
         std::process::exit(1);
