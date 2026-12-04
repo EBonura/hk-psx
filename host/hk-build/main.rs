@@ -1353,10 +1353,15 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     // their own suites too. Nothing ran them either, so a stale ledger table (hk-cook's catalog test)
     // and a journey list that two retirements had outdated both sat red on main.
     //
-    // hk-format's and the host workspace's suites build into target directories no Python test
-    // reads, so they run beside the after-cook Python modules (whose wall is one long module, with
-    // slots to spare). hk-sim and hk-cache run after them: Python tests link the newest rlib in those
-    // two target directories, which a concurrent `cargo test` would replace under them.
+    // hk-format's and the host workspace's suites run beside the after-cook Python modules (whose wall
+    // is one long module, with slots to spare). No Python test links from their target directories.
+    // test_pack_scenes does `cargo run --example check_scene_*` in hk-format's (pack_scenes.py
+    // decoder_command; pack_rooms.py runs its examples only from its own main(), which no test calls):
+    // cargo's lock on that target directory serialises the two builds, the example is built with the
+    // same dev profile either way, so the second finds it fresh, and a rebuilt binary is linked in
+    // beside, never written over, a running one. hk-sim and hk-cache run after the Python modules:
+    // Python tests link the newest rlib in those two target directories by mtime, which a concurrent
+    // `cargo test` would replace under them.
     let (python, beside) = std::thread::scope(|scope| {
         let beside = scope.spawn(|| -> std::result::Result<(), String> {
             for manifest in ["shared/hk-format/Cargo.toml", "host/Cargo.toml"] {
@@ -1367,8 +1372,12 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
         let python = host_tests::run(root, host_tests::Suite::AfterCook).map_err(|e| e.to_string());
         (python, beside.join().unwrap_or_else(|_| Err("a cargo test thread panicked".into())))
     });
-    python?;
-    beside?;
+    match (python, beside) {
+        (Ok(()), Ok(())) => {}
+        (Err(python), Ok(())) => return Err(python.into()),
+        (Ok(()), Err(cargo)) => return Err(cargo.into()),
+        (Err(python), Err(cargo)) => return Err(format!("{python}; and {cargo}").into()),
+    }
     // hk-sim's tests include game modules whose statics (the telemetry words, the camera) every test in a
     // binary shares: one test thread, or a parallel pair now and then reads the other's state.
     run("cargo", &["test", "-q", "--manifest-path", "shared/hk-sim/Cargo.toml", "--", "--test-threads=1"], root)?;

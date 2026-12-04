@@ -2014,7 +2014,7 @@ const OPENING_PRIORITY: i64 = 97;
 /// cook (`cargo hk-build` pre-flight) as well as here.
 pub fn check_spell_rows() -> Result<()> {
     let first = EVENTS.len().checked_sub(SPELLS.len());
-    if first.map_or(true, |first| {
+    if first.is_none_or(|first| {
         SPELLS
             .iter()
             .enumerate()
