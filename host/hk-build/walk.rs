@@ -234,19 +234,14 @@ fn lacks_intro(disc: &Path) -> Option<String> {
 /// therefore counts only at a poll where the queue is at this value.
 const SIM_CAUGHT_UP: u32 = 1;
 
-/// The condition of a poll-synchronous `hold ... until` that reads the Knight's position, as an expression
-/// that also needs the simulation to have caught up (`SIM_CAUGHT_UP`); any other condition is returned as it is.
+/// The condition of a poll-synchronous `hold ... until` on the Knight's position word (a walk to an x or a y), as an
+/// expression that also needs the simulation to have caught up (`SIM_CAUGHT_UP`); any other condition is returned as it is.
 fn settled(cond: Cond) -> Cond {
     let position = |text: &str| text.contains("HK_PLAYER_X") || text.contains("HK_PLAYER_Y");
     let guard = format!("u32(HK_INPUT_PENDING) == {SIM_CAUGHT_UP}");
-    if let Some(expr) = &cond.expr {
-        if !position(expr) {
-            return cond;
-        }
-        let expr = format!("({expr}) && {guard}");
-        return Cond { expr: Some(expr), ..cond };
-    }
-    if !position(&cond.word.symbol) {
+    // An `expr` hold is a reaction (leave a volley's line, get out of a gas cloud): it ends at once when there is
+    // nothing to react to, and waiting for the queue would delay it; it is left as written.
+    if cond.expr.is_some() || !position(&cond.word.symbol) {
         return cond;
     }
     let word = if cond.word.signed { format!("i32({})", cond.word.symbol) } else { format!("u32({})", cond.word.symbol) };
@@ -1274,7 +1269,7 @@ mod tests {
 
     #[test]
     fn a_poll_synchronous_position_exit_waits_for_the_simulation_to_catch_up() {
-        // Frame sync reads the word as it is; poll sync adds the queue guard, to ram and expr conditions alike.
+        // Frame sync reads the word as it is; poll sync adds the queue guard, to a word condition and not to a reaction expression.
         let frame = compile_text("name t\nhold right until x ge 12.5\n").unwrap();
         assert!(!frame.contains("HK_INPUT_PENDING"), "{frame}");
         let guard = format!("u32(HK_INPUT_PENDING) == {SIM_CAUGHT_UP}");
@@ -1282,8 +1277,9 @@ mod tests {
         assert!(ram.contains(&format!("expr = \"i32(HK_PLAYER_X) >= 819200 && {guard}\"")), "{ram}");
         let between = compile_text("name t\nsync poll\nhold left until y between 1 2\n").unwrap();
         assert!(between.contains(&format!("i32(HK_PLAYER_Y) >= 65536 && i32(HK_PLAYER_Y) <= 131072 && {guard}")), "{between}");
+        // A reaction written as an expression is left as it is.
         let expr = compile_text("name t\nsync poll\nhold left until expr i32(HK_PLAYER_X) <= 5 || i32(HK_PLAYER_Y) > 3\n").unwrap();
-        assert!(expr.contains(&format!("(i32(HK_PLAYER_X) <= 5 || i32(HK_PLAYER_Y) > 3) && {guard}")), "{expr}");
+        assert!(!expr.contains("HK_INPUT_PENDING"), "{expr}");
         // Not a position: left alone.
         let other = compile_text("name t\nsync poll\nhold circle until HK_FOCUS_LOCKED eq 0\n").unwrap();
         assert!(!other.contains("HK_INPUT_PENDING"), "{other}");
