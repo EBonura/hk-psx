@@ -42,9 +42,10 @@ def flee_right $air_threat && $hdx <= 0 && $px < 2326528 && !$hunder_left
 # Focus: masks missing, SOUL for it (or one under way), on the ground, and a window long enough for a heal to finish (a Focus let go
 # before its heal keeps none of the SOUL it drained): the Knight is still invulnerable from a hit and she is not near, she is throwing
 # from beyond the needle's reach (the throw is 100 ticks in which she stays put), or she is far; with 3 masks or fewer, also when she is
-# calm and more than 5 units off (a short window, worth the risk only then). Not gated on the mask count otherwise: a boot that came in
+# calm and more than 9 units off (a short window, worth the risk only then: at 5 units her dash wind-up (33 ticks) cut three Focus starts
+# short in one run, each throwing away the SOUL it had drained). Not gated on the mask count otherwise: a boot that came in
 # with 4 of 5 masks never healed and died with SOUL drained (hk-fix NOTES "Hornet walks 11-25").
-def hheal $focus && !$g_dash && !$dash_coming && !$air_threat && (($adx > 294912 && u16(HK_HORNET_INVULN) >= 45) || ($adx > 622592 && ($hs == 35 || $hs == 36 || $hs == 37 || $hs == 38)) || $adx > 917504 || (u32(HK_HEALTH) <= 3 && $adx > 327680 && $hcalm))
+def hheal $focus && !$g_dash && !$dash_coming && !$air_threat && (($adx > 294912 && u16(HK_HORNET_INVULN) >= 45) || ($adx > 622592 && ($hs == 35 || $hs == 36 || $hs == 37 || $hs == 38)) || $adx > 917504 || (u32(HK_HEALTH) <= 3 && $adx > 589824 && $hcalm))
 # A Focus once started is held while no hit is coming (her dashes, her air dash, a needle on its way, or an attack within 4 units at his
 # height): letting go when the start window merely closes (his invulnerability running down) threw the drained SOUL away.
 def hkeep $focus && !$g_dash && !$dash_coming && !$air_threat && !($hlive && $needle_near) && !($hlive && !$hcalm && $level && $adx < 262144)
