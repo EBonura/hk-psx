@@ -731,6 +731,7 @@ mod scene_sfx {
     pub fn loop_offer(_event: u8, _level: i32, _scale: u32) {}
     pub fn loop_near(_event: u8, _at: [i32; 2], _volume: i32, _scale: u32) {}
     pub fn play_at(_event: u8, _at: [i32; 2]) {}
+    pub fn play_at_pitch(_event: u8, _at: [i32; 2], _low: u32, _high: u32) {}
     pub fn play_any_at(_table: &[u8], _at: [i32; 2]) {}
     pub fn loop_stop(_event: u8) {}
     pub fn corpse_smash(_at: [i32; 2]) {}
