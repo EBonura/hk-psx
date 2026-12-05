@@ -553,6 +553,11 @@ pub fn in_region(counter: &Counter, body: [i32; 4]) -> bool {
 /// moves the real wallet once, with `geo::World::take`, which is the port's
 /// `HeroController::TakeGeo`. Keeping the deduction outside is what stops the
 /// shelf and the wallet from both claiming to have charged for the same row.
+///
+/// Out of line and compiled for size: inlined into `frame::interact` it was 6.9 KB of resident code, and
+/// outside the shops it does little (dev 8 MiB fit, 12-05).
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn tick(
     screen: &mut Screen,
     scene: usize,

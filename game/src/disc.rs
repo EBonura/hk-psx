@@ -1098,6 +1098,9 @@ pub enum LoadError {
 /// receives any world object view.  The caller owns the backing bytes; this
 /// function only returns a borrow after both the wire format and the
 /// scene/raw-bank/fingerprint identities match.
+// Out of line and at size (dev 8 MiB fit, 12-05): once a scene load.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn checked_world_metadata<'a>(
     bytes: &'a [u8],
     scene: usize,
@@ -2232,6 +2235,9 @@ impl Cache {
     /// The scene's one-shot bank, first in its group: checked, then uploaded
     /// to the SPU addresses the cook placed it at (scene_sfx.rs). The bytes
     /// are the group's own prefix, consumed before any decode reuses them.
+    // Out of line and at size (dev 8 MiB fit, 12-05): once a scene load.
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     fn prepare_scene_sfx(&mut self, scene: usize, st: Stage) -> Result<(), LoadError> {
         crate::scene_sfx::invalidate();
         let id = SCENE_MANIFEST[scene].scene_id as usize;

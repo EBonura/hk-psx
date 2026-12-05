@@ -21,6 +21,7 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/params.rs"));
 const NEW_GAME_ENTRY: (i32, i32, usize) = (34 * 65536 + 32768, 92 * 65536, 78);
 mod ability_art;
 mod ability_fx;
+mod linked_art;
 mod unpack;
 mod ambience;
 mod animation_cache;
@@ -724,6 +725,8 @@ fn take_pickup(scene: usize, p: &pickups::Pickup) {
 /// What an item gives, its message and its sound: a pickup's, and a reward the
 /// Grubfather hands over (game/src/grubfather.rs).
 #[inline(never)]
+// Out of line and at size (dev 8 MiB fit, 12-05): once a pickup.
+#[cfg_attr(not(test), optimize(size))]
 pub(crate) fn grant_item(grant: pickups::Grant, name: &'static str, touch: bool) {
     // A shard, a fragment or the first charm raises its own held screen (menu_text.rs) instead of the banner.
     let mut screen = false;
@@ -899,6 +902,8 @@ const DEATH_MUSIC_FADE_TICKS: u16 = 60;
 /// to repeat this and the fifth, falling out of the world, had drifted and lost
 /// the dialogue cancel, so a dialogue open at that moment survived the hazard
 /// respawn when every other kind of damage ended it. See docs/DAMAGE.md.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 fn respond_to_hurt(
     hurt: hk_sim::Hurt,
     player: &mut Player,

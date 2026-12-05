@@ -813,6 +813,9 @@ mod presentation {
     /// twice the size, its name and its description, all centred, and the line that says what
     /// the cross does; a refusal replaces that line while it stands. The glow behind the soul
     /// vessel is drawn under the labels.
+    // Out of line and at size (dev 8 MiB fit, 12-05): drawn only while the board is up.
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     pub fn panel(screen: &Screen) {
         unsafe { ICON_COUNT = 0 };
         // The journal page borrows the first icon palette row for its portrait.

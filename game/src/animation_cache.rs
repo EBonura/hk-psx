@@ -70,10 +70,9 @@ pub fn prepare(room: &Room, ids: &[u16]) -> Stats {
                 }
                 if key >= crate::dialogue_art::KEY_BASE {
                     // The text panel's ornaments, above the props: linked RAM.
-                    let (bytes, width, height) =
-                        crate::dialogue_art::texels((key - crate::dialogue_art::KEY_BASE) as usize)?;
-                    crate::texture_upload::upload(dest(slot, width, height), bytes);
-                    return Some(bytes.len() as u32);
+                    let (src, len, width, height) =
+                        crate::dialogue_art::coded((key - crate::dialogue_art::KEY_BASE) as usize)?;
+                    return Some(crate::linked_art::upload(dest(slot, width, height), src, len));
                 }
                 if key >= crate::props::KEY_BASE {
                     // Goams, stalactites and grub jars, above the board's
@@ -88,10 +87,9 @@ pub fn prepare(room: &Room, ids: &[u16]) -> Stats {
                 }
                 if key >= crate::journal::KEY_BASE {
                     // The journal page's chosen portrait, between the board's icons and the props: linked RAM.
-                    let (bytes, width, height) =
-                        crate::journal::texels((key - crate::journal::KEY_BASE) as usize)?;
-                    crate::texture_upload::upload(dest(slot, width, height), bytes);
-                    return Some(bytes.len() as u32);
+                    let (src, len, width, height) =
+                        crate::journal::coded((key - crate::journal::KEY_BASE) as usize)?;
+                    return Some(crate::linked_art::upload(dest(slot, width, height), src, len));
                 }
                 if key >= crate::charms::KEY_BASE {
                     let (bytes, width, height) =

@@ -777,6 +777,135 @@ pub fn render(
 /// The half of a tick that runs whether or not the Knight is under control:
 /// conversations, the shop counter, the cooked scripts, ambience and the pause
 /// menu. Returns whether a screen took this tick's input.
+/// The pause menu's tick: its step, the clips its moves answer with, the settings it changes and the quit.
+/// Runs only while paused, so out of line and compiled for size (the dev 8 MiB fit, 12-05).
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+fn pause_tick(game: &mut Game, r: &world::Region, pad: ButtonState) {
+    let before = (
+        game.settings.sfx,
+        game.settings.ambience,
+        game.settings.music,
+        game.settings.master,
+    );
+    let toggles = (game.settings.shake, game.settings.hud, game.settings.brightness);
+    let previous_cheats = game.settings.cheats;
+    let screen = (
+        game.pause_menu.row,
+        game.pause_menu.controls,
+        game.pause_menu.cheats,
+    );
+    // The Options page, the quit question and the panes: an open or close is a submit, a cursor a select.
+    let sub = (game.pause_menu.options, game.pause_menu.confirm_quit, game.pause_menu.pane());
+    let cursor = (
+        game.pause_menu.option,
+        game.pause_menu.quit_yes,
+        game.pause_menu.inventory.cursor,
+        game.pause_menu.inventory.arrow,
+        game.pause_menu.map.area,
+    );
+    // The charm board's own cursor and whether it is up: the same select and submit
+    // clips the pause list answers with (the inventory's own clips are not cooked).
+    let board = (game.pause_menu.charms.open, game.pause_menu.charms.row);
+    let page = (game.pause_menu.journal.open, game.pause_menu.journal.cursor, game.pause_menu.journal.arrow);
+    game.pause_menu.charms.at_bench = game.bench.at_bench();
+    let blue_before = charms::blue_health();
+    if game.pause_menu.step(pad.bits(), &mut game.settings) {
+        game.paused = false;
+        game.player.was_jump = pad.is_held(button::CROSS);
+        audio::ui_confirm();
+    }
+    // A sub-screen opened or closed is the source's submit/cancel; a row
+    // move is its select.
+    if game.paused
+        && ((screen.1, screen.2, board.0)
+            != (
+                game.pause_menu.controls,
+                game.pause_menu.cheats,
+                game.pause_menu.charms.open,
+            )
+            || page.0 != game.pause_menu.journal.open
+            || sub != (game.pause_menu.options, game.pause_menu.confirm_quit, game.pause_menu.pane()))
+    {
+        audio::ui_confirm();
+    } else if game.paused
+        && (screen
+            != (
+                game.pause_menu.row,
+                game.pause_menu.controls,
+                game.pause_menu.cheats,
+            )
+            || board.1 != game.pause_menu.charms.row
+            || (page.1, page.2) != (game.pause_menu.journal.cursor, game.pause_menu.journal.arrow)
+            || cursor
+                != (
+                    game.pause_menu.option,
+                    game.pause_menu.quit_yes,
+                    game.pause_menu.inventory.cursor,
+                    game.pause_menu.inventory.arrow,
+                    game.pause_menu.map.area,
+                ))
+    {
+        audio::ui_select();
+    } else if game.paused
+        && (before
+            != (
+                game.settings.sfx,
+                game.settings.ambience,
+                game.settings.music,
+                game.settings.master,
+            )
+            || toggles != (game.settings.shake, game.settings.hud, game.settings.brightness)
+            || previous_cheats != game.settings.cheats)
+    {
+        audio::ui_slider();
+    }
+    // `CharmUpdate` at the bench: a Lifeblood charm put on or taken off moves the blue masks.
+    if game.bench.at_bench() && charms::blue_health() != blue_before {
+        game.vitals.reset_blue_health();
+        game.vitals.add_blue_health(charms::blue_health());
+    }
+    game.settings.cheats.apply(
+        previous_cheats,
+        &mut game.vitals,
+        VITAL_PARAMS,
+        game.pause_menu.action,
+    );
+    if game.pause_menu.action == cheats::Action::AddGeo {
+        game.geo.add_quietly(cheats::GEO_GRANT, geo::GEO_PARAMS);
+        cheats::mark_geo_granted();
+    }
+    // Quit to Menu: the source's `ReturnToMainMenu` saves first. The world stays paused
+    // under the "Saving" notice; main.rs writes the record and starts the title.
+    if game.pause_menu.quit_requested {
+        game.pause_menu.quit_requested = false;
+        game.quitting = true;
+        game.save_requested = Some(quit_record(game, r.scene));
+        game.save_ui.quit();
+        audio::ui_confirm();
+    }
+    if before
+        != (
+            game.settings.sfx,
+            game.settings.ambience,
+            game.settings.music,
+            game.settings.master,
+        )
+    {
+        // `AUDIO_MASTER_VOL` scales every channel.
+        let mix = |level: u8| crate::menu::state::mixed(level, game.settings.master);
+        audio::set_volume(mix(game.settings.sfx));
+        focus_audio::set_volume(mix(game.settings.sfx));
+        geo_audio::set_volume(mix(game.settings.sfx));
+        runner_audio::set_volume(mix(game.settings.sfx));
+        ambience::set_volume(mix(game.settings.ambience));
+        music::set_volume(mix(game.settings.music));
+    }
+    if toggles.2 != game.settings.brightness {
+        crate::display::set_brightness(game.settings.brightness);
+    }
+}
+
 #[inline(never)]
 pub fn interact(
     game: &mut Game,
@@ -974,128 +1103,7 @@ pub fn interact(
     }
     game.inventory_held = inventory;
     if game.paused && !game.quitting {
-        let before = (
-            game.settings.sfx,
-            game.settings.ambience,
-            game.settings.music,
-            game.settings.master,
-        );
-        let toggles = (game.settings.shake, game.settings.hud, game.settings.brightness);
-        let previous_cheats = game.settings.cheats;
-        let screen = (
-            game.pause_menu.row,
-            game.pause_menu.controls,
-            game.pause_menu.cheats,
-        );
-        // The Options page, the quit question and the panes: an open or close is a submit, a cursor a select.
-        let sub = (game.pause_menu.options, game.pause_menu.confirm_quit, game.pause_menu.pane());
-        let cursor = (
-            game.pause_menu.option,
-            game.pause_menu.quit_yes,
-            game.pause_menu.inventory.cursor,
-            game.pause_menu.inventory.arrow,
-            game.pause_menu.map.area,
-        );
-        // The charm board's own cursor and whether it is up: the same select and submit
-        // clips the pause list answers with (the inventory's own clips are not cooked).
-        let board = (game.pause_menu.charms.open, game.pause_menu.charms.row);
-        let page = (game.pause_menu.journal.open, game.pause_menu.journal.cursor, game.pause_menu.journal.arrow);
-        game.pause_menu.charms.at_bench = game.bench.at_bench();
-        let blue_before = charms::blue_health();
-        if game.pause_menu.step(pad.bits(), &mut game.settings) {
-            game.paused = false;
-            game.player.was_jump = pad.is_held(button::CROSS);
-            audio::ui_confirm();
-        }
-        // A sub-screen opened or closed is the source's submit/cancel; a row
-        // move is its select.
-        if game.paused
-            && ((screen.1, screen.2, board.0)
-                != (
-                    game.pause_menu.controls,
-                    game.pause_menu.cheats,
-                    game.pause_menu.charms.open,
-                )
-                || page.0 != game.pause_menu.journal.open
-                || sub != (game.pause_menu.options, game.pause_menu.confirm_quit, game.pause_menu.pane()))
-        {
-            audio::ui_confirm();
-        } else if game.paused
-            && (screen
-                != (
-                    game.pause_menu.row,
-                    game.pause_menu.controls,
-                    game.pause_menu.cheats,
-                )
-                || board.1 != game.pause_menu.charms.row
-                || (page.1, page.2) != (game.pause_menu.journal.cursor, game.pause_menu.journal.arrow)
-                || cursor
-                    != (
-                        game.pause_menu.option,
-                        game.pause_menu.quit_yes,
-                        game.pause_menu.inventory.cursor,
-                        game.pause_menu.inventory.arrow,
-                        game.pause_menu.map.area,
-                    ))
-        {
-            audio::ui_select();
-        } else if game.paused
-            && (before
-                != (
-                    game.settings.sfx,
-                    game.settings.ambience,
-                    game.settings.music,
-                    game.settings.master,
-                )
-                || toggles != (game.settings.shake, game.settings.hud, game.settings.brightness)
-                || previous_cheats != game.settings.cheats)
-        {
-            audio::ui_slider();
-        }
-        // `CharmUpdate` at the bench: a Lifeblood charm put on or taken off moves the blue masks.
-        if game.bench.at_bench() && charms::blue_health() != blue_before {
-            game.vitals.reset_blue_health();
-            game.vitals.add_blue_health(charms::blue_health());
-        }
-        game.settings.cheats.apply(
-            previous_cheats,
-            &mut game.vitals,
-            VITAL_PARAMS,
-            game.pause_menu.action,
-        );
-        if game.pause_menu.action == cheats::Action::AddGeo {
-            game.geo.add_quietly(cheats::GEO_GRANT, geo::GEO_PARAMS);
-            cheats::mark_geo_granted();
-        }
-        // Quit to Menu: the source's `ReturnToMainMenu` saves first. The world stays paused
-        // under the "Saving" notice; main.rs writes the record and starts the title.
-        if game.pause_menu.quit_requested {
-            game.pause_menu.quit_requested = false;
-            game.quitting = true;
-            game.save_requested = Some(quit_record(game, r.scene));
-            game.save_ui.quit();
-            audio::ui_confirm();
-        }
-        if before
-            != (
-                game.settings.sfx,
-                game.settings.ambience,
-                game.settings.music,
-                game.settings.master,
-            )
-        {
-            // `AUDIO_MASTER_VOL` scales every channel.
-            let mix = |level: u8| crate::menu::state::mixed(level, game.settings.master);
-            audio::set_volume(mix(game.settings.sfx));
-            focus_audio::set_volume(mix(game.settings.sfx));
-            geo_audio::set_volume(mix(game.settings.sfx));
-            runner_audio::set_volume(mix(game.settings.sfx));
-            ambience::set_volume(mix(game.settings.ambience));
-            music::set_volume(mix(game.settings.music));
-        }
-        if toggles.2 != game.settings.brightness {
-            crate::display::set_brightness(game.settings.brightness);
-        }
+        pause_tick(game, r, pad);
     }
     if game.paused
         || dialogue::open()
@@ -1476,6 +1484,131 @@ fn tink_answer(game: &mut Game, scene: usize, kind: u16, facing: i32) {
 }
 /// UPDATE: one simulation tick that the player's input drives. Death and the
 /// hazard respawn take the tick instead when they are owed one.
+/// `PlayerDead` once the hold is over: the Shade, the semi-persistent reset and the respawn at the last bench.
+/// Once per death, so out of line and compiled for size (the dev 8 MiB fit, 12-05): `simulate` runs it
+/// from the one tick that starts the respawn load.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+fn death_respawn(game: &mut Game, r: &world::Region, target: &mut Option<usize>) {
+    game.death_hold = 0;
+    hit_fx::clear();
+    crate::hurt_fx::clear();
+    ability_fx::clear();
+    // The screen is already black; the load carries on from there (exit_fade.rs).
+    exit_fade::arm(255, 1);
+    // A fight lost ends its XA song (faded since the killing blow); the arena resets for the
+    // next try, and the respawn scene's music is applied afresh.
+    music::boss(false);
+    music::respawn();
+    // Hero Death Anim: Remove Geo moves the wallet into the pool the
+    // Shade carries and Set Shade records where and how strong it is.
+    // The source also saves here; this port never writes the card on
+    // its own, so the Shade reaches it at the next bench the player
+    // chooses to save at.
+    let params = game.settings.cheats.params();
+    // `Set Shade` copies `fireballLevel` and `Check MP` sets `shadeMP` to one cast plus
+    // one per 33 SOUL of `MPReserveMax` (0 to 132; any other value leaves it as it was).
+    {
+        let pd = crate::player_data::store();
+        let reserve = i32::from(crate::shop::soul_reserve());
+        if reserve % 33 == 0 && (0..=132).contains(&reserve) {
+            pd.set(crate::player_data::SHADE_MP, 1 + reserve / 33);
+        }
+        pd.set(
+            crate::player_data::SHADE_FIREBALL_LEVEL,
+            i32::from(persist::level(persist::FIREBALL_LEVEL)),
+        );
+    }
+    game.shade.record_death(
+        r.scene,
+        [game.player.x, game.player.y],
+        shade::death_health(params.max_health, params.nail_damage),
+        game.geo.wallet(),
+    );
+    unsafe {
+        HK_GEO_LOST = HK_GEO_LOST.saturating_add(game.geo.death());
+    }
+    game.geo.leave_scene(r.scene, geo::GEO_PARAMS);
+    game.geo.reset_enemies(r.scene);
+    // `GameManager.PlayerDead` resets every semi-persistent item: the soul
+    // totems refill and the enemies killed this life are back.
+    persist::reset_semi_persistent();
+    game.life.reset();
+    persist::restore_cocoon(game.life);
+    game.props.leave();
+    game.pickups.leave();
+    if !game.door.opened() {
+        game.door.reset();
+    }
+    blocker_roller::reset();
+    dialogue::cancel();
+    game.state.reset_scene(r.scene);
+    game.reveals.reset_scene(r.scene);
+    game.enemies.reset_scene(r.scene);
+    runner_audio::reset();
+    game.vitals = game.settings.cheats.new_vitals(VITAL_PARAMS);
+    // `MaxHealth` -> `UpdateBlueHealth`: the worn Lifeblood charms' masks.
+    game.vitals.add_blue_health(charms::blue_health());
+    thorns_reset();
+    womb::reset();
+    // Respawn at the last bench (standing at its seat) or the new-game spawn.
+    let (spawn, facing, slot) = game
+        .respawn
+        .map_or(((SPAWN.0, SPAWN.1), 1, 0), |(_, seat, facing, slot)| {
+            ((seat[0], seat[1]), facing, slot)
+        });
+    audio::reset_movement();
+    game.player = Player::spawn(spawn.0, spawn.1);
+    game.player.facing = facing;
+    game.safe = (spawn.0, spawn.1, slot);
+    game.safe_facing = facing;
+    game.safe_on_landing = false;
+    game.bench.reset();
+    // A bench respawn wakes asleep on the bench (Bench Control's `Init Resting`); the new-game
+    // spawn gets up from the ground (`HeroController.Respawn`'s `Wake Up Ground`).
+    // A RespawnTrigger of type 0 (`port.respawnOnGround`) wakes him on the ground at its marker.
+    game.bench.respawn(
+        game.respawn.is_some() && !crate::player_data::store().flag(crate::player_data::PORT_RESPAWN_ON_GROUND),
+    );
+    game.nail = Nail::new();
+    game.nail_response = hk_sim::NailResponse::new();
+    game.thunk = hk_sim::terrain_thunk::TerrainThunk::new();
+    game.focus.interrupt();
+    focus_audio::interrupt();
+    *target = Some(slot);
+    // The load that starts now reads what the scene carries: the respawn clips go with it.
+    #[cfg(not(test))]
+    game.carry_streamed_art(r.scene);
+}
+
+/// A hazard respawn (spikes, acid): the Knight back at the last safe ground. Rare, out of line and at size,
+/// as `death_respawn`.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+fn hazard_respawn(game: &mut Game, target: &mut Option<usize>) {
+    dialogue::cancel();
+    unsafe {
+        HK_HAZARD_RESPAWNS += 1;
+    }
+    audio::reset_movement();
+    game.player = Player::spawn(game.safe.0, game.safe.1);
+    game.player.facing = game.safe_facing;
+    // A respawned Knight has control: no bottom entry's drop survives it.
+    game.door.end_drop();
+    game.nail = Nail::new();
+    game.nail_response = hk_sim::NailResponse::new();
+    game.thunk = hk_sim::terrain_thunk::TerrainThunk::new();
+    game.focus.interrupt();
+    focus_audio::interrupt();
+    game.vitals
+        .finish_hazard_respawn(game.settings.cheats.params());
+    // A strike due when the hazard hit is not struck after the respawn.
+    thorns_reset();
+    // `HAZARD RELOAD` recycles the hatchlings.
+    womb::hazard_reload();
+    *target = Some(game.safe.2);
+}
+
 #[inline(never)]
 pub fn simulate(
     game: &mut Game,
@@ -1540,117 +1673,9 @@ pub fn simulate(
             HK_DEATH_HOLD_TICKS += 1;
         }
     } else if game.vitals.needs_death_respawn() {
-        game.death_hold = 0;
-        hit_fx::clear();
-        crate::hurt_fx::clear();
-        ability_fx::clear();
-        // The screen is already black; the load carries on from there (exit_fade.rs).
-        exit_fade::arm(255, 1);
-        // A fight lost ends its XA song (faded since the killing blow); the arena resets for the
-        // next try, and the respawn scene's music is applied afresh.
-        music::boss(false);
-        music::respawn();
-        // Hero Death Anim: Remove Geo moves the wallet into the pool the
-        // Shade carries and Set Shade records where and how strong it is.
-        // The source also saves here; this port never writes the card on
-        // its own, so the Shade reaches it at the next bench the player
-        // chooses to save at.
-        let params = game.settings.cheats.params();
-        // `Set Shade` copies `fireballLevel` and `Check MP` sets `shadeMP` to one cast plus
-        // one per 33 SOUL of `MPReserveMax` (0 to 132; any other value leaves it as it was).
-        {
-            let pd = crate::player_data::store();
-            let reserve = i32::from(crate::shop::soul_reserve());
-            if reserve % 33 == 0 && (0..=132).contains(&reserve) {
-                pd.set(crate::player_data::SHADE_MP, 1 + reserve / 33);
-            }
-            pd.set(
-                crate::player_data::SHADE_FIREBALL_LEVEL,
-                i32::from(persist::level(persist::FIREBALL_LEVEL)),
-            );
-        }
-        game.shade.record_death(
-            r.scene,
-            [game.player.x, game.player.y],
-            shade::death_health(params.max_health, params.nail_damage),
-            game.geo.wallet(),
-        );
-        unsafe {
-            HK_GEO_LOST = HK_GEO_LOST.saturating_add(game.geo.death());
-        }
-        game.geo.leave_scene(r.scene, geo::GEO_PARAMS);
-        game.geo.reset_enemies(r.scene);
-        // `GameManager.PlayerDead` resets every semi-persistent item: the soul
-        // totems refill and the enemies killed this life are back.
-        persist::reset_semi_persistent();
-        game.life.reset();
-        persist::restore_cocoon(game.life);
-        game.props.leave();
-        game.pickups.leave();
-        if !game.door.opened() {
-            game.door.reset();
-        }
-        blocker_roller::reset();
-        dialogue::cancel();
-        game.state.reset_scene(r.scene);
-        game.reveals.reset_scene(r.scene);
-        game.enemies.reset_scene(r.scene);
-        runner_audio::reset();
-        game.vitals = game.settings.cheats.new_vitals(VITAL_PARAMS);
-        // `MaxHealth` -> `UpdateBlueHealth`: the worn Lifeblood charms' masks.
-        game.vitals.add_blue_health(charms::blue_health());
-        thorns_reset();
-        womb::reset();
-        // Respawn at the last bench (standing at its seat) or the new-game spawn.
-        let (spawn, facing, slot) = game
-            .respawn
-            .map_or(((SPAWN.0, SPAWN.1), 1, 0), |(_, seat, facing, slot)| {
-                ((seat[0], seat[1]), facing, slot)
-            });
-        audio::reset_movement();
-        game.player = Player::spawn(spawn.0, spawn.1);
-        game.player.facing = facing;
-        game.safe = (spawn.0, spawn.1, slot);
-        game.safe_facing = facing;
-        game.safe_on_landing = false;
-        game.bench.reset();
-        // A bench respawn wakes asleep on the bench (Bench Control's `Init Resting`); the new-game
-        // spawn gets up from the ground (`HeroController.Respawn`'s `Wake Up Ground`).
-        // A RespawnTrigger of type 0 (`port.respawnOnGround`) wakes him on the ground at its marker.
-        game.bench.respawn(
-            game.respawn.is_some() && !crate::player_data::store().flag(crate::player_data::PORT_RESPAWN_ON_GROUND),
-        );
-        game.nail = Nail::new();
-        game.nail_response = hk_sim::NailResponse::new();
-        game.thunk = hk_sim::terrain_thunk::TerrainThunk::new();
-        game.focus.interrupt();
-        focus_audio::interrupt();
-        *target = Some(slot);
-        // The load that starts now reads what the scene carries: the respawn clips go with it.
-        #[cfg(not(test))]
-        game.carry_streamed_art(r.scene);
+        death_respawn(game, r, target);
     } else if game.vitals.hazard_pending {
-        dialogue::cancel();
-        unsafe {
-            HK_HAZARD_RESPAWNS += 1;
-        }
-        audio::reset_movement();
-        game.player = Player::spawn(game.safe.0, game.safe.1);
-        game.player.facing = game.safe_facing;
-        // A respawned Knight has control: no bottom entry's drop survives it.
-        game.door.end_drop();
-        game.nail = Nail::new();
-        game.nail_response = hk_sim::NailResponse::new();
-        game.thunk = hk_sim::terrain_thunk::TerrainThunk::new();
-        game.focus.interrupt();
-        focus_audio::interrupt();
-        game.vitals
-            .finish_hazard_respawn(game.settings.cheats.params());
-        // A strike due when the hazard hit is not struck after the respawn.
-        thorns_reset();
-        // `HAZARD RELOAD` recycles the hatchlings.
-        womb::hazard_reload();
-        *target = Some(game.safe.2);
+        hazard_respawn(game, target);
     } else if !game.vitals.dead {
         let door_exit = game.door.tick(r.scene);
         let read_consumes = dialogue::consumes_actions() || game.shop_screen.consumes_actions();

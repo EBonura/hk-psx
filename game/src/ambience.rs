@@ -386,6 +386,9 @@ pub fn finish_load() -> bool {
 }
 
 /// 0 = Tutorial Cave, 1 = covered Town Surface. Repeated scene IDs are no-ops.
+// Out of line and at size (dev 8 MiB fit, 12-05): its work runs once a scene change.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn set_scene(scene: u8) -> bool {
     if !is_ready() || scene as usize >= AMBIENCE_SCENES.len() {
         return false;

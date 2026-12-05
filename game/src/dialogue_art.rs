@@ -12,7 +12,7 @@
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/dialogue_art.rs"));
 #[cfg(not(test))]
 pub use presentation::{
-    append_needed, board_prepared, pause_prepared, prepared, prompt_prepared, texels, Art, KEY_BASE,
+    append_needed, board_prepared, pause_prepared, prepared, prompt_prepared, coded, Art, KEY_BASE,
 };
 
 /// Pixels between the arrow or stop and the bottom fleur, and the width of the
@@ -24,14 +24,9 @@ pub const ICON_H: i16 = 17;
 #[cfg(not(test))]
 mod presentation {
     use super::*;
-    static ART: &[u8] = include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../data/dialogue-art.hk"
-    ));
     /// Animation-cache keys above the props'.
     pub const KEY_BASE: u16 = crate::props::KEY_BASE + crate::props::PARTS.len() as u16;
     const _: () = assert!(KEY_BASE as usize + DIALOGUE_TILE_COUNT <= hk_cache::MAX_KEYS);
-    const _: () = assert!(ART.len() == DIALOGUE_ART_BYTES);
     // A tile is one slot upload, and a slot is 64x64 4bpp.
     const _: () = assert!(DIALOGUE_ART_BYTES <= 16384);
     /// The text panel's tiles come first, the pause screen's fleurs after them, the charm
@@ -92,11 +87,12 @@ mod presentation {
     pub fn board_prepared() -> bool {
         unsafe { PREPARED == Art::Board }
     }
-    /// Texels of one tile, for the animation cache's upload closure.
-    pub fn texels(index: usize) -> Option<(&'static [u8], u16, u16)> {
-        let &(offset, w, h, _) = DIALOGUE_TILES.get(index)?;
+    /// One tile, run-length coded (game/build.rs `code_linked_art`), for the animation cache's upload
+    /// closure: the coded bytes, the texel bytes they decode to, width and height.
+    pub fn coded(index: usize) -> Option<(&'static [u8], usize, u16, u16)> {
+        let &(_, w, h, _) = DIALOGUE_TILES.get(index)?;
         let len = (usize::from(w) + 3) / 4 * 2 * usize::from(h);
-        let start = usize::from(offset);
-        ART.get(start..start + len).map(|t| (t, u16::from(w), u16::from(h)))
+        let src = crate::linked_art::coded_tile(&crate::linked_art::DIALOGUE_CODED, &crate::linked_art::DIALOGUE_CODED_AT, index)?;
+        Some((src, len, u16::from(w), u16::from(h)))
     }
 }

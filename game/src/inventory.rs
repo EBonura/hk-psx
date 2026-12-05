@@ -145,6 +145,9 @@ mod presentation {
     const TEXT_W: i16 = 188;
     /// The pane: the heading, the list in a window that follows the cursor (a counted item shows its count), the
     /// pane arrows, and the chosen item's name and description.
+    // Out of line and at size (dev 8 MiB fit, 12-05): drawn only while the pane is up.
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     pub fn panel(pane: &Pane) {
         let rows = pane.listed();
         let first = usize::from(pane.cursor)

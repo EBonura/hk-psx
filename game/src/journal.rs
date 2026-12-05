@@ -12,7 +12,8 @@
 //! chosen entry's portrait, name, description, then its notes once its kills are done or `KILL_COUNT_1 <n>
 //! KILL_COUNT_2` until then. Choosing an entry clears its `newData` (`JournalEntryStats.Update`).
 //!
-//! The portraits are linked 4bpp images (data/journal.rs `PORTRAIT_ART`, at most 48 texels square) that reach VRAM
+//! The portraits are linked 4bpp images (data/journal.rs `PORTRAIT_ART`, run-length coded per portrait by
+//! game/build.rs, at most 48 texels square) that reach VRAM
 //! through one animation slot, only the chosen one, as the charm icons do. Their palette borrows the charm icons'
 //! first CLUT row while the page is up: the board is not drawn then, and `give_back_clut` restores its palettes
 //! before the board draws again (`charms::panel`).
@@ -308,12 +309,13 @@ mod presentation {
         let (x, y, w, h) = crate::charms::ICON_CLUT_RECT;
         VramRect::new(x, y, w, h)
     }
-    /// Texels of portrait `index`, for the animation cache's upload closure.
-    pub fn texels(index: usize) -> Option<(&'static [u8], u16, u16)> {
-        let (offset, w, h) = ENTRIES.get(index)?.portrait;
+    /// Portrait `index`, run-length coded (game/build.rs `code_linked_art`), for the animation cache's upload
+    /// closure: the coded bytes, the texel bytes they decode to, width and height.
+    pub fn coded(index: usize) -> Option<(&'static [u8], usize, u16, u16)> {
+        let (_, w, h) = ENTRIES.get(index)?.portrait;
         let len = (usize::from(w) + 3) / 4 * 2 * usize::from(h);
-        let start = offset as usize;
-        PORTRAIT_ART.get(start..start + len).map(|t| (t, u16::from(w), u16::from(h)))
+        let src = crate::linked_art::coded_tile(&crate::linked_art::PORTRAIT_CODED, &crate::linked_art::PORTRAIT_CODED_AT, index)?;
+        Some((src, len, u16::from(w), u16::from(h)))
     }
     /// The chosen portrait's key, for the frame's working set; nothing unless the page is up.
     #[inline(never)]
@@ -373,6 +375,9 @@ mod presentation {
     const PITCH: i16 = 13;
     /// The page, as `Item List Control` lays it out: the list (a window that follows the cursor, a lit notch circle
     /// on a new entry), the pane arrows, and the chosen entry's portrait, name, description and notes or kill count.
+    // Out of line and at size (dev 8 MiB fit, 12-05): drawn only while the page is up.
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     pub fn panel(pane: &Pane) {
         let pd = pd::store();
         let rows = pane.listed();
@@ -442,7 +447,7 @@ mod presentation {
     const TEXT_W: i16 = 188;
 }
 #[cfg(not(test))]
-pub use presentation::{append_needed, give_back_clut, panel, texels, KEYS, KEY_BASE};
+pub use presentation::{append_needed, coded, give_back_clut, panel, KEYS, KEY_BASE};
 
 #[cfg(test)]
 mod tests {

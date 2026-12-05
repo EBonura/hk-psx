@@ -411,6 +411,8 @@ impl World {
     }
     /// A scene entered: every prop starts over, as the scene's objects do on a
     /// load, but a jar whose grub was freed stays broken (`freed(local)`).
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     pub fn enter_scene(&mut self, scene: usize, freed: impl Fn(usize) -> bool) {
         if self.scene == scene {
             return;

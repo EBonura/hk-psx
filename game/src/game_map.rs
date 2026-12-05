@@ -118,14 +118,9 @@ const _: () = assert!(
         && (MAP_ROWS_2 as usize) < hk_cache::residency::MAP_PAGE_2.3
         && BANK_2_BYTES == 128 * MAP_ROWS_2 as usize + 32
 );
-/// The second page's rows and palette, linked so a scene that wrote over page
-/// 17 costs no disc read to undo.
-#[repr(C, align(4))]
-struct Aligned<T: ?Sized>(T);
-static PAGE_2: &Aligned<[u8; BANK_2_BYTES]> = &Aligned(*include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../data/game-map-2.bin"
-)));
+// The second page's rows and palette are linked so a scene that wrote over page 17 costs no disc read to
+// undo: data/game-map-2.bin, run-length coded by game/build.rs (`linked_art::MAP_2_CODED`, the rows then the
+// palette; 10,400 B raw).
 /// The CLUT index (`MAP_CLUT_XY`) of a page's rooms.
 const fn room_clut(page: u8) -> usize {
     if page == 0 {
@@ -193,15 +188,18 @@ pub fn restore_second() {
     if unsafe { READY_2 } {
         return;
     }
-    let (page, palette) = PAGE_2.0.split_at(128 * MAP_ROWS_2 as usize);
-    upload_bytes(
-        VramRect::new(MAP_CLUT_XY[4].0, MAP_CLUT_XY[4].1, 16, 1),
-        palette,
-    );
+    use crate::linked_art::{coded_tile, upload, MAP_2_CODED, MAP_2_CODED_AT};
+    let (Some(page), Some(palette)) =
+        (coded_tile(&MAP_2_CODED, &MAP_2_CODED_AT, 0), coded_tile(&MAP_2_CODED, &MAP_2_CODED_AT, 1))
+    else {
+        return;
+    };
+    upload(VramRect::new(MAP_CLUT_XY[4].0, MAP_CLUT_XY[4].1, 16, 1), palette, 32);
     if MAP_ROWS_2 > 0 {
-        upload_bytes(
+        upload(
             VramRect::new(MAP_PAGE_2_XY.0, MAP_PAGE_2_XY.1, 64, MAP_ROWS_2),
             page,
+            BANK_2_BYTES - 32,
         );
     }
     unsafe {
@@ -286,6 +284,9 @@ pub fn add_scene_bits(scene: usize, bits: u8) {
 /// trigger or to its zone (`MAP_AUTO_VISIT`, cooked per scene). A visit never
 /// maps anything by itself: only `update_game_map` (a bench rest, a bought
 /// map) does, and only with the quill.
+// Out of line and at size (dev 8 MiB fit, 12-05): once a scene entry.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn visit(scene: usize) {
     let auto = MAP_AUTO_VISIT
         .get(scene / 32)
@@ -477,6 +478,8 @@ fn sprite(x: i16, y: i16, t: &MapTex, clut: usize, page: u8) {
 /// text goes through the dialogue panel's glyphs, so call after
 /// `dialogue::prepare`.
 #[inline(never)]
+// Out of line and at size (dev 8 MiB fit, 12-05): only while the map is up.
+#[cfg_attr(not(test), optimize(size))]
 pub fn prepare(scene: usize, hero: [i32; 2], pane: Option<u8>) {
     unsafe {
         USED = 0;

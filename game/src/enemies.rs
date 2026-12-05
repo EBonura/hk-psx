@@ -3503,6 +3503,7 @@ impl Actor {
         )
     }
     #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     fn new(scene: usize, placement: &hk_sim::ActorPlacement, spec: &ActorSpec) -> Self {
         // Stable per-source seed, not a claim to reproduce Unity's global RNG.
         let seed = psx_fx::NrLcg::step(placement.source_id);

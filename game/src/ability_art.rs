@@ -284,12 +284,7 @@ mod presentation {
     pub fn upload_frame(index: usize, rect: VramRect) -> Option<u32> {
         let len = texel_bytes(index)?;
         let src = coded(index)?;
-        psx_io::gpu::wait_command_ready();
-        psx_io::gpu::write_command(psx_hw::gpu::gp0::COPY_CPU_TO_VRAM);
-        psx_io::gpu::write_command(psx_hw::gpu::pack_xy(rect.x, rect.y));
-        psx_io::gpu::write_command(psx_hw::gpu::pack_xy(rect.w, rect.h));
-        crate::unpack::decode_words(src, len, psx_io::gpu::write_command);
-        Some(len as u32)
+        Some(crate::linked_art::upload(rect, src, len))
     }
     pub fn upload() {
         assert!(DATA.len() >= PALETTE_BYTES && PALETTE_BYTES == PALETTE_COUNT * 32);

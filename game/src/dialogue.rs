@@ -275,6 +275,8 @@ pub fn restore_met(bits: u32) {
 }
 /// A panel owns the Knight: a tablet, a conversation, Cornifer's, or the quick
 /// map, which the source runs with control relinquished and pause disabled.
+// Out of line: called from a dozen sites a tick, inlined it was 2.9 KB of resident code (fit, 12-05).
+#[inline(never)]
 pub fn open() -> bool {
     #[cfg(feature = "hornet")]
     if crate::enemies::hero_locked() {
@@ -291,6 +293,8 @@ pub fn open() -> bool {
         || crate::game_map::open()
         || crate::shaman::open()
 }
+// Out of line: called from a dozen sites a tick, inlined it was 2.9 KB of resident code (fit, 12-05).
+#[inline(never)]
 pub fn consumes_actions() -> bool {
     (unsafe { STATE.consumes_actions() || CONVO.consumes_actions() })
         || card_modal()
@@ -382,6 +386,9 @@ pub fn npc_speaking() -> Option<u32> {
 }
 /// A scene has loaded: the NPCs that read PlayerData once as their scene
 /// loads decide whether they are there (Sly's `Active?`, Cornifer's `Init`).
+// Out of line and at size (dev 8 MiB fit, 12-05): once a scene entry.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn npc_enter_scene(scene: usize) {
     crate::sly::enter_scene(scene);
     crate::mapper::enter_scene(scene);
@@ -396,6 +403,9 @@ pub fn npc_gone(scene: usize, source: u32) -> bool {
 /// the hero body is inside; the state machine is npc_state.rs. `body` is the
 /// hero body (left, bottom, right, top; Q16), for Cornifer's `Encounter Range`.
 /// Returns the Geo a purchase in conversation took (Cornifer's map).
+// Out of line and at size (dev 8 MiB fit, 12-05): its work runs only beside an NPC.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn npc_tick(
     scene: usize,
     body: [i32; 4],
