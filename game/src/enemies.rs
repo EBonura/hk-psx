@@ -2059,6 +2059,39 @@ fn climber_ray_hit(
 const EDGES: usize = crate::world::EDGE_CACHE;
 /// Simulation neighbourhood around the active view, in Q16 units (one view).
 const NEAR: [i32; 2] = [24 * ONE, 16 * ONE];
+/// Unity simulates every actor of the scene; here an actor past `NEAR` holds its state, except a patroller on a fixed path
+/// (`Actor::far_patroller`: a compact-tier family that moves without gravity, the Aluba), which keeps advancing with no
+/// terrain in bursts: every `FAR_RATE` ticks, staggered by slot, `FAR_RATE` steps at once, so it keeps the source's time. It is
+/// not drawn. Every family against its own view's terrain was measured first (12-05) and cost Fungus1_31 its frame rate
+/// (3.0 to 14.7 vblanks a frame), so the rest stay held.
+const FAR_RATE: u32 = 4;
+static mut FAR_TICK: u32 = 0;
+/// Off-view advancing (`FAR_RATE`): actor steps taken, ticks that took any, the scanlines (Timer 1) those ticks spent on
+/// them in all and at most. Dev builds hold it off while Triangle is held (the first part has no Dream Nail), for an A/B.
+#[no_mangle]
+pub static mut HK_FAR_STEPS: u32 = 0;
+#[no_mangle]
+pub static mut HK_FAR_TICKS: u32 = 0;
+#[no_mangle]
+pub static mut HK_FAR_LINES: u32 = 0;
+#[no_mangle]
+pub static mut HK_FAR_LINES_MAX: u32 = 0;
+/// The scanline counter (Timer 1) the far pass is timed by; the host tests have none.
+#[inline(always)]
+fn far_line() -> u16 {
+    #[cfg(not(test))]
+    return psx_io::timers::counter(psx_io::timers::Timer::Timer1);
+    #[cfg(test)]
+    0
+}
+#[inline(always)]
+fn far_held_off() -> bool {
+    #[cfg(feature = "dev-ram-8m")]
+    if crate::input::held_buttons() & psx_pad::button::TRIANGLE != 0 {
+        return true;
+    }
+    false
+}
 // Round-robin eviction thrashes once the advancing actors cycle through more
 // distinct views than slots; the neighbourhood gate keeps that count small.
 const EDGE_SLOTS: usize = 4;
@@ -3088,6 +3121,14 @@ impl Actor {
             [-tile[2], tile[1], -tile[0], tile[3]]
         };
         Some([self.x + b[0], self.y + b[1], self.x + b[2], self.y + b[3]])
+    }
+    /// A live patroller on a fixed path, which advances off view (`FAR_RATE`): a compact-tier family that moves without
+    /// gravity, so its step reads no terrain.
+    fn far_patroller(&self) -> bool {
+        // `fsm_ready` first: the family table lives in the `actor_fsm` module.
+        !self.health.dead
+            && self.fsm_ready()
+            && matches!(&self.runtime, Runtime::FsmActor(f) if hk_sim::fsm_actor::moves(f.family) && !hk_sim::fsm_actor::gravity(f.family))
     }
     fn moss_walker(&self) -> Option<MossWalkerRuntime> {
         if let Runtime::MossWalker(m) = self.runtime {
@@ -8896,6 +8937,14 @@ impl EnemyWorld {
             self.placed_key.is_none() || self.placed_key == crate::world::actors_key(region)
         );
         let (placement_of, spec_of) = (self.placement, self.placed_spec);
+        // SAFETY: single-threaded; only this pass reads and writes it.
+        let far_tick = unsafe {
+            FAR_TICK = FAR_TICK.wrapping_add(1);
+            FAR_TICK
+        };
+        let far_on = !far_held_off();
+        let mut far_lines = 0u32;
+        let mut far_steps = 0u32;
         for (slot, actor) in self
             .actors
             .iter_mut()
@@ -9018,6 +9067,32 @@ impl EnemyWorld {
                     context,
                     &mut runner_event,
                 );
+            } else if deferred
+                && far_on
+                && (far_tick.wrapping_add(slot as u32)) % FAR_RATE == 0
+                && actor.far_patroller()
+            {
+                let start = far_line();
+                // A patroller on a fixed path needs no terrain: no view lookup, no edge copy (FSM_TERRAIN empty).
+                unsafe { FSM_TERRAIN = (core::ptr::null(), 0) }
+                context.cage_children = parked.get();
+                for _ in 0..FAR_RATE {
+                    // `terrain(&[])`: the same edge reader type as `advance_in_view`'s, so no second copy of the body step is linked.
+                    actor.advance_body(spec, room, 0, terrain(&[]), context, &mut runner_event);
+                }
+                // SAFETY: single-threaded probes.
+                unsafe {
+                    HK_FAR_STEPS = HK_FAR_STEPS.wrapping_add(FAR_RATE);
+                    HK_FAR_TICKS = HK_FAR_TICKS.wrapping_add(u32::from(far_steps == 0));
+                }
+                far_steps += FAR_RATE;
+                let lines = u32::from(far_line().wrapping_sub(start));
+                far_lines += lines;
+                // SAFETY: single-threaded probes; `far_lines` is this tick's running total, so its last value is the tick's.
+                unsafe {
+                    HK_FAR_LINES = HK_FAR_LINES.wrapping_add(lines);
+                    HK_FAR_LINES_MAX = HK_FAR_LINES_MAX.max(far_lines);
+                }
             }
             // HealthManager.Die's `Battle Enemies` decrement, once per fly.
             if let Runtime::Gruzzer(fly) = &mut actor.runtime {

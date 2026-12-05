@@ -1,0 +1,20 @@
+name walk-perf-far-c04
+title Crossroads_04: frame time with the off-view actors advancing (FAR_RATE) against held off (Triangle, dev builds), the Knight standing
+max_ticks 6000
+sync poll
+# Measurement only. Triangle held = no off-view advancing (enemies.rs far_held_off); the first part has no Dream Nail, so
+# Triangle does nothing else. Frame time of a window = HK_FRAME_VBLANKS_SUM over HK_FRAMES_PRESENTED, between two readings.
+card salubra-c04.mcd
+include title-continue.walk
+check start HK_DEATHS == 0 ; HK_CHEATS == 0
+wait 120
+show off0 HK_FRAMES_PRESENTED HK_FRAME_VBLANKS_SUM HK_FRAMES_OVER_TWO HK_FAR_STEPS HK_FAR_TICKS HK_FAR_LINES HK_FAR_LINES_MAX HK_AMBIENCE_SCENE HK_REGION_ID
+hold triangle for 900
+show off1 HK_FRAMES_PRESENTED HK_FRAME_VBLANKS_SUM HK_FRAMES_OVER_TWO HK_FAR_STEPS HK_FAR_TICKS HK_FAR_LINES HK_FAR_LINES_MAX HK_AMBIENCE_SCENE HK_REGION_ID
+wait 900
+show on1 HK_FRAMES_PRESENTED HK_FRAME_VBLANKS_SUM HK_FRAMES_OVER_TWO HK_FAR_STEPS HK_FAR_TICKS HK_FAR_LINES HK_FAR_LINES_MAX HK_AMBIENCE_SCENE HK_REGION_ID
+hold triangle for 900
+show off2 HK_FRAMES_PRESENTED HK_FRAME_VBLANKS_SUM HK_FRAMES_OVER_TWO HK_FAR_STEPS HK_FAR_TICKS HK_FAR_LINES HK_FAR_LINES_MAX HK_AMBIENCE_SCENE HK_REGION_ID
+wait 900
+show on2 HK_FRAMES_PRESENTED HK_FRAME_VBLANKS_SUM HK_FRAMES_OVER_TWO HK_FAR_STEPS HK_FAR_TICKS HK_FAR_LINES HK_FAR_LINES_MAX HK_AMBIENCE_SCENE HK_REGION_ID
+check alive HK_DEATHS == 0 ; HK_CHEATS == 0
