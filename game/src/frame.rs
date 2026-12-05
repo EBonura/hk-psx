@@ -321,8 +321,9 @@ pub fn render(
     // Build and start kicking the back pass now, before the actors, the
     // working set and its uploads below, so the GPU starts drawing while the
     // CPU does that work. Only where nothing bound below can change one of its
-    // packets (render::early_back), with this view's own room and no other
-    // view's NPC; the uploads then wait for its DMA. The packet order is the
+    // packets (render::early_back), with this view's own room, and an
+    // other view's NPC only when its frame binds nothing the back pass reads
+    // (render::early_back_frame); the uploads then wait for its DMA. The packet order is the
     // same either way.
     // The Shaman's veil at full strength subtracts white from everything drawn
     // before it (the world and the HUD): every one of those pixels ends black
@@ -355,7 +356,20 @@ pub fn render(
         Some(i) => ability_art::KEY_BASE + i as u16,
         None => u32_at(room.frame(body_frame), 0) as u16,
     };
-    let early = other_npc.is_none()
+    // An NPC of another view the camera shows: it idles (it can only talk to a
+    // Knight standing in its own view, which would make it `npc` above).
+    let view_npc_frame = other_npc
+        .filter(|(v, _)| npc.is_none_or(|n| n.source_id != v.source_id))
+        .map(|(v, vroom)| {
+            let (slot, age) = if v.source_id == grubfather::GRUBFATHER_SOURCE {
+                let (slot, age) = grubfather::pose();
+                (slot as usize, age)
+            } else {
+                (0, sim_clock)
+            };
+            (v.position, clip_frame(vroom, v.clip_base as usize + slot, age), vroom)
+        });
+    let early = view_npc_frame.is_none_or(|(_, f, vroom)| render::early_back_frame(vroom, f))
         && game.view == game.region_id
         && render::early_back(room)
         && animation_cache::resident(knight_key)
@@ -416,19 +430,6 @@ pub fn render(
         }
         (npc.position, frame)
     });
-    // An NPC of another view the camera shows: it idles (it can only talk to a
-    // Knight standing in its own view, which would make it `npc` above).
-    let view_npc_frame = other_npc
-        .filter(|(v, _)| npc.is_none_or(|n| n.source_id != v.source_id))
-        .map(|(v, vroom)| {
-            let (slot, age) = if v.source_id == grubfather::GRUBFATHER_SOURCE {
-                let (slot, age) = grubfather::pose();
-                (slot as usize, age)
-            } else {
-                (0, sim_clock)
-            };
-            (v.position, clip_frame(vroom, v.clip_base as usize + slot, age), vroom)
-        });
     // One key per slot the cache can be asked for in a frame. A tiled
     // actor or NPC contributes one key per tile, so twelve no longer
     // bounds the working set.

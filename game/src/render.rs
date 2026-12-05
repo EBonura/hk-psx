@@ -1352,15 +1352,10 @@ fn early_back_allowed(room: &Room) -> bool {
                     if f & 31 == 0 {
                         crate::input::checkpoint_scratch();
                     }
-                    let base = u32_at(room.frame(f), 0) as usize;
-                    if base >= room.counts[1] {
-                        conflict = true;
+                    conflict = frame_conflicts(room, f);
+                    if conflict {
                         break;
                     }
-                    let (base, cols, rows) = room.frame_grid(f);
-                    conflict = (base..base + cols * rows).any(|id| {
-                        id >= MAX_TEXTURES || PREFIX_TEXTURES[id / 32] & (1 << (id % 32)) != 0
-                    });
                     if f & 15 == 15 && frame_lines().wrapping_sub(started) >= budget {
                         break;
                     }
@@ -1388,6 +1383,26 @@ pub static mut HK_EARLY_BACK_FRAMES: u32 = 0;
 /// last frame's GPU tail (its flip was queued this many lines after its final
 /// CPU kick) says which; either order emits the same packets.
 const EARLY_BACK_TAIL_LINES: u32 = 40;
+/// Whether binding frame `f` of `room` could rebind a texture the back
+/// pass, its occluders or its tile proofs read.
+fn frame_conflicts(room: &Room, f: usize) -> bool {
+    let base = u32_at(room.frame(f), 0) as usize;
+    if base >= room.counts[1] {
+        return true;
+    }
+    let (base, cols, rows) = room.frame_grid(f);
+    unsafe {
+        (base..base + cols * rows)
+            .any(|id| id >= MAX_TEXTURES || PREFIX_TEXTURES[id / 32] & (1 << (id % 32)) != 0)
+    }
+}
+/// The early-back test for one frame drawn from another view's room (an NPC
+/// the camera shows from a view other than the Knight's): the view scan in
+/// `early_back_allowed` covers only the bound view's frames, so a frame from
+/// elsewhere is checked as it is drawn. A few tiles, so every frame can ask.
+pub fn early_back_frame(room: &Room, f: usize) -> bool {
+    !frame_conflicts(room, f)
+}
 pub fn early_back(room: &Room) -> bool {
     unsafe {
         HK_FRAME_FLIP_LINES > HK_FRAME_LAST_KICK_LINES
