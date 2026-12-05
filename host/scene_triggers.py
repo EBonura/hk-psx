@@ -20,7 +20,9 @@ when its shape is not the one written down here:
   sets `Activated` (a PersistentBoolItem). Type 0 wakes on the ground at the marker,
   type 1 asleep on the bench there.
 * Elderbug's two `Detect Hero` ranges (Town `Elderbug/Ranges`): `Turn Range`
-  turns him to the Knight and calls out once (`elderbugFirstCall`), `Call Range`
+  turns him to the Knight (`In` plays `Turn Left`, `Out` `Turn Right`, the clips
+  host/npc_sources.py cooks into his turn slots) and calls out once
+  (`elderbugFirstCall`), `Call Range`
   sets PlayerData `elderbug` to 1 and reaches out when the Knight walks past him
   before they have met.
 
@@ -197,8 +199,20 @@ def elderbug_ranges(sc, npc_gid):
         need = ('elderbugFirstCall', 'visitedCrossroads') if kind == KIND_TURN else ('elderbug', 'metElderbug', 'visitedCrossroads')
         if any(n not in text for n in need):
             raise ValueError(f'{name} no longer reads {need}')
-        rows.append({'kind': kind, 'bounds': _trigger_box(sc, gid), 'a': 0, 'b': 0, 'c': 0, 'gate': (GATE_NONE, 0),
+        # The Turn Range row carries the NPC it turns (`a`, the object id world::Npc keys him by, so the guest draws
+        # the pose on that NPC only) and his x (`b`), which Conversation Control's `Check Direction 2` measures the
+        # Knight against as the talk ends.
+        a, b = (npc_gid, _q(sc.point(npc_gid)[0])) if kind == KIND_TURN else (0, 0)
+        rows.append({'kind': kind, 'bounds': _trigger_box(sc, gid), 'a': a, 'b': b, 'c': 0, 'gate': (GATE_NONE, 0),
                      'name': name, 'persistent': False})
+    # As a talk ends `Check Direction 2` faces him to the Knight: `Face Right` plays `Idle`, `Face Left` plays `Turn Left`
+    # from frame 4, its loop section's start (game/src/scene_triggers.rs `turn_pose`).
+    states = {s['name']: s for s in npcs._fsms(sc, npc_gid)['Conversation Control'][1]['states']}
+    face = {s: [(k, _plain(a.get('clipName', a.get('frame')))) for k, a in _actions(states[s])
+                if k in ('Tk2dPlayAnimation', 'Tk2dPlayFrame')] for s in ('Face Right', 'Face Left')}
+    if face != {'Face Right': [('Tk2dPlayAnimation', 'Idle')],
+                'Face Left': [('Tk2dPlayAnimation', 'Turn Left'), ('Tk2dPlayFrame', 4)]}:
+        raise ValueError(f'Elderbug faces the Knight with {face}')
     return rows
 
 
@@ -418,8 +432,9 @@ def main():
         'rows': rows, 'refused': refused, 'bench_markers': benches, 'credits': credits,
         'limitations': [
             'Reminder boxes test the hero body against the trigger box only (Trigger2dEvent on any collider of the hero)',
-            'Elderbug: the first-call and walked-past voices and their PlayerData play; his Turn Left/Right, Idle Left, '
-            'Reach and Reach To Idle clips (about 21 new sprites) are not cooked, so he stays in Idle',
+            'Elderbug: the first-call and walked-past voices and their PlayerData play, and Turn Range turns him '
+            '(Turn Left / Turn Right, and Conversation Control\'s Face Left / Face Right as a talk ends); Call Range\'s '
+            'Reach and Reach To Idle clips are not cooked, so he does not reach out',
             'The interact reminders listen for an entry (Trigger2dEvent ENTER): a Knight already inside when Town\'s '
             'title wait ends gets no reminder until he leaves and comes back, as in the source',
             'Crossroads_ShamanTemple Death Respawn Trigger 1 is refused: its collider is off until shaman > 5 (Trigger Activate), which the first part never reaches',

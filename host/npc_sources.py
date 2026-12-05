@@ -33,6 +33,9 @@ from npcs import DEACTIVATORS, playerdata_defaults, _ancestors
 # The three guest animation slots one cooked clip base indexes, in this order,
 # so one payload word binds all of them.
 NPC_SLOTS = ('idle', 'talk left', 'talk right')
+# Two more for an NPC whose `Turn Range` turns him (host/scene_triggers.py `elderbug_ranges`): the clips its `In` and
+# `Out` play, after the three above. game/src/scene_triggers.rs `turn_pose` picks them.
+TURN_SLOTS = ('turn left', 'turn right')
 # (scene, object) -> the source clip each slot plays. Present on a fresh save
 # with the gates activation.py evaluates, standing in its own default clip, and
 # with a conversation chain npcs.py can decide end to end.
@@ -46,8 +49,12 @@ NPC_SLOTS = ('idle', 'talk left', 'talk right')
 # is 358 KB before any NPC art against the 384 KB staging budget, and his
 # three clips cook to 59,660 texel bytes (29 frames); `Idle` alone is 9 frames
 # and fits. His `Talk L` / `Talk R` (chosen by `Check Direction`) are not cooked.
+#
+# Elderbug's `Turn Range` plays `Turn Left` as the Knight comes in and `Turn Right` as he leaves (TURN_SLOTS). Both are
+# LoopSection clips from frame 4, which loop his `Idle Left` and `Idle` frames, so they cost the four turning frames
+# each and the six `Idle Left` ones; `Idle Left` itself is not needed.
 ADMITTED = {
-    ('Town', 'Elderbug'): ('Idle', 'Talk Left', 'Talk Right'),
+    ('Town', 'Elderbug'): ('Idle', 'Talk Left', 'Talk Right', 'Turn Left', 'Turn Right'),
     ('Crossroads_45', 'Miner'): ('Idle', 'Talk', 'Talk'),
     ('Crossroads_33', 'Cornifer'): ('Idle', 'Idle', 'Idle'),
     # Cornifer in Greenpath: the same object, art library, scale and FSM template as the Crossroads one (host/cornifer.py
@@ -256,6 +263,8 @@ def npc_sources(scene_name, sc, activation):
         binding = ADMITTED.get((scene_name, go['m_Name']))
         if binding is None or not sc.active(gid):
             continue
+        if len(binding) not in (len(NPC_SLOTS), len(NPC_SLOTS) + len(TURN_SLOTS)):
+            raise ValueError(f'{go["m_Name"]} binds {len(binding)} clips, not the talk slots with or without the turn ones')
         control = _fsm(sc, gid, CONTROL_FSM)
         if control is None or _fsm(sc, gid, CONVO_FSM) is None:
             continue
@@ -293,7 +302,7 @@ def npc_sources(scene_name, sc, activation):
             'prompt': prompt,
             'default_clip': binding[0],
             'plays_automatically': bool(animator['playAutomatically']),
-            'clips': list(binding), 'slots': list(NPC_SLOTS), 'gates': gates,
+            'clips': list(binding), 'slots': list(NPC_SLOTS + TURN_SLOTS)[:len(binding)], 'gates': gates,
             'limitations': limitations,
         })
     return result
@@ -338,7 +347,7 @@ def _compose(images):
 
 
 def append_npc_art(source, sc, npcs, atlas, frames, clips):
-    """Append each NPC's three clips to one room bank, in NPC_SLOTS order.
+    """Append each NPC's clips to one room bank, in NPC_SLOTS order (then TURN_SLOTS when it binds them).
 
     A binding may name the same source clip twice; the atlas keys its images by
     sprite, so the second slot costs frame records and no texture.

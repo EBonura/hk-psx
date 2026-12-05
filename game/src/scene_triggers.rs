@@ -6,7 +6,8 @@
 //!   a PlayerData answer, and Town's waits out the area title and 3.5 s more.
 //! * `RespawnTrigger` boxes move the death respawn (`SetBenchRespawn`): type 0 wakes on the ground at
 //!   the marker, type 1 asleep on the bench there; a single-use one keeps its `Activated`.
-//! * Elderbug's `Turn Range` calls out the first time (`elderbugFirstCall`) and his `Call Range` sets
+//! * Elderbug's `Turn Range` turns him to the Knight (`turn_pose`), calls out the first time
+//!   (`elderbugFirstCall`), and his `Call Range` sets
 //!   `elderbug` to 1 when the Knight walks on past him unmet, which his `Meeting Choice` reads.
 //!
 //! Beside them: each bench's `Rest` marker point and the opening gameplay credits over King's Pass
@@ -83,7 +84,18 @@ struct State {
     credits: Option<u16>,
     previous_bits: u16,
     health: u16,
+    /// The clip slot a `Turn Range` last played on its NPC (`TURN_LEFT`, `TURN_RIGHT`, or 0 for `Idle`), `NO_TURN`
+    /// while it has played none this visit; ticks since, and whether it started at the clip's loop section.
+    turn: u8,
+    turn_age: u32,
+    turn_held: bool,
+    /// The `Turn Range` NPC was speaking last tick.
+    turn_spoke: bool,
 }
+const NO_TURN: u8 = u8::MAX;
+/// host/npc_sources.py `TURN_SLOTS`, after the idle and the two talk slots.
+const TURN_LEFT: u8 = 3;
+const TURN_RIGHT: u8 = 4;
 static mut STATE: State = State {
     scene: usize::MAX,
     inside: 0,
@@ -94,6 +106,10 @@ static mut STATE: State = State {
     credits: None,
     previous_bits: 0,
     health: 0,
+    turn: NO_TURN,
+    turn_age: 0,
+    turn_held: false,
+    turn_spoke: false,
 };
 fn state() -> &'static mut State {
     unsafe { &mut *(&raw mut STATE) }
@@ -152,6 +168,8 @@ pub struct Inputs {
     pub max_health: u16,
     pub soul: u16,
     pub focus_cost: u16,
+    /// The NPC in conversation (dialogue.rs `npc_speaking`).
+    pub speaking: Option<u32>,
 }
 /// A respawn trigger moved the death respawn: the point, facing, region slot, and whether he wakes on the
 /// ground (type 0) rather than on the bench there.
@@ -180,6 +198,10 @@ pub fn tick(i: &Inputs) -> Option<Respawn> {
             credits: None,
             previous_bits: i.bits,
             health: i.health,
+            turn: NO_TURN,
+            turn_age: 0,
+            turn_held: false,
+            turn_spoke: false,
         };
         // OpeningGameplayCredits.Start: once a save, as the scene starts.
         if i.scene == CREDITS_SCENE && !pd::store().flag(pd::OPENING_CREDITS_PLAYED) {
@@ -190,6 +212,7 @@ pub fn tick(i: &Inputs) -> Option<Respawn> {
     if i.paused {
         return None;
     }
+    s.turn_age = s.turn_age.saturating_add(1);
     let pressed = i.bits & !s.previous_bits;
     s.previous_bits = i.bits;
     if let Some(age) = s.credits {
@@ -238,6 +261,7 @@ pub fn tick(i: &Inputs) -> Option<Respawn> {
         let b = t.bounds;
         let inside = b[0] <= body[2] && b[2] >= body[0] && b[1] <= body[3] && b[3] >= body[1];
         let entered = inside && s.inside & bit == 0;
+        let left = !inside && s.inside & bit != 0;
         s.inside = if inside { s.inside | bit } else { s.inside & !bit };
         if s.inert & bit != 0 {
             continue;
@@ -287,6 +311,25 @@ pub fn tick(i: &Inputs) -> Option<Respawn> {
                 });
             }
             TURN => {
+                // `In` plays `Turn Left` as the Knight comes in, `Out` `Turn Right` as he leaves. Conversation Control
+                // takes the clip while he speaks, and as the talk ends `Check Direction 2` faces him to the Knight:
+                // `Face Right` plays `Idle`, `Face Left` `Turn Left` from frame 4, its loop section.
+                let speaking = i.speaking == Some(t.a as u32);
+                let pose = if entered {
+                    Some((TURN_LEFT, false))
+                } else if left {
+                    Some((TURN_RIGHT, false))
+                } else if s.turn_spoke && !speaking {
+                    Some(if i.hero_x >= t.b { (0, false) } else { (TURN_LEFT, true) })
+                } else {
+                    None
+                };
+                s.turn_spoke = speaking;
+                if let Some((slot, held)) = pose {
+                    s.turn = slot;
+                    s.turn_age = 0;
+                    s.turn_held = held;
+                }
                 // `First Call?`: once a save, unless he has been below already.
                 if entered
                     && !pd::store().flag(pd::ELDERBUG_FIRST_CALL)
@@ -314,6 +357,13 @@ pub fn tick(i: &Inputs) -> Option<Respawn> {
         }
     }
     respawn
+}
+/// The clip slot, age and loop-section start of the pose a `Turn Range` left NPC `source_id` in this visit, or None
+/// while none has played (he stands in his default clip). A pause stops the age, as timeScale 0 does.
+pub fn turn_pose(source_id: u32) -> Option<(usize, u32, bool)> {
+    let s = state();
+    let owns = TRIGGERS.iter().any(|t| t.scene == s.scene && t.kind == TURN && t.a as u32 == source_id);
+    (owns && s.turn != NO_TURN).then_some((s.turn as usize, s.turn_age, s.turn_held))
 }
 fn voice(event: u8) {
     if crate::scene_sfx::resident(event) {
