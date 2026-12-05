@@ -709,6 +709,11 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
             .iter()
             .find(|s| s.name == "HK_FX_PACK_SECTORS")
             .ok_or("HK_FX_PACK_SECTORS symbol")?;
+        // Both live in `.data`: a `.bss` symbol has no bytes in the image, so a write there lands on whatever the link
+        // loads over `.bss` (the boot code) and `_start` clears the value anyway.
+        if packs.section != symbol.section {
+            return Err("HK_FX_PACK_SECTORS is not in HK_FX_FIT's section (.data)".into());
+        }
         if (packs.bytes as usize) < FX_FIT_PACKS {
             return Err("HK_FX_PACK_SECTORS capacity".into());
         }
