@@ -488,6 +488,8 @@ fn stored_fnv(c: usize) -> u32 {
 /// Pool bytes a fetch of chunk `c` reserves: its packages, plus LZ4's
 /// in-place margin when it ships compressed (host/code_modules.py
 /// `art_reserve`, which checked the decode fits).
+#[inline(never)]
+#[cfg_attr(target_arch = "mips", optimize(size))]
 fn reserve_bytes(c: usize) -> u32 {
     let (raw, stored) = (chunk_len(c), stored_len(c));
     if stored == 0 {
@@ -543,11 +545,18 @@ const fn window_of(address: u32) -> u32 {
 /// (`disc::Spill`): offset and length, length 0 when nothing is lent. Allocation steers around
 /// it while anything else is free, and takes it back (stopping the reads into it) when not.
 static mut CLAIM: (u32, u32) = (0, 0);
+/// A background install's offset and length while it copies in, length 0 when none is. Its module is not resident
+/// until it binds, so allocation does not see these bytes: pool fetches and lent reads wait until it is done (12-05: an
+/// art fetch landed on the Toll module while it copied in, the Toll bound over the art, and the first Toll call ran it).
+static mut INSTALLING: (u32, u32) = (0, 0);
 /// Lend the pool's top `bytes` if no resident module or pending read sits there.
 #[inline(never)]
 #[cfg_attr(target_arch = "mips", optimize(size))]
 pub fn claim_top(bytes: u32) -> Option<*mut u32> {
     let at = (POOL_BYTES as u32).checked_sub(bytes)?;
+    if unsafe { INSTALLING.1 } != 0 {
+        return None;
+    }
     if unsafe { CLAIM.1 } != 0 {
         return (unsafe { CLAIM } == (at, bytes))
             .then(|| core::ptr::with_exposed_provenance_mut::<u32>(pool() + at as usize));
@@ -573,6 +582,9 @@ pub fn pool_has_room(bytes: u32) -> bool {
     let Some(at) = (POOL_BYTES as u32).checked_sub(bytes) else {
         return false;
     };
+    if unsafe { INSTALLING.1 } != 0 {
+        return false;
+    }
     for (m, s) in slots().iter().enumerate() {
         if is_resident(m) && s.offset < at + bytes && at < s.offset + s.bytes {
             return false;
@@ -878,8 +890,8 @@ impl Install {
 }
 fn begin(pkg: Package, keep: Mods) -> Option<Install> {
     let at = allocate((pkg.words * 4) as u32, keep)?;
-    // Reserve the bytes now: mark nothing resident until bound, but keep the
-    // slot so a second allocation does not reuse them.
+    // Nothing is resident until bound: a gate install runs to the end before the next placement, and a background one
+    // holds pool fetches and lent reads off until it binds (`INSTALLING`).
     Some(Install {
         module: pkg.module,
         at,
@@ -943,6 +955,9 @@ fn abort_background() {
         }
     }
     *bg() = Bg::Idle;
+    unsafe {
+        INSTALLING = (0, 0);
+    }
 }
 
 /// Once per frame. While the drive prefetches the group of the gate the
@@ -1033,6 +1048,9 @@ pub fn service() {
     }
 }
 fn next_background(scene: usize, gen: u32, chunk: &[u32]) {
+    unsafe {
+        INSTALLING = (0, 0);
+    }
     let want = scene_modules(scene).and(CODE_MASK);
     let missing = code_missing(scene);
     let Some(m) = (0..CODE_MODULES).find(|&m| missing.test(m)) else {
@@ -1044,7 +1062,12 @@ fn next_background(scene: usize, gen: u32, chunk: &[u32]) {
     };
     // Never evict the room the Knight is in, nor what this room needs.
     match find(chunk, m).and_then(|p| begin(p, unsafe { PINNED }.or(want))) {
-        Some(job) => *bg() = Bg::Install { scene, gen, job },
+        Some(job) => {
+            unsafe {
+                INSTALLING = (job.at, (job.pkg.words * 4) as u32);
+            }
+            *bg() = Bg::Install { scene, gen, job }
+        }
         None => {
             unsafe {
                 HK_MODULE_BG_NOROOM = HK_MODULE_BG_NOROOM.saturating_add(1);
@@ -1150,7 +1173,12 @@ pub fn admit(scene: usize, chunk: impl FnOnce() -> Option<&'static [u8]>) -> boo
         return false;
     }
     // True only once every wanted module is resident.
-    if !install_missing(want, words) {
+    let ok = install_missing(scene, want, words);
+    // Free the art's place `install_missing` held: the gate's art read plans its own.
+    if pf().state == Pf::Idle {
+        release();
+    }
+    if !ok {
         return false;
     }
     unsafe {
@@ -1193,7 +1221,17 @@ const INSTALL_STEP: usize = 4096;
 // Out of line and at size (dev 8 MiB fit, 12-05): gate-time only, its cost is the copy and fix-ups.
 #[inline(never)]
 #[cfg_attr(target_arch = "mips", optimize(size))]
-fn install_missing(want: Mods, words: &[u32]) -> bool {
+fn install_missing(scene: usize, want: Mods, words: &[u32]) -> bool {
+    // The room's own art is read after the gate (`admit_art`), but takes its place here, in size order among the code,
+    // held as the reservation (the pool fetch is idle) until the code is in; `admit` frees it. Placed after the code it
+    // found the code spread over what earlier rooms left (12-05: the False Knight's husks found no place in his arena and
+    // his minions never came). Not held after a restart: the build proves the code packs alone.
+    let mut art = match art_chunk(scene) {
+        Some(c) if pf().state == Pf::Idle && art_missing(scene) => {
+            reserve_bytes(c)
+        }
+        _ => 0,
+    };
     let mut restarted = false;
     loop {
         let missing = want.and_not(resident());
@@ -1204,12 +1242,24 @@ fn install_missing(want: Mods, words: &[u32]) -> bool {
             fail(AdmitFail::NotInChunk);
             return false;
         };
+        if art > (pkg.words * 4) as u32 {
+            if let Some(at) = allocate_in(art, unsafe { PINNED }, false) {
+                unsafe {
+                    RESERVE = (at, art);
+                }
+            }
+            art = 0;
+        }
         let Some(mut job) = begin(pkg, want) else {
             if restarted {
                 fail(AdmitFail::NoPlace);
                 return false;
             }
             restarted = true;
+            art = 0;
+            if pf().state == Pf::Idle {
+                release();
+            }
             for r in 0..MODULE_COUNT {
                 if is_resident(r) {
                     evict(r);
@@ -1326,7 +1376,7 @@ pub fn plan_code(scene: usize) {
     }
 }
 fn plan(kind: Kind, scene: usize, c: usize, gate: bool) {
-    if unsafe { PF_GAVE_UP } == (kind as u8, scene) {
+    if unsafe { PF_GAVE_UP } == (kind as u8, scene) || unsafe { INSTALLING.1 } != 0 {
         return;
     }
     let bytes = reserve_bytes(c);
@@ -1676,7 +1726,9 @@ pub fn art_begin(scene: usize) -> bool {
 /// The end of an admission: the room's art, if any is not resident yet,
 /// landed (or read now) and installed, so the props are there on the first
 /// faded-in frame. False when it could not be installed.
+// At size (dev 8 MiB fit, 12-05): gate-time only, its cost is the read.
 #[inline(never)]
+#[cfg_attr(target_arch = "mips", optimize(size))]
 pub fn admit_art(scene: usize) -> bool {
     if !art_missing(scene) {
         return true;
