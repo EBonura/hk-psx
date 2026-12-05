@@ -33,9 +33,29 @@ hold right for 61
 wait 6
 wait until HK_WALK_READY == 1 timeout 300
 end
+include moss-knight-defs.walk
 # The tier's awake Moss Knight (GO 915, patrolling from x 32.25) stands where the hop lands: the Knight fights it out on the tier
 # (east of x 16, which leaves the dormant knight at x 7.6 asleep) before going on.
 loop c21-moss-knight until expr !any(i in 0..33: let ax = i32($row), ay = i32($row + 4) in $live && ax != 2147483647 && ax >= 1048576 && ax <= 2899968 && ay >= 1572864 && ay <= 1966080) || u32(HK_DEATHS) > 0 max 400 timeout 18000
+# Low on masks with the Knight near him: walk off him (or jump over him from a floor's end), then Focus once he is 9 units away.
+if expr $mk_low && $mk_r9 && i32(HK_PLAYER_X) - 1048576 > 196608
+hold left until expr !$mk_r9 || i32(HK_PLAYER_X) <= 1114112 || (u32(HK_INPUT_POLLS) & 127) == 0 timeout 200
+end
+if expr $mk_low && $mk_l9 && 2899968 - i32(HK_PLAYER_X) > 196608
+hold right until expr !$mk_l9 || i32(HK_PLAYER_X) >= 2834432 || (u32(HK_INPUT_POLLS) & 127) == 0 timeout 200
+end
+if expr $mk_low && $mk_r9 && i32(HK_PLAYER_X) - 1048576 <= 196608
+hold left+cross for 24
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr $mk_low && $mk_l9 && 2899968 - i32(HK_PLAYER_X) <= 196608
+hold right+cross for 24
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr $mk_focus
+hold circle until expr !$mk_keep timeout 360
+wait until HK_FOCUS_LOCKED == 0 timeout 120
+end
 fight 1 16.0 44.25
 wait 2
 end
