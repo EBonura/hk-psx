@@ -121,6 +121,22 @@ def recognize(sc, actor):
         trigger_q16 = [round((offset['x'] - size['x'] / 2) * 65536), round((offset['y'] - size['y'] / 2) * 65536),
                        round((offset['x'] + size['x'] / 2) * 65536), round((offset['y'] + size['y'] / 2) * 65536)]
     rotation_q16 = _rotation_q16(sc, gid, row.get('turns', False), row.get('scaled', False))
+    # `sprite_child`: the tk2dSprite and its animator are on a child seated on the object (unturned, scale 1, at its origin), so
+    # the object's transform is the sprite's; its tree turns that child (the guest draws by it). The art cook reads them from
+    # the actor record.
+    if row.get('sprite_child'):
+        if row['sprite_child'] not in children:
+            raise ValueError(f'{row["name"]}: missing child {row["sprite_child"]}')
+        kid, tid = children[row['sprite_child']]
+        local = sc.transforms[tid]
+        if not sc.active(kid) or local['m_LocalScale'] != {'x': 1., 'y': 1., 'z': 1.} \
+                or local['m_LocalRotation'] != {'x': 0., 'y': 0., 'z': 0., 'w': 1.} \
+                or local['m_LocalPosition']['x'] != 0 or local['m_LocalPosition']['y'] != 0:
+            raise ValueError(f'{row["name"]}: the {row["sprite_child"]} child is not seated on the actor')
+        for component_id, kind, component in _component_records(sc, kid):
+            if kind in ('tk2dSprite', 'tk2dSpriteAnimator'):
+                actor[kind] = component
+                actor[kind + '_source'] = sc.sid(component_id)
     animator = actor.get('tk2dSpriteAnimator')
     sprite = actor.get('tk2dSprite')
     if animator is None or sprite is None or sprite['_scale'] != {'x': 1., 'y': 1., 'z': 1.}:

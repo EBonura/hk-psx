@@ -213,9 +213,12 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     } else if op == transform::SET_ROTATION {
         // SetRotation [gameObject, quaternion, vector, xAngle, yAngle, zAngle, space]: the actor's z angle (`Env::rotation`)
         // from the vector, then zAngle, when set (DoSetRotation, IL: the quaternion and x, y are not kept; the actor turns
-        // about z only). Other objects are not turned on this tier.
+        // about z only). On the child that carries the sprite (`Env::art`) it turns the drawn art instead; other objects are
+        // not turned on this tier.
         let b = c.skip();
-        if c.target() == ENT_SELF {
+        let t = c.target();
+        let art = t != ENT_SELF && t == c.env().art;
+        if t == ENT_SELF || art {
             let mut z = None;
             if !c.is_none(b + 1) {
                 z = Some(c.comp(b + 1, 2));
@@ -224,7 +227,12 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
                 z = Some(c.fixed(b + 4));
             }
             if let Some(z) = z {
-                c.env().rotation = euler(z);
+                let e = c.env();
+                if art {
+                    e.art_rotation = euler(z);
+                } else {
+                    e.rotation = euler(z);
+                }
             }
         }
         r_stateless(c.flags)
@@ -680,9 +688,9 @@ fn accelerate_velocity(c: &mut Ctx<'_, '_>) -> u16 {
 
 /// Rotate [gameObject, vector, xAngle, yAngle, zAngle, space, perSecond]: Transform.Rotate by the angles (the vector when it
 /// is set), times the frame time with perSecond (DoRotate, IL). Without everyFrame it rotates on entry and finishes; with it,
-/// it waits for the update and never finishes (OnEnter, OnUpdate). The light tier keeps the actor's z rotation alone, so only
-/// the z angle of a Rotate on the actor itself is applied; another object's turn is not modelled. The cook refuses a fixed or
-/// late Rotate.
+/// it waits for the update and never finishes (OnEnter, OnUpdate). The light tier keeps the actor's z rotation and its sprite
+/// child's (`Env::art`), so only the z angle of a Rotate on one of those is applied; another object's turn is not modelled.
+/// The cook refuses a fixed or late Rotate.
 #[inline(never)]
 fn rotate(c: &mut Ctx<'_, '_>) -> u16 {
     let every = c.flags & hk_format::fsm3::F_UPDATE != 0;
@@ -690,14 +698,20 @@ fn rotate(c: &mut Ctx<'_, '_>) -> u16 {
         return R_CONT;
     }
     let b = c.skip();
-    if c.target() == ENT_SELF {
+    let t = c.target();
+    let art = t != ENT_SELF && t == c.env().art;
+    if t == ENT_SELF || art {
         // The vector when it is set, then each angle that is set over it (a None angle reads 0).
         let mut z = if !c.is_none(b + 3) || c.is_none(b) { c.fixed(b + 3) } else { c.comp(b, 2) };
         if c.bit(b + 5) {
             z = psx_math::int32::mul_div_i32(z, c.env().dt_scaled, 60 << 16);
         }
         let e = c.env();
-        e.rotation = (e.rotation + z).rem_euclid(360 << 16);
+        if art {
+            e.art_rotation = (e.art_rotation + z).rem_euclid(360 << 16);
+        } else {
+            e.rotation = (e.rotation + z).rem_euclid(360 << 16);
+        }
     }
     if every {
         R_CONT

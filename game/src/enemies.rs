@@ -950,8 +950,12 @@ struct FsmRuntime {
     vel: [i32; 2],
     scale_x: i32,
     fixed_acc: u8,
-    /// The sides (CheckCollisionSide bits) the last move of a body under gravity stopped on.
+    /// The sides (CheckCollisionSide bits: up 1, right 2, down 4, left 8) the last move of a body under gravity touched, and of
+    /// those the ones the move before did not (OnCollisionEnter2D's).
     contacts: u8,
+    contacts_enter: u8,
+    /// The z rotation of the child that carries the sprite (`fsm_actor::turns_art`), Q16.16 degrees: the draw turns by it.
+    art_rotation: i32,
     /// What the trees switched on the object (`FSM_HIDDEN`, `FSM_NO_COLLIDER`, `FSM_KINEMATIC`): a MeshRenderer that is off
     /// draws nothing, a Collider2D that is off is neither hit nor hits, a kinematic body moves by its velocity alone.
     switched: u8,
@@ -982,6 +986,7 @@ impl FsmRuntime {
         if let Some(r) = out.recoil_speed {
             self.recoil_speed = r;
         }
+        self.art_rotation = out.art_rotation;
     }
     fn clip_id(&self, spec: &ActorSpec) -> u16 {
         let ActorController::FsmActor { clips, .. } = spec.controller else {
@@ -996,6 +1001,9 @@ impl FsmRuntime {
 pub static mut HK_FSM_ACTOR_PLAY: u32 = 0;
 #[no_mangle]
 pub static mut HK_FSM_ACTOR_SHOTS: u32 = 0;
+/// Moves after which a compact-tier body under gravity touched a side it was not touching (walk-grass-hopper-tree).
+#[no_mangle]
+pub static mut HK_FSM_ACTOR_CONTACTS: u32 = 0;
 /// The room edges of the actor being stepped (`advance_in_view`), which the compact tier's RayCast2d casts against.
 static mut FSM_TERRAIN: (*const [i32; 4], usize) = (core::ptr::null(), 0);
 fn fsm_terrain() -> &'static [[i32; 4]] {
@@ -4592,8 +4600,10 @@ impl Actor {
                 scale_x: ONE,
                 fixed_acc: 0,
                 contacts: 0,
+                contacts_enter: 0,
+                art_rotation: 0,
                 switched: 0,
-                gravity_scale: ONE,
+                gravity_scale: hk_sim::fsm_actor::gravity_scale(family),
                 recoil_speed: -1,
                 attack_direction: 0,
             });
@@ -4617,8 +4627,10 @@ impl Actor {
             scale_x: ONE,
             fixed_acc: 0,
             contacts: 0,
+            contacts_enter: 0,
+            art_rotation: 0,
             switched: 0,
-            gravity_scale: ONE,
+            gravity_scale: hk_sim::fsm_actor::gravity_scale(family),
             recoil_speed: -1,
             attack_direction: 0,
         };
@@ -4675,6 +4687,8 @@ impl Actor {
             fixed_steps,
             contacts: f.contacts,
             attack_direction: f.attack_direction,
+            contacts_enter: f.contacts_enter,
+            art_rotation: f.art_rotation,
         };
         let out = if f.started {
             f.fsm.tick(senses)
@@ -4734,17 +4748,42 @@ impl Actor {
                 self.spawn_state = SpawnState::Ready;
             }
             let before = body.x;
+            let rising = body.vy > 0;
             body.step(p, vx.signum(), false, count, edge);
-            // CheckCollisionSide: a horizontal move the terrain cut short touched the wall on that side (right 2, left 8).
+            // CheckCollisionSide: a horizontal move the terrain cut short touched the wall on that side (right 2, left 8); a
+            // body standing on a floor touches down (4), and a rise a ceiling stopped touched up (1).
             let want = vx.signum() * (vx.abs() / 60);
-            let contacts = if want != 0 && body.x - before != want { if want > 0 { 2 } else { 8 } } else { 0 };
+            let mut contacts = if want != 0 && body.x - before != want { if want > 0 { 2 } else { 8 } } else { 0 };
+            if body.grounded {
+                contacts |= 4;
+            } else if rising && body.vy == 0 {
+                // A rise that stopped is a roof only when an edge lies along the box's top (an apex can also read zero).
+                let (top, hw) = (body.y + p.top, p.half_width);
+                let roof = (0..count).any(|i| {
+                    let [x0, y0, x1, y1] = edge(i);
+                    if x0 == x1 || body.x + hw <= x0.min(x1) || body.x - hw >= x0.max(x1) {
+                        return false;
+                    }
+                    let x = body.x.clamp(x0.min(x1), x0.max(x1));
+                    let h = if y0 == y1 { y0 } else { y0 + psx_math::int32::mul_div_i32(x - x0, y1 - y0, x1 - x0) };
+                    (h - top).abs() <= ONE / 32
+                });
+                if roof {
+                    contacts |= 1;
+                }
+            }
             self.vy = body.vy;
             self.grounded = body.grounded;
             self.x = body.x - offset;
             self.y = body.y;
             if let Runtime::FsmActor(f) = &mut self.runtime {
                 f.vel[1] = body.vy;
+                f.contacts_enter = contacts & !f.contacts;
                 f.contacts = contacts;
+                // SAFETY: single-threaded; a probe the walks read.
+                if f.contacts_enter != 0 {
+                    unsafe { HK_FSM_ACTOR_CONTACTS = HK_FSM_ACTOR_CONTACTS.wrapping_add(1) }
+                }
             }
             assert!(self.x.abs() < 512 * ONE && self.y.abs() < 512 * ONE, "enemy left validated Q16 scene bounds");
         }
@@ -4834,7 +4873,11 @@ impl Actor {
         if self.health.dead && hk_sim::fsm_actor::death(f.family).is_none() {
             return None;
         }
-        let turn = if hk_sim::fsm_actor::turns(f.family) { f.fsm.rotation() } else { self.spawn_quarter as i32 * 90 * ONE };
+        let mut turn = if hk_sim::fsm_actor::turns(f.family) { f.fsm.rotation() } else { self.spawn_quarter as i32 * 90 * ONE };
+        // A sprite on a child the tree turns (the Grass Hopper's): the child's turn over the object's.
+        if hk_sim::fsm_actor::turns_art(f.family) {
+            turn = (turn + f.art_rotation).rem_euclid(360 * ONE);
+        }
         Some((f.clip_id(spec), f.animation_tick, turn, if f.scale_x < 0 { 1 } else { -1 }))
     }
     fn vengefly_senses(

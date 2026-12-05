@@ -227,6 +227,10 @@ pub struct Env {
     /// The actor's z rotation, Q16.16 degrees in [0, 360) as Unity's `eulerAngles.z` reads it: GetRotation reads it,
     /// iTweenRotateTo, LookAt2dGameObjectSmooth and RotateTo turn it.
     pub rotation: i32,
+    /// The child that carries the actor's sprite (`ENT_SELF` when the actor carries it itself, NONE8 for none named) and its
+    /// local z rotation (Q16.16 degrees in [0, 360)): SetRotation and Rotate on that child turn the drawn art, not the body.
+    pub art: u8,
+    pub art_rotation: i32,
     /// The actor's children the tree names, as `(entity handle, local x, local y)` in the actor's unturned frame (Q16.16),
     /// `point_count` of them; null when the tree names none. `position_of` mirrors them by the scales and turns them by `rotation`.
     pub points: *const (u8, [i32; 2]),
@@ -479,6 +483,8 @@ impl Env {
             pd: core::ptr::null_mut(),
             pd_writes: 0,
             rotation: 0,
+            art: NONE8,
+            art_rotation: 0,
             points: core::ptr::null(),
             point_count: 0,
             kids: core::ptr::null_mut(),
