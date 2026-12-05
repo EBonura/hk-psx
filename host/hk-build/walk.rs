@@ -339,8 +339,29 @@ fn options(tokens: &[&str]) -> Result<BTreeMap<String, u64>> {
     Ok(found)
 }
 
-/// Compile a walk script into the TOML journey for the disc in `setup`.
+/// How a script's steps meet the game before any `sync` directive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartSync {
+    /// Steps count emulator frames.
+    Frame,
+    /// Steps act on the game's own pad polls (`sync = "poll"`).
+    Poll,
+}
+
+impl StartSync {
+    /// `HK_WALK_SYNC=poll` turns poll sync on for every script (a planner run or a whole validate).
+    pub fn from_env() -> Self {
+        if std::env::var("HK_WALK_SYNC").is_ok_and(|v| v == "poll") { StartSync::Poll } else { StartSync::Frame }
+    }
+}
+
+/// Compile a walk script into the TOML journey for the disc in `setup`, starting in the sync `HK_WALK_SYNC` names.
 pub fn compile(text: &str, setup: &Setup) -> Result<String> {
+    compile_from(text, setup, StartSync::from_env())
+}
+
+/// Compile a walk script whose steps start in `start` sync (the `sync` directive changes it per script).
+pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<String> {
     let text = macros(text)?;
     let text = definitions(&text)?;
     let text = text.as_str();
@@ -349,8 +370,7 @@ pub fn compile(text: &str, setup: &Setup) -> Result<String> {
     let mut title = None;
     let mut card = None;
     let mut max_ticks = 3_000_000u64;
-    // HK_WALK_SYNC=poll turns it on for every script (a planner run or a whole validate), the `sync` directive per script.
-    let mut sync = std::env::var("HK_WALK_SYNC").is_ok_and(|v| v == "poll");
+    let mut sync = start == StartSync::Poll;
     let mut body = String::new();
     // Blocks of the loops written so far (top level of the journey), and the loops still open: (name, until, max, timeout, outer body).
     let mut blocks = String::new();
@@ -1308,10 +1328,16 @@ fn options_of(tokens: &[&str], allowed: &[(&str, &str)]) -> Result<BTreeMap<Stri
 mod tests {
     use super::*;
 
+    /// Frame sync at the start whatever `HK_WALK_SYNC` says (the build runs the tests with it set to poll).
     fn compile_text(text: &str) -> Result<String> {
-        compile(
+        compile_text_from(text, StartSync::Frame)
+    }
+
+    fn compile_text_from(text: &str, start: StartSync) -> Result<String> {
+        compile_from(
             text,
             &Setup { disc: Path::new("/d.cue"), symbols: Path::new("/g.map"), cards: Path::new("/cards") },
+            start,
         )
     }
 
@@ -1511,11 +1537,12 @@ mod tests {
 
     #[test]
     fn sync_poll_marks_the_steps_after_it() {
-        let toml = compile_text("name t\nwait 3\nsync poll\nwait 4\nhold right for 2\nwait until HK_GAME_MODE == 1\npress cross\nsync frame\nwait 5\n").unwrap();
-        let from_env = std::env::var("HK_WALK_SYNC").is_ok_and(|v| v == "poll");
-        // wait 3 only when the environment turned it on for the whole script; the four steps after the directive always; `sync frame` ends it.
-        let marked = toml.matches("sync = \"poll\"").count();
-        assert_eq!(marked, if from_env { 5 } else { 4 }, "{toml}");
+        let script = "name t\nwait 3\nsync poll\nwait 4\nhold right for 2\nwait until HK_GAME_MODE == 1\npress cross\nsync frame\nwait 5\n";
+        // wait 3 only when the script starts in poll sync; the four steps after the directive always; `sync frame` ends it.
+        let toml = compile_text(script).unwrap();
+        assert_eq!(toml.matches("sync = \"poll\"").count(), 4, "{toml}");
+        let toml = compile_text_from(script, StartSync::Poll).unwrap();
+        assert_eq!(toml.matches("sync = \"poll\"").count(), 5, "{toml}");
         assert!(compile_text("name t\nsync sideways\n").unwrap_err().contains("sync"));
         // A probe or check between two synchronous steps is taken where the previous step ended (it must not move the chain by a poll).
         let toml = compile_text("name t\nsync poll\nprobe p x\ncheck c x ge 0\n").unwrap();
