@@ -9,7 +9,7 @@ include title-continue.walk
 wait until HK_WALK_READY == 1 timeout 900
 check dirtmouth HK_CHEATS == 0 ; HK_FX_RAISED == 0 ; HK_FX_LATE == 0
 press start rest 3
-repeat 2 press up rest 3
+repeat 3 press up rest 3                       # Resume wraps to Quit to Menu, then Charms, then Cheats (12-05: was 2, from before Quit to Menu)
 press cross rest 3
 repeat 6 press down rest 3                     # the Wings row
 press right rest 3

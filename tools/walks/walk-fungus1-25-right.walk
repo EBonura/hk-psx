@@ -8,14 +8,17 @@ sync poll
 # (89.5, 10.40), Fungus1_04 left1 at (0.5, 5.40).
 def in_f04 u32(HK_AMBIENCE_SCENE) == 62
 def in_f25 u32(HK_AMBIENCE_SCENE) == 75
+# 12-05: the arrival checks are where the side-gate walk-in leaves him (great_door ENTRY lead 12 + walk 28 ticks, 3.87 units in
+# from the gate's arrival point, as walk-fungus1-03-left checks), not the arrival point itself; and `show`, not `probe`, for the
+# gate figures (a probe fails on purpose). Written before any disc could load these cards, never run until then.
 card f25-from-04.mcd
 include title-continue.walk
 check start expr $in_f04 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 hold left until expr $in_f25 timeout 900
 wait until HK_WALK_READY == 1 timeout 900
-check in-25-from-04 x between 88 90 ; y between 10.2 10.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
-probe gate-04-25 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+check in-25-from-04 x between 85.0 86.3 ; y between 10.2 10.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+show gate-04-25 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
 hold right until expr $in_f04 timeout 900
 wait until HK_WALK_READY == 1 timeout 900
-check back-in-04 x between 0 2 ; y between 5.2 5.6 ; HK_DEATHS == 0
-probe gate-25-04 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+check back-in-04 x between 3.8 5.0 ; y between 5.2 5.6 ; HK_DEATHS == 0
+show gate-25-04 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS

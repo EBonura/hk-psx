@@ -5,14 +5,17 @@ sync poll
 # f34-from-11.mcd: tools/seed_card.py --from-card fungus1-31-entry.mcd --scene 69 --region 1108 --x 53.5 --y 39.400625 --facing 1
 # (Fungus1_11, on the floor by its right1 at x 55 to 56, y 38 to 42; hk-walkplan reaches it from the top1 drop with jumps only).
 # Arrivals: Fungus1_34 left1 at (0.5, 4.40), Fungus1_11 right1 at (54.5, 39.40). Scene ids: Fungus1_11 69, Fungus1_34 81.
+# 12-05: the arrival checks are where the side-gate walk-in leaves him (great_door ENTRY lead 12 + walk 28 ticks, 3.87 units in
+# from the gate's arrival point, as walk-fungus1-03-left checks), not the arrival point itself; and `show`, not `probe`, for the
+# gate figures (a probe fails on purpose). Written before any disc could load these cards, never run until then.
 card f34-from-11.mcd
 include title-continue.walk
 check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_AMBIENCE_SCENE == 69
 hold right until HK_AMBIENCE_SCENE == 81 timeout 900
 wait until HK_WALK_READY == 1 timeout 900
-check in-34-from-11 x between 0 2 ; y between 4.2 4.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
-probe gate-11-34 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+check in-34-from-11 x between 3.8 5.0 ; y between 4.2 4.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+show gate-11-34 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
 hold left until HK_AMBIENCE_SCENE == 69 timeout 900
 wait until HK_WALK_READY == 1 timeout 900
-check back-in-11 x between 53 55 ; y between 39.2 39.6 ; HK_DEATHS == 0
-probe gate-34-11 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+check back-in-11 x between 50.0 51.3 ; y between 39.2 39.6 ; HK_DEATHS == 0
+show gate-34-11 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS

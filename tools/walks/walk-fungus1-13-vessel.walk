@@ -9,10 +9,9 @@ card f13-vessel.mcd
 include title-continue.walk
 check start expr $in_f13 ; HK_PICKUPS_TAKEN == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 hold right until x ge 100.9 timeout 120
-wait until HK_PICKUPS_TAKEN ge 1 timeout 60
-if HK_PICKUPS_TAKEN == 0
+# 12-05: a jump, always. Walking under it does not reach the box (the Knight's origin is 37.40 on this floor and his box top is
+# under 38.18), and the old `wait until ... timeout 60` before an `if` aborted the walk on its timeout, so the jump never ran.
 press cross for 12
-end
 wait until HK_PICKUPS_TAKEN ge 1 timeout 240
 wait 120
 show taken HK_PICKUPS_TAKEN

@@ -2,19 +2,22 @@ name walk-fungus1-37-bench
 title Fungus1_37 both ways and its bench: from Fungus1_11's right2 (f37-from-11.mcd) in, along to the RestBench, sit and save, get up, back out by left1
 max_ticks 20000
 sync poll
-# f37-from-11.mcd: tools/seed_card.py --from-card fungus1-31-entry.mcd --scene 69 --region 1114 --x 53.5 --y 61.400625 --facing 1
+# f37-from-11.mcd: tools/seed_card.py --from-card fungus1-31-entry.mcd --scene 69 --region 1113 --x 53.5 --y 61.400625 --facing 1
 # (Fungus1_11, on the floor by its right2 at x 55 to 56, y 60 to 64; hk-walkplan reaches it from the top1 drop with jumps only).
 # Arrivals: Fungus1_37 left1 at (0.5, 6.40), Fungus1_11 right2 at (54.5, 61.40). Scene ids: Fungus1_11 69, Fungus1_37 84.
 # The hops to the bench are `hk-walkplan Fungus1_37 0.5 6.40 23.4 6.40 --tol 0.6` on the scene pack's view-cook edges
 # (tools/cook_scene_pack.py, 12-01), not on an integration build: re-plan there if a landing misses. Bench Control's
 # trigger is x 21.9 to 24.8 (RestBench level163:262 at x 23.4).
+# 12-05: the arrival checks are where the side-gate walk-in leaves him (great_door ENTRY lead 12 + walk 28 ticks, 3.87 units in
+# from the gate's arrival point, as walk-fungus1-03-left checks), not the arrival point itself; and `show`, not `probe`, for the
+# gate figures (a probe fails on purpose). Written before any disc could load these cards, never run until then.
 card f37-from-11.mcd
 include title-continue.walk
 check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_AMBIENCE_SCENE == 69
 hold right until HK_AMBIENCE_SCENE == 84 timeout 900
 wait until HK_WALK_READY == 1 timeout 900
-check in-37-from-11 x between 0 2 ; y between 6.2 6.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
-probe gate-11-37 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+check in-37-from-11 x between 3.8 5.0 ; y between 6.2 6.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+show gate-11-37 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
 walk 2.99
 walk 2.56   # run-up
 walk 2.99   # take-off
@@ -99,4 +102,4 @@ walk 1.27
 hold left until HK_AMBIENCE_SCENE == 69 timeout 1800
 wait until HK_WALK_READY == 1 timeout 900
 check back-in-11 x between 53 55 ; y between 61.2 61.6 ; HK_DEATHS == 0
-probe gate-37-11 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+show gate-37-11 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS

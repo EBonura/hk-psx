@@ -3,10 +3,12 @@ needs intro                                    # the opening movies are on the d
 # route-input feature: the title, Start Game, an empty profile (a new game), two presses for each of the
 # three opening parts (the poem, the Prologue, the Intro: each skips on its own, as in the original), the drop
 # from the top gate and the landing on the ledge.
-wait 300                                       # the title opens its input at about 245 ticks
-press cross                                    # Start Game
-wait 40
-press cross                                    # profile 1, an empty one: a new game
+# 12-05: the title closed loop, as title-continue.walk (the title reads the pad later than the 245 ticks the old `wait 300` assumed:
+# about 378 on the merge disc, so frame-sync walks pressed into a deaf title and never started).
+hold down until HK_MENU_ROW == 1 timeout 4000  # the title's menu reads the pad
+hold up until HK_MENU_ROW == 0 timeout 600
+hold start until HK_MENU_PAGE == 4 timeout 600   # Start Game opens the profiles
+hold cross until expr u32(HK_WORLD_SFX + 12) >= 1 timeout 600   # profile 1, an empty one: a new game
 wait 540                                       # the poem's first lines
 press triangle                                 # any button: the skip prompt
 wait 40
