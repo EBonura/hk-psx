@@ -5,11 +5,7 @@ max_ticks 6000
 # Fungus1_21 at the left of the second rock, 6 Geo, nothing hit). It proves the scene's bank (the coins' frames and the three rocks' art uploaded with the
 # scene, the rock's strike, payout and collider edges), not the journey to it. The rock stands at x 11.09 to 13.15 (y 24.33 to 25.98).
 card geo-rock-21.mcd
-wait 300
-press cross
-wait 40
-press cross
-wait until HK_GAME_MODE == 1 timeout 1200
+include title-continue.walk
 wait 60
 check whole HK_GEO_ROCKS_DEPLETED == 0 ; HK_GEO_WALLET == 6 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; x between 14.4 15.4
 walk 14.3

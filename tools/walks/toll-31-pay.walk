@@ -5,11 +5,7 @@ max_ticks 6000
 # wallet). It proves the machine and the gates, not the journey to them; the fair journey is toll-31-fair.walk. The first Toll Gate is a
 # slab at x 20.2 to 20.7 (y 49.9 to 53.9) under a ceiling at y 55: unpaid, a jump from the ledge at x 16 lands against its face at x 19.96.
 card toll-31-geo60.mcd
-wait 300
-press cross
-wait 40
-press cross
-wait until HK_GAME_MODE == 1 timeout 1200
+include title-continue.walk
 wait 60
 check start HK_GEO_WALLET == 60 ; HK_TOLL_STEP == 0 ; HK_TOLL_PAID == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 press up

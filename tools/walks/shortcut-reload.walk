@@ -8,11 +8,7 @@ max_ticks 9000
 # the save and reload of the system. A bench save in the Ancestral Mound after a hit is not walked: the climb from the switch back up
 # to the Mound's door is a chain of marginal hops the planner's plan did not survive on the disc (docs/WORLD_LINKS.md).
 card shortcut-06-opened.mcd
-wait 300
-press cross
-wait 40
-press cross
-wait until HK_GAME_MODE == 1 timeout 1200
+include title-continue.walk
 check continued HK_SAVE_LOADED == 1 ; HK_WORLD_RESTORED == 10 ; HK_BREAK_COUNT == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 # Left along the floor: no pillar stops him at x 1.7.
 hold left until HK_SCENE_LOADS ge 2 timeout 900

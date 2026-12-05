@@ -3,11 +3,7 @@ title Fungus1_31's tolls survive a save: pay, cross, sit at the bench and save, 
 max_ticks 12000
 # Boots from tools/cards/toll-31-geo60.mcd (seeded: see toll-31-pay.walk). The bench is behind the first gate (x 27.34, y 50.64).
 card toll-31-geo60.mcd
-wait 300
-press cross
-wait 40
-press cross
-wait until HK_GAME_MODE == 1 timeout 1200
+include title-continue.walk
 wait 60
 press up
 wait 20
@@ -27,11 +23,7 @@ wait until HK_SAVE_WRITES ge 1 timeout 900
 wait 90
 check saved HK_SAVE_ERRORS == 0 ; HK_BENCH_RESTS >= 1 ; HK_GEO_WALLET == 10
 reboot
-wait 300
-press cross
-wait 40
-press cross
-wait until HK_GAME_MODE == 1 timeout 1500
+include title-continue.walk
 wait 120
 check reloaded HK_SAVE_LOADED == 1 ; HK_SAVE_ERRORS == 0 ; HK_GEO_WALLET == 10 ; HK_TOLL_PAID == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 hold left until x le 18.5 timeout 600

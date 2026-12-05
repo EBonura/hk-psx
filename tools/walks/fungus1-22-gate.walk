@@ -4,11 +4,7 @@ max_ticks 9000
 # Boots from a seeded card (tools/cards/greenpath-22-switch.mcd: on the upper floor east of the gate, x 31.5, y 13.39).
 # The hornet-road tape starts from the lower side of this gate, because the lower hall is sealed until the switch is hit.
 card greenpath-22-switch.mcd
-wait 300
-press cross
-wait 40
-press cross
-wait until HK_GAME_MODE == 1 timeout 1200
+include title-continue.walk
 at 31.5 13.39
 # The Metal Gate (terrain box x 21.3 to 26.3, y 10.5 to 11.1) is shut: he walks out onto it and stands.
 hold left until x le 24.0 timeout 600

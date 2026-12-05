@@ -5,11 +5,7 @@ max_ticks 6000
 # rock's path through the scene metadata bank (KIND_GEO_ROCK strike test and payout, KIND_GEO_VIEW collider edges), not the journey to it. The rock stands at
 # x 24.8 to 26.3 (y 14.7 to 16.2) and is solid until broken; 6 swings are five hits and a spare.
 card geo-rock-05.mcd
-wait 300
-press cross
-wait 40
-press cross
-wait until HK_GAME_MODE == 1 timeout 1200
+include title-continue.walk
 wait 60
 check whole HK_GEO_ROCKS_DEPLETED == 0 ; HK_GEO_WALLET == 6 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; x between 27.5 28.5
 # Crossroads_05's two Angry Buzzers (Vengeflies) see the Knight from the seeded spot (the 7.8 unit alert circle, docs/VENGEFLY.md) and knock him over the

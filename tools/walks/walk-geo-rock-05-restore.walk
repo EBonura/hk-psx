@@ -5,11 +5,7 @@ max_ticks 6000
 # A rock that was never hit needs five hits (walk-geo-rock-05), so breaking it in four swings proves the saved count came back, and the clamp
 # and the bank-supplied source id are the strike's own.
 card geo-rock-05-left3.mcd
-wait 300
-press cross
-wait 40
-press cross
-wait until HK_GAME_MODE == 1 timeout 1200
+include title-continue.walk
 wait 60
 check restored HK_GEO_ROCKS_DEPLETED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; x between 27.5 28.5
 walk 27.4

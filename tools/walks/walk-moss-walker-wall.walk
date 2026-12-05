@@ -5,11 +5,7 @@ sync poll
 # walk-fungus1-31's route (fungus1-31-entry.mcd, Vengeful Spirit, 60 Geo): the climb passes both walkers this lane admitted.
 # HK_MW_SURFACE_WAKES counts wall and roof walkers that shook out of their tuft (game/src/enemies.rs).
 card fungus1-31-entry.mcd
-wait 300
-press cross
-wait 40
-press cross
-wait until HK_GAME_MODE == 1 timeout 1200
+include title-continue.walk
 check start HK_MW_SURFACE_WAKES == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 include fungus1-31a-chain.walk
 include fungus1-31-toll-chain.walk

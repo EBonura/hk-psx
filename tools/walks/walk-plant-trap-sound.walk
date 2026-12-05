@@ -9,11 +9,7 @@ sync poll
 # kill walk's; Ready plays the `Snap Ready` clip (HK_FSM_ACTOR_PLAY 1: family 0, slot 1).
 # Video: the frame HK_FSM_ACTOR_PLAY turns 1 (the trap rears up) is the frame the bite sounds.
 card greenpath-22-switch.mcd
-wait 300
-press cross
-wait 40
-press cross
-wait until HK_GAME_MODE == 1 timeout 1200
+include title-continue.walk
 at 31.5 13.39
 wait 30
 check trap-quiet HK_FSM_SOUNDS == 0 ; HK_FSM_ACTOR_PLAY == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0

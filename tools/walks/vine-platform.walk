@@ -5,11 +5,7 @@ max_ticks 6000
 # The vine (VinePlatformCut, a trigger x 34.01 to 34.37, y 13.7 to 19.68) is one swing to his right. The cook binds the platform's
 # collider and art off and the inactive Activated Plat (collider x 32.11 to 36.03, top 2.54) on, as an inverted edge carrier.
 card vine-06-platform.mcd
-wait 300
-press cross
-wait 40
-press cross
-wait until HK_GAME_MODE == 1 timeout 1200
+include title-continue.walk
 at 33.0 15.13
 wait 30
 check hanging y between 14.9 15.4 ; HK_BREAK_COUNT == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0

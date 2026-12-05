@@ -5,11 +5,7 @@ sync poll
 # fungus1-07-top.mcd is a seeded record (docs/ROUTES.md) at the gate Fungus1_06 leads into 07 by (x 36, y 62). The rooms are fragments planned with
 # hk-walkplan room and chain here, so masks and SOUL carry from one to the next.
 card fungus1-07-top.mcd
-wait 300
-press cross
-wait 40
-press cross
-wait until HK_GAME_MODE == 1 timeout 1200
+include title-continue.walk
 # 07, 19 and 10 are the chain fragments walk-new-game-to-hornet plays (replanned 2026-11-23 for the Greenpath Moss Chargers and Obbles); 30 goes up to 22.
 include fungus1-07-chain.walk
 include fungus1-19-chain.walk

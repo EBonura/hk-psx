@@ -5,11 +5,7 @@ sync poll
 # Replaces the open-loop tape ability-wings (40 hand-inserted neutral polls, docs/REPIN-LOG.md). Same judgement:
 # HK_CHEATS 64 (Wings), HK_FX_RAISED >= 4 (wings and glow, twice) with HK_FX_LATE 0.
 card town-continue.mcd
-wait 300
-press cross
-wait 40
-press cross
-wait until HK_GAME_MODE == 1 timeout 1500
+include title-continue.walk
 wait until HK_WALK_READY == 1 timeout 900
 check dirtmouth HK_CHEATS == 0 ; HK_FX_RAISED == 0 ; HK_FX_LATE == 0
 press start rest 3

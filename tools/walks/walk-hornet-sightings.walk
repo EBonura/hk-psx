@@ -14,11 +14,7 @@ sync poll
 # before the Knight reaches her Turn Range, she evades with the counter still 0. Both are the source's behaviour, so the GP1 still
 # point asks only that she reacted and reads the counter and phase out as a probe.
 card fungus1-02-entry.mcd
-wait 300
-press cross
-wait 40
-press cross
-wait until HK_GAME_MODE == 1 timeout 1200
+include title-continue.walk
 wait 60
 check gp1-seated HK_HORNET_GREENPATH == 0 ; expr (u32(HK_HORNET_SIGHTINGS) & 256) != 0 ; HK_DEATHS == 0
 include fungus1-02-chain.walk

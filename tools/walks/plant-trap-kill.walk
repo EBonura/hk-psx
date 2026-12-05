@@ -6,11 +6,7 @@ max_ticks 12000
 # its hurt box exists only in the Snap and Retract frames). 16 health, so four nail hits. The Knight stands at x 29.6, jumps to enter the
 # trigger, and swings through the Snap window; a round repeats until it is dead.
 card greenpath-22-switch.mcd
-wait 300
-press cross
-wait 40
-press cross
-wait until HK_GAME_MODE == 1 timeout 1200
+include title-continue.walk
 at 31.5 13.39
 wait 30
 hold left until x le 29.6 timeout 300
