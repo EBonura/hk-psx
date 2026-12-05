@@ -729,6 +729,32 @@ def spell_twister(source):
     return costs['Mage']
 
 
+def heavy_blow(source):
+    """Charm 15: `Charm Effects`' `Enemy Recoil Up` writes the slashes' `damages_enemy` `magnitudeMult`.
+
+    `Check` branches on `equippedCharm_15`; `Equipped` and `Unequipped` set the same float on every slash. The port has
+    the four basic slashes only (no nail arts, charm 26), so it takes their shared value as Q16, and requires the
+    unequipped one to be 1 so the bare `HeroParams::nail_magnitude` stays `ONE`.
+    """
+    _, fsm = _fsm_named(source, 'Enemy Recoil Up')
+    states = _states(fsm)
+    gate = _actions(states['Check'], 'PlayerDataBoolTest')
+    assert len(gate) == 1 and _named(gate[0]['boolName']) == 'equippedCharm_15', \
+        'Enemy Recoil Up no longer branches on charm 15'
+    basic = ('Slash', 'Alt Slash', 'Up Slash', 'Down Slash')
+    found = {}
+    for state in ('Equipped', 'Unequipped'):
+        values = {}
+        for a in _actions(states[state], 'SetFsmFloat'):
+            if _named(a['fsmName']) == 'damages_enemy' and _named(a['variableName']) == 'magnitudeMult':
+                values[_named(a['gameObject']['gameObject'])] = _plain(a['setValue'])
+        assert set(basic) <= set(values), f'{state} misses a slash: {sorted(values)}'
+        assert len({values[b] for b in basic}) == 1, f'{state} slashes disagree: {values}'
+        found[state] = values[basic[0]]
+    assert found['Unequipped'] == 1.0 and found['Equipped'] > 1.0, f'Heavy Blow magnitudes {found}'
+    return round(found['Equipped'] * 65536)
+
+
 def shaman_stone(source):
     """Charm 19 on Vengeful Spirit: the ball's `Fireball Control` `Set Damage`.
 
@@ -801,7 +827,6 @@ UNIMPLEMENTED = {
     5: 'no Baldur Shell actor, and Focus has no absorbing shell state',
     10: 'no spore cloud actor and no Defender’s Crest trail',
     11: 'no Fluke spell variant; Vengeful Spirit is the only cast the port has',
-    15: 'enemy knockback is per-actor recoil in hk-sim, with no hero modifier',
     16: 'no dash shadow damage volume',
     17: 'no spore cloud actor',
     26: 'no nail art charge in the port',
@@ -832,6 +857,8 @@ def _effect(charm_id, shell, bonuses, heart, nails, grub, numeric):
     if charm_id == 32:
         q = numeric['movement']['quick_slash']
         return 'Effect::AttackTiming{duration:%d,cooldown:%d}' % (q['duration'], q['cooldown'])
+    if charm_id == 15:
+        return 'Effect::NailMagnitude(%d)' % numeric['heavy_blow_q16']
     if charm_id == 33:
         return 'Effect::SpellCost(%d)' % numeric['spell_twister_cost']
     if charm_id == 34:
@@ -1317,6 +1344,7 @@ def source_charm_values(source, assembly, scenes):
         'reserve_soul_per_hit_charms': reserve_bonuses,
         'focus': focus_charms(source),
         'spell_twister_cost': spell_twister(source),
+        'heavy_blow_q16': heavy_blow(source),
         'shaman_stone': shaman_stone(source),
         'slash_size': slash_size(source, bodies),
         'nail_pivots': nail_pivots(source, hero),

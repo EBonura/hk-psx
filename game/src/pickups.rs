@@ -52,8 +52,9 @@ pub enum Grant {
     MaskShard,
     VesselFragment,
     RancidEgg,
-    /// A PlayerData ability bit (`persist::HAS_*`) the shiny's big-item state sets.
-    Ability(u8),
+    /// A PlayerData ability bit (`persist::HAS_*`) the shiny's big-item state sets, and another PlayerData bool it sets
+    /// (a `player_data` field id, 0 for none): the Cloak's `Dash` writes `corn_greenpathLeft` too.
+    Ability(u8, u8),
     /// The Hunter's Journal: the big-item state `Journal` sets hasJournal.
     Journal,
 }
@@ -651,7 +652,8 @@ mod tests {
             return;
         };
         // persist::HAS_DASH, the bit `Shiny Control`'s Dash state's hasDash write is kept in.
-        assert_eq!(spec.grant, Grant::Ability(2));
+        // `Dash` also writes `corn_greenpathLeft`.
+        assert_eq!(spec.grant, Grant::Ability(2, 82)); // 82: player_data.rs CORN_GREENPATH_LEFT
         let mut w = World::new();
         w.enter_scene(spec.scene as usize, &|_| false);
         for _ in 0..3 {

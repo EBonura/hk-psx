@@ -7735,6 +7735,15 @@ pub static mut HK_FK_PHASE: u32 = 0;
 #[no_mangle]
 pub static mut HK_ACT: [[i32; 2]; MAX_ACTORS] = [[ACT_NONE, 0]; MAX_ACTORS];
 pub const ACT_NONE: i32 = i32::MAX;
+/// The view lookup cache for Hornet's terrain (`resident`), as each actor keeps its own.
+#[cfg(feature = "hornet")]
+static mut HORNET_LOCATED: crate::disc::Located = crate::disc::Located::NONE;
+/// The buried Moss Walkers of the loaded scene, `{x, y}` in the same slots and units as `HK_ACT` (x `ACT_NONE` for a
+/// slot that holds none). `HK_ACT` leaves them out (a walk that swings at one never ends its fight), but one under a
+/// hop's landing surfaces as the Knight flies to it and knocks him off (walk-fungus1-31 d31a-h008, 12-05): a walk
+/// waits for it to come up and walk clear first.
+#[no_mangle]
+pub static mut HK_ACT_BURIED: [[i32; 2]; MAX_ACTORS] = [[ACT_NONE, 0]; MAX_ACTORS];
 /// Ticks until the actor in that `HK_ACT` slot throws its next volley (an Obble's four diagonal shots),
 /// saturating at 255; 0 for a slot with no thrower awake. Read-only, for walk expressions: a volley is not
 /// a body, so `HK_ACT` alone cannot warn of it (`publish_walk_words`).
@@ -8236,8 +8245,10 @@ impl EnemyWorld {
                     }
                 }
             }
+            let buried = entry.as_ref().filter(|a| a.scene == scene && !a.health.dead && a.buried()).map_or([ACT_NONE, 0], |a| [a.x, a.y]);
             unsafe {
                 HK_ACT[slot] = row;
+                HK_ACT_BURIED[slot] = buried;
                 HK_ACT_VOLLEY[slot] = ranged[0];
                 HK_ACT_GAS[slot] = ranged[1];
                 HK_ACT_GUARD[slot] = ranged[2];
@@ -9560,6 +9571,13 @@ impl EnemyWorld {
                                 }
                                 _ => recoil_speed,
                             };
+                            // `Recoil.RecoilByDirection` scales the speed by the hit's `magnitudeMult`: Heavy Blow's on the
+                            // nail slashes (charm 15), else 1.
+                            let recoil_speed = psx_math::int32::mul_shr_i32(
+                                recoil_speed,
+                                crate::hero_params::get(cheats).nail_magnitude,
+                                16,
+                            );
                             actor.recoil_left = recoil_ticks;
                             actor.recoil = match hit.kind {
                                 2 => [0, recoil_speed],
@@ -9821,7 +9839,9 @@ impl EnemyWorld {
         // Greenpath's Hornet, while her arena's module is resident (game/src/enemies/hornet.rs).
         #[cfg(feature = "hornet")]
         if region.scene == hornet::HORNET_ART_SCENE && crate::modules::loaded(crate::modules::HORNET) {
-            hornet::tick(&mut events, player, vitals, response, attacks, cheats, body, camera, state, region, room);
+            // Her terrain is the view she stands in, which is not always the Knight's (the actors' `resident` lookup).
+            let view_at = |x: i32, y: i32| resident(region.scene, x, y, unsafe { &mut *core::ptr::addr_of_mut!(HORNET_LOCATED) });
+            hornet::tick(&mut events, player, vitals, response, attacks, cheats, body, camera, state, region, room, view_at);
         }
         events
     }

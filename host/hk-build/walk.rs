@@ -81,9 +81,19 @@ const STAND_APPROACH: f64 = 0.6;
 const STAND_BAND: f64 = 0.07;
 /// Rounds of `fight`/`snipe` a `clear` makes at most.
 const CLEAR_ROUNDS: u32 = 10;
+/// After a hop's pass that missed: the rounds of `clear` played again, and the ticks waited first (`macros`, `retry`).
+const RETRY_ROUNDS: u32 = 4;
+const RETRY_WAIT: u32 = 30;
 /// Waits for a volley to pass a `clear` makes at most (each ends with the volley, a shot's line crossing the
 /// Knight, or a multiple of 128 pad polls).
 const VOLLEY_WAITS: u32 = 6;
+/// Waits for a hop's landing to come clear a `clear` makes at most (each ends as it does or at a multiple of 128 pad
+/// polls), the box around the landing a foe must be out of (units either side in x and y), and a buried Moss Walker's
+/// `Wake Range` (shared/hk-sim moss_walker.rs `WAKE_RADIUS`, 8.27 units, taken as a box).
+const LANDING_WAITS: u32 = 4;
+const LANDING_X: f64 = 2.0;
+const LANDING_Y: f64 = 1.5;
+const WALKER_WAKE: i64 = 541_983;
 /// How far before its take-off a leap lets go of the walk (see `macros`).
 const LEAP_EARLY: f64 = 0.3;
 
@@ -757,6 +767,11 @@ pub fn macros(text: &str) -> Result<String> {
     // The floor under the Knight (its x ends) as the last `fight N LO HI`, `retreat LO HI` or `clear ... LO HI`
     // named it, for the macros that stay on it (`guard`, `heal`, `snipe`); any other line may move him off it.
     let mut floor: Option<(f64, f64)> = None;
+    // A hop's second chance (`clear` then its `loop`): the box's foe rounds, kept for the end of every pass that missed.
+    let mut retry: Option<String> = None;
+    // Blocks open in the script's own lines (`loop`, `if`), and the depth and guard of each hop loop that takes one.
+    let mut depth = 0usize;
+    let mut guards: Vec<(usize, String)> = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let located = |e: String| format!("line {}: {e}", index + 1);
         let (code, comment) = match line.split_once('#') {
@@ -790,6 +805,33 @@ pub fn macros(text: &str) -> Result<String> {
         };
         if !matches!(tokens.first(), Some(&("fight" | "snipe" | "guard" | "retreat" | "heal" | "clear" | "strike")) | None) {
             floor = None;
+        }
+        // A hop that missed is tried again from where it left the Knight, and in a deterministic world the same try from
+        // the same place misses the same way: a buried Moss Walker that surfaced at the landing turns him back three times
+        // over (walk-fungus1-31 d31b-h027, 12-05). So the end of each pass whose goal does not hold yet waits a moment
+        // (the world moves on: a foe surfaces, wakes or walks off) and plays the `clear` rounds again. A pass that landed
+        // skips it in no time, so a walk whose hops land is played exactly as before.
+        match tokens.first() {
+            Some(&"loop") => {
+                depth += 1;
+                if let Some(rounds) = retry.take() {
+                    let goal = code.split_once(" until expr ").map(|(_, rest)| rest).and_then(|rest| rest.split(" max ").next());
+                    if let (Some(goal), Some(name)) = (goal, tokens.get(1)) {
+                        guards.push((depth, format!("if expr !({goal}) # {name}: missed, a moment and the hop's box again\nwait {RETRY_WAIT}\n{rounds}end\n")));
+                    }
+                }
+            }
+            Some(&"if") => depth += 1,
+            Some(&"end") => {
+                if guards.last().is_some_and(|(d, _)| *d == depth) {
+                    let (_, guard) = guards.pop().unwrap_or_default();
+                    out.push_str(&guard);
+                }
+                depth = depth.saturating_sub(1);
+            }
+            Some(&"clear") => {}
+            Some(_) => retry = None,
+            None => {}
         }
         match tokens.as_slice() {
             ["at", x, y] => {
@@ -1011,11 +1053,34 @@ pub fn macros(text: &str) -> Result<String> {
                 // round longer than a poll (a 1500 tick timeout aborted the walk at a Mosquito that hung out of reach), and a
                 // loop that runs out of passes aborts too. A foe that is still there after the last round is left to the hop.
                 let rounds = macros(&format!("{round}snipe\nwait 6\n"))?;
+                // The landing: a foe on the ledge he hops to is landed on, and its hit throws him back off. A buried Moss
+                // Walker there (HK_ACT_BURIED) that his take-off is within the wake range of surfaces while he flies (d31a-h008
+                // on disc-9ef8, 12-05; d31b-h027 on 54c0b5021d6e and 99b707a12567): he waits where he stands for it to come up
+                // and walk off the landing. Each wait ends at a multiple of 128 polls, so a foe that stays is left to the hop.
+                let (lx, ly) = ((LANDING_X * ONE as f64).round() as i64, (LANDING_Y * ONE as f64).round() as i64);
+                let landing = format!(
+                    "any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4), bx = i32(HK_ACT_BURIED + 8 * i), by = i32(HK_ACT_BURIED + 8 * i + 4) in (ax != 2147483647 && abs(ax - {tx}) <= {lx} && abs(ay - {ty}) <= {ly}) || (bx != 2147483647 && abs(bx - {tx}) <= {lx} && abs(by - {ty}) <= {ly} && abs(bx - i32(HK_PLAYER_X)) <= {WALKER_WAKE} && abs(by - i32(HK_PLAYER_Y)) <= {WALKER_WAKE}))"
+                );
+                let mut clearing = String::new();
+                for pass in 1..=LANDING_WAITS {
+                    let _ = writeln!(clearing, "if expr {landing} # {name}: a foe on the landing, pass {pass}");
+                    let _ = writeln!(clearing, "wait until expr !({landing}) || (u32(HK_INPUT_POLLS) & 127) == 0 timeout 300");
+                    let _ = writeln!(clearing, "end");
+                }
+                let mut again = String::new();
+                for pass in 1..=RETRY_ROUNDS {
+                    let _ = writeln!(again, "if expr {hot} # {name}: again, round {pass}");
+                    again.push_str(&rounds);
+                    let _ = writeln!(again, "end");
+                }
+                again.push_str(&clearing);
+                retry = Some(again);
                 for pass in 1..=CLEAR_ROUNDS {
                     let _ = writeln!(out, "if expr {hot} # {name}: round {pass}");
                     out.push_str(&rounds);
                     let _ = writeln!(out, "end");
                 }
+                out.push_str(&clearing);
                 // Last, right before the hop (after the rounds, which take time an Obble uses to wind up again): a volley
                 // thrown during the run-up or the flight takes the Knight in the air, where nothing can avoid it: while a
                 // thrower near him is due within 90 ticks or a volley shot is within 8 units, he waits where he stands,
@@ -1285,12 +1350,35 @@ mod tests {
     fn a_clear_reacts_while_the_hop_box_is_occupied_and_always_ends() {
         let toml = compile_text("name t\nat 10 5.39\nclear d1-arc 21.5 9.75 8.5 14.5\nwalk 12\n").unwrap();
         // Rounds behind guards, not a loop: it ends after its last round whatever the foe does.
-        assert_eq!(toml.matches("[step.when]").count(), (CLEAR_ROUNDS + VOLLEY_WAITS) as usize, "{toml}");
+        assert_eq!(toml.matches("[step.when]").count(), (CLEAR_ROUNDS + LANDING_WAITS + VOLLEY_WAITS) as usize, "{toml}");
+        // The landing waits test the box around the hop's target (21.5, 9.75), standing foes and buried walkers alike.
+        assert!(toml.contains("abs(ax - 1409024) <= 131072 && abs(ay - 638976) <= 98304"), "{toml}");
+        assert!(toml.contains("HK_ACT_BURIED") && toml.contains("abs(bx - i32(HK_PLAYER_X)) <= 541983"), "{toml}");
         // With a floor the volley waits step off a volley's line, never past the floor's ends.
         assert!(toml.contains("HK_VOLLEY_SHOT") && toml.contains("i32(HK_PLAYER_X) < 917504)"), "{toml}");
         assert!(!toml.contains("max_iter"), "{toml}");
         assert!(!toml.contains('$'), "{toml}");
         assert!(compile_text("name t\nclear a 1\n").unwrap_err().contains("clear"));
+    }
+
+    #[test]
+    fn a_hop_that_missed_waits_and_clears_its_box_again_before_the_next_try() {
+        let hop = "name t\nat 10 5.39\nclear d1-arc 21.5 9.75 8.5 14.5\nloop d1 until expr i32(HK_PLAYER_X) >= 1409024 max 3 timeout 900\nif expr i32(HK_PLAYER_X) < 0\nwalk 9\nend\nwalk 12\nhold right+cross for 12\nend\nwalk 22\n";
+        let text = macros(hop).unwrap();
+        // The guard closes the hop's own loop (not the `if` inside it), and the goal it tests is the loop's.
+        let guard = text.find("if expr !(i32(HK_PLAYER_X) >= 1409024) # d1: missed").expect(&text);
+        assert!(text[..guard].contains("hold right+cross for 12") && text[guard..].contains(&format!("wait {RETRY_WAIT}\n")), "{text}");
+        assert!(text[guard..].find("end\nend\n").is_some_and(|e| text[guard + e..].contains("walk 22")), "{text}");
+        assert_eq!(text.matches(": again, round ").count(), RETRY_ROUNDS as usize, "{text}");
+        let toml = compile_text(hop).unwrap();
+        assert!(toml.contains("max_iter = 3"), "{toml}");
+        // A loop with no `clear` before it, or one that a line separates from it, takes no guard.
+        for plain in [
+            "name t\nloop d1 until expr i32(HK_PLAYER_X) >= 1 max 3 timeout 900\nwalk 12\nend\n",
+            "name t\nat 10 5.39\nclear d1-arc 21.5 9.75 8.5 14.5\nwalk 11\nloop d1 until expr i32(HK_PLAYER_X) >= 1 max 3 timeout 900\nwalk 12\nend\n",
+        ] {
+            assert!(!macros(plain).unwrap().contains("missed"), "{plain}");
+        }
     }
 
     #[test]

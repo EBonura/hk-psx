@@ -1147,6 +1147,7 @@ pub fn menu_reads_pad(game: &Game) -> bool {
 /// detectors seeded from the buttons held at its end.
 #[inline(never)]
 pub fn reset_session(game: &mut Game, target: &mut Option<usize>, sim_clock: u32) -> u32 {
+    crate::hit_stop::reset();
     input::begin_scene_load(sim_clock);
     disc::begin_load();
     if pause::reset_row() && modules::install_on_demand(modules::DEV_RESET) {
@@ -2658,6 +2659,7 @@ pub fn simulate(
             if roller.killed {
                 camera::request(camera::Shake::Kill);
                 audio::enemy_death();
+                crate::hit_stop::freeze_moment(crate::hit_stop::KILL);
             }
             if let Some(direction) = roller.touched {
                 if apply_hurt(
@@ -2801,6 +2803,8 @@ pub fn simulate(
         if enemy_events.kills > 0 {
             camera::request(camera::Shake::Kill);
             audio::enemy_death();
+            // `RecieveDeathEvent`: `FreezeMoment(1)` while `doKillFreeze` (true on every death-effects component cooked).
+            crate::hit_stop::freeze_moment(crate::hit_stop::KILL);
         }
         respond_to_hurt(
             enemy_events.hurt,

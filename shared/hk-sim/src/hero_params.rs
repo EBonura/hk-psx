@@ -39,6 +39,9 @@ pub struct HeroParams {
     pub thorns: u16,
     /// Glowing Womb's `Hatchling Spawn` and hatchling numbers; `WombParams::OFF` without the charm.
     pub womb: crate::hatchling::WombParams,
+    /// The nail slashes' `damages_enemy` `magnitudeMult` (Q16): `ONE` bare, Heavy Blow's with charm 15
+    /// (`Charm Effects`' `Enemy Recoil Up`). `Recoil.RecoilByDirection` scales an enemy's recoil speed by it.
+    pub nail_magnitude: i32,
 }
 impl HeroParams {
     /// A slash's damage at `health`: Fury of the Fallen's `RoundToInt(damage * multiplier)`

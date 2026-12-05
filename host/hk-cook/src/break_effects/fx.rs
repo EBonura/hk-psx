@@ -55,6 +55,19 @@ pub const FX_FK_FIRE: i64 = FX_OWNER | 0x42;
 pub const FX_BOSS_BLEED: i64 = FX_OWNER | 0x43;
 pub const FX_BOSS_BURST: i64 = FX_OWNER | 0x44;
 pub const FX_BOSS_HIT: i64 = FX_OWNER | 0x45;
+/// Hornet (Fungus1_04, `collect_hornet`): `EnemyHitEffectsUninfected`'s ghost streaks flung along a hit to the right,
+/// up, left and down (anchor: her), her `Stun Effect`, her `Dust HardLand`, her corpse's `Grass` and `Grass Escape`,
+/// and the corpse's `Blow` flings of `Slash Effect Ghost1` and `Ghost2`.
+pub const FX_HORNET_GHOST_RIGHT: i64 = FX_OWNER | 0x46;
+pub const FX_HORNET_GHOST_UP: i64 = FX_OWNER | 0x47;
+pub const FX_HORNET_GHOST_LEFT: i64 = FX_OWNER | 0x48;
+pub const FX_HORNET_GHOST_DOWN: i64 = FX_OWNER | 0x49;
+pub const FX_HORNET_STUN: i64 = FX_OWNER | 0x4a;
+pub const FX_HORNET_DUST: i64 = FX_OWNER | 0x4b;
+pub const FX_HORNET_GRASS: i64 = FX_OWNER | 0x4c;
+pub const FX_HORNET_ESCAPE: i64 = FX_OWNER | 0x4d;
+pub const FX_HORNET_GHOSTS_1: i64 = FX_OWNER | 0x4e;
+pub const FX_HORNET_GHOSTS_2: i64 = FX_OWNER | 0x4f;
 /// King's Pass's opening fall: the crows of `Initial Fall Impact`'s `Flock` (cooked in place).
 pub const FX_OPENING_FLOCK: i64 = FX_OWNER | 0x50;
 /// Crossroads_10, the False Knight's arena (host/quality.py `scene_id`).
@@ -88,6 +101,8 @@ pub struct Kinds {
     pub vengefly_king: bool,
     /// King's Pass's `Initial Fall Impact` is here: its `Flock` (`collect_opening`).
     pub opening: bool,
+    /// Greenpath's Hornet (`Hornet Boss 1`) is here (`collect_hornet`).
+    pub hornet: bool,
 }
 impl Kinds {
     pub fn any(self) -> bool {
@@ -100,6 +115,7 @@ impl Kinds {
             || self.shaker
             || self.vengefly_king
             || self.opening
+            || self.hornet
     }
 }
 
@@ -114,6 +130,7 @@ pub fn detect(sc: &Scene) -> Kinds {
                 Some(name) if name.starts_with("Mossman_Shaker") => k.shaker = true,
                 Some("Giant Buzzer") => k.vengefly_king = true,
                 Some("Initial Fall Impact") => k.opening = true,
+                Some("Hornet Boss 1") => k.hornet = true,
                 Some("Grub Bottle") => k.jar = true,
                 Some(name) if name.starts_with("Geo Rock") => k.rocks = true,
                 _ => {}
@@ -845,6 +862,9 @@ pub fn collect(
     if kinds.opening {
         collect_opening(source, sc, scene_id, gravity, c)?;
     }
+    if kinds.hornet {
+        collect_hornet(source, scene_id, gravity, c)?;
+    }
     Ok(())
 }
 
@@ -1367,6 +1387,143 @@ fn collect_vengefly_king(source: &Source, scene_id: i64, gravity: f64, c: &mut C
                 s.spin = [0, 0];
             }
         },
+    )
+}
+
+/// Greenpath's Hornet, read from the install (review 12-04, GHK-4 to GHK-7):
+///
+/// - `FX_BOSS_HIT`: `Hornet Boss 1`'s `EnemyHitEffectsUninfected` (level133:251) spawns `Uninfected Hit Pt`
+///   (sharedassets6:472, a ParticleSystem) at her on every hit.
+/// - `FX_HORNET_GHOST_*`: the same component flings `Slash Effect Ghost1` and `Ghost2` (resources.assets 5381 and 5232),
+///   2 to 3 of each, Ghost1 at 20 to 35 and Ghost2 at 10 to 35 units/s, within 40 degrees either side of the hit's
+///   direction. Each ghost is a white tk2d streak on a gravity-free Rigidbody2D that lives as long as its clip (`Slash
+///   Ghost 1` 7 frames, `Slash Ghost 2` 6 frames, at 18 fps). Drawn as the shared white `bar` light stretched along
+///   its flight, at the top of each count: no texels of their own.
+/// - `FX_HORNET_STUN`: `Control` `Stun Start` spawns `Stun Effect` (resources.assets 4091), seven `stun_impact_effect`
+///   sprites over its 0.35 s Animator clip at scale 3.2, drawn here as the shared light (see below).
+/// - `FX_HORNET_DUST`: `Hard Land` plays `Dust HardLand` (level133:16).
+/// - `FX_HORNET_GRASS` and `FX_HORNET_ESCAPE`: the corpse's (`Corpse Hornet 1`, sharedassets105) `Grass` (32) and
+///   `Grass Escape` (33), played by its `Jump` and `End` (opaque bursts: see below).
+/// - `FX_BOSS_BURST`: the corpse's `Blow` creates `White Wave` (sharedassets6:443), a 151-pixel white disc whose
+///   `WaveEffectControl` grows it to five times its size while it fades out, in about 0.57 s.
+/// - `FX_HORNET_GHOSTS_1` and `_2`: `Blow`'s `SpawnRandomObjectsV2` of Ghost1 (8) and Ghost2 (2 to 3), at 2 to 35
+///   units/s all round. tests/hornet_fight.rs pins these numbers on the cooked tree.
+fn collect_hornet(source: &Source, scene_id: i64, gravity: f64, c: &mut Collected) -> Result<()> {
+    prefab_owner(source, c, scene_id, FX_BOSS_HIT, "sharedassets6.assets", 472, gravity, [0.0; 3], None, "Uninfected Hit Pt")?;
+    let ghost = |count: i64, life: i64, speed: [f64; 2], angle: [f64; 2]| Glow {
+        count,
+        life: [life, life],
+        angle: Some(angle),
+        speed,
+        size: [0.3, 0.3],
+        alpha: 0.9,
+        hold: 0.4,
+        stretch: 0.035,
+        front: true,
+        ..Glow::new("bar")
+    };
+    for (owner, middle, what) in [
+        (FX_HORNET_GHOST_RIGHT, 0.0, "right"),
+        (FX_HORNET_GHOST_UP, 90.0, "up"),
+        (FX_HORNET_GHOST_LEFT, 180.0, "left"),
+        (FX_HORNET_GHOST_DOWN, 270.0, "down"),
+    ] {
+        let sector = [middle - 40.0, middle + 40.0];
+        push_glow(c, scene_id, owner, &ghost(3, 23, [20.0, 35.0], sector), gravity, [0.0; 3], &format!("Slash Effect Ghost1 {what}"))?;
+        push_glow(c, scene_id, owner, &ghost(3, 20, [10.0, 35.0], sector), gravity, [0.0; 3], &format!("Slash Effect Ghost2 {what}"))?;
+    }
+    push_glow(c, scene_id, FX_HORNET_GHOSTS_1, &ghost(8, 23, [2.0, 35.0], [0.0, 360.0]), gravity, [0.0; 3], "Corpse Blow Ghost1 x8")?;
+    push_glow(c, scene_id, FX_HORNET_GHOSTS_2, &ghost(3, 20, [2.0, 35.0], [0.0, 360.0]), gravity, [0.0; 3], "Corpse Blow Ghost2 x3")?;
+    // `Stun Effect`'s seven `stun_impact_effect` frames (resources.assets 2248 and on, 308 x 270 at 64 a unit, times the
+    // prefab's 3.2) did not fit the arena's effect VRAM beside the Knight's own (they pushed out the focus motes even cut
+    // at a unit a cell), so its white burst is the shared light: a flash that swells over the clip's 0.35 s and a ring
+    // of streaks.
+    push_glow(
+        c,
+        scene_id,
+        FX_HORNET_STUN,
+        &Glow { count: 1, life: [21, 21], size: [4.0, 4.0], grow: 2.5, alpha: 0.9, hold: 0.3, front: true, ..Glow::new("disc") },
+        gravity,
+        [0.0; 3],
+        "Stun Effect flash",
+    )?;
+    push_glow(
+        c,
+        scene_id,
+        FX_HORNET_STUN,
+        &Glow {
+            count: 8,
+            life: [18, 21],
+            angle: Some([0.0, 360.0]),
+            speed: [20.0, 30.0],
+            size: [0.3, 0.3],
+            alpha: 0.9,
+            hold: 0.4,
+            stretch: 0.04,
+            front: true,
+            ..Glow::new("bar")
+        },
+        gravity,
+        [0.0; 3],
+        "Stun Effect streaks",
+    )?;
+    prefab_owner(source, c, scene_id, FX_HORNET_DUST, "level133", 16, gravity, [0.0; 3], None, "Dust HardLand")?;
+    // The corpse's two grass systems: the emitter path refuses their Limit Velocity's drag, so they are opaque bursts of
+    // their own `particle_grass_01` (resources.assets:237, 24 x 36 texels, drawn a unit tall) with the limit (1 unit/s,
+    // dampen 0.09) set on the style. Their 40 and 200 blades are cut to the pool's share, as a secret's bursts are.
+    let blade = {
+        let o = prefab_obj(source, "resources.assets", 237)?;
+        let tree = source.read(&o).map_err(|e| e.to_string())?;
+        if get(&tree, "m_Name")?.str().as_deref() != Some("particle_grass_01") {
+            return err("resources.assets:237 is not particle_grass_01");
+        }
+        let im = hk_unity::texture::texture_image(source, &o, true).map_err(|e| e.to_string())?.to_rgba();
+        [(im, [-1.0 / 3.0, -0.5, 1.0 / 3.0, 0.5])]
+    };
+    let grass = |count: i64, life: [i64; 2], speed: [f64; 2], angle: [f64; 2], spread: f64| Burst {
+        count,
+        life,
+        speed,
+        angle,
+        spread: [spread, 0.0],
+        gravity_scale: 0.4,
+        bounce: 0.0,
+        life_loss: 0.0,
+        spin: 0.0,
+        size: [0.2, 0.4],
+        radius: 0.4,
+        splash: None,
+        fade_from: 0.8,
+        zoom: 1.0,
+    };
+    let limited = |style: &mut Style| {
+        style.collision = false;
+        style.limit = q(1.0).unwrap_or(65536);
+        style.dampen = q(0.09).unwrap_or(0);
+    };
+    // `Grass` (sharedassets105:32): a half circle up, radius 0.81, 1 to 10 units/s for 0.8 to 1.3 s.
+    push_burst_with(c, scene_id, FX_HORNET_GRASS, &grass(16, [48, 78], [1.0, 10.0], [0.0, 180.0], 0.81), &blade, gravity,
+        [0.07, -1.38, 0.0], "hornet_grass", "Corpse Hornet 1 Grass", limited)?;
+    // `Grass Escape` (sharedassets105:33): a 90-degree arc turned to 227.7 degrees, radius 1.71, 1 to 30 units/s.
+    push_burst_with(c, scene_id, FX_HORNET_ESCAPE, &grass(24, [48, 72], [1.0, 30.0], [227.7, 317.7], 1.71), &blade, gravity,
+        [0.0; 3], "hornet_grass", "Corpse Hornet 1 Grass Escape", limited)?;
+    push_glow(
+        c,
+        scene_id,
+        FX_BOSS_BURST,
+        &Glow {
+            count: 1,
+            life: [34, 34],
+            size: [1.51, 1.51],
+            grow: 5.0,
+            alpha: 1.0,
+            hold: 0.0,
+            front: true,
+            ..Glow::new("disc")
+        },
+        gravity,
+        [0.0; 3],
+        "White Wave",
     )
 }
 

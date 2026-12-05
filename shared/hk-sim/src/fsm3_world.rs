@@ -147,7 +147,8 @@ pub mod k {
     pub const SETVAR: u8 = 17;
     /// A call into a native component (`HeroController.RelinquishControl`, `DialogueBox.StartConversation`, `GameManager.AwardAchievement`): values behaviour name id, method name id, first argument.
     pub const CALL: u8 = 18;
-    /// `SpawnRandomObjectsV2`: values prefab handle, count drawn between the action's min and max, the speed range's low end (the adapter flings them).
+    /// `SpawnRandomObjectsV2`, as three records in a row: flags 0 (prefab handle, count drawn between the action's min and max, x),
+    /// flags 1 (speed min, speed max, y), flags 2 (angle min, angle max in degrees). The adapter flings them.
     pub const SPAWN_RANDOM: u8 = 19;
 }
 

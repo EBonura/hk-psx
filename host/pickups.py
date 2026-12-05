@@ -38,6 +38,10 @@ PIECE_FSMS = {'Heart Container Control': 'mask_shard', 'Vessel Fragment Control'
 ABILITY_FIELDS = {'hasDash': 'HAS_DASH'}
 # The UI sheet line each ability's message names (`Msg Control`'s `Set Dash`).
 ABILITY_NAMES = {'hasDash': 'INV_NAME_DASH'}
+# Other PlayerData bools an ability's state writes. `Dash` also sets `corn_greenpathLeft` (Greenpath's map goes on
+# Iselda's shelf and `Check Active` sends that Cornifer away, met or not), which the grant carries as a field id
+# (game/src/player_data.rs `NAMES`). `canDash` is HeroController's own gate, which the port reads from hasDash: no field.
+ABILITY_UNKEPT = {'canDash'}
 # Shiny parents whose item an event brings: the Key Giver's after the False
 # Knight, the Cloak Corpse's after Hornet (`Cloak Corpse Control` activates the
 # shiny once `hornet1Defeated`).
@@ -47,7 +51,7 @@ WAITING_PARENTS = {'Key Giver': 'false_knight', 'Cloak Corpse': 'hornet'}
 # metHunter holds and hasJournal does not (host/journal.py asserts both).
 WAITING_FIELDS = {'hasJournal': 'hunter'}
 GRANTS = {'charm': 'Grant::Charm({})', 'trinket': 'Grant::Trinket({})', 'city_key': 'Grant::CityKey',
-          'ability': 'Grant::Ability({})', 'journal': 'Grant::Journal',
+          'ability': 'Grant::Ability({0[0]},{0[1]})', 'journal': 'Grant::Journal',
           'mask_shard': 'Grant::MaskShard', 'vessel_fragment': 'Grant::VesselFragment',
           'rancid_egg': 'Grant::RancidEgg'}
 NO_CHEST = 255
@@ -80,11 +84,25 @@ def _grant(fsm, variables=None):
     if route == 'big item':
         fields = [w['field'] for w in grant['writes'] if w['field'] in ABILITY_FIELDS]
         if len(fields) == 1 and state == 'Dash':
-            return 'ability', _ability_bit(fields[0])
+            others = [w for w in grant['writes'] if w['field'] not in ABILITY_FIELDS and w['field'] not in ABILITY_UNKEPT]
+            if len(others) > 1 or any(w.get('value') != True for w in others):
+                raise ValueError(f'Dash writes more than the grant carries: {others}')
+            return 'ability', (_ability_bit(fields[0]), _player_field(others[0]['field']) if others else 0)
         # `Journal`: SetPlayerDataBool hasJournal, then the get-item message for "Journal".
         if state == 'Journal' and [w['field'] for w in grant['writes']] == ['hasJournal']:
             return 'journal', 0
     return None
+
+
+def _player_field(name):
+    """A PlayerData field's id in game/src/player_data.rs `NAMES` (the guest's field store)."""
+    import re
+    text = (ROOT / 'game/src/player_data.rs').read_text()
+    body = text[text.index('pub const NAMES:'):]
+    names = re.findall(r'"([^"]*)"', body[:body.index('];')])
+    if name not in names or not 0 < names.index(name) < 256:
+        raise ValueError(f'player_data.rs NAMES has no field {name} the grant can carry')
+    return names.index(name)
 
 
 def _ability_bit(field):
@@ -106,7 +124,7 @@ def _name(fsm, grant, ui):
     if kind == 'charm':
         key = f'CHARM_NAME_{value}'
     elif kind == 'ability':
-        key = next(ABILITY_NAMES[f] for f, n in ABILITY_FIELDS.items() if _ability_bit(f) == value)
+        key = next(ABILITY_NAMES[f] for f, n in ABILITY_FIELDS.items() if _ability_bit(f) == value[0])
     elif kind == 'journal':
         key = 'INV_NAME_JOURNAL'
     else:

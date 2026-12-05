@@ -29,6 +29,9 @@ end
 wait until HK_HORNET_PHASE == 3 timeout 900
 wait until expr u16(HK_HORNET_CLOAK_WAIT) == 0 timeout 900
 check hornet-gone HK_HORNET_HP == 0 ; HK_ARENA_GATE_OPENS >= 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HORNET_ENCOUNTERS == 1
+# Her card (HORNET, title 8 plus one) showed as the fight began, and her death stopped the world: the kill's FreezeMoment(1) (4 ticks) and
+# the corpse's two FreezeMoment(0) in `Blow` (24 ticks, overlapping), game/src/hit_stop.rs.
+check card-and-kill-stop HK_TITLE_CARD == 9 ; expr u32(HK_HIT_STOPS) >= 3 && u32(HK_HIT_STOP_TICKS) >= 24
 walk 23.2
 wait until HK_WALK_READY == 1 timeout 300
 repeat 3 press up rest 45

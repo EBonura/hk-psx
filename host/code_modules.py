@@ -91,6 +91,12 @@ RETAIL_POOL_BYTES = 0x1B000
 # after the light tier's child identity (fsm3_body) and the features merge. 12-05: 0x9600 (37.5 KiB) when the Moss Walker and
 # the Moss Charger run their trees: room 54 carries both modules and needs 144,752 B, 9,584 over the 0x7000
 # pool's 135,168 B limit (fit-ledger.tsv); the low image's room came from the alpha covers (host/dev_ram.py).
+# 15 KiB since 2026-12-05: Hornet's world hit stop, effect curves, title cards and Heavy Blow put `.bss` 872 B past the
+# 16 KiB pool's base; the worst room is then room 18 at 119,064 B of the 121,856 B the gate allows.
+# 14 KiB since the same day: the buried walkers' walk table (`HK_ACT_BURIED`) and Hornet's terrain lookup put it 744 B
+# past again; room 18 then has 120,832 B.
+# 0x9600 again once both lines meet: room 54 still needs 144,752 B, and the render tables moved above 2 MiB
+# (host/dev_ram.py) give the low image the room Hornet's additions took.
 DEV_POOL_EXTRA = 0x9600
 import dev_ram as _dev_ram
 POOL_BYTES = RETAIL_POOL_BYTES + (DEV_POOL_EXTRA if _dev_ram.ON else 0)

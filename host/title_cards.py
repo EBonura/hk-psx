@@ -28,8 +28,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'host'))
 
 ONE = 65536
-# Boss titles the guest can ask for by name, from the same `Titles` sheet.
-BOSSES = ('FALSE_KNIGHT', 'MAWLEK', 'BIGFLY')
+# Boss titles the guest can ask for by name, from the same `Titles` sheet: every one a boss's own FSM sets as its
+# `AreaTitle`'s `Area Event` (`boss_titles`). Written here as the guest calls them, and checked against the scan.
+BOSSES = ('BIGFLY', 'FALSE_KNIGHT', 'HORNET', 'MAWLEK', 'MEGA_MOSS')
 # The dialogue font covers printable ASCII; the sheet uses typographic quotes.
 ASCII = {'’': "'", '‘': "'", '“': '"', '”': '"', '–': '-', '—': '-'}
 
@@ -41,12 +42,36 @@ def ascii_text(text):
     return out
 
 
+def boss_titles(source, sc):
+    """The `Area Event`s a boss sets: a `SetFsmString` of that variable in a PlayMakerFSM on a GameObject that carries
+    a HealthManager (the False Knight's `FalseyControl` `Music`, Hornet's `Control` `Flourish`, and so on). Conversation
+    and NPC title cards (Cornifer, Sly) set the same variable from objects with no HealthManager."""
+    from focus import action_fields
+    bosses = {t['m_GameObject']['m_PathID'] for _, (k, t) in sc.objects.items() if k == 'HealthManager'}
+    found = set()
+    for _, (typename, tree) in sorted(sc.objects.items()):
+        if typename != 'PlayMakerFSM' or tree['m_GameObject']['m_PathID'] not in bosses:
+            continue
+        for state in tree['fsm']['states']:
+            d = state['actionData']
+            for i, name in enumerate(d['actionNames']):
+                if not name.endswith('.SetFsmString') or not d['actionEnabled'][i]:
+                    continue
+                a = action_fields(d, i)
+                variable, value = a.get('variableName'), a.get('setValue')
+                named = lambda v: v['value'] if isinstance(v, dict) and not v.get('useVariable') else None
+                if named(variable) == 'Area Event' and named(value):
+                    found.add(named(value))
+    return found
+
+
 def survey(source, scenes):
     from scene import Scene
     import activation
-    rows, refused = [], []
+    rows, refused, bosses = [], [], set()
     for entry in scenes:
         sc = Scene(source, entry['file'])
+        bosses |= boss_titles(source, sc)
         found = []
         for sid, (typename, tree) in sorted(sc.objects.items()):
             if typename != 'PlayMakerFSM' or tree['fsm']['name'] != 'Area Title Controller':
@@ -74,6 +99,9 @@ def survey(source, scenes):
         if len(found) > 1:
             raise ValueError(f'{entry["scene_name"]} carries {len(found)} area title controllers')
         rows += found
+    if bosses != set(BOSSES):
+        raise ValueError(f'the admitted bosses set titles {sorted(bosses)}, BOSSES lists {sorted(BOSSES)}: '
+                         'update BOSSES and the boss card font (host/hk-cook/src/font_strip.rs BOSS_LINES)')
     return rows, refused
 
 

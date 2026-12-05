@@ -1,0 +1,38 @@
+name walk-hornet-retry
+title from the bench save in Fungus1_31 (fungus1-31-bench.mcd, no cheat): the way to Hornet, her greeting and her title card, a death to her, and the respawn at that bench with her greeting spent
+max_ticks 260000
+sync poll
+# The original: `Encounter`'s `Point` writes hornetGreenpath 4 as the greeting ends; on the next visit `Encounter`'s `Init` destroys the
+# encounter and `Control`'s `Inert` goes to `Refight Ready`, then `Refight Wake` (BG CLOSE) and `Music`: the gates shut, her card shows
+# again, and no conversation runs (review 12-04, GHK-1 and GHK-2). The death is in-session, so hornetGreenpath is the one the fight wrote.
+# The refight itself is walk-hornet-refight (her card with hornetGreenpath 4) and shared/hk-sim tests/hornet_fight.rs
+# `a_retry_skips_the_greeting`: the way back from the bench starts at SOUL 0 and lost Fungus1_32's Moss Knight fight (12-05), and a walk
+# names each hop block once, so the route cannot simply run twice.
+card fungus1-31-bench.mcd
+include continue-title.walk
+check bench-loaded HK_SAVE_LOADED == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; x between 26.5 28.2 ; y between 50.5 52.5
+include fungus1-31b-chain.walk
+include fungus1-32-chain.walk
+include fungus1-20v02-chain.walk
+include fungus1-21-chain.walk
+wait until HK_WALK_READY == 1 timeout 300
+include fungus1-04.walk
+wait until HK_HORNET_ENCOUNTERS == 1 timeout 300
+wait until expr u8(HK_HERO_LOCK) == 1 timeout 300
+loop greeting until expr u8(HK_HERO_LOCK) == 0 max 14 timeout 1800
+press cross
+wait until expr (u32(HK_SIM_PAD) & 16384) == 0 timeout 60
+end
+wait until expr u8(HK_HERO_LOCK) == 0 timeout 900
+check sealed HK_HORNET_ENCOUNTERS == 1 ; HK_ARENA_GATE_CLOSES >= 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+# Her `Music` and `Flourish` come after the leap back: the boss card is HORNET (data/title_cards.rs, title 8, published plus one).
+wait until expr u32(HK_TITLE_CARD) == 9 timeout 900
+check first-card HK_TITLE_CARD == 9 ; HK_DEATHS == 0
+loop run-until-dead until expr u32(HK_DEATHS) > 0 max 400 timeout 20000
+hold left until expr u32(HK_DEATHS) > 0 || (u32(HK_INPUT_POLLS) & 63) == 0 timeout 90
+hold right until expr u32(HK_DEATHS) > 0 || (u32(HK_INPUT_POLLS) & 63) == 32 timeout 90
+end
+wait 600
+wait until HK_WALK_READY == 1 timeout 3000
+wait 120
+check respawned HK_DEATHS == 1 ; HK_CHEATS == 0 ; HK_HORNET_ENCOUNTERS == 1 ; x between 26.5 28.2 ; y between 50.5 52.5

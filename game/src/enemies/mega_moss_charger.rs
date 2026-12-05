@@ -118,6 +118,10 @@ pub(super) fn advance(
     }
     if let Some(on) = step.roar_lock {
         unsafe { super::ROAR_LOCK = on }
+        // `Title?` (the tick `Roar` starts; `GGCheckIfBossScene` is false off Godhome): `Area Event` MEGA_MOSS.
+        if on {
+            crate::title_card::show_boss(crate::title_card::MEGA_MOSS, 0);
+        }
     }
     if step.shake {
         crate::camera::request(crate::camera::Shake::Average);

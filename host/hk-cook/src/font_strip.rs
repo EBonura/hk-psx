@@ -359,7 +359,7 @@ pub const CARD_MAINS: [&str; 6] = ["Crossroads", "Dirtmouth", "Greenpath", "King
 /// Every line of a boss card (`Titles` sheet: `_SUPER`, `_MAIN`, `_SUB`). They are drawn in small
 /// capitals, as the original's boss title is: a capital of the source text is a full capital, a
 /// lowercase letter is the same capital at the small size.
-pub const BOSS_LINES: [&str; 5] = ["Brooding", "False Knight", "Mawlek", "Gruz", "Mother"];
+pub const BOSS_LINES: [&str; 8] = ["Brooding", "False Knight", "Mawlek", "Gruz", "Mother", "Hornet", "Massive", "Moss Charger"];
 /// The boss title's capital height in texels, full and small. The original's is 3.7 % and 2.6 % of
 /// the screen height (hkref frames of Crossroads_10 at 960x540: 20 and 14 rows of 540).
 pub const BOSS_BIG_CAP: f32 = 9.0;

@@ -124,6 +124,8 @@ pub enum Effect {
         max: u8,
         damage: u16,
     },
+    /// Heavy Blow: `Enemy Recoil Up` sets the four nail slashes' `damages_enemy` `magnitudeMult` (Q16).
+    NailMagnitude(i32),
 }
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/charms.rs"));
 
@@ -505,6 +507,7 @@ fn compose(s: &State, mut p: HeroParams) -> HeroParams {
                 max,
                 damage,
             } => p.womb = hk_sim::hatchling::WombParams { hatch_ticks, soul_cost, max, damage },
+            Effect::NailMagnitude(m) => p.nail_magnitude = m,
             Effect::None | Effect::SoulOnDamage { .. } | Effect::Compass | Effect::BlueHealth(_) => {}
         }
     }
@@ -1160,6 +1163,17 @@ mod tests {
         assert_eq!(p.max_health, 5 + 2);
         // (int)(5 * 1.5f) truncates to 7.
         assert_eq!(p.nail_damage, 7);
+    }
+    #[test]
+    fn heavy_blow_raises_the_nail_magnitude_and_takes_a_notch() {
+        const HEAVY_BLOW: usize = 15;
+        assert_eq!(State::charm(HEAVY_BLOW).name, "Heavy Blow");
+        let mut s = owning(&[HEAVY_BLOW]);
+        s.notches = 3;
+        assert_eq!(compose(&s, hero_base()).nail_magnitude, hk_sim::ONE);
+        assert_eq!(s.toggle(HEAVY_BLOW), Ok(true));
+        // `Enemy Recoil Up`'s `Equipped`: the four slashes' `magnitudeMult` 1.75.
+        assert_eq!(compose(&s, hero_base()).nail_magnitude, 7 * hk_sim::ONE / 4);
     }
     #[test]
     fn fury_scales_a_swing_at_one_mask_and_thorns_keeps_the_bare_nail() {
