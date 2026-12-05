@@ -88,7 +88,9 @@ RETAIL_POOL_BYTES = 0x1B000
 # the worst room with about 14 KiB for the next FSM rounds. Retail is unchanged.
 # 15 KiB since 2026-12-05: Hornet's world hit stop, effect curves, title cards and Heavy Blow put `.bss` 872 B past the
 # 16 KiB pool's base; the worst room is then room 18 at 119,064 B of the 121,856 B the gate allows.
-DEV_POOL_EXTRA = 0x3C00
+# 14 KiB since the same day: the buried walkers' walk table (`HK_ACT_BURIED`) and Hornet's terrain lookup put it 744 B
+# past again; room 18 then has 120,832 B.
+DEV_POOL_EXTRA = 0x3800
 import dev_ram as _dev_ram
 POOL_BYTES = RETAIL_POOL_BYTES + (DEV_POOL_EXTRA if _dev_ram.ON else 0)
 # Where `main` starts in every build (game/src/main.rs `.psx_hot.00_main`, aligned to 64 after psx-rt's 1,040-byte

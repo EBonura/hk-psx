@@ -152,9 +152,12 @@ fn sound(tree: u8, clip: i32) {
 
 #[cfg_attr(target_arch = "mips", optimize(size))]
 /// One 60 Hz tick of the fight: the Knight against her, and her against the Knight. The resident tick only calls this while
-/// Fungus1_04's room module is resident.
+/// Fungus1_04's room module is resident. `view_at` finds the resident view holding a point (the actors' `resident`
+/// lookup): her terrain is the view she stands in, not always the Knight's ( on a refight she waits at her authored place in Fungus1_04's west view while he
+/// comes in through the east one, and with his view's terrain under her she fell out of the room, walk-hornet-refight
+/// 12-05).
 #[inline(never)]
-pub fn tick(
+pub fn tick<'a>(
     events: &mut Events,
     player: &mut Player,
     vitals: &mut Vitals,
@@ -166,6 +169,7 @@ pub fn tick(
     world: &World,
     region: &Region,
     room: &Room,
+    view_at: impl Fn(i32, i32) -> Option<(Region, Room<'a>)>,
 ) {
     let Some(s) = state_block() else { return };
     place_trees();
@@ -294,13 +298,16 @@ pub fn tick(
     let scene = region.scene;
     // The terrain as the actors read it (one copy per room and epoch, `actor_edges`): `State::edge` is used by nothing else, and
     // keeping it linked for her cost 1,768 bytes of resident code.
-    let (edges, _) = super::actor_edges(world, region, room, region, room);
+    let at = s.fight.boss.world.world_of(0).0;
+    let her_view = if crate::world::contains(region.bounds, at[0], at[1]) { None } else { view_at(at[0], at[1]) };
+    let terrain = her_view.as_ref().map_or((region, room), |(r, rm)| (r, rm));
+    let (edges, _) = super::actor_edges(world, region, room, terrain.0, terrain.1);
     let edge = |i: usize| edges.get(i).copied().unwrap_or([0; 4]);
     // Her collider for a Glowing Womb hatchling's range and damager (game/src/womb.rs), as the actors publish theirs.
     if let Some(b) = s.fight.hurt_box() {
         crate::womb::note_target(usize::MAX, 0, [b[0] / 2 + b[2] / 2, b[1] / 2 + b[3] / 2], b);
     }
-    s.fight.step(&input, room.counts[5], &edge, &mut |e| {
+    s.fight.step(&input, terrain.1.counts[5], &edge, &mut |e| {
         if let Effect::Persist { field, value } = e {
             if field == hf::field::HORNET_GREENPATH {
                 crate::persist::set_int(crate::player_data::HORNET_GREENPATH, value);

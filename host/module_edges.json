@@ -492,7 +492,7 @@
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
     "hornet",
-    "hk_psx::enemies::hornet::tick"
+    "hk_psx::enemies::hornet::tick::EnemyWorld::tick::runner_event::frame::simulate"
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
