@@ -2952,7 +2952,10 @@ pub fn simulate(
                 // The cooldown keeps a Knight from bouncing back through the
                 // gate he came in by. A bottom gate is exempt: he arrives
                 // three units above it and rising, and the source has no such
-                // wait, so walking straight back down the hole goes down.
+                // wait, so walking straight back down the hole goes down. Side
+                // gates are exempt too: he is walked in through the trigger
+                // facing away from it, and a Knight who turns straight back
+                // goes back through, as in the source.
                 game.state
                     .gate(
                         r.scene,
@@ -2962,7 +2965,7 @@ pub fn simulate(
                         game.vitals.recoil_ticks != 0,
                         game.scene_ticks,
                     )
-                    .filter(|g| !cooling || g.side == 4)
+                    .filter(|g| !cooling || g.side == 4 || (g.side <= 2 && g.side != 0))
             };
             // A tour takes only its own listed gates, never one the Knight stands in.
             let gate = if crate::gate_tour::active() {
@@ -3192,9 +3195,11 @@ fn take_gate(
     game.safe = (game.player.x, game.player.y, id);
     game.safe_facing = game.player.facing;
     game.safe_on_landing = g.entry_vy() < 0;
-    if g.side == 3 {
+    if g.entry_word > 0 {
         // TransitionPoint.respawnMarker: a hazard before he lands puts him on
-        // the ledge beside the hole he rose out of, not over it.
+        // the ledge beside the hole he rose out of, not over it; after a side
+        // entry (set down outside the room, host/world.py) on the ground under
+        // the gate's marker, as HeroController.FinishedEnteringScene sets it.
         let (marker, _) = g.bottom_entry();
         game.safe.0 = spawn[0] + marker[0];
         game.safe.1 = spawn[1] + marker[1];

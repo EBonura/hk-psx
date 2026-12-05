@@ -539,8 +539,19 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 .find(|g| g["target_scene"].as_i64() == Some(cur.id))
                 .ok_or_else(|| format!("{} has no gate to {}", o.prev, o.scene))?;
             let spawn = numbers(&g["spawn"]);
+            // A side entry sets the Knight down one unit outside the gate and walks him in for 28
+            // ticks at RUN_SPEED (game/src/great_door.rs ENTRY): the seeded card stands him where
+            // that walk ends. A left exit of PREV enters by a right gate (walking left), a right exit
+            // by a left gate; a door entry (bit 3) has no walk-in.
+            let side = g["side"].as_i64().unwrap_or(0);
+            let walk_in = 28.0 * 9065.0 / f64::from(ONE);
+            let walk = match (side & 8 != 0, side & 7) {
+                (false, 1) => -walk_in,
+                (false, 2) => walk_in,
+                _ => 0.0,
+            };
             (
-                spawn[0],
+                spawn[0] + walk,
                 spawn[1],
                 g["target_region"]
                     .as_i64()

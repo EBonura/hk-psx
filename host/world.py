@@ -458,9 +458,11 @@ def entry_terrain_cooked(source, scene_file):
 
 
 FIND_GROUND_POINT_DISTANCE = 10
+# HeroController.FIND_GROUND_POINT_DISTANCE_EXT, the ray HazardRespawn stands him on the ground with.
+FIND_GROUND_POINT_DISTANCE_EXT = 50
 
 
-def entry_ground_y(scene_file, x, y):
+def entry_ground_y(scene_file, x, y, distance=None):
     """The Knight's origin height after `HeroController.EnterScene` places him at a left or right gate.
 
     The source calls `FindGroundPointY(rayX, gate.y, false)`: a raycast straight down
@@ -473,7 +475,7 @@ def entry_ground_y(scene_file, x, y):
         if a[0] == b[0] or not min(a[0], b[0]) <= x <= max(a[0], b[0]):
             continue
         ground = a[1] + (x - a[0]) * (b[1] - a[1]) / (b[0] - a[0])
-        if 0 <= y - ground <= FIND_GROUND_POINT_DISTANCE:
+        if 0 <= y - ground <= (distance or FIND_GROUND_POINT_DISTANCE):
             hits.append(ground)
     return max(hits) + hero_ground_elevation() if hits else None
 
@@ -546,37 +548,47 @@ def resolve_gates(report, regions, scene):
         destination = matches[0]
         xy = list(destination['position'][:2]); offset = destination.get('entry_offset', {})
         xy[0] += offset.get('x', 0); xy[1] += offset.get('y', 0)
-        # Development placement inside the authored destination entry side;
-        # the complete retail walk-in state machine is not yet implemented.
+        # HeroController.<EnterScene>d__487 (GatePosition left 2, right 1): the Knight is set down one
+        # unit OUTSIDE the gate (`gate.x + entryOffset.x - 1` for a left gate, `+ 1` for a right one), on
+        # the ground found by a ray two units further in (`FindGroundPointY(x + 2, gate.y)`, mirrored),
+        # then walks in at RUN_SPEED for 0.33 s + 1 / RUN_SPEED (great_door ENTRY, 28 ticks, 3.87 units),
+        # so he stops 2.87 units inside the gate. The cook used to set him one unit inside, so every side
+        # entry ended 2 units too far in (Fungus1_03 right1 and Fungus1_13 right1 walked him off the
+        # entry ledge, Fungus1_12 left1 into the hazard past its entry floor).
+        ray_x = xy[0]
         if destination['name'].startswith('left'):
-            xy[0] += 1
-        elif destination['name'].startswith('right'):
             xy[0] -= 1
+            ray_x = xy[0] + 2
+        elif destination['name'].startswith('right'):
+            xy[0] += 1
+            ray_x = xy[0] - 2
         elif destination['name'].startswith('door'):
             # GatePosition.door: `SetPosition2D(FindGroundPoint(enterGate.transform.position))`, the
             # gate's own x, no entryOffset (the IL of HeroController.<EnterScene>d__487, state after the
             # 'Idle' clip, then 'Exit Door To Idle').
             xy = list(destination['position'][:2])
+            ray_x = xy[0]
         # HeroController.EnterScene stands a Knight entering by a left or right gate on
         # the ground below the gate (FindGroundPointY from the gate's height, entryOffset.y
         # unused), not at the gate's own height: the walk-in keeps him at this height, so
-        # a gate set above the floor floated him in over it.
-        target_region = locate_region(regions, target['scene_id'], xy)
+        # a gate set above the floor floated him in over it. The views are searched at the
+        # ray's x, inside the room, where the walk-in brings him.
+        target_region = locate_region(regions, target['scene_id'], [ray_x, xy[1]])
         if destination['name'].startswith(('left', 'right', 'door')) and 'position' in destination:
-            ground = entry_ground_y(target['file'], xy[0], destination['position'][1])
+            ground = entry_ground_y(target['file'], ray_x, destination['position'][1])
             if ground is None:
                 # The source logs 'Could not find ground point' and leaves the Knight where he was: a
                 # spawn the Knight is not standing on is a place he can be sealed into (the Ancestral
                 # Mound's exit put him 0.73 inside Crossroads_06's top platform and he fell into a pocket).
                 raise ValueError(f'gate {gate["source"]} -> {destination["name"]} of {gate["target_scene"]}: '
-                                 f'no ground within {FIND_GROUND_POINT_DISTANCE} units under {xy[0]:.2f}, {destination["position"][1]:.2f}')
+                                 f'no ground within {FIND_GROUND_POINT_DISTANCE} units under {ray_x:.2f}, {destination["position"][1]:.2f}')
             if ground is not None:
                 grounded = [xy[0], ground]
                 # The region search follows the grounded spawn; the authored point still
                 # finds one where a view's bounds stop between the two heights.
-                target_region = locate_region(regions, target['scene_id'], grounded)
+                target_region = locate_region(regions, target['scene_id'], [ray_x, ground])
                 if target_region is None:
-                    target_region = locate_region(regions, target['scene_id'], xy)
+                    target_region = locate_region(regions, target['scene_id'], [ray_x, xy[1]])
                 xy = grounded
         if target_region is None:
             drop(gate, 'no view of the target holds the spawn')
@@ -591,6 +603,20 @@ def resolve_gates(report, regions, scene):
             # spawn in 1/64 units (14 bits each, y low), and its alwaysEnter
             # facing in bits 28-29 (1 left, 2 right).
             entry_vy = bottom_entry_word(gate, destination, xy)
+        elif destination['name'].startswith(('left', 'right')):
+            # HeroController.FinishedEnteringScene sets the hazard respawn to the entry gate's
+            # respawnMarker, and HazardRespawn stands him on the ground under it (FindGroundPoint).
+            # The spawn itself is outside the room now, so the guest's first hazard respawn point
+            # must come from here: the same packed offset as a bottom entry's, without facing.
+            marker = destination.get('respawn_marker')
+            if marker is None:
+                marker = [ray_x, xy[1]]
+            # HazardRespawn's FindGroundPoint(location, true) casts FIND_GROUND_POINT_DISTANCE_EXT (50 units).
+            ground = entry_ground_y(target['file'], marker[0], marker[1], FIND_GROUND_POINT_DISTANCE_EXT)
+            # The source finds no ground under Crossroads_01 right1's marker (past the floor's end) and
+            # logs an error; there the respawn is where the ground ray stood him, beside the gate.
+            point = [marker[0], ground] if ground is not None else [ray_x, xy[1]]
+            entry_vy = bottom_entry_word(gate, {'respawn_marker': point}, xy)
         # TransitionPoint.TryDoTransition: side gates need the Knight facing
         # into them, a recoiling Knight is pushed back out instead, and the
         # collider of a delayed top gate turns on `collider_delay` seconds
@@ -609,6 +635,9 @@ def resolve_gates(report, regions, scene):
         # source side: bit 3 of the side nibble (game/src/world.rs `Gate::enters_door`).
         if destination['name'].startswith('door'):
             side |= DOOR_ENTRY
+        elif side in (1, 2) and not destination['name'].startswith(('left', 'right')):
+            # The guest reads a side gate's entry word as the respawn marker (frame.rs take_gate).
+            raise ValueError(f'gate {gate["source"]}: a side gate into {destination["name"]}, not a side or door entry')
         delay = gate.get('collider_delay', 0.)
         if not gate.get('collider_initially_enabled', True) and delay <= 0:
             raise ValueError('gate collider starts disabled without a Delay Collider FSM: ' + gate['source'])

@@ -8,7 +8,7 @@ sync poll
 # which is not admitted: this card proves the pair, not the way to it.
 def in_f12 u32(HK_AMBIENCE_SCENE) == 73
 def in_f13 u32(HK_AMBIENCE_SCENE) == 74
-# 12-05: the arrival checks are where the side-gate walk-in leaves him (great_door ENTRY lead 12 + walk 28 ticks, 3.87 units in
+# 12-05: the arrival checks are where the side-gate walk-in leaves him (set down one unit outside the gate, then great_door ENTRY lead 12 + walk 28 ticks, 3.87 units in,
 # from the gate's arrival point, as walk-fungus1-03-left checks), not the arrival point itself; and `show`, not `probe`, for the
 # gate figures (a probe fails on purpose). Written before any disc could load these cards, never run until then.
 card f13-from-12.mcd
@@ -16,9 +16,9 @@ include title-continue.walk
 check start expr $in_f12 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 hold left until expr $in_f13 timeout 900
 wait until HK_WALK_READY == 1 timeout 900
-check in-13-from-12 x between 215.0 216.3 ; y between 17.2 17.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+check in-13-from-12 x between 217.0 218.3 ; y between 17.2 17.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 show gate-12-13 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
 hold right until expr $in_f12 timeout 900
 wait until HK_WALK_READY == 1 timeout 900
-check back-in-12 x between 3.8 5.0 ; y between 7.2 7.6 ; HK_DEATHS == 0
+check back-in-12 x between 1.8 3.0 ; y between 7.2 7.6 ; HK_DEATHS == 0
 show gate-13-12 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS

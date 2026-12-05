@@ -44,12 +44,24 @@ class GateArrivalTests(unittest.TestCase):
             if not destination['name'].startswith(STANDING):
                 continue
             x, y = resolved['spawn']
+            # A side entry sets him down one unit outside the gate and finds the ground two units
+            # further in (HeroController.<EnterScene>d__487); a door at its own x.
+            x += {'left': 2, 'right': -2}.get(destination['name'].rstrip('0123456789'), 0)
             ground = self.world.entry_ground_y(target['file'], x, y)
             where = f"{scene['scene_name']} -> {target['scene_name']} {destination['name']}"
             self.assertIsNotNone(ground, where)
             self.assertAlmostEqual(y, ground, delta=0.02, msg=where)
             checked += 1
         self.assertGreater(checked, 100)
+
+    def test_a_side_entry_starts_one_unit_outside_the_gate(self):
+        # Fungus1_03's right1 sits at x 80.5 over the ledge from x 76 to 80: set down at 81.5, the
+        # 3.87-unit walk-in stops him at 77.63, on the ledge, as in the original.
+        for scene, resolved, destination, target in self.arrivals():
+            if target['scene_name'] == 'Fungus1_03' and destination['name'] == 'right1':
+                self.assertAlmostEqual(resolved['spawn'][0], destination['position'][0] + 1, delta=1e-6)
+                return
+        self.fail('no gate leads into Fungus1_03 right1')
 
     def test_the_mound_exit_stands_on_the_top_platform(self):
         for scene, resolved, destination, target in self.arrivals():

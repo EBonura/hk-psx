@@ -49,7 +49,7 @@ class GateCensusTests(unittest.TestCase):
         there = {'scene_id': 1, 'scene_name': 'B', 'file': 'level2', 'gates': [gate('left1', 'A', 'door1')]}
         report = {'scenes': [here, there], 'regions': []}
         with mock.patch.object(world, 'locate_region', lambda regions, scene_id, xy: 0), \
-                mock.patch.object(world, 'entry_ground_y', lambda file, x, y: y):
+                mock.patch.object(world, 'entry_ground_y', lambda file, x, y, distance=None: y):
             resolved = world.resolve_gates(report, [], here)
         self.assertEqual(here['dropped_gates'], [])
         self.assertEqual([(g['target_scene'], g['side']) for g in resolved], [(1, 5)])
@@ -61,7 +61,7 @@ class GateCensusTests(unittest.TestCase):
             gate('door1', 'A', 'left1', door_control={'target_scene': 'A', 'entry_point': 'left1'})]}
         report = {'scenes': [here, there], 'regions': []}
         with mock.patch.object(world, 'locate_region', lambda regions, scene_id, xy: 0), \
-                mock.patch.object(world, 'entry_ground_y', lambda file, x, y: y):
+                mock.patch.object(world, 'entry_ground_y', lambda file, x, y, distance=None: y):
             resolved = world.resolve_gates(report, [], here)
         self.assertEqual([g['side'] for g in resolved], [1 | world.DOOR_ENTRY])
 

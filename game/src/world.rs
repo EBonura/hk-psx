@@ -810,7 +810,10 @@ pub struct Gate {
 impl Gate {
     /// The Knight's starting vertical speed at the destination.
     pub fn entry_vy(&self) -> i32 {
-        if self.side == 3 { 0 } else { self.entry_word }
+        // Only a top entry's word is a speed (negative, -12 units/s); bottom and
+        // side entries carry the respawn marker there instead (`bottom_entry`,
+        // bits 0-29, never negative).
+        self.entry_word.min(0)
     }
     /// For a gate up into a bottom gate (host/world.py `bottom_entry_word`):
     /// the destination gate's hazard respawn marker as an offset from `spawn`
