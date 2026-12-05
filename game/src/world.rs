@@ -145,6 +145,19 @@ impl<'a> Breakable<'a> {
         (self.index + 1..self.index + 1 + self.fades)
             .filter_map(move |i| region.object(i).map(|object| MaskFade { object }))
     }
+    /// The Knight's `body` against each of the boxes of the cooked hit
+    /// polygons, each grown by `grow` on every side: a collapsing floor's
+    /// touch, on its one solid box or on any of its trigger boxes.
+    #[inline(never)]
+    pub fn touches(&self, body: [i32; 4], grow: i32) -> bool {
+        self.object.polygons().flatten().any(|polygon| {
+            let mut b = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+            for [x, y] in polygon.points().flatten() {
+                b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+            }
+            body[0] <= b[2] + grow && body[2] >= b[0] - grow && body[1] <= b[3] + grow && body[3] >= b[1] - grow
+        })
+    }
     /// Exact transformed source hit polygons against a nail polygon.
     #[inline(never)]
     pub fn hit_by(&self, polygon: &[[i32; 2]]) -> bool {
@@ -889,6 +902,8 @@ pub struct Strike {
 pub struct SecretEvent {
     pub id: usize,
     pub family: u16,
+    /// `collapse tute` (secret_breaks::Spec::tute).
+    pub tute: bool,
     pub taken: u8,
     pub broke: bool,
     pub origin: [i32; 2],
@@ -1649,6 +1664,7 @@ impl State {
         Some(SecretEvent {
             id,
             family: spec.family(),
+            tute: spec.tute(),
             taken,
             broke,
             origin: spec.origin(),
@@ -1681,6 +1697,7 @@ impl State {
                 return Some(SecretEvent {
                     id,
                     family: spec.family(),
+                    tute: spec.tute(),
                     taken: spec.hits(),
                     broke: true,
                     origin: spec.origin(),
@@ -1713,7 +1730,9 @@ impl State {
                         crate::secret_breaks::HK_COLLAPSES.wrapping_add(1)
                 };
                 true
-            } else if self.secrets.touch(id, &spec, object.bounds(), body) {
+            } else if self.secrets.touch(id, &spec, || {
+                object.touches(body, crate::secret_breaks::COLLAPSE_CONTACT)
+            }) {
                 false
             } else {
                 continue;
@@ -1721,6 +1740,7 @@ impl State {
             return Some(SecretEvent {
                 id,
                 family: spec.family(),
+                tute: spec.tute(),
                 taken: 1,
                 broke,
                 origin: spec.origin(),

@@ -283,6 +283,18 @@ class Selection(unittest.TestCase):
             b.collapse_floor_shape(edited)
         self.assertIn('unverified collapsing floor variant', str(caught.exception))
 
+    def test_the_tute_floor_is_its_own_pinned_shape(self):
+        # King's Pass's `collapse tute`: seven states, a trigger touch, its own digest.
+        shapes = {s['definition']: s for s in b.COLLAPSE_FLOOR_SHAPES.values()}
+        self.assertEqual(shapes['collapse tute']['touch'], 'trigger')
+        self.assertEqual(shapes['collapse small']['touch'], 'collision')
+        edited = {'name': 'collapse tute', 'startState': 'Pause', 'globalTransitions': [],
+                  'states': [state(n) for n in shapes['collapse tute']['states']],
+                  'variables': {'categories': ['']}}
+        with self.assertRaises(ValueError) as caught:
+            b.collapse_floor_shape(edited)
+        self.assertIn('unverified collapsing floor variant', str(caught.exception))
+
 
 class UncoverRouting(unittest.TestCase):
     """Which objects the break actually reaches, read rather than assumed."""

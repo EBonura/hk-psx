@@ -61,6 +61,15 @@ impl Player {
         false
     }
 
+    /// `ForceHardLanding`: off the floor, the landing to come is hard (`willHardLand`), as if the
+    /// fall had already lasted `BIG_FALL_TIME`. On the floor it does nothing. Whatever ends the
+    /// descent before the landing clears it again, as `FallCheck` clears `willHardLand`.
+    pub fn force_hard_landing(&mut self, rule: HardLandingParams) {
+        if !self.grounded {
+            self.fall_ticks = self.fall_ticks.max(rule.fall_ticks);
+        }
+    }
+
     /// The Knight is in `hard_landing`: no steering, no jump, dash, strike, focus or interact.
     pub fn hard_landing(&self) -> bool {
         self.hard_land > 0
@@ -163,6 +172,35 @@ mod tests {
         );
         assert!(!hard, "one tick short lands softly");
         assert!(!p.hard_landing());
+    }
+
+    #[test]
+    fn a_forced_hard_landing_makes_a_short_drop_hard_and_does_nothing_on_the_floor() {
+        let rule = HardLandingParams {
+            fall_ticks: 60,
+            land_ticks: 48,
+        };
+        // Two units is far short of 60 ticks of descent.
+        let (_, _, hard) = drop(rule, 2 * ONE);
+        assert!(!hard);
+        let mut p = Player::spawn(0, 2 * ONE + ONE);
+        p.step(P, 0, false, 1, |_| FLOOR);
+        p.force_hard_landing(rule);
+        let mut hard = false;
+        for _ in 0..200 {
+            let was = p.grounded;
+            p.step(P, 0, false, 1, |_| FLOOR);
+            hard |= p.hard_landing_tick(rule, was, true);
+            if p.grounded {
+                break;
+            }
+        }
+        assert!(hard, "forced off the floor, the landing is hard");
+        let mut q = Player::spawn(0, ONE);
+        q.step(P, 0, false, 1, |_| FLOOR);
+        assert!(q.grounded);
+        q.force_hard_landing(rule);
+        assert_eq!(q.fall_ticks, 0, "on the floor it does nothing");
     }
 
     #[test]

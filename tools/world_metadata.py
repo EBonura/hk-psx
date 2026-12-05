@@ -106,6 +106,15 @@ def polygon_list(record, key):
     return result
 
 
+def secret_reached(row, record):
+    """Whether the Knight in this view can reach the secret: the view's
+    interaction bounds touch its hit box or its Hero Range."""
+    bounds = row.get("interaction_bounds", row["activation_bounds"])
+    def touches(box):
+        return bool(box) and not (box[2] < bounds[0] or box[0] > bounds[2] or box[3] < bounds[1] or box[1] > bounds[3])
+    return touches(record["box"]) or touches(record.get("hero_range"))
+
+
 def secret_rows(row):
     """The secrets one view's bank carries: those the Knight can reach from it
     (its interaction bounds touch the hit box or the Hero Range) and those whose
@@ -113,11 +122,8 @@ def secret_rows(row):
     view of a scene lists every secret in the region report; a view that
     neither reaches nor draws one gains nothing from its objects, and Tutorial
     _01's 86 views paid 28 KB of metadata arena for them."""
-    bounds = row.get("interaction_bounds", row["activation_bounds"])
-    def touches(box):
-        return bool(box) and not (box[2] < bounds[0] or box[0] > bounds[2] or box[3] < bounds[1] or box[1] > bounds[3])
     return [record for record in row.get("secrets", [])
-            if touches(record["box"]) or touches(record.get("hero_range")) or record.get("off_draws")
+            if secret_reached(row, record) or record.get("off_draws")
             or any(entry.get("draw") is not None for entry in record.get("moving_draws", []))]
 
 
@@ -272,7 +278,8 @@ def encode_scene(scene, rows):
             # breakable object, so the broken bitmap, the terrain exclusion and
             # the save item carry it, with flag 8 saying a KIND_SECRET object
             # follows it. That object holds the hit counter's rules in its flags
-            # (family 0..2, facing 3..4, hits 5..8, spell 9, hero range 10),
+            # (family 0..2, facing 3..4, hits 5..8, spell 9, hero range 10,
+            # 11 the `collapse tute` definition of family 5),
             # the hero range as its bounds, the sagging planks' stage quads as
             # its polygons (stage 1 then stage 2, one quad per moving part)
             # and the moving draws as its first payload list.
@@ -293,10 +300,17 @@ def encode_scene(scene, rows):
             hero = record.get("hero_range")
             quads = []
             moving = []
-            for part, entry in enumerate(record["moving_draws"]):
+            # A collapsing floor sags only for the 0.4 s the Knight stands on it, so only a view
+            # that reaches it shows the sag; another view that draws its planks keeps them still
+            # until they go (`off_draws`). King's Pass's tute moves 19 sprites, and its quads in the
+            # five views that only draw it cost the scene arena a sector (crfix build5).
+            moving_draws = record["moving_draws"]
+            if record["family"] == 5 and not secret_reached(row, record):
+                moving_draws = []
+            for part, entry in enumerate(moving_draws):
                 if entry.get("draw") is not None:
                     moving += [part, bounded(entry["draw"], draw_count, "secret moving draw")]
-            stages = [entry.get("stages") for entry in record["moving_draws"]]
+            stages = [entry.get("stages") for entry in moving_draws]
             if any(stages):
                 # A cracked floor sags twice, a collapsing floor (family 5) once;
                 # game/src/secret_breaks.rs reads the count from the family.
@@ -307,7 +321,8 @@ def encode_scene(scene, rows):
             origin = record["strike_origin"]
             add_object("secret", {"source": record["source"], "quads": quads},
                        scene["scene_id"] * BREAKABLES_PER_SCENE + state,
-                       family | facing << 3 | hits << 5 | (512 if record["spell"] else 0) | (1024 if hero else 0),
+                       family | facing << 3 | hits << 5 | (512 if record["spell"] else 0) | (1024 if hero else 0)
+                       | (2048 if record.get("tute") else 0),
                        hero or record["box"], "quads",
                        (index_list(moving, 65536, "secret moving draws"), q(origin[0]), q(origin[1])))
         for binding in row.get("remote_mask_bindings", []):

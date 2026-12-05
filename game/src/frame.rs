@@ -1942,6 +1942,10 @@ pub fn simulate(
         // FallCheck, ShouldHardLand and DoHardLanding. A gate entry's drop is `no_input` in the
         // source, which lands through FinishedEnteringScene, never a hard landing.
         // A Dive's fall is `no_input` too: it lands in `Quake1 Land`, never a hard landing.
+        // `collapse tute`'s `Force Hard Landing`, the frame after its `Break`.
+        if unsafe { core::mem::take(&mut *core::ptr::addr_of_mut!(FORCE_HARD_LANDING)) } {
+            game.player.force_hard_landing(hard_landing::RULE);
+        }
         let hard = game.player.hard_landing_tick(
             hard_landing::RULE,
             was_grounded,
@@ -2157,12 +2161,18 @@ pub fn simulate(
         }
         // A collapsing floor the Knight touches (`collapse small`): `Split` plays its dust and
         // breakable_wall_hit_1 / _2, and its `Break` 0.4 s later is a secret's break.
+        // `collapse tute`'s `Crumble` plays breakable_wall_hit_2 alone and shakes (`AverageShake`).
         if let Some(e) = game.state.touch_secrets(r, hero_body) {
             if e.broke {
                 secret_feedback(game, r, e);
             } else {
                 game.state.secret_particles(r, &e, game.player.facing);
-                crate::secret_breaks::wall_hit_sound();
+                if e.tute {
+                    crate::secret_breaks::tute_hit_sound();
+                    camera::request(camera::Shake::Average);
+                } else {
+                    crate::secret_breaks::wall_hit_sound();
+                }
             }
         }
         if strike.door_sounds > 0 {
@@ -2877,6 +2887,8 @@ pub fn simulate(
 }
 /// A hidden wall's or cracked floor's answer to an accepted hit, or to its
 /// break (host/secret_breaks.py has the states each comes from).
+/// Set by `collapse tute`'s `Break`; the next tick's hard-landing check takes it.
+static mut FORCE_HARD_LANDING: bool = false;
 #[cfg_attr(not(test), optimize(size))]
 fn secret_feedback(game: &mut Game, r: &world::Region, e: world::SecretEvent) {
     use crate::secret_breaks::{FAMILY_WALL, FAMILY_WALL_TK2D};
@@ -2885,13 +2897,33 @@ fn secret_feedback(game: &mut Game, r: &world::Region, e: world::SecretEvent) {
     // owner; the port draws its nail Slash Impact there.
     let o = e.origin;
     let half = hk_sim::ONE / 2;
-    game.state.hit_impact(
-        r,
-        e.id,
-        [o[0] - half, o[1] - half, o[0] + half, o[1] + half],
-        game.player.x,
-    );
+    // `collapse tute` has no `Strike Nail R`.
+    if !e.tute {
+        game.state.hit_impact(
+            r,
+            e.id,
+            [o[0] - half, o[1] - half, o[0] + half, o[1] + half],
+            game.player.x,
+        );
+    }
     game.state.secret_particles(r, &e, game.player.facing);
+    if e.tute && e.broke {
+        // `collapse tute` `Break`: `BigShake`, breakable_wall_death, break_wall_after_tutorial_area
+        // (6.7 s, on the shared voice) and false_knight_land_1st_time at once, then `Force Hard
+        // Landing` the next frame.
+        camera::request(camera::Shake::Big);
+        for event in [scene_sfx::BREAKABLE_WALL_DEATH, scene_sfx::FALSE_KNIGHT_LAND_1ST_TIME] {
+            if scene_sfx::resident(event) {
+                scene_sfx::play(event);
+            }
+        }
+        if scene_sfx::resident(scene_sfx::BREAK_WALL_AFTER_TUTORIAL_AREA) {
+            scene_sfx::play_shared(scene_sfx::BREAK_WALL_AFTER_TUTORIAL_AREA);
+        }
+        unsafe { FORCE_HARD_LANDING = true };
+        game.reveals.fire_driver(e.id % world::BREAKABLES_PER_SCENE);
+        return;
+    }
     if e.broke {
         // Both families' `Break` send `AverageShake` and play two clips at
         // once; the second rides the shared voice so the first is not cut.

@@ -2491,6 +2491,19 @@ pub const EVENTS: &[Event] = &[
         205,
         None,
     ),
+    // King's Pass's collapsing floor (`collapse tute` `Break`, host/breakables.py): with breakable_wall_death and
+    // false_knight_land_1st_time, both already in the scene, it plays this one: 6.7 s of stereo, at 3000 Hz as
+    // the False Knight's long clips start; last in the scene's order, so it is refused before anything there already.
+    ev(
+        "break_wall_after_tutorial_area",
+        "sharedassets6.assets",
+        97,
+        "break_wall_after_tutorial_area",
+        3000,
+        &["scene", "Tutorial_01"],
+        206,
+        None,
+    ),
 ];
 
 /// Gruz Mother's and Hornet's arena gates sound like every other arena's. The Husk Guard of Crossroads_21 plays the
@@ -3290,7 +3303,12 @@ fn scene_needs(
             "arena" => named()?.intersection(&arena_scenes).copied().collect(),
             "benches" => benches.clone(),
             "secrets" => secrets.clone(),
-            "secret_walls" => walls.clone(),
+            // A collapsing floor's touch plays breakable_wall_hit_2 too (`collapse tute` always, `collapse
+            // small` as one of two), late where no hidden wall already put it.
+            "secret_walls" => {
+                late = collapses.difference(&walls).copied().collect();
+                walls.union(&collapses).copied().collect()
+            }
             "secret_breaks" => walls.union(&floors).copied().collect(),
             "barrels" => {
                 late = barrels.difference(&floors).copied().collect();

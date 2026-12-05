@@ -91,6 +91,15 @@ COLLAPSE_PLANKS = ('floor1', 'floor2')
 COLLAPSE_SPLIT_TICKS = 24
 # `Break` activates its `Strike Nail R` child where it stands.
 COLLAPSE_STRIKE_CHILD = 'Strike Nail R'
+# `collapse tute` `Crumble`: `SetRotation` z of each plank group, from the
+# identity it is authored at, at the float32 values. Each group is a transform
+# with no art of its own; its children's renderers turn with it.
+TUTE_CRUMBLE = (('floor_1', -5.5), ('floor_2', 4.0), ('floor_3', -5.599999904632568))
+# `Init`'s FindGameObject: the camera lock `Break` destroys.
+TUTE_CAMERA_LOCK = 'CameraLockArea Collapser'
+# `Break`'s PlayParticleEmitter children, in order.
+TUTE_BREAK_EMITTERS = ('Dust Break Wall', 'Dust Collapse 1', 'Dust Collapse Large', 'Rubble Fall',
+                       'Rubble Fall Over', 'Rubble Fall Solid')
 
 # Scene sound events (host/scene_sfx.py rows) each family plays.
 SOUNDS = {
@@ -100,6 +109,9 @@ SOUNDS = {
     FAMILY_FLOOR_OPEN: {'hit': ('barrel_death_1',), 'break': ('breakable_wall_death', 'barrel_death_1')},
     FAMILY_COLLAPSE: {'hit': ('breakable_wall_hit_1', 'breakable_wall_hit_2'), 'break': ('breakable_wall_death',)},
 }
+# `collapse tute` plays its own clips (host/breakables.py has the states).
+TUTE_SOUNDS = {'hit': ('breakable_wall_hit_2',),
+               'break': ('breakable_wall_death', 'break_wall_after_tutorial_area', 'false_knight_land_1st_time')}
 
 
 def _children(sc, gid):
@@ -273,6 +285,47 @@ def floor_sag(source, sc, parts, planks=FLOOR_PLANKS, sag=FLOOR_SAG):
     return {name: {'renderer': state[name]['renderer'], 'stages': stages[name]} for name in state}
 
 
+def group_sag(source, sc, parts, ops):
+    """World quads of every renderer under each plank group after one stage
+    of `SetRotation` z (from identity, so the same as one Rotate): a group is a
+    transform with no art of its own whose children's renderers turn with it
+    about its pivot. Returns [(renderer source, [quad])] in the order
+    floor_sag uses."""
+    out = []
+    for name, angle in ops:
+        gid = parts.get(name)
+        if gid is None:
+            raise ValueError(f'collapsing floor has no {name!r} child')
+        tid = sc.go_transform[gid]
+        t = sc.transforms[tid]
+        if any(abs(t['m_LocalRotation'][k]) > 1e-6 for k in 'xyz'):
+            raise ValueError(f'{name!r} is not authored at identity rotation')
+        father = t['m_Father']['m_PathID']
+        parent = sc.world(father) if father else _matrix((0, 0, 0), (0, 0, 0, 1), (1, 1, 1))
+        p, s = t['m_LocalPosition'], t['m_LocalScale']
+        turned = _mul(parent, _matrix([p['x'], p['y'], p['z']], _euler_z(angle), (s['x'], s['y'], s['z'])))
+        for child in sorted(breakables._descendants(sc, gid) - {gid}):
+            if not sc.active(child):
+                continue
+            for index, kind, tree in _components(sc, child):
+                if kind != 'SpriteRenderer' or not tree['m_Enabled'] or not tree['m_Sprite']['m_PathID']:
+                    continue
+                # The renderer's chain up to the group, local transforms only.
+                chain = _matrix((0, 0, 0), (0, 0, 0, 1), (1, 1, 1))
+                node = sc.go_transform[child]
+                while node != tid:
+                    n = sc.transforms[node]
+                    q, k = n['m_LocalPosition'], n['m_LocalScale']
+                    chain = _mul(_matrix([q['x'], q['y'], q['z']], _quat(n), (k['x'], k['y'], k['z'])), chain)
+                    node = n['m_Father']['m_PathID']
+                m = _mul(turned, chain)
+                x0, y0, x1, y1 = _sprite_box(source, sc, tree)
+                quad = [[m[0][0]*x + m[0][1]*y + m[0][3], m[1][0]*x + m[1][1]*y + m[1][3]]
+                        for x, y in ((x0, y1), (x1, y1), (x0, y0), (x1, y0))]
+                out.append((sc.sid(index), [quad]))
+    return out
+
+
 # --------------------------------------------------------------------- records
 
 def _wall(source, sc, record):
@@ -343,21 +396,33 @@ def _floor(source, sc, record):
 def _collapse(source, sc, record):
     """A collapsing floor as a one-hit secret the Knight's touch breaks.
 
-    `hits` is 1 and its stage-1 sag is the `Split` pose, which the guest draws
-    for the 0.4 s between the touch and the break. The touch box is the
-    record's own solid box, so it rides in the object bounds like any hit box.
+    `hits` is 1 and its stage-1 sag is the `Split` (or `Crumble`) pose, which
+    the guest draws for the 0.4 s between the touch and the break. The touch
+    boxes are the record's hit polygons, so they ride in the object bounds
+    like any hit box. `tute` marks `collapse tute`, whose touch and break
+    differ in what they shake, play and do to the Knight (game/src/secret_breaks.rs).
     """
     gid = record['gid']
     parts = _children(sc, gid)
-    sag = floor_sag(source, sc, parts, COLLAPSE_PLANKS, (COLLAPSE_SPLIT,))
-    strike = parts.get(COLLAPSE_STRIKE_CHILD)
-    origin = sc.point(strike if strike is not None else gid)
+    tute = record['definition'] == 'collapse tute'
+    if tute:
+        moving = [{'renderer': renderer, 'stages': stages} for renderer, stages in group_sag(source, sc, parts, TUTE_CRUMBLE)]
+        lock = breakables._named_object(sc, TUTE_CAMERA_LOCK)
+        locks = _camera_locks(sc, {lock}) if lock is not None else []
+        # No `Strike Nail R`: the guest draws no strike for this one.
+        origin = sc.point(gid)
+    else:
+        sag = floor_sag(source, sc, parts, COLLAPSE_PLANKS, (COLLAPSE_SPLIT,))
+        moving = [{'renderer': sag[name]['renderer'], 'stages': sag[name]['stages']} for name in COLLAPSE_PLANKS]
+        locks = []
+        strike = parts.get(COLLAPSE_STRIKE_CHILD)
+        origin = sc.point(strike if strike is not None else gid)
     return {'family': FAMILY_COLLAPSE, 'hits': 1, 'facing': 0, 'spell': False, 'hero_range': None,
-            'lockout_ticks': COLLAPSE_SPLIT_TICKS,
+            'lockout_ticks': COLLAPSE_SPLIT_TICKS, 'tute': tute,
             'off_renderer_sources': _renderers(sc, _descendants(sc, gid)),
-            'moving': [{'renderer': sag[name]['renderer'], 'stages': sag[name]['stages']} for name in COLLAPSE_PLANKS],
+            'moving': moving,
             'collider_sources': list(record['solid_collider_sources']),
-            'camera_lock_sources': [],
+            'camera_lock_sources': locks,
             'strike_origin': [origin[0], origin[1]],
             'uncovers': [],
             'subtree': sorted(sc.sid(g) for g in _descendants(sc, gid))}
@@ -491,7 +556,7 @@ def bind_secrets(records, draws, edges):
 FACING_STATES = ('Hit Right', 'Hit Up', 'Hit Left', 'Hit Down')
 
 
-def emitter_plan(family, facing):
+def emitter_plan(family, facing, definition=None):
     hit = FACING_STATES[facing]
     if family == FAMILY_WALL:
         return {3: [('child', 'Particle_rocks_small', 5), ('pool', hit)],
@@ -503,6 +568,10 @@ def emitter_plan(family, facing):
     if family == FAMILY_FLOOR:
         return {stage: [('child', f'{name} {stage or 3}', None) for name in ('Dust Hit', 'Pt Bits', 'Pt Wood')]
                 for stage in (1, 2, 0)}
+    if family == FAMILY_COLLAPSE and definition == 'collapse tute':
+        # `Crumble` activates `Dust Collapse Large`, which is already active,
+        # so nothing plays until `Break` plays its six and creates its prefab.
+        return {0: [('child', name, None) for name in TUTE_BREAK_EMITTERS] + [('create', 'Break')]}
     if family == FAMILY_COLLAPSE:
         # `Split` plays its `Dust` (`Dust Collapse Small`), `Break` plays `Pt
         # Rocks`; `Dust Break Floor` is moved but never played.

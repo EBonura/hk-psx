@@ -16,13 +16,16 @@ pub const FAMILY_FLOOR: u16 = 3;
 pub const FAMILY_FLOOR_OPEN: u16 = 4;
 /// `collapse small`: no hits. The Knight touching its solid box starts `Split`
 /// (the planks drop to their one sag pose) and `Break` follows 0.4 s later.
+/// `collapse tute` (flag 2048, King's Pass) is the same family on trigger boxes:
+/// its `Crumble` shakes, its `Break` shakes harder, plays its own clips, draws
+/// no nail strike and forces the Knight's landing hard (frame.rs).
 pub const FAMILY_COLLAPSE: u16 = 5;
 /// `Split` ends in `Wait 0.4`.
 const COLLAPSE_SPLIT: u8 = 24;
 /// `Collision2dEvent` fires on contact; the Knight's resolved body rests on
 /// the box's top edge rather than inside it, so the box is grown by this much
 /// (1/16 unit, Q16) on every side for the test.
-const COLLAPSE_CONTACT: i32 = ONE / 16;
+pub const COLLAPSE_CONTACT: i32 = ONE / 16;
 /// Most secrets a scene holds; the cook numbers them 127 downwards.
 pub const SLOTS: usize = 8;
 const BREAKABLES_PER_SCENE: usize = crate::world::BREAKABLES_PER_SCENE;
@@ -89,6 +92,10 @@ impl<'a> Spec<'a> {
     }
     pub fn collapse(&self) -> bool {
         self.family() == FAMILY_COLLAPSE
+    }
+    /// `collapse tute` rather than `collapse small`.
+    pub fn tute(&self) -> bool {
+        self.object.flags() & 2048 != 0
     }
     /// A cracked floor carries two sag stages per plank, a collapsing floor one.
     fn parts(&self) -> usize {
@@ -202,22 +209,16 @@ impl Hits {
         }
         Outcome::Hit(s.taken)
     }
-    /// A collapsing floor's `Idle`: true when the Knight's `body` touches its
-    /// solid `bounds` for the first time, which starts `Split` (the sag pose
-    /// and the 0.4 s countdown `collapse_due` reads).
-    pub fn touch(&mut self, id: usize, spec: &Spec, bounds: [i32; 4], body: [i32; 4]) -> bool {
+    /// A collapsing floor's `Idle`: true when the Knight first touches one of
+    /// the boxes it listens on (`touching`, asked only while it is waiting),
+    /// which starts `Split` (the sag pose and the 0.4 s countdown
+    /// `collapse_due` reads).
+    pub fn touch(&mut self, id: usize, spec: &Spec, touching: impl FnOnce() -> bool) -> bool {
         let Some(index) = slot(id) else {
             return false;
         };
         let s = &mut self.slots[index];
-        let c = COLLAPSE_CONTACT;
-        if !spec.collapse()
-            || s.taken != 0
-            || body[0] > bounds[2] + c
-            || body[2] < bounds[0] - c
-            || body[1] > bounds[3] + c
-            || body[3] < bounds[1] - c
-        {
+        if !spec.collapse() || s.taken != 0 || !touching() {
             return false;
         }
         s.taken = 1;
@@ -277,6 +278,18 @@ pub fn wall_hit_sound() {
     if random() & 1 != 0 && crate::scene_sfx::resident(event) {
         // 0.85..1.15 in Q12.
         crate::scene_sfx::play_pitched(event, 3482 + random() * (4710 - 3482 + 1) / 65536);
+    } else {
+        crate::audio::great_door_hit();
+    }
+}
+
+/// `collapse tute` `Crumble`: breakable_wall_hit_2 at 1:1. A scene bank
+/// without room for it plays the resident _1 instead, as a wall does.
+#[cfg(not(test))]
+pub fn tute_hit_sound() {
+    let event = crate::scene_sfx::BREAKABLE_WALL_HIT_2;
+    if crate::scene_sfx::resident(event) {
+        crate::scene_sfx::play(event);
     } else {
         crate::audio::great_door_hit();
     }

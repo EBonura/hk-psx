@@ -1632,9 +1632,27 @@ type Item = (String, i64, i64, i64);
 /// Builds the bank for trimmed styles and their textures.
 type BankFn<'a> = dyn FnMut(&[Style], &[String]) -> Result<Bank> + 'a;
 
-fn emitter_plan(family: i64, facing: usize) -> Vec<(i64, Vec<PlanEntry>)> {
+/// `collapse tute` `Break`'s PlayParticleEmitter children, in order (host/secret_breaks.py
+/// TUTE_BREAK_EMITTERS).
+const TUTE_BREAK_EMITTERS: [&str; 6] = [
+    "Dust Break Wall",
+    "Dust Collapse 1",
+    "Dust Collapse Large",
+    "Rubble Fall",
+    "Rubble Fall Over",
+    "Rubble Fall Solid",
+];
+
+fn emitter_plan(family: i64, facing: usize, definition: &str) -> Vec<(i64, Vec<PlanEntry>)> {
     let hit = FACING_STATES[facing].to_string();
     let child = |n: &str, e: Option<i64>| ("child", n.to_string(), e);
+    if family == FAMILY_COLLAPSE && definition == "collapse tute" {
+        // `Crumble` activates `Dust Collapse Large`, which is already active, so nothing
+        // plays until `Break` plays its six and creates its prefab.
+        let mut entries: Vec<PlanEntry> = TUTE_BREAK_EMITTERS.iter().map(|n| child(n, None)).collect();
+        entries.push(("create", "Break".into(), None));
+        return vec![(0, entries)];
+    }
     if family == FAMILY_WALL {
         return vec![
             (
@@ -2650,7 +2668,8 @@ fn collect_secret(
     let base = scene_id * 128 + secret["state_index"].as_i64().ok_or("state_index")?;
     let family = secret["family"].as_i64().ok_or("family")?;
     let facing = secret["facing"].as_i64().ok_or("facing")? as usize;
-    for (stage, entries) in emitter_plan(family, facing) {
+    let definition = secret["definition"].as_str().unwrap_or("");
+    for (stage, entries) in emitter_plan(family, facing, definition) {
         let mut found: Vec<(Emitter, Option<i64>, String)> = Vec::new();
         for entry in &entries {
             let step = (|| -> Result<()> {
