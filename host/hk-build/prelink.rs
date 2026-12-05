@@ -1205,7 +1205,7 @@ mod tests {
 
     #[test]
     fn a_group_is_gone_only_once_its_last_process_is() {
-        let mut child = spawn_low(Command::new("sh").args(["-c", "sleep 60 & exit 0"])).unwrap();
+        let child = spawn_low(Command::new("sh").args(["-c", "sleep 60 & exit 0"])).unwrap();
         let group = child.id() as i32;
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(!gone(group, &mut true), "the sleep keeps the group alive after its leader exits");
