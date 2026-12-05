@@ -79,6 +79,31 @@ impl Packet {
         self.words[11] = gp0::draw_area_top_left_in_range(0, framebuffer_y as u32);
         self.words[12] = gp0::draw_area_bottom_right_in_range(319, framebuffer_y as u32 + 239);
     }
+    /// `write_scissored` for each of `rects` into the packets from `out[0]`, one packet a rect, the
+    /// frame's checks made once: the scenery partitions (occlusion holes, tile runs, alpha scissors)
+    /// write many pieces of one quad, and per-piece checks and reloads were a measurable share of
+    /// `scenery_range` (Fungus1_31, 12-05). Each rect is still checked in a debug build; the
+    /// partitions only ever subtract from a rect already clipped to the screen.
+    #[inline(always)]
+    pub fn write_scissored_all(out: &mut [Packet], quad: [u32; 9], rects: &[[i16; 4]], framebuffer_y: u16) {
+        assert!(framebuffer_y == 0 || framebuffer_y == 240);
+        let out = &mut out[..rects.len()];
+        let y = framebuffer_y as u32;
+        let tail = [
+            gp0::draw_area_top_left_in_range(0, y),
+            gp0::draw_area_bottom_right_in_range(319, y + 239),
+        ];
+        for (p, &[left, top, right, bottom]) in out.iter_mut().zip(rects) {
+            debug_assert!(
+                left >= 0 && top >= 0 && left < right && top < bottom && right <= 320 && bottom <= 240
+            );
+            p.tag = 13 << 24;
+            p.words[0] = gp0::draw_area_top_left_in_range(left as u32, top as u32 + y);
+            p.words[1] = gp0::draw_area_bottom_right_in_range((right - 1) as u32, bottom as u32 - 1 + y);
+            p.words[2..11].copy_from_slice(&quad);
+            p.words[11..13].copy_from_slice(&tail);
+        }
+    }
     pub fn word_count(&self) -> u8 {
         (self.tag >> 24) as u8
     }
@@ -87,6 +112,20 @@ impl Packet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn write_scissored_all_matches_write_scissored() {
+        let quad = [0x2e80_8080, 1, 2, 3, 4, 5, 6, 7, 8];
+        let rects = [[3, 7, 103, 207], [0, 0, 320, 240], [10, 20, 11, 21]];
+        for y in [0, 240] {
+            let mut all = [Packet::ZERO; 4];
+            Packet::write_scissored_all(&mut all, quad, &rects, y);
+            for (k, r) in rects.iter().enumerate() {
+                let one = Packet::scissored(quad, *r, y);
+                assert_eq!((all[k].tag, all[k].words), (one.tag, one.words));
+            }
+            assert_eq!(all[3].tag, 0);
+        }
+    }
     #[test]
     fn original_quad_words_survive_both_scissor_origins() {
         let quad = [0x2e80_8080, 1, 2, 3, 4, 5, 6, 7, 8];

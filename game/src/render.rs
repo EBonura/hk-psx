@@ -2401,11 +2401,9 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
                     let extra = (pieces.len() + usize::from(core_rect.is_some())).saturating_sub(1);
                     if extra <= SCENERY_ALLOWANCE.saturating_sub(EXTRA_USED) {
                         EXTRA_USED += extra;
-                        for rect in pieces.as_slice() {
-                            assert!(USED < CAP);
-                            PACKETS[USED].write_scissored(words, *rect, FRAMEBUFFER_Y);
-                            USED += 1;
-                        }
+                        let rects = pieces.as_slice();
+                        Packet::write_scissored_all(&mut PACKETS[USED..], words, rects, FRAMEBUFFER_Y);
+                        USED += rects.len();
                         if let Some(c) = core_rect {
                             let q = [(c[0], c[1]), (c[2], c[1]), (c[0], c[3]), (c[2], c[3])];
                             assert!(USED < CAP);
@@ -2431,11 +2429,9 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
                     let extra = scissors.len().saturating_sub(1);
                     if extra <= SCENERY_ALLOWANCE.saturating_sub(EXTRA_USED) {
                         EXTRA_USED += extra;
-                        for rect in scissors.as_slice() {
-                            assert!(USED < CAP);
-                            PACKETS[USED].write_scissored(words, *rect, FRAMEBUFFER_Y);
-                            USED += 1;
-                        }
+                        let rects = scissors.as_slice();
+                        Packet::write_scissored_all(&mut PACKETS[USED..], words, rects, FRAMEBUFFER_Y);
+                        USED += rects.len();
                         HK_SCISSOR_QUADS = HK_SCISSOR_QUADS.wrapping_add(scissors.len() as u32);
                         HK_SCISSOR_SAVED_PIXELS =
                             HK_SCISSOR_SAVED_PIXELS.wrapping_add(scissors.saved_pixels());
@@ -2709,11 +2705,9 @@ fn repair(
                 let extra = chosen.len().saturating_sub(1);
                 if extra <= SCENERY_ALLOWANCE.saturating_sub(EXTRA_USED) {
                     EXTRA_USED += extra;
-                    for rect in chosen.as_slice() {
-                        assert!(USED < CAP);
-                        PACKETS[USED].write_scissored(words, *rect, FRAMEBUFFER_Y);
-                        USED += 1;
-                    }
+                    let rects = chosen.as_slice();
+                    Packet::write_scissored_all(&mut PACKETS[USED..], words, rects, FRAMEBUFFER_Y);
+                    USED += rects.len();
                     emitted += chosen.len() as u32;
                     HK_REPAIR_OCCLUSION_QUADS = HK_REPAIR_OCCLUSION_QUADS.wrapping_add(1);
                     HK_REPAIR_OCCLUSION_SAVED_PIXELS =
