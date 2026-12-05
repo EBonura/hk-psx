@@ -226,16 +226,22 @@ fn lacks_intro(disc: &Path) -> Option<String> {
     }
 }
 
-/// `HK_INPUT_PENDING` at a pad poll once the simulation has consumed every sample but the one the poll
-/// just queued: the steady state of the input queue (one sample in flight). The simulation can trail the
-/// polls by a frame or two (a long frame, a load), and a hold that releases on a position read while it
-/// trails stops that many ticks late; the same walk on another disc or boot phase then lands a fraction of
-/// a unit apart, and an open loop jump after it misses its ledge. A hold exit on the Knight's position
-/// therefore counts only at a poll where the queue is at this value.
+/// `HK_INPUT_PENDING` at a pad poll in the steady state of the input queue: one sample in flight (the sample
+/// the previous poll queued, not yet consumed). The simulation can trail the polls by a frame or two (a long
+/// frame, a load), so the position read at a poll is older by every sample beyond that one; a hold that
+/// releases on the stale read stops that many ticks late, and the same walk on another disc or boot phase
+/// lands a fraction of a unit apart, where a take-off from the end of a ledge has a tenth of a unit to spare.
 const SIM_CAUGHT_UP: u32 = 1;
 
-/// The condition of a poll-synchronous `hold ... until` on the Knight's position word (a walk to an x or a y), as an
-/// expression that also needs the simulation to have caught up (`SIM_CAUGHT_UP`); any other condition is returned as it is.
+/// The Knight's x travel per consumed sample while a direction is held (Q16): 0.138 of a unit, constant at
+/// walking and in the air alike (the tick log of the Crossroads and Greenpath walks shows 9065 on every tick).
+const STEP_Q16: i64 = 9065;
+
+/// The condition of a poll-synchronous `hold ... until` on the Knight's position word, made independent of how far
+/// the simulation trails the polls. A walk to an x (`ge` with right held, `le` with left held) reads the x the
+/// Knight has once the queued samples are consumed: the stale read plus (minus) one `STEP_Q16` for every
+/// sample beyond `SIM_CAUGHT_UP` still waiting, so the release lands on the same input sample on every disc.
+/// Any other position condition needs the queue at `SIM_CAUGHT_UP` to count; other words are returned as they are.
 fn settled(cond: Cond) -> Cond {
     let position = |text: &str| text.contains("HK_PLAYER_X") || text.contains("HK_PLAYER_Y");
     let guard = format!("u32(HK_INPUT_PENDING) == {SIM_CAUGHT_UP}");
@@ -245,9 +251,16 @@ fn settled(cond: Cond) -> Cond {
         return cond;
     }
     let word = if cond.word.signed { format!("i32({})", cond.word.symbol) } else { format!("u32({})", cond.word.symbol) };
-    let test = match (cond.op, cond.high) {
-        ("between", Some(high)) => format!("{word} >= {} && {word} <= {high}", cond.value),
-        (op, _) => {
+    let behind = format!("(i32(HK_INPUT_PENDING) - {SIM_CAUGHT_UP}) * {STEP_Q16}");
+    let expr = match (cond.op, cond.high, cond.word.symbol.as_str()) {
+        ("ge" | "gt", None, "HK_PLAYER_X") => {
+            format!("{word} + {behind} {} {}", if cond.op == "ge" { ">=" } else { ">" }, cond.value)
+        }
+        ("le" | "lt", None, "HK_PLAYER_X") => {
+            format!("{word} - {behind} {} {}", if cond.op == "le" { "<=" } else { "<" }, cond.value)
+        }
+        ("between", Some(high), _) => format!("{word} >= {} && {word} <= {high} && {guard}", cond.value),
+        (op, _, _) => {
             let op = match op {
                 "eq" => "==",
                 "ne" => "!=",
@@ -256,10 +269,10 @@ fn settled(cond: Cond) -> Cond {
                 "gt" => ">",
                 _ => ">=",
             };
-            format!("{word} {op} {}", cond.value)
+            format!("{word} {op} {} && {guard}", cond.value)
         }
     };
-    Cond { expr: Some(format!("{test} && {guard}")), ..cond }
+    Cond { expr: Some(expr), ..cond }
 }
 
 fn write_cond(out: &mut String, table: &str, cond: &Cond, note: Option<&str>) {
@@ -1274,7 +1287,11 @@ mod tests {
         assert!(!frame.contains("HK_INPUT_PENDING"), "{frame}");
         let guard = format!("u32(HK_INPUT_PENDING) == {SIM_CAUGHT_UP}");
         let ram = compile_text("name t\nsync poll\nhold right until x ge 12.5\n").unwrap();
-        assert!(ram.contains(&format!("expr = \"i32(HK_PLAYER_X) >= 819200 && {guard}\"")), "{ram}");
+        assert!(ram.contains("expr = \"i32(HK_PLAYER_X) + (i32(HK_INPUT_PENDING) - 1) * 9065 >= 819200\""), "{ram}");
+        let left = compile_text("name t\nsync poll\nhold left until x le 12.5\n").unwrap();
+        assert!(left.contains("expr = \"i32(HK_PLAYER_X) - (i32(HK_INPUT_PENDING) - 1) * 9065 <= 819200\""), "{left}");
+        let vertical = compile_text("name t\nsync poll\nhold up until y ge 3\n").unwrap();
+        assert!(vertical.contains(&format!("i32(HK_PLAYER_Y) >= 196608 && {guard}")), "{vertical}");
         let between = compile_text("name t\nsync poll\nhold left until y between 1 2\n").unwrap();
         assert!(between.contains(&format!("i32(HK_PLAYER_Y) >= 65536 && i32(HK_PLAYER_Y) <= 131072 && {guard}")), "{between}");
         // A reaction written as an expression is left as it is.
