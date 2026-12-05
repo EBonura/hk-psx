@@ -77,12 +77,32 @@ snipe
 guard 2
 retreat 9.26 75.25
 heal
+include moss-knight-defs.walk
 # Battle Scene v2 (x 45.2 to 48.4): the floor hops above end on the floor, so the Knight walks into its trigger here; both Bone Gates
 # (x 18.05, x 54.69; gates 18 and 19) shut and Moss Knight B wakes; the Knight fights him on the arena floor until the gates open two
 # seconds after he dies, then goes on.
 walk 46.8
 wait until expr (u32(HK_ARENA_GATES) & 786432) == 786432 timeout 300
 loop c32-moss-knight until expr (u32(HK_ARENA_GATES) & 786432) == 0 || u32(HK_DEATHS) > 0 max 400 timeout 18000
+# Low on masks with the Knight near him: walk off him (or jump over him from a floor's end), then Focus once he is 9 units away.
+if expr $mk_low && $mk_r9 && i32(HK_PLAYER_X) - 1245184 > 196608
+hold left until expr !$mk_r9 || i32(HK_PLAYER_X) <= 1310720 || (u32(HK_INPUT_POLLS) & 127) == 0 timeout 200
+end
+if expr $mk_low && $mk_l9 && 3538944 - i32(HK_PLAYER_X) > 196608
+hold right until expr !$mk_l9 || i32(HK_PLAYER_X) >= 3473408 || (u32(HK_INPUT_POLLS) & 127) == 0 timeout 200
+end
+if expr $mk_low && $mk_r9 && i32(HK_PLAYER_X) - 1245184 <= 196608
+hold left+cross for 24
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr $mk_low && $mk_l9 && 3538944 - i32(HK_PLAYER_X) <= 196608
+hold right+cross for 24
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr $mk_focus
+hold circle until expr !$mk_keep timeout 360
+wait until HK_FOCUS_LOCKED == 0 timeout 120
+end
 fight 1 19.0 54.0
 wait 2   # a pass with no foe left takes no time: the gates open 90 to 120 ticks after the kill, inside max 400
 end
