@@ -1747,6 +1747,7 @@ fn main() {
                             )
                         })
                     };
+                    render::speculate_back_prefix(fb.draw_origin().1);
                 }
                 present_spin(sim_clock, cache);
             }

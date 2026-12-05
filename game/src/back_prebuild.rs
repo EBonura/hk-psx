@@ -34,6 +34,11 @@ impl Prefix {
     pub fn invalidate(&mut self) {
         self.valid = false;
     }
+    /// Whether a saved prefix is held, built for the draw side at `framebuffer_y`.
+    #[inline]
+    pub fn built_for(&self, framebuffer_y: u16) -> bool {
+        self.valid && self.packets != 0 && self.framebuffer_y == framebuffer_y
+    }
     #[inline]
     pub fn matches(&self, camera: (i32, i32), framebuffer_y: u16) -> bool {
         self.valid && self.camera == camera && self.framebuffer_y == framebuffer_y

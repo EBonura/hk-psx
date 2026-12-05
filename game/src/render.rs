@@ -431,6 +431,7 @@ pub fn init(
     coverage: CoverageView<'_>,
 ) {
     crate::input::checkpoint_scratch();
+    drop_speculation(false);
     unsafe {
         BOUND_VIEW = region;
         EARLY_BACK = EARLY_UNKNOWN;
@@ -1094,6 +1095,10 @@ pub fn prepare_back_prefix(camera: (i32, i32), framebuffer_y: u16, coverage: Cov
         return;
     }
     unsafe {
+        // A prefix already handed to the presenter owns its packets.
+        if SPECULATED {
+            return;
+        }
         let prefix = &mut *(&raw mut BACK_PREFIX);
         if prefix.next == DRAW_COUNT
             && prefix.matches(camera, framebuffer_y)
@@ -1270,9 +1275,22 @@ pub fn begin_frame(framebuffer_y: u16) {
         }
         CPU_BOUND = !TRIMMING;
         Scratch::initialize_at(occlusion_scratch::base());
-        USED = 0;
-        KICKED = 0;
-        CHUNK_COUNT = 0;
+        if SPECULATED {
+            // The back prefix went out at the flip (`speculate_back_prefix`): its packets and
+            // chunk are the presenter's. The back pass reuses or drops them (`scenery`).
+            USED = KICKED;
+            HK_FRAME_FIRST_KICK_LINES = 0;
+        } else if CLEAR_QUEUED {
+            // A dropped speculation's clear (`drop_speculation`) is this frame's first packet.
+            USED = 1;
+            KICKED = 0;
+            CHUNK_COUNT = 0;
+            CLEAR_QUEUED = false;
+        } else {
+            USED = 0;
+            KICKED = 0;
+            CHUNK_COUNT = 0;
+        }
         EXTRA_USED = 0;
         FRAMEBUFFER_Y = framebuffer_y;
     }
@@ -1402,6 +1420,92 @@ fn frame_conflicts(room: &Room, f: usize) -> bool {
 /// elsewhere is checked as it is drawn. A few tiles, so every frame can ask.
 pub fn early_back_frame(room: &Room, f: usize) -> bool {
     !frame_conflicts(room, f)
+}
+/// Dev switch for the speculative back pass (exported so a test can patch it in a savestate and
+/// render one guest state both ways): 0 never hands a prefix over before the frame begins.
+#[no_mangle]
+pub static mut HK_SPECULATE: u32 = 1;
+/// The prebuilt back prefix was handed to the presenter while the flip was pending, so the
+/// VBlank handler starts it the moment the frame before is on screen.
+static mut SPECULATED: bool = false;
+/// A dropped speculation's clear waits at PACKETS[0] for the frame's `begin_frame`.
+static mut CLEAR_QUEUED: bool = false;
+/// The last back pass reused its prefix: the scene held still, so the next prefix likely holds too.
+static mut LAST_PREFIX_HIT: bool = false;
+#[no_mangle]
+pub static mut HK_SPECULATIONS: u32 = 0;
+#[no_mangle]
+pub static mut HK_SPECULATION_HITS: u32 = 0;
+#[no_mangle]
+pub static mut HK_SPECULATION_DROPS: u32 = 0;
+/// Hand the prebuilt back prefix to the presenter while the frame before waits for its flip, so
+/// the GPU draws it during the simulation tick and setup that precede the next frame's render,
+/// time it otherwise spends idle (Greenpath frames missed two vblanks by about 20 lines for it).
+/// The presenter links the frame's draw area, offset and clear in front, and its VBlank handler
+/// starts the part once the flip has landed. Only when the last back pass reused its prefix (the
+/// scene is holding still) and nothing the frame binds can rebind a template the prefix reads
+/// (`early_back_allowed`'s verdict for the view). Whether the prefix still holds is known only
+/// after the simulation tick: `scenery` continues it, or `drop_speculation` clears and redraws.
+pub fn speculate_back_prefix(framebuffer_y: u16) {
+    unsafe {
+        if core::ptr::read_volatile(&raw const HK_SPECULATE) == 0
+            || SPECULATED
+            || !LAST_PREFIX_HIT
+            || EARLY_BACK != EARLY_YES
+            || !crate::presentation::queued()
+            || !psx_rt::present::is_flip_pending()
+            || psx_rt::present::is_slot_full()
+            || !(&*(&raw const BACK_PREFIX)).built_for(framebuffer_y)
+        {
+            return;
+        }
+        let packets = (&*(&raw const BACK_PREFIX)).packets;
+        let ot = &mut CHUNK_OTS[0];
+        ot.clear();
+        for i in (0..packets).rev() {
+            let words = PACKETS[i].word_count();
+            crate::display::ot_add(ot, 0, &mut PACKETS[i], words);
+        }
+        crate::presentation::submit_more(ot.submit_head());
+        KICKED = packets;
+        USED = packets;
+        CHUNK_COUNT = 1;
+        SPECULATED = true;
+        HK_SPECULATIONS = HK_SPECULATIONS.wrapping_add(1);
+    }
+}
+/// Whether this frame's back prefix is already on the GPU.
+pub fn speculated() -> bool {
+    unsafe { SPECULATED }
+}
+/// The speculated prefix does not hold for the frame: wait until its walk has ended, then start
+/// the frame's packets over behind a clear identical to the presenter's preamble clear, so the
+/// picture is what the frame would have drawn without it. `begun`: the frame's `begin_frame` has
+/// already run (the clear is placed now rather than kept for it).
+pub fn drop_speculation(begun: bool) {
+    unsafe {
+        if !SPECULATED {
+            return;
+        }
+        while psx_rt::present::is_slot_full() {
+            crate::presentation::checkpoint();
+            crate::input::checkpoint_scratch();
+        }
+        wait_dma_idle();
+        SPECULATED = false;
+        (&mut *(&raw mut BACK_PREFIX)).invalidate();
+        let (r, g, b) = crate::presentation::CLEAR;
+        let p = &mut PACKETS[0];
+        p.tag = 3 << 24;
+        p.words[0] = psx_hw::gpu::gp0::fill_rect(r, g, b);
+        p.words[1] = psx_hw::gpu::pack_xy(0, FRAMEBUFFER_Y);
+        p.words[2] = psx_hw::gpu::pack_xy(320, 240);
+        USED = 1;
+        KICKED = 0;
+        CHUNK_COUNT = 0;
+        CLEAR_QUEUED = !begun;
+        HK_SPECULATION_DROPS = HK_SPECULATION_DROPS.wrapping_add(1);
+    }
 }
 pub fn early_back(room: &Room) -> bool {
     unsafe {
@@ -2164,6 +2268,13 @@ pub fn scenery(camera: (i32, i32), front: bool) -> u32 {
                 }
                 *Scratch::union(scratch) = saved.union();
                 USED = prefix.packets;
+                if SPECULATED {
+                    // Already on the GPU since the flip: the rest follows it.
+                    KICKED = USED;
+                    SPECULATED = false;
+                    HK_SPECULATION_HITS = HK_SPECULATION_HITS.wrapping_add(1);
+                }
+                LAST_PREFIX_HIT = true;
                 EXTRA_USED = prefix.extra;
                 start = prefix.next;
                 emitted = prefix.emitted;
@@ -2173,6 +2284,8 @@ pub fn scenery(camera: (i32, i32), front: bool) -> u32 {
                 HK_BACK_PREBUILD_PACKETS = HK_BACK_PREBUILD_PACKETS.wrapping_add(USED as u32);
             } else {
                 HK_BACK_PREBUILD_MISSES = HK_BACK_PREBUILD_MISSES.wrapping_add(1);
+                LAST_PREFIX_HIT = false;
+                drop_speculation(true);
                 collect_occluders(camera);
                 restore_tile_coverage(camera);
             }

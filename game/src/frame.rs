@@ -369,7 +369,14 @@ pub fn render(
             };
             (v.position, clip_frame(vroom, v.clip_base as usize + slot, age), vroom)
         });
-    let early = view_npc_frame.is_none_or(|(_, f, vroom)| render::early_back_frame(vroom, f))
+    let npc_frame_clear = view_npc_frame.is_none_or(|(_, f, vroom)| render::early_back_frame(vroom, f));
+    // A back prefix handed over at the flip (render::speculate_back_prefix) holds only under the
+    // early pass's own conditions; otherwise it is dropped before anything binds.
+    if render::speculated() && !(npc_frame_clear && game.view == game.region_id) {
+        render::drop_speculation(false);
+    }
+    let early = render::speculated()
+        || npc_frame_clear
         && game.view == game.region_id
         && render::early_back(room)
         && animation_cache::resident(knight_key)

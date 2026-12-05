@@ -21,6 +21,8 @@ enum Phase {
     Drained,
 }
 static mut PHASE: Phase = Phase::Idle;
+/// The colour every frame is cleared to in front of its first part (the presenter's preamble).
+pub const CLEAR: (u8, u8, u8) = (9, 13, 20);
 static mut PRESENTER: Option<Presenter> = None;
 static mut FB: *mut DoubleBuffer = core::ptr::null_mut();
 
@@ -31,7 +33,7 @@ static mut FB: *mut DoubleBuffer = core::ptr::null_mut();
 pub fn start(fb: &mut DoubleBuffer) {
     unsafe {
         FB = fb;
-        PRESENTER = Some(Presenter::new(Some((9, 13, 20))));
+        PRESENTER = Some(Presenter::new(Some(CLEAR)));
     }
     present::set_cap(PresentCap::HZ30);
 }
