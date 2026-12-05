@@ -24,8 +24,8 @@ pub struct NpcLines {
     pub marker: [i32; 2],
     /// This NPC's own cursor inside `Cursors`.
     pub slot: u8,
-    /// Its Conversation Control plays the hero's LookUp (`Hero Look`) while a box is up.
-    pub look_up: bool,
+    /// Its Conversation Control's `Hero Look` plays the hero's LookUp (1) or LookDown (-1) while a box is up; 0 none.
+    pub look: i8,
     pub conversations: &'static [NpcConversation],
     /// `Conversation Control`'s choice as the cook resolved it, in priority
     /// order: the first row whose tests hold is the conversation CONVO START
@@ -322,7 +322,7 @@ mod tests {
             label: "Listen",
             marker: [0, 0],
             slot: 0,
-            look_up: false,
+            look: 0,
             conversations: &[
                 NpcConversation {
                     pages: &[&["intro a"], &["intro b"]],
@@ -345,7 +345,7 @@ mod tests {
             label: "Listen",
             marker: [0, 0],
             slot: 1,
-            look_up: false,
+            look: 0,
             conversations: &[
                 NpcConversation {
                     pages: &[&["meet"]],
@@ -547,7 +547,7 @@ mod tests {
         label: "Listen",
         marker: [0, 0],
         slot: 0,
-        look_up: false,
+        look: 0,
         conversations: &[
             NpcConversation { pages: &[&["intro"], &["main"]], advance_page: 2, voice: &[], shop: false },
             NpcConversation { pages: &[&["history"]], advance_page: 1, voice: &[], shop: false },
@@ -662,7 +662,7 @@ mod tests {
         label: "Listen",
         marker: [0, 0],
         slot: 0,
-        look_up: false,
+        look: 0,
         conversations: &[
             NpcConversation { pages: &[&["meet a"], &["meet b"]], advance_page: 0, voice: &[1], shop: true },
             NpcConversation { pages: &[&["greet"]], advance_page: 0, voice: &[2], shop: false },

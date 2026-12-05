@@ -39,6 +39,10 @@ FOOTER = 'X:NextO:Close'
 # progress into the next one's.
 CURSOR_BITS = 2
 MAX_SLOTS = 32 // CURSOR_BITS
+# Each cooked NPC's cursor slot, by its source object, in slot order. Append only, as player_data ids are: a slot is a
+# position in the saved cursor word, so admitting an NPC must not move anyone else's progress (Sly in Room_shop came
+# after Iselda and Quirrel had their slots).
+SLOTS = ('level7:1001', 'level73:177', 'level12:8', 'level36:92', 'level17:13')
 
 
 # The visited bools a choice may read, and the title card whose area they name (game/src/title_card.rs keeps
@@ -265,16 +269,19 @@ def conversations(source, scene, npc, advances, sheets, defaults=None):
 
 
 def _hero_looks(scene, gid):
-    """Whether the NPC's Conversation Control has a `Hero Look` state that plays the hero's `LookUp`."""
+    """The hero clip the NPC's Conversation Control `Hero Look` state plays: 1 for `LookUp` (Elderbug), -1 for
+    `LookDown` (Sly over his counter), 0 with no `Hero Look`."""
     fsm = _fsms(scene, gid).get(CONVO_FSM)
     if fsm is None:
-        return False
+        return 0
     for state in fsm[1]['states']:
         if state['name'] == 'Hero Look':
-            if not any('LookUp' in json.dumps(p, default=str) for p in state['actionData'].get('fsmStringParams', [])):
-                raise ValueError(f'{scene.gos[gid]["m_Name"]}: `Hero Look` no longer plays LookUp')
-            return True
-    return False
+            clips = {p.get('value') for p in state['actionData'].get('fsmStringParams', [])}
+            looks = [look for clip, look in (('LookUp', 1), ('LookDown', -1)) if clip in clips]
+            if len(looks) != 1:
+                raise ValueError(f'{scene.gos[gid]["m_Name"]}: `Hero Look` no longer plays one of LookUp or LookDown')
+            return looks[0]
+    return 0
 
 
 def cook(source, scenes, npcs):
@@ -286,11 +293,16 @@ def cook(source, scenes, npcs):
     sheets, records, audit = {}, [], []
     # A scripted NPC (npc_sources.SCRIPTED) speaks through its own module; it
     # takes no chain and no cursor slot, so the slots of the others hold.
-    ordered = sorted((n for n in npcs if not n.get('scripted')), key=lambda n: (n['scene_id'], n['game_object']))
-    if len(ordered) > MAX_SLOTS:
-        raise ValueError(f'{len(ordered)} cooked NPCs exceed the {MAX_SLOTS} save cursor slots')
+    ordered = [n for n in npcs if not n.get('scripted')]
+    unslotted = [n['source'] for n in ordered if n['source'] not in SLOTS]
+    if unslotted:
+        raise ValueError(f'NPCs {unslotted} have no cursor slot: append them to npc_dialogue.SLOTS')
+    if len(SLOTS) > MAX_SLOTS:
+        raise ValueError(f'{len(SLOTS)} NPC slots exceed the {MAX_SLOTS} save cursor slots')
+    ordered.sort(key=lambda n: SLOTS.index(n['source']))
     runtime, latches, events = runtime_fields(), {}, voice_events()
-    for slot, npc in enumerate(ordered):
+    for npc in ordered:
+        slot = SLOTS.index(npc['source'])
         scene = scenes[npc['scene_id']]
         chain = conversations(source, scene, npc, advances, sheets, defaults)
         rows, extra = choices(source, scene, npc, chain, advances, sheets, defaults,
@@ -307,8 +319,9 @@ def cook(source, scenes, npcs):
                         'label': npc['prompt'], 'marker': npc['marker'],
                         'slot': slot, 'chain': chain, 'name': npc['name'],
                         'rows': rows, 'extra': extra,
-                        # Conversation Control's `Hero Look` plays the hero's LookUp before `Box Up` (Elderbug's).
-                        'look_up': _hero_looks(scene, npc['game_object']),
+                        # Conversation Control's `Hero Look` plays the hero's LookUp (Elderbug's) or LookDown (Sly's)
+                        # before `Box Up`.
+                        'look': _hero_looks(scene, npc['game_object']),
                         # metElderbug is the one source field an existing route
                         # asserts by name, so its slot stays addressable.
                         'writes_met_elderbug': any(write['field'] == 'metElderbug'
@@ -346,11 +359,11 @@ def cook(source, scenes, npcs):
                            r['conversation'], r['advance_page'],
                            ','.join(_effect(e) for e in r['effects']))
                         for r in record['rows'])
-        out.append('NpcLines{scene:%d,source_id:%d,label:%s,marker:[%d,%d],slot:%d,look_up:%s,conversations:&[%s],'
+        out.append('NpcLines{scene:%d,source_id:%d,label:%s,marker:[%d,%d],slot:%d,look:%d,conversations:&[%s],'
                    'choices:&[%s]},'
                    % (record['scene'], record['source_id'], _quote(record['label']),
                       round(record['marker'][0] * 65536), round(record['marker'][1] * 65536),
-                      record['slot'], 'true' if record['look_up'] else 'false', chain, rows))
+                      record['slot'], record['look'], chain, rows))
     out.append('];')
     witness = [r['slot'] for r in records if r['writes_met_elderbug']]
     # The town-elderbug route asserts the source field by name; this is the slot

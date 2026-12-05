@@ -57,9 +57,9 @@ ADMITTED = {
     # plays his `Wake` clip and turns the steam off, which the port does not reproduce, so all three slots hold
     # `Dazed`, his default clip.
     ('Room_ruinhouse', 'Sly Dazed'): ('Dazed', 'Dazed', 'Dazed'),
-    # Sly behind his counter in Room_shop, drawn only: the shelf is the `Shop Region` trigger's (game/src/shop.rs), and
-    # his own conversation (the shop intro, the basement) is not cooked, so he is in SCRIPTED with no module speaking
-    # for him and his prompt never comes up.
+    # Sly behind his counter in Room_shop. His conversation is npc_dialogue.py's: `Meet` (SLY_SHOP_INTRO, metSlyShop,
+    # then `To Shop`), the key, `Mapper` (slyConvoMapper) and `Generic` as choice rows. The shelf is the `Shop Region`
+    # trigger's (game/src/shop.rs). His `Hero Look` `Talk` clip is not cooked: all three slots hold `Idle`.
     ('Room_shop', 'Sly Shop'): ('Idle', 'Idle', 'Idle'),
     # Salubra behind her counter in Room_Charm_Shop. Her conversation (`Slug Anim` plays `Talk Start` or `Shop
     # Start`, `Anim End` `Talk End` or `Shop End`) is game/src/salubra.rs, which does not play those clips, so all
@@ -95,7 +95,7 @@ ART_PARTS = {('Room_Slug_Shrine', 'Quirrel Slug Shrine'): ('Quirrel Bod',)}
 # Dirtmouth door reads at run time, and he leaves the room once it is set. host/sly.py and game/src/sly.rs.
 # Salubra's first conversation ends by opening her shelf (`To Shop`) and her later ones choose on `charmsOwned`, which
 # is not a chain either: host/salubra.py and game/src/salubra.rs.
-SCRIPTED = {('Crossroads_33', 'Cornifer'), ('Fungus1_06', 'Cornifer'), ('Room_ruinhouse', 'Sly Dazed'), ('Room_shop', 'Sly Shop'),
+SCRIPTED = {('Crossroads_33', 'Cornifer'), ('Fungus1_06', 'Cornifer'), ('Room_ruinhouse', 'Sly Dazed'),
             ('Room_Charm_Shop', 'Charm Slug'), ('Fungus1_08', 'Hunter Eyes')}
 # NPCs that talk to no one: no npc_control, no talk trigger, no prompt. They stand in the view that holds them
 # playing the clips their own FSM chooses, so the binding is those clips in the order the guest's owner names

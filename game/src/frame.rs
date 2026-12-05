@@ -2554,8 +2554,8 @@ pub fn simulate(
         {
             // HeroController's look state: it runs while `hero_state` is idle,
             // and attacking, jumping, dashing or losing control resets it. A conversation whose
-            // Conversation Control has `Hero Look` holds LookUp while it is open (`Box Down`: LookUpEnd).
-            let convo_look = dialogue::hero_looks_up();
+            // Conversation Control has `Hero Look` holds LookUp or LookDown while it is open (`Box Down`: the end clip).
+            let convo_look = dialogue::hero_look();
             let control = !locked
                 && game.vitals.can_control()
                 && game.vitals.recoil_velocity(VITAL_PARAMS).is_none();
@@ -2578,8 +2578,8 @@ pub fn simulate(
             });
             // HeroAnimationController: the look clips belong to a standing Knight only.
             game.look.tick(
-                if convo_look { 1 } else { game.camera.look_anim() },
-                convo_look || (idle && !game.nail.active && game.focus.animation().is_none()) || game.look.ending(),
+                if convo_look != 0 { convo_look } else { game.camera.look_anim() },
+                convo_look != 0 || (idle && !game.nail.active && game.focus.animation().is_none()) || game.look.ending(),
             );
         }
         if game.shade.active_here() {

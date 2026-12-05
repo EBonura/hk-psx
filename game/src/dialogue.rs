@@ -367,9 +367,10 @@ pub fn tick(
         HK_READ_PAGE = STATE.page as u32;
     }
 }
-/// The open conversation's tree runs `Hero Look` (the Knight looks up at the speaker until `Box Down`).
-pub fn hero_looks_up() -> bool {
-    unsafe { CONVO.active.is_some_and(|i| NPC_LINES[i].look_up) }
+/// The open conversation's tree runs `Hero Look`: the Knight looks up (1) or down (-1) at the speaker until
+/// `Box Down`; 0 when it does not.
+pub fn hero_look() -> i8 {
+    unsafe { CONVO.active.map_or(0, |i| NPC_LINES[i].look) }
 }
 /// The NPC whose conversation is open, by its cooked source object id.
 pub fn npc_speaking() -> Option<u32> {
