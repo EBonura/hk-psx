@@ -13,15 +13,18 @@ press cross
 wait until HK_GAME_MODE == 1 timeout 1200
 wait until HK_WALK_READY == 1 timeout 600
 check seated HK_DEATHS == 0 ; HK_CHEATS == 0
-wait 600
+# The seat is a ledge about 109.8 to 112.6 over the Acid Box: Moss Walker (7917) surfaces, walks to the right-hand ledge
+# and its touch knocks an idle Knight into the acid (a mask for the touch, a mask and a hazard respawn for the acid). So
+# the Knight fights from the start and keeps to his ledge (fight bounds).
+wait 60
 show idle HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS
 loop mw-round until expr u32(HK_ENEMY_KILLS) >= 1 || u32(HK_HEALTH) <= 2 || u32(HK_INPUT_POLLS) >= 2000 max 600 timeout 6000
-  fight 4
+  fight 4 109.9 112.5
   guard 2
   wait until HK_WALK_READY == 1 timeout 300
   wait 4
 end
 wait 60
-show fought HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_ENEMY_KILLS HK_INPUT_POLLS
+show fought HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_ENEMY_KILLS HK_INPUT_POLLS HK_HURT_BY HK_HAZARD_RESPAWNS
 # A buried walker is invincible and has no box to strike: a hit means a tree woke one.
 check mw-tree HK_WALKER_TREE_TICKS ge 300 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ENEMY_HITS ge 1
