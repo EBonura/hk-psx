@@ -5,7 +5,7 @@ use psx_gpu::{
     prim::{QuadGouraudBlended, RectFlat},
 };
 use crate::menu::state::{
-    CAPS_ADVANCES, CAPS_CHARS, CAPS_H, CAPS_PER_ROW, CAPS_V0, CAPS_W, COIN_CELL, FONT_X,
+    CAPS_H, CAPS_PER_ROW, CAPS_V0, CAPS_W, COIN_CELL, FONT_X,
     FONT_PAGE_Y, FONT_V0, GLYPH_H, GLYPH_PER_ROW, GLYPH_ROW_PITCH, GLYPH_U0, GLYPH_W,
 };
 use psx_hw::gpu::{gp0, packet};
@@ -554,10 +554,7 @@ fn coin(x: i16, y: i16) {
 pub(crate) fn caps_width(value: &str) -> i16 {
     value
         .bytes()
-        .map(|b| match CAPS_CHARS.iter().position(|&c| c == b.to_ascii_uppercase()) {
-            Some(i) => CAPS_ADVANCES[i] as i16,
-            None => CAPS_SPACE,
-        })
+        .map(|b| crate::menu::state::caps_glyph(b).map_or(CAPS_SPACE, |g| g.3))
         .sum()
 }
 /// A space between capitals.
@@ -566,7 +563,7 @@ pub(crate) fn caps_text(x: i16, y: i16, value: &str, gain: u8) {
     let color = packet::TEXTURED_RECT | packet::SEMI_TRANSPARENT | u32::from(faded(gain)) * 0x0001_0101;
     let mut x = x;
     for b in value.bytes() {
-        let Some(i) = CAPS_CHARS.iter().position(|&c| c == b.to_ascii_uppercase()) else {
+        let Some((u, v, w, advance)) = crate::menu::state::caps_glyph(b) else {
             x += CAPS_SPACE;
             continue;
         };
@@ -577,13 +574,10 @@ pub(crate) fn caps_text(x: i16, y: i16, value: &str, gain: u8) {
             p.mode = gp0::draw_mode_from_texpage(TexturePage::new(FONT_X, FONT_PAGE_Y, TextureDepth::Bit4).uv_word(1) as u32);
             p.color = color;
             p.xy = x as u16 as u32 | ((y as u16 as u32) << 16);
-            let (col, row) = (i % CAPS_PER_ROW, i / CAPS_PER_ROW);
-            p.uv = (GLYPH_U0 + col * CAPS_W) as u32
-                | (((FONT_V0 + CAPS_V0 + row * CAPS_H) as u32) << 8)
-                | ((Clut::new(320, 481).uv_word() as u32) << 16);
-            p.wh = CAPS_W as u32 | ((CAPS_H as u32) << 16);
+            p.uv = u as u32 | (((FONT_V0 + v) as u32) << 8) | ((Clut::new(320, 481).uv_word() as u32) << 16);
+            p.wh = w as u32 | ((CAPS_H as u32) << 16);
         }
-        x += CAPS_ADVANCES[i] as i16;
+        x += advance;
     }
 }
 fn number(x: i16, y: i16, value: u32) {

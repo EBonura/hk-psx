@@ -158,14 +158,11 @@ fn centered(y: i16, value: &str, gain: u8) {
 }
 /// A space between capitals.
 const CAPS_SPACE: i16 = 6;
-fn caps_index(b: u8) -> Option<usize> {
-    state::CAPS_CHARS.iter().position(|&c| c == b.to_ascii_uppercase())
-}
 /// The width of `value` in capitals (TrajanPro-Bold, as the source's buttons and headings).
 fn caps_width(value: &str) -> i16 {
     value
         .bytes()
-        .map(|b| caps_index(b).map_or(CAPS_SPACE, |i| state::CAPS_ADVANCES[i] as i16))
+        .map(|b| state::caps_glyph(b).map_or(CAPS_SPACE, |g| g.3))
         .sum()
 }
 /// `value` upper cased in the capitals; the cell is 12 texels tall and its cap line sits where a
@@ -174,20 +171,16 @@ fn caps_width(value: &str) -> i16 {
 fn caps(x: i16, y: i16, value: &str, gain: u8) {
     let mut x = x;
     for b in value.bytes() {
-        let Some(i) = caps_index(b) else {
+        let Some((u, v, w, advance)) = state::caps_glyph(b) else {
             x += CAPS_SPACE;
             continue;
         };
-        let (col, row) = (i % state::CAPS_PER_ROW, i / state::CAPS_PER_ROW);
         gpu::draw_sprite_material(
             x,
             y,
-            state::CAPS_W as u16,
+            w as u16,
             state::CAPS_H as u16,
-            (
-                (state::GLYPH_U0 + col * state::CAPS_W) as u8,
-                (state::FONT_V0 + state::CAPS_V0 + row * state::CAPS_H) as u8,
-            ),
+            (u as u8, (state::FONT_V0 + v) as u8),
             TextureMaterial::blended(
                 Clut::new(320, 481).uv_word(),
                 TexturePage::new(state::FONT_X, state::FONT_PAGE_Y, TextureDepth::Bit4).uv_word(0),
@@ -195,7 +188,7 @@ fn caps(x: i16, y: i16, value: &str, gain: u8) {
                 BlendMode::Add,
             ),
         );
-        x += state::CAPS_ADVANCES[i] as i16;
+        x += advance;
     }
 }
 #[inline(never)]

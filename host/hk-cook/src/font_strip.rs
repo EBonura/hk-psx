@@ -250,6 +250,9 @@ pub struct Strip {
     pub caps_advances: Vec<u8>,
     /// The widest capital's cell, which every capital cell shares.
     pub caps_w: usize,
+    /// Trajan's apostrophe (HUNTER'S JOURNAL): too narrow for a capital's cell, it sits in the texels the first
+    /// row of capital cells leaves free at its end. Its column, cell width and advance.
+    pub caps_apostrophe: (usize, usize, u8),
     /// The image as one grey byte per texel, 256 wide, for a preview.
     pub preview: Vec<u8>,
 }
@@ -287,9 +290,17 @@ pub fn cook(body_bytes: &[u8], caps_bytes: &[u8], coin: &[u8]) -> Result<Strip> 
         }
     }
     cap_cells.push(coin_cell);
+    let apos_u = GLYPH_U0 + per_row * cw;
+    let apos_w = 256 - apos_u;
+    let (apos, apos_advance) = cells(&caps, &['\''], em, apos_w, CAPS_H, 10.0, 1, &['H'])?;
     let mut image = vec![0u8; 256 * IMAGE_ROWS];
     place(&mut image, &body_cells, CELL_W, CELL_H, PER_ROW, ROWS, ROW_PITCH, 0);
     place(&mut image, &cap_cells, cw, CAPS_H, per_row, CAPS_ROWS, CAPS_H, CAPS_V0);
+    for y in 0..CAPS_H {
+        for x in 0..apos_w {
+            image[(CAPS_V0 + y) * 256 + apos_u + x] = apos[0][y * apos_w + x];
+        }
+    }
     let mut blob = Vec::with_capacity(STRIP_BYTES);
     for e in palette() {
         blob.extend_from_slice(&e.to_le_bytes());
@@ -297,7 +308,7 @@ pub fn cook(body_bytes: &[u8], caps_bytes: &[u8], coin: &[u8]) -> Result<Strip> 
     blob.extend(image.chunks_exact(2).map(|p| p[0] | (p[1] << 4)));
     assert_eq!(blob.len(), STRIP_BYTES);
     let preview = image.iter().map(|t| t * 17).collect();
-    Ok(Strip { blob, advances, caps_advances, caps_w: cw, preview })
+    Ok(Strip { blob, advances, caps_advances, caps_w: cw, caps_apostrophe: (apos_u, apos_w, apos_advance[0]), preview })
 }
 
 /// The opening poem's cells (host/hk-build/intro.rs): the verse in the dialogue's own 14 px cells but three
