@@ -54,6 +54,9 @@ HIGH_END = 0x80800000
 # * the alpha covers (render.rs COVERS): a CPU table a scene load writes for every active texture before a draw reads
 #   it; SCENE_TEXTURE_CAPACITY entries of 20 bytes. Moved 2026-12-05 when the hit's crack and Thorns' parts outgrew the
 #   40 B the dev link had left.
+# * the draw records and the tile draws (render.rs DRAW_RECORDS, TILE_DRAWS): CPU tables `init` fills for the bound
+#   view before anything reads them; SCENE_DRAW_CAPACITY words each. Moved 2026-12-05 when the hit's crack, cooked
+#   at the size it is drawn, outgrew the dev link by 4,376 B.
 # Another buffer joins the list only when the overrun outgrows these.
 FIXED_BUFFERS = (('HK_MUSIC_FIFO', 90_112),)
 COVERAGE_SYMBOL = 'HK_COVERAGE_BUFFER'
@@ -118,10 +121,22 @@ def cover_bytes(root=None):
     return template_bytes(root) // TEMPLATE_BYTES * COVER_BYTES
 
 
+DRAW_RECORDS_SYMBOL = 'HK_RENDER_DRAW_RECORDS'
+TILE_DRAWS_SYMBOL = 'HK_RENDER_TILE_DRAWS'
+# render.rs DRAW_RECORDS (a 32-bit pointer) and TILE_DRAWS ((u16, u16)): 4 bytes a draw each.
+DRAW_WORD_BYTES = 4
+
+
+def draw_word_bytes(root=None):
+    """render.rs DRAW_RECORDS or TILE_DRAWS: SCENE_DRAW_CAPACITY words (0 before the cook has written its manifest)."""
+    return scissor_bytes(root) // SCISSOR_ENTRY_BYTES * DRAW_WORD_BYTES
+
+
 def high_buffers(root=None):
     """(symbol, bytes) of every buffer linked above 2 MiB, in address order."""
     return FIXED_BUFFERS + ((COVERAGE_SYMBOL, coverage_bytes(root)), (TEMPLATES_SYMBOL, template_bytes(root)),
-                            (SCISSOR_SYMBOL, scissor_bytes(root)), (COVERS_SYMBOL, cover_bytes(root)))
+                            (SCISSOR_SYMBOL, scissor_bytes(root)), (COVERS_SYMBOL, cover_bytes(root)),
+                            (DRAW_RECORDS_SYMBOL, draw_word_bytes(root)), (TILE_DRAWS_SYMBOL, draw_word_bytes(root)))
 
 
 def high_bytes(root=None):

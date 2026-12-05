@@ -46,7 +46,28 @@ static mut TRANSITION: gpu::prim::QuadGouraudBlended = gpu::prim::QuadGouraudBle
 );
 const MAX_DRAWS: usize = crate::disc::SCENE_DRAW_CAPACITY;
 const _: () = assert!(MAX_DRAWS <= 1024);
+#[cfg(not(feature = "dev-ram-8m"))]
 static mut TILE_DRAWS: [(u16, u16); MAX_DRAWS] = [(0, 0); MAX_DRAWS];
+// A dev 8 MiB build (host/dev_ram.py high_buffers) links the tile draws at an absolute address above 2 MiB: a CPU-only
+// table `init` fills for the bound view before the tile pass reads its first TILE_DRAW_COUNT entries.
+#[cfg(feature = "dev-ram-8m")]
+unsafe extern "C" {
+    #[link_name = "HK_RENDER_TILE_DRAWS"]
+    static mut TILE_DRAWS: [(u16, u16); MAX_DRAWS];
+}
+/// The tile draws; a resident call in a dev 8 MiB build for the reason `templates` gives.
+#[cfg(feature = "dev-ram-8m")]
+#[inline(never)]
+fn tile_draws() -> &'static mut [(u16, u16); MAX_DRAWS] {
+    // SAFETY: single-threaded guest; the linker gives HK_RENDER_TILE_DRAWS its own range (host/dev_ram.py).
+    unsafe { &mut *(&raw mut TILE_DRAWS) }
+}
+#[cfg(not(feature = "dev-ram-8m"))]
+#[inline(always)]
+fn tile_draws() -> &'static mut [(u16, u16); MAX_DRAWS] {
+    // SAFETY: single-threaded guest.
+    unsafe { &mut *(&raw mut TILE_DRAWS) }
+}
 static mut TILE_DRAW_COUNT: usize = 0;
 const MAX_TILE_GROUPS: usize = 32;
 static mut TILE_GROUPS: [opaque_groups::Group; MAX_TILE_GROUPS] = [opaque_groups::Group {
@@ -131,13 +152,34 @@ struct Draw {
     black: u8,
 }
 const _: () = assert!(core::mem::size_of::<Draw>() == 44);
+#[cfg(not(feature = "dev-ram-8m"))]
 static mut DRAW_RECORDS: [*const Draw; MAX_DRAWS] = [core::ptr::null(); MAX_DRAWS];
+// A dev 8 MiB build (host/dev_ram.py high_buffers) links the draw records at an absolute address above 2 MiB: a
+// CPU-only table `init` fills for every draw of the bound view before any `draw_record` reads it.
+#[cfg(feature = "dev-ram-8m")]
+unsafe extern "C" {
+    #[link_name = "HK_RENDER_DRAW_RECORDS"]
+    static mut DRAW_RECORDS: [*const Draw; MAX_DRAWS];
+}
+/// The draw records; a resident call in a dev 8 MiB build for the reason `templates` gives.
+#[cfg(feature = "dev-ram-8m")]
+#[inline(never)]
+fn draw_records() -> &'static mut [*const Draw; MAX_DRAWS] {
+    // SAFETY: single-threaded guest; the linker gives HK_RENDER_DRAW_RECORDS its own range (host/dev_ram.py).
+    unsafe { &mut *(&raw mut DRAW_RECORDS) }
+}
+#[cfg(not(feature = "dev-ram-8m"))]
+#[inline(always)]
+fn draw_records() -> &'static mut [*const Draw; MAX_DRAWS] {
+    // SAFETY: single-threaded guest.
+    unsafe { &mut *(&raw mut DRAW_RECORDS) }
+}
 static mut DRAW_FLAGS: [u8; MAX_DRAWS] = [0; MAX_DRAWS];
 static mut DRAW_COLORS: [u32; MAX_DRAWS] = [0; MAX_DRAWS];
 /// The bound view's record of draw `i` (`i < DRAW_COUNT`).
 #[inline(always)]
 unsafe fn draw_record(i: usize) -> &'static Draw {
-    unsafe { &*DRAW_RECORDS[i] }
+    unsafe { &*draw_records()[i] }
 }
 impl Draw {
     #[inline(always)]
@@ -562,7 +604,7 @@ pub fn init(
             let record = room.draw(i).as_ptr().cast::<Draw>();
             // Scene banks and their draw sections are word aligned.
             assert!(record as usize & 3 == 0);
-            DRAW_RECORDS[i] = record;
+            draw_records()[i] = record;
             let d = &*record;
             let texture = d.texture();
             DRAW_COLORS[i] =
@@ -595,9 +637,9 @@ pub fn init(
                         if cert != tile_coverage::NO_CERT {
                             if front {
                                 tile_fronts += 1;
-                                TILE_DRAWS[MAX_DRAWS - tile_fronts] = (i as u16, cert);
+                                tile_draws()[MAX_DRAWS - tile_fronts] = (i as u16, cert);
                             } else {
-                                TILE_DRAWS[TILE_DRAW_COUNT] = (i as u16, cert);
+                                tile_draws()[TILE_DRAW_COUNT] = (i as u16, cert);
                                 TILE_DRAW_COUNT += 1;
                             }
                             TILE_CERTIFIED[i / 32] |= 1 << (i % 32);
@@ -621,7 +663,7 @@ pub fn init(
             }
         }
         // The front entries, in draw order, after the back ones.
-        let tiles = &mut *(&raw mut TILE_DRAWS);
+        let tiles = tile_draws();
         tiles[MAX_DRAWS - tile_fronts..].reverse();
         tiles.copy_within(MAX_DRAWS - tile_fronts.., TILE_DRAW_COUNT);
         TILE_DRAW_COUNT += tile_fronts;
@@ -956,7 +998,7 @@ fn collect_tile_coverage(camera: (i32, i32), coverage: CoverageView<'_>) {
             if candidate & 31 == 0 {
                 crate::input::checkpoint_scratch();
             }
-            let (draw, cert) = TILE_DRAWS[candidate];
+            let (draw, cert) = tile_draws()[candidate];
             let i = draw as usize;
             let d = draw_record(i);
             // A draw the pass skips (no visible texel, or a cover not read yet) must
