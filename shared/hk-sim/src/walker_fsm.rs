@@ -18,7 +18,7 @@
 //!
 //! Not presented yet: the chase sound's own pitch and clip pick (the caller draws them, as for the controller).
 use crate::fsm3::{
-    Block, Env, Tree, DIRTY_VEL_X, DIRTY_VEL_Y, FX_PARTICLES_PLAY, FX_PARTICLES_STOP, PH_COLLISION_ENTER,
+    Block, Env, Kid, Tree, KID_ON, DIRTY_VEL_X, DIRTY_VEL_Y, FX_PARTICLES_PLAY, FX_PARTICLES_STOP, PH_COLLISION_ENTER,
     PH_COLLISION_STAY, PH_UPDATE, SOUND_LOOP, SOUND_LOOP_ON, SOUND_RANDOM,
 };
 use crate::runner::{Action, Actions, Animation, Clip, Senses};
@@ -42,7 +42,16 @@ pub struct WalkerFamily {
     pub clips: [u32; 4],
     /// The state whose CheckCollisionSide actions listen (255: none).
     pub collide_state: u8,
+    /// HealthManager's ZERO HP (255: the tree has none), which the tree takes as the object dies.
+    pub ev_zero_hp: u8,
+    /// The child whose hit box is the attack (the Shaker's `Gas Hit Box`; 255: none), and the states that wind it up or hold
+    /// it out (255: none).
+    pub gas: u8,
+    pub threat: [u8; 2],
 }
+
+/// The children of an actor a Walker family's tree may name (`Env::kids`); the cook's sets are checked against it.
+pub const KIDS: usize = 6;
 include!("../../../data/walker_fsm3.rs");
 
 /// The Walker's Sweep probes for each facing, left then right.
@@ -50,6 +59,12 @@ include!("../../../data/walker_fsm3.rs");
 pub struct Probes {
     pub wall: [bool; 2],
     pub floor_ahead: [bool; 2],
+}
+
+/// The children placement `graph`'s tree names (`Env::points`), and which are active as authored.
+fn points(graph: u8) -> (&'static [(u8, [i32; 2])], u32) {
+    let set = GRAPH_POINTS[graph as usize] as usize;
+    (POINT_SETS[set], POINTS_ON[set])
 }
 
 fn bank(graph: u8) -> Bank<'static> {
@@ -115,6 +130,13 @@ pub struct WalkerFsm {
     started: bool,
     dead: bool,
     grounded: bool,
+    /// The children the tree names, as its actions left them (`Env::kids`).
+    kids: [Kid; KIDS],
+    /// The attack's hit box child (`WalkerFamily::gas`) as an index into `kids` (255: none), the ticks it has been on, and
+    /// whether the tree is in a state that winds it up or holds it out (or it is on).
+    gas: u8,
+    gas_age: u16,
+    threat: bool,
 }
 
 /// What a pass does to the tree.
@@ -129,6 +151,9 @@ impl WalkerFsm {
     #[inline(never)]
     pub fn new(scene: usize, source: u32, params: WalkerParams, facing: i8, trigger_ticks: u16, seed: u32) -> Option<Self> {
         let graph = GRAPHS.iter().position(|(_, s, id, _, _)| *s as usize == scene && *id == source)? as u8;
+        let (set, on) = points(graph);
+        let gas_handle = FAMILIES[GRAPHS[graph as usize].0 as usize].gas;
+        let gas = set.iter().position(|p| p.0 == gas_handle).map_or(0xff, |i| i as u8);
         let mut me = Self {
             mem: [0; RUNTIME_BYTES.div_ceil(4)],
             walker: Walker::new(params, seed ^ 0x5741_4c4b),
@@ -142,8 +167,13 @@ impl WalkerFsm {
             started: false,
             dead: false,
             grounded: true,
+            kids: core::array::from_fn(|i| Kid::new(on & (1 << i) != 0)),
+            gas,
+            gas_age: 0,
+            threat: false,
         };
         let mut env = Env::new();
+        me.give_kids(&mut env);
         // SAFETY: `mem` is the bank's runtime size, 4-aligned.
         unsafe { Tree::init(bank(graph), me.mem.as_mut_ptr().cast(), &mut env, seed) };
         Some(me)
@@ -171,6 +201,27 @@ impl WalkerFsm {
     pub fn walker(&self) -> &Walker {
         &self.walker
     }
+    /// The attack's hit box while it is on: the ticks it has been on (0 on its first) and its scale (Q16.16). Inlined:
+    /// resident callers read it without entering the module.
+    #[inline(always)]
+    pub fn gas(&self) -> Option<(u16, i32)> {
+        let k = self.kids.get(self.gas as usize)?;
+        (k.flags & KID_ON != 0).then_some((self.gas_age, k.scale[0]))
+    }
+    /// The tree winds its attack up or holds it out (`WalkerFamily::threat`, or the hit box is on).
+    #[inline(always)]
+    pub fn gas_threat(&self) -> bool {
+        self.threat
+    }
+    /// The tree's children for a pass: where they stand and what became of them (none past `KIDS`: the cook keeps every
+    /// set within it).
+    fn give_kids(&mut self, env: &mut Env) {
+        let (set, _) = points(self.graph);
+        env.set_points(set);
+        if set.len() <= KIDS {
+            env.kids = self.kids.as_mut_ptr();
+        }
+    }
     /// The state the tree is in.
     pub fn state(&mut self) -> u8 {
         // SAFETY: laid out for this bank by `new`.
@@ -192,9 +243,24 @@ impl WalkerFsm {
     pub fn horizontal_recoil(&mut self, senses: Senses, probes: Probes) -> Actions {
         self.run(senses, probes, Run::Event(self.family().ev_recoil_horizontal))
     }
-    /// The object is destroyed: the tree and the Walker stop for good.
+    /// The object is destroyed: the tree takes ZERO HP (its `Death`: the Shaker destroys its gas hit box), then the tree and
+    /// the Walker stop for good.
     #[inline(never)]
     pub fn die(&mut self) {
+        if self.dead {
+            return;
+        }
+        let ev = self.family().ev_zero_hp;
+        if ev != 0xff {
+            let mut env = Env::new();
+            env.scale_x = self.scale_x;
+            self.give_kids(&mut env);
+            env.walker = &mut self.walker;
+            // SAFETY: laid out for this bank by `new`.
+            let mut tree = unsafe { Tree::attach(bank(self.graph), self.mem.as_mut_ptr().cast(), &mut env) };
+            tree.event(0, ev);
+        }
+        self.threat = false;
         self.dead = true;
         // SAFETY: as in `state`.
         unsafe { Block::new(bank(self.graph), self.mem.as_mut_ptr().cast()) }.kill(0);
@@ -227,6 +293,8 @@ impl WalkerFsm {
             | bit(probes.floor_ahead[0], WS_FLOOR_LEFT)
             | bit(probes.floor_ahead[1], WS_FLOOR_RIGHT)
             | bit(senses.camera_in_start_range, WS_CAMERA_NEAR);
+        let was_on = self.kids.get(self.gas as usize).is_some_and(|k| k.flags & KID_ON != 0);
+        self.give_kids(&mut env);
         env.walker = &mut self.walker;
         if what == Run::Tick {
             if !self.started {
@@ -266,6 +334,12 @@ impl WalkerFsm {
             self.grounded = senses.grounded;
         }
         env.walker = core::ptr::null_mut();
+        let on = self.kids.get(self.gas as usize).is_some_and(|k| k.flags & KID_ON != 0);
+        if what == Run::Tick {
+            self.gas_age = if on && was_on { self.gas_age.saturating_add(1) } else { 0 };
+        }
+        let state = self.state();
+        self.threat = on || (self.family().threat.contains(&state) && state != 0xff);
         self.harvest(&env)
     }
 
@@ -304,10 +378,12 @@ impl WalkerFsm {
         if env.sound & SOUND_RANDOM != 0 {
             out.push(Action::ChaseSound);
         }
-        if env.fx & FX_PARTICLES_PLAY != 0 {
+        // The emitters a tree plays are the charge dust, except a gas attack's (its cloud is the hit box's own puff).
+        let dust = self.gas == 0xff;
+        if dust && env.fx & FX_PARTICLES_PLAY != 0 {
             out.push(Action::DustStart);
         }
-        if env.fx & FX_PARTICLES_STOP != 0 {
+        if dust && env.fx & FX_PARTICLES_STOP != 0 {
             out.push(Action::DustStop);
         }
         self.scale_x = env.scale_x;
@@ -332,6 +408,58 @@ mod tests {
     }
     fn plays(a: &Actions) -> impl Iterator<Item = Clip> + '_ {
         a.iter().filter_map(|x| if let Action::Play(t) = x { Some(t.clip) } else { None })
+    }
+
+    fn shaker() -> WalkerFsm {
+        let (_, scene, id, _, _) = *GRAPHS.iter().find(|g| FAMILIES[g.0 as usize].name == "shaker").expect("shaker");
+        WalkerFsm::new(scene as usize, id, runner_walker(&Params::RUNNER, false), -1, 0, 1).expect("graph")
+    }
+
+    #[test]
+    fn the_shaker_grows_its_own_gas_hit_box_and_puts_it_away() {
+        // FindChild gives the tree its `Gas Hit Box`; Attack switches it on at 0.2 and iTweenScaleTo eases it to 1 over 0.4 s
+        // (easeOutCirc); CD switches it off; ZERO HP's Death destroys it.
+        let mut t = shaker();
+        let sees = Senses { can_see_hero: true, in_alert_range: true, hero_x: 3 * ONE, ..near() };
+        let mut ticks = 0;
+        while t.gas().is_none() {
+            t.step(sees, OPEN);
+            ticks += 1;
+            assert!(ticks < 200, "the gas never came");
+            if t.gas().is_none() && ticks > 2 {
+                assert!(t.gas_threat() || t.state() == 8 || t.state() == 1, "state {}", t.state());
+            }
+        }
+        // `Attack Delay` (up to 0.75 s) then `Attack Antic`'s 0.75 s.
+        assert!((45..=92).contains(&ticks), "{ticks}");
+        let (age, first) = t.gas().expect("on");
+        assert_eq!(age, 0);
+        assert!((ONE / 5..ONE / 5 + ONE / 8).contains(&first), "{first}");
+        let mut last = first;
+        for _ in 0..30 {
+            t.step(sees, OPEN);
+            let (_, s) = t.gas().expect("still on in Attack");
+            assert!(s >= last);
+            last = s;
+        }
+        assert_eq!(last, ONE, "eased all the way to 1");
+        assert!(t.gas_threat());
+        // Attack's 0.8 s wait ends in CD, which puts it away.
+        let mut off = 0;
+        while t.gas().is_some() {
+            t.step(sees, OPEN);
+            off += 1;
+            assert!(off < 30);
+        }
+        // Death destroys it: nothing brings it back.
+        t.die();
+        assert!(t.gas().is_none());
+        assert_eq!(t.kids[t.gas as usize].flags, crate::fsm3::KID_GONE);
+    }
+
+    #[test]
+    fn every_walker_point_set_fits_the_adapter() {
+        assert!(POINT_SETS.iter().all(|s| s.len() <= KIDS));
     }
 
     #[test]

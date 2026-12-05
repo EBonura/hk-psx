@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Walker families on the HKFSM03 kernel (shared/hk-sim walker.rs, walker_fsm.rs; host/hk-fsm cook3.rs cook_walker_families). Each row runs its placements' original FSM with the shared Walker instead of the hand-written controller when `interpreter` is true, in a dev build (feature dev-ram-8m) only; the lead switches a row over once its walk matches the controller's. `clips` binds the tree's clip names to the Runner's clip slots (runner::Clip Idle, Anticipate, Lunge, Cooldown); a slot the tree never plays is left out. `collide_state`: the state whose CheckCollisionSide actions listen for contacts (the adapter steps the collision phases only there).",
+  "note": "Walker families on the HKFSM03 kernel (shared/hk-sim walker.rs, walker_fsm.rs; host/hk-fsm cook3.rs cook_walker_families). Each row runs its placements' original FSM with the shared Walker instead of the hand-written controller when `interpreter` is true, in a dev build (feature dev-ram-8m) only; the lead switches a row over once its walk matches the controller's. `clips` binds the tree's clip names to the Runner's clip slots (runner::Clip Idle, Anticipate, Lunge, Cooldown); a slot the tree never plays is left out. `gas_child`: the child whose hit box is the attack (the Shaker's gas), and `threat_states` the states that wind it up or hold it out (HK_ACT_GAS). `collide_state`: the state whose CheckCollisionSide actions listen for contacts (the adapter steps the collision phases only there).",
   "families": [
     {
       "name": "zombie_swipe",
@@ -27,6 +27,22 @@
       },
       "interpreter": true,
       "collide_state": "Lunge"
+    },
+    {
+      "name": "shaker",
+      "kind": "ZombieSwipeWalker",
+      "attack": "Gas",
+      "fsm": "Fungus Zombie Attack",
+      "clips": {
+        "idle": "Idle",
+        "anticipate": "Attack"
+      },
+      "gas_child": "Gas Hit Box",
+      "threat_states": [
+        "Attack Antic",
+        "Attack"
+      ],
+      "interpreter": true
     }
   ]
 }

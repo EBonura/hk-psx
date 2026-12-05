@@ -18,6 +18,29 @@ pub struct Cooked {
     pub names: Vec<String>,
     /// The entity handle of each scene object (by path id) the tree names.
     pub entities: std::collections::HashMap<i64, u8>,
+    /// The actor's descendants the tree names, as `(entity handle, offset from the actor)` in handle order: the light tier's
+    /// `Env::points`. Empty when the cook was given no hierarchy.
+    pub points: Vec<(u8, [i32; 2])>,
+    /// Which of `points` are active as authored, a bit per point.
+    pub points_on: u32,
+}
+
+/// The scene around an actor, for the actions that name its children: each object's direct children by name, and each
+/// descendant's offset from the actor (Q16.16, in world units through the actor's and its ancestors' scales; the actor's
+/// mirror is left out, as the light tier's `Env::points` are in its unturned, unmirrored frame).
+#[derive(Clone, Debug, Default)]
+pub struct Hierarchy {
+    pub kids: std::collections::HashMap<i64, Vec<(String, i64)>>,
+    pub offsets: std::collections::HashMap<i64, [i32; 2]>,
+    /// The descendants that are active as authored (`m_IsActive`).
+    pub active: std::collections::HashSet<i64>,
+}
+
+impl Hierarchy {
+    /// The object `path` ('/'-separated child names, as `Transform.Find`) names under `from`.
+    pub fn find(&self, from: i64, path: &str) -> Option<i64> {
+        path.split('/').try_fold(from, |at, name| self.kids.get(&at)?.iter().find(|k| k.0 == name).map(|k| k.1))
+    }
 }
 
 impl Cooked {
@@ -58,6 +81,15 @@ pub fn cook_tree_with(fsms: &[(i64, &Value)], fields: Option<&[String]>) -> Resu
 /// `cook_tree_with` with the initial values of the named float or int variables of every FSM left at zero: a family whose
 /// placements differ only there cooks to one bank, and the actor's adapter writes each placement's value (enemy_family.rs).
 pub fn cook_tree_zeroed(fsms: &[(i64, &Value)], fields: Option<&[String]>, zeroed: &[String]) -> Result<Cooked> {
+    cook_tree_in(fsms, fields, zeroed, None)
+}
+
+/// `cook_tree_zeroed` with the actor's hierarchy: FindChild resolves its child's name to the child's entity handle, and the
+/// tree's named descendants come back as `Cooked::points`. Without one, a FindChild is refused.
+///
+/// Every FSM runs as its own GameObject: the bank records each one's owner, which an owner-default operand names (a child's
+/// FSM acts on the child, not the actor).
+pub fn cook_tree_in(fsms: &[(i64, &Value)], fields: Option<&[String]>, zeroed: &[String], hier: Option<&Hierarchy>) -> Result<Cooked> {
     let mut ctx = TreeCtx::new();
     let mut stats = Stats::default();
     for (go, _) in fsms {
@@ -65,11 +97,15 @@ pub fn cook_tree_zeroed(fsms: &[(i64, &Value)], fields: Option<&[String]>, zeroe
     }
     let mut irs = vec![];
     let mut names = vec![];
-    for (_, fsm) in fsms {
-        let ir = Enc::new(&mut ctx, &mut stats, fsm)?.encode()?;
+    for (go, fsm) in fsms {
+        ctx.owner = ctx.entity(*go);
+        let mut ir = Enc::new(&mut ctx, &mut stats, fsm)?.encode()?;
+        ir.owner = ctx.owner;
         names.push(ir.name.clone());
         irs.push(ir);
     }
+    ctx.owner = 0;
+    resolve_find_child(&mut irs, &mut ctx, fsms, hier)?;
     for name in zeroed {
         for ir in &mut irs {
             let Some(&(_, tag, slot)) = ir.vars.iter().find(|v| v.0 == *name) else { continue };
@@ -206,7 +242,59 @@ pub fn cook_tree_zeroed(fsms: &[(i64, &Value)], fields: Option<&[String]>, zeroe
     for (s, i) in &ctx.strings {
         strings[*i as usize] = s.clone();
     }
-    Ok(Cooked { bank, events: ctx.events.clone(), strings, irs, names, entities: ctx.entities.clone() })
+    let mut points: Vec<(u8, [i32; 2])> = match hier {
+        Some(h) => ctx.entities.iter().filter_map(|(go, e)| h.offsets.get(go).map(|o| (*e, *o))).collect(),
+        None => vec![],
+    };
+    points.sort();
+    if points.len() > 32 {
+        return Err("a tree naming more than 32 of the actor's children".into());
+    }
+    let by_entity: std::collections::HashMap<u8, i64> = ctx.entities.iter().map(|(g, e)| (*e, *g)).collect();
+    let points_on = points
+        .iter()
+        .enumerate()
+        .filter(|(_, (e, _))| hier.is_some_and(|h| h.active.contains(&by_entity[e])))
+        .fold(0u32, |m, (i, _)| m | 1 << i);
+    Ok(Cooked { bank, events: ctx.events.clone(), strings, irs, names, entities: ctx.entities.clone(), points, points_on })
+}
+
+/// FindChild [gameObject?, childName, store] as the light tier runs it: the child's name, a constant, becomes the child's entity
+/// handle (INLINE), or None when the object has no such child (`Transform.Find` returns null). The object searched is the
+/// FSM's owner (the owner default) or a literal scene object; the cook refuses a name or an object only the run would know.
+fn resolve_find_child(irs: &mut [FsmIr], ctx: &mut TreeCtx, fsms: &[(i64, &Value)], hier: Option<&Hierarchy>) -> Result<()> {
+    let Some(find) = op_of("FindChild") else { return Ok(()) };
+    let by_entity: std::collections::HashMap<u8, i64> = ctx.entities.iter().map(|(g, e)| (*e, *g)).collect();
+    let texts: std::collections::HashMap<u32, String> = ctx.strings.iter().map(|(s, i)| (*i, s.clone())).collect();
+    for (f, ir) in irs.iter_mut().enumerate() {
+        let pool = ir.pool.clone();
+        let objs = ir.obj_init.clone();
+        for st in &mut ir.states {
+            for a in &mut st.actions {
+                if (a.family, a.op) != find {
+                    continue;
+                }
+                let h = hier.ok_or("FindChild with no hierarchy given to the cook")?;
+                let b = (a.flags & F_OWNER == 0) as usize;
+                let from = if b == 0 {
+                    fsms[f].0
+                } else {
+                    let w = a.operands[0];
+                    let slot = (w >> 13 == T_OBJ).then_some((w & 0x1fff) as usize).ok_or("FindChild on an object that is not a slot")?;
+                    let e = *objs.get(slot).ok_or("FindChild object slot")?;
+                    *by_entity.get(&e).ok_or("FindChild on an object the cook cannot place")?
+                };
+                let w = a.operands[b];
+                let name = (w >> 13 == T_CONST).then(|| pool.get((w & 0x1fff) as usize).and_then(|id| texts.get(id))).flatten();
+                let name = name.ok_or("FindChild of a name that is not a constant")?;
+                a.operands[b] = match h.find(from, name) {
+                    Some(kid) => opd(T_INLINE, u32::from(ctx.entity(kid)))?,
+                    None => opd(T_NONE, 0)?,
+                };
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The names behind a cooked tree's ids, as lines the oracle replay reads (`tools/hkref` traces use names):
@@ -367,6 +455,34 @@ fn check_contracts(irs: &[FsmIr], ctx: &TreeCtx) -> Result<()> {
                         return Err(
                             "iTweenRotateTo with a transform target, a delay, a speed, a loop or an ease the light tier lacks".into()
                         );
+                    }
+                }
+                if key == op_of("iTweenScaleTo") && !ctx.boss {
+                    // [gameObject?, id, transformScale, vectorScale, time, delay, speed, easeType, loopType, startEvent, finishEvent,
+                    // realTime, stopOnExit, loopDontFinish]: the light handler eases a child's scale to a vector over `time` after
+                    // `delay`, with an ease it knows, no speed, no loop, no start event, and stops with the state.
+                    let b = (a.flags & F_OWNER == 0) as usize;
+                    let none = opd(T_NONE, 0)?;
+                    let ease = a.operands[b + 6];
+                    let known_ease = LIGHT_EASES.iter().any(|k| opd(T_INLINE, *k).ok() == Some(ease));
+                    if a.operands[b + 1] != none
+                        || a.operands[b + 2] == none
+                        || a.operands[b + 5] != none
+                        || a.operands[b + 7] != opd(T_INLINE, 0)?
+                        || a.operands[b + 8] != none
+                        || a.operands[b + 11] != opd(T_INLINE, 1)?
+                        || !known_ease
+                    {
+                        return Err("iTweenScaleTo with a transform target, a speed, a loop, a start event, running past the state, or \
+                                    an ease the light tier lacks"
+                            .into());
+                    }
+                }
+                if key == op_of("DestroyObject") && !ctx.boss {
+                    // [gameObject, delay, detachChildren]: the light handler destroys at once.
+                    let zero = |w: u16| w == opd(T_NONE, 0).unwrap_or(0) || w == opd(T_INLINE, 0).unwrap_or(0) || (w >> 13 == T_CONST && ir.pool.get((w & 0x1fff) as usize) == Some(&0));
+                    if !zero(a.operands[1]) {
+                        return Err("DestroyObject with a delay".into());
                     }
                 }
                 if key == op_of("iTweenMoveBy") && !ctx.boss {
@@ -554,6 +670,10 @@ pub fn cook_walker_families(root: &std::path::Path) -> Result<()> {
     let mut rows = String::new();
     let mut families = String::new();
     let mut runtime_max = 0;
+    let mut scenes: std::collections::BTreeMap<String, hk_unity::scene::Scene> = std::collections::BTreeMap::new();
+    // Each placement's children as the tree names them (`Env::points`): the sets, and each GRAPHS row's.
+    let mut point_sets: Vec<(Vec<(u8, [i32; 2])>, u32)> = vec![];
+    let mut graph_points = String::new();
     for (family, row) in manifest["families"].as_array().ok_or("walker families")?.iter().enumerate() {
         let text = |k: &str| row[k].as_str().map(str::to_owned).ok_or_else(|| format!("walker family without {k}"));
         let (name, kind, attack, fsm_name) = (text("name")?, text("kind")?, text("attack")?, text("fsm")?);
@@ -583,22 +703,45 @@ pub fn cook_walker_families(root: &std::path::Path) -> Result<()> {
             CLIP_KEYS.iter().map(|k| row["clips"][*k].as_str().map(str::to_owned)).collect();
         let mut banks: Vec<Cooked> = vec![];
         let mut offsets: Vec<usize> = vec![];
+        let mut gas: Option<u8> = None;
         for ((scene, id), (_, sids)) in &selected {
             let mut found = None;
             for sid in sids {
-                let (file, path) = sid.rsplit_once(':').ok_or("FSM ID")?;
-                let file = source.file(file)?;
+                let (level, path) = sid.rsplit_once(':').ok_or("FSM ID")?;
+                let file = source.file(level)?;
                 let tree = source.read(&source.object(&file, path.parse()?)?)?;
                 let fsm = tree.get("fsm").ok_or("FSM")?;
                 // The FSM is one of the actor's own components (its `fsm_ids`); an additively loaded scene's actors carry a
                 // shifted object id, so the tree's owner is the FSM's own GameObject.
                 if fsm.get("name").and_then(hk_unity::Value::str).as_deref() == Some(fsm_name.as_str()) {
                     let go = tree.get("m_GameObject").and_then(|v| v.get("m_PathID")).and_then(hk_unity::Value::int).ok_or("FSM owner")?;
-                    found = Some((go, fsm.clone()));
+                    found = Some((go, fsm.clone(), level.to_owned()));
                 }
             }
-            let (go, fsm) = found.ok_or_else(|| format!("{name} {scene}:{id}: no FSM named {fsm_name}"))?;
-            let cooked = cook_tree(&[(go, &fsm)]).map_err(|e| format!("{name} {scene}:{id}: {e}"))?;
+            let (go, fsm, level) = found.ok_or_else(|| format!("{name} {scene}:{id}: no FSM named {fsm_name}"))?;
+            if !scenes.contains_key(&level) {
+                scenes.insert(level.clone(), hk_unity::scene::Scene::new(&source, &level).map_err(|e| e.to_string())?);
+            }
+            let hier = crate::enemy_family::hierarchy(&scenes[&level], go).map_err(|e| format!("{name} {scene}:{id}: {e}"))?;
+            let cooked = cook_tree_in(&[(go, &fsm)], None, &[], Some(&hier)).map_err(|e| format!("{name} {scene}:{id}: {e}"))?;
+            let key = (cooked.points.clone(), cooked.points_on);
+            let set = match point_sets.iter().position(|p| *p == key) {
+                Some(i) => i,
+                None => {
+                    point_sets.push(key);
+                    point_sets.len() - 1
+                }
+            };
+            write!(graph_points, "{set},")?;
+            // The child the gas attack's hit box is (`gas_child`): its handle, the same in every placement's tree.
+            if let Some(child) = row["gas_child"].as_str() {
+                let kid = hier.find(go, child).ok_or_else(|| format!("{name} {scene}:{id}: no child {child}"))?;
+                let h = *cooked.entities.get(&kid).ok_or_else(|| format!("{name} {scene}:{id}: the tree never names {child}"))?;
+                if gas.is_some_and(|g| g != h) {
+                    return Err(format!("{name} {scene}:{id}: {child} has another handle than on the first placement").into());
+                }
+                gas = Some(h);
+            }
             if let Some(first) = banks.first() {
                 // Object references are pooled per scene file, so only the events and the clip names must agree.
                 let clips_agree = clip_names.iter().flatten().all(|n| first.string_id(n) == cooked.string_id(n));
@@ -635,14 +778,23 @@ pub fn cook_walker_families(root: &std::path::Path) -> Result<()> {
         };
         let runtime = banks.iter().map(|b| Bank::parse(&b.bank).map(|x| x.runtime_bytes()).unwrap_or(0)).max().unwrap_or(0);
         runtime_max = runtime_max.max(runtime);
+        let mut threat = [0xffu8; 2];
+        for (k, s) in row["threat_states"].as_array().map(Vec::as_slice).unwrap_or(&[]).iter().enumerate() {
+            let s = s.as_str().ok_or("threat state")?;
+            *threat.get_mut(k).ok_or_else(|| format!("{name}: more than two threat states"))? =
+                first.state(0, s).ok_or_else(|| format!("{name}: no state {s}"))?;
+        }
         writeln!(
             families,
             "    WalkerFamily {{ name: \"{name}\", interpreter: {interpreter}, ev_took_damage: {}, ev_recoil_horizontal: {}, \
-             ev_turn_left: {}, ev_turn_right: {}, clips: {clips:?}, collide_state: {collide} }},",
+             ev_turn_left: {}, ev_turn_right: {}, ev_zero_hp: {}, clips: {clips:?}, collide_state: {collide}, gas: {}, \
+             threat: {threat:?} }},",
             event("TOOK DAMAGE"),
             event("RECOIL HORIZONTAL"),
             event("TURN LEFT"),
             event("TURN RIGHT"),
+            event("ZERO HP"),
+            gas.unwrap_or(0xff),
         )?;
         let label = format!("{name}3");
         write_names(root, &label, first)?;
@@ -660,9 +812,20 @@ pub fn cook_walker_families(root: &std::path::Path) -> Result<()> {
          /// (family, scene, source id, bank offset, bank length) per placement.\n\
          pub static GRAPHS:&[(u8,u16,u32,u16,u16)]=&[\n{rows}];\n\
          pub static FAMILIES:&[WalkerFamily]=&[\n{families}];\n\
-         pub const RUNTIME_BYTES:usize={runtime_max};\n",
+         pub const RUNTIME_BYTES:usize={runtime_max};\n\
+         /// The children each placement's tree names, as `(entity handle, offset from the actor)` (`Env::points`), and the set\n\
+         /// of each GRAPHS row.\n\
+         pub static POINT_SETS:&[&[(u8,[i32;2])]]=&[{}];\n\
+         pub static GRAPH_POINTS:&[u8]=&[{graph_points}];\n\
+         /// Which children of each set are active as authored, a bit per point.\n\
+         pub static POINTS_ON:&[u32]=&[{}];\n",
         bundle.len(),
+        point_sets.iter().map(|p| format!("&{:?}", p.0)).collect::<Vec<_>>().join(","),
+        point_sets.iter().map(|p| p.1.to_string()).collect::<Vec<_>>().join(","),
     );
+    if point_sets.len() > 255 {
+        return Err("more than 255 walker point sets".into());
+    }
     std::fs::write(root.join("data/walker3.hkf3"), &bundle)?;
     std::fs::write(root.join("data/walker_fsm3.rs"), table)?;
     Ok(())

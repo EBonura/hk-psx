@@ -239,6 +239,14 @@ impl RunnerRuntime {
         }
         self.controller.facing()
     }
+    /// A gas attack winds up or is out: the tree's when it drives, else the controller's.
+    fn gas_threat(&self) -> bool {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(h) = self.tree {
+            return walker_trees::get(h).is_some_and(|t| t.gas_threat());
+        }
+        self.controller.gas_threat()
+    }
     /// The clip last played, by the tree when it drives, else by the controller.
     fn animation(&self) -> Option<hk_sim::runner::Animation> {
         #[cfg(feature = "dev-ram-8m")]
@@ -2593,11 +2601,28 @@ impl Actor {
     #[inline(never)]
     fn gas_touch(&self, body: [i32; 4]) -> bool {
         let Runtime::Runner(r) = &self.runtime else { return false };
-        let Some(age) = r.controller.gas_age() else { return false };
+        // The tree's own `Gas Hit Box` when the Shaker runs its tree (dev builds): on while its ActivateGameObject has it on, at
+        // the scale its SetScale and iTweenScaleTo leave.
+        #[cfg(feature = "dev-ram-8m")]
+        let (age, scale) = match r.tree.and_then(walker_trees::get) {
+            Some(t) => match t.gas() {
+                Some(g) => g,
+                None => return false,
+            },
+            None => match r.controller.gas_age() {
+                Some(age) => (age, hk_sim::runner::gas_scale(age)),
+                None => return false,
+            },
+        };
+        #[cfg(not(feature = "dev-ram-8m"))]
+        let (age, scale) = match r.controller.gas_age() {
+            Some(age) => (age, hk_sim::runner::gas_scale(age)),
+            None => return false,
+        };
         if age % 12 == 0 {
             crate::boss_fx::request(crate::boss_fx::BLEED, self.x, self.y, self.scene);
         }
-        hk_sim::polygon_hits_box(&hk_sim::runner::gas_polygon(age, r.controller.facing(), [self.x, self.y]), body)
+        hk_sim::polygon_hits_box(&hk_sim::runner::gas_polygon_scaled(scale, r.facing(), [self.x, self.y]), body)
     }
     /// A compact-tier family actor whose module and action code are resident. Every resident site asks this one
     /// copy; everything else about the tier is code in the `actor_fsm` module, so a new family adds nothing here.
@@ -7192,7 +7217,7 @@ pub static mut HK_VOLLEY_SHOT_DIR: [u8; WALK_SHOTS] = [0; WALK_SHOTS];
 fn walk_ranged(actor: &Actor) -> [u8; 3] {
     match &actor.runtime {
         Runtime::FatFly(f) => [f.controller.ticks_to_volley().map_or(0, |t| t.min(255) as u8), 0, 0],
-        Runtime::Runner(r) => [0, u8::from(r.controller.gas_threat()), 0],
+        Runtime::Runner(r) => [0, u8::from(r.gas_threat()), 0],
         Runtime::MossKnight(_) => {
             use hk_sim::moss_knight::Phase;
             let Some(k) = actor.moss_knight() else { return [0; 3] };

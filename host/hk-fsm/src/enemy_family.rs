@@ -14,7 +14,7 @@
 //!   control record and the actor spec (host/enemy_family.py).
 //!
 //! Python twin of the admission rules: host/enemy_family.py. Rust twin: host/hk-cook/src/enemy_family.rs.
-use crate::cook3::{cook_tree_zeroed, write_families_pub, write_names_pub, Cooked};
+use crate::cook3::{cook_tree_in, write_families_pub, write_names_pub, Cooked};
 use hk_format::fsm3::Bank;
 use hk_unity::scene::Scene;
 use hk_unity::{Source, Value};
@@ -161,6 +161,37 @@ pub(crate) fn children(sc: &Scene, gid: i64) -> Result<Vec<(String, i64)>> {
     Ok(out)
 }
 
+/// The actor `root`'s hierarchy for the cook (`cook3::Hierarchy`): its descendants' names under each parent and their offsets
+/// from it in world units (each local position through the scales above it; the root's own scale by magnitude).
+pub(crate) fn hierarchy(sc: &Scene, root: i64) -> Result<crate::cook3::Hierarchy> {
+    let mut h = crate::cook3::Hierarchy::default();
+    let scale_of = |g: i64| -> Result<[f64; 2]> {
+        let tid = *sc.go_transform.get(&g).ok_or("object has no transform")?;
+        let s = sc.transform(tid).and_then(|t| t.get("m_LocalScale")).ok_or("scale")?;
+        let c = |k: &str| s.get(k).and_then(Value::float).ok_or("scale component");
+        Ok([c("x")?, c("y")?])
+    };
+    let r = scale_of(root)?;
+    let mut stack = vec![(root, [0.0f64; 2], [r[0].abs(), r[1].abs()])];
+    while let Some((at, offset, scale)) = stack.pop() {
+        let kids = children(sc, at)?;
+        for (_, kid) in &kids {
+            let tid = *sc.go_transform.get(kid).ok_or("child has no transform")?;
+            let p = sc.transform(tid).and_then(|t| t.get("m_LocalPosition")).ok_or("child position")?;
+            let c = |k: &str| p.get(k).and_then(Value::float).ok_or("child coordinate");
+            let o = [offset[0] + c("x")? * scale[0], offset[1] + c("y")? * scale[1]];
+            h.offsets.insert(*kid, [q16(o[0]), q16(o[1])]);
+            if sc.go(*kid).and_then(|g| g.get("m_IsActive")).is_some_and(Value::truthy) {
+                h.active.insert(*kid);
+            }
+            let s = scale_of(*kid)?;
+            stack.push((*kid, o, [scale[0] * s[0], scale[1] * s[1]]));
+        }
+        h.kids.insert(at, kids);
+    }
+    Ok(h)
+}
+
 fn q16(v: f64) -> i32 {
     (v * 65536.0).round_ties_even() as i32
 }
@@ -169,6 +200,8 @@ fn q16(v: f64) -> i32 {
 struct Placement {
     scene: String,
     source_id: i64,
+    /// The actor's children, for FindChild.
+    hier: crate::cook3::Hierarchy,
     fsms: Vec<(i64, Value)>,
     library: String,
     /// The row's points: each child's path id and local offset (Q16).
@@ -322,6 +355,7 @@ fn scan(sc: &Scene, row: &Row, out: &mut Vec<Placement>) -> Result<()> {
         out.push(Placement {
             scene: sc.base.name.clone(),
             source_id: o.id,
+            hier: hierarchy(sc, gid)?,
             fsms,
             library,
             points,
@@ -497,7 +531,7 @@ pub fn cook_families(root: &std::path::Path) -> Result<()> {
         for p in &placements {
             let trees: Vec<(i64, &Value)> = p.fsms.iter().map(|(g, f)| (*g, f)).collect();
             let zeroed: Vec<String> = row.vary.iter().chain(&row.unread_initials).cloned().collect();
-            let c = cook_tree_zeroed(&trees, None, &zeroed).map_err(|e| format!("{} {}:{}: {e}", row.name, p.scene, p.source_id))?;
+            let c = cook_tree_in(&trees, None, &zeroed, Some(&p.hier)).map_err(|e| format!("{} {}:{}: {e}", row.name, p.scene, p.source_id))?;
             let mut these = Vec::new();
             for (kid, offset) in &p.points {
                 let h = *c.entities.get(kid).ok_or(format!("{} {}:{}: the tree never names point {kid}", row.name, p.scene, p.source_id))?;

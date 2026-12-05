@@ -866,7 +866,11 @@ pub fn gas_scale(age: u16) -> i32 {
 /// The gas hit box's corners in the world for a Shaker at `at` facing `facing` (+1 right, -1 left, the authored side), `age` ticks into its attack.
 #[inline(never)]
 pub fn gas_polygon(age: u16, facing: i32, at: [i32; 2]) -> [[i32; 2]; 7] {
-    let scale = gas_scale(age);
+    gas_polygon_scaled(gas_scale(age), facing, at)
+}
+/// The gas hit box's corners at hit box scale `scale` (Q16.16; the tree's iTweenScaleTo leaves it, hk_sim::walker_fsm).
+#[inline(never)]
+pub fn gas_polygon_scaled(scale: i32, facing: i32, at: [i32; 2]) -> [[i32; 2]; 7] {
     let mirror = -facing.signum();
     let mut out = [[0; 2]; 7];
     // Q16 times Q16 overflows a word: keep 12 bits of each (the cloud's edge is good to a 4096th of a unit) and a plain multiply.

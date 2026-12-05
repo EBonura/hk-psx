@@ -228,6 +228,9 @@ pub struct Env {
     /// `point_count` of them; null when the tree names none. `position_of` turns them by `rotation`.
     pub points: *const (u8, [i32; 2]),
     pub point_count: u8,
+    /// What became of those children (`points` order, `point_count` of them), kept by the adapter across steps: whether each
+    /// is active or destroyed, and its scale. Null when the adapter keeps none: the actions on a child then change nothing.
+    pub kids: *mut Kid,
     /// The CreateObject and FireAtTarget request of this step (`Spawn::count` 0: none).
     pub spawn: Spawn,
     /// The FSM whose iTweenMoveBy last started on the actor (NONE8: none). iTween.ConflictCheck disposes a running move of
@@ -474,6 +477,7 @@ impl Env {
             rotation: 0,
             points: core::ptr::null(),
             point_count: 0,
+            kids: core::ptr::null_mut(),
             spawn: Spawn::NONE,
             move_tween: NONE8,
             cage: 0,
@@ -528,6 +532,44 @@ impl Env {
         // SAFETY: the adapter points `points` at `point_count` entries of its family's static table.
         let points = unsafe { core::slice::from_raw_parts(self.points, self.point_count as usize) };
         points.iter().find(|p| p.0 == handle).map(|p| p.1)
+    }
+}
+
+/// One of the actor's children as the actions left it (`Env::kids`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kid {
+    /// `KID_ON`, `KID_GONE`.
+    pub flags: u8,
+    /// Its local x and y scale (Q16.16).
+    pub scale: [i32; 2],
+}
+/// The child is active (ActivateGameObject).
+pub const KID_ON: u8 = 1;
+/// The child was destroyed (DestroyObject): nothing switches it on again.
+pub const KID_GONE: u8 = 2;
+impl Kid {
+    /// A child as authored: active or not, at scale 1.
+    pub const fn new(on: bool) -> Self {
+        Kid { flags: if on { KID_ON } else { 0 }, scale: [crate::ONE; 2] }
+    }
+}
+impl Env {
+    /// The actor's children the tree names (`points`).
+    #[inline(always)]
+    pub fn set_points(&mut self, points: &'static [(u8, [i32; 2])]) {
+        self.points = points.as_ptr();
+        self.point_count = points.len() as u8;
+    }
+    /// The state of child `handle`, when the adapter keeps it.
+    pub fn kid(&mut self, handle: u8) -> Option<&mut Kid> {
+        if self.kids.is_null() || self.points.is_null() {
+            return None;
+        }
+        // SAFETY: the adapter points `points` at `point_count` entries of its family's static table.
+        let points = unsafe { core::slice::from_raw_parts(self.points, self.point_count as usize) };
+        let i = points.iter().position(|p| p.0 == handle)?;
+        // SAFETY: the adapter points `kids` at `point_count` entries it owns for the length of the step.
+        Some(unsafe { &mut *self.kids.add(i) })
     }
 }
 
@@ -1164,11 +1206,12 @@ impl<'t, 'a> Ctx<'t, 'a> {
             self.obj(0)
         }
     }
-    /// The entity an owner-default parameter names.
+    /// The entity an owner-default parameter names: the GameObject the FSM is attached to (the actor, or the child whose FSM
+    /// it is; the cook records each FSM's).
     #[inline(always)]
     pub fn target(&self) -> u8 {
         if self.flags & f3::F_OWNER != 0 {
-            f3::ENT_SELF
+            self.t.bank.owner(self.f)
         } else {
             self.obj(0)
         }

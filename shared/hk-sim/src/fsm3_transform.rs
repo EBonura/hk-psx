@@ -149,9 +149,18 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         r_stateless(c.flags)
     } else if op == transform::SET_SCALE {
         // SetScale [gameObject, vector, x, y, z]: the vector (or the current scale), then each component that is set. The
-        // tier keeps the x scale of the actor (the facing); y and z are not drawn.
+        // tier keeps the x scale of the actor (the facing; y and z are not drawn), and x and y of a child the adapter keeps.
         let b = c.skip();
-        if c.target() == ENT_SELF {
+        let t = c.target();
+        if t != ENT_SELF {
+            let vector = (!c.is_none(b)).then(|| [c.comp(b, 0), c.comp(b, 1)]);
+            let each = [(!c.is_none(b + 1)).then(|| c.fixed(b + 1)), (!c.is_none(b + 2)).then(|| c.fixed(b + 2))];
+            if let Some(k) = c.env().kid(t) {
+                for i in 0..2 {
+                    k.scale[i] = each[i].or(vector.map(|v| v[i])).unwrap_or(k.scale[i]);
+                }
+            }
+        } else {
             let mut x = c.env().scale_x;
             if !c.is_none(b) {
                 x = c.comp(b, 0);
@@ -189,6 +198,8 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         r_stateless(c.flags)
     } else if op == transform::I_TWEEN_ROTATE_TO {
         i_tween_rotate_to(c)
+    } else if op == transform::I_TWEEN_SCALE_TO {
+        i_tween_scale_to(c)
     } else if op == transform::I_TWEEN_MOVE_BY {
         i_tween_move_by(c)
     } else if op == transform::LOOK_AT2D_GAME_OBJECT_SMOOTH {
@@ -472,6 +483,55 @@ fn i_tween_rotate_to(c: &mut Ctx<'_, '_>) -> u16 {
     c.env().rotation = euler(ease(kind, start, end, p));
     let dt = if c.bit(b + 11) { c.env().dt_real } else { c.env().dt_scaled };
     c.set_scratch32(slot, elapsed.saturating_add(dt));
+    R_CONT
+}
+
+/// iTweenScaleTo [gameObject, id, transformScale, vectorScale, time, delay, speed, easeType, loopType, startEvent, finishEvent,
+/// realTime, stopOnExit, loopDontFinish, scratch] on a child the adapter keeps (`Env::kids`; the light tier keeps no other
+/// object's scale): after `delay` the child's x and y scale ease from what they are then to `vectorScale`'s over `time`
+/// (iTween's GenerateScaleToTargets, ApplyScaleToTargets); when the time is up the child stands at the end and the action
+/// finishes with `finishEvent`. The cook admits only a vector target, no speed, no loop, and a tween that stops with the
+/// state. Scratch: the elapsed time (Q16.16 ticks, from entry), the start x and y (taken when the delay is over).
+#[inline(never)]
+fn i_tween_scale_to(c: &mut Ctx<'_, '_>) -> u16 {
+    let b = c.skip();
+    let t = c.target();
+    let slot = c.int(b + 13) as u8;
+    if c.phase == PH_ENTER {
+        c.set_scratch32(slot, 0);
+    }
+    if c.phase == crate::fsm3::PH_FIXED || c.env().kid(t).is_none() {
+        return R_CONT;
+    }
+    let delay = if c.is_none(b + 4) { 0 } else { c.fixed(b + 4).max(0) * 60 };
+    let total = (if c.is_none(b + 3) { 1 << 16 } else { c.fixed(b + 3).max(0) }) * 60;
+    let elapsed = c.scratch32(slot);
+    let end = [c.comp(b + 2, 0), c.comp(b + 2, 1)];
+    let dt = if c.bit(b + 10) { c.env().dt_real } else { c.env().dt_scaled };
+    c.set_scratch32(slot, elapsed.saturating_add(dt));
+    if elapsed < delay {
+        return R_CONT;
+    }
+    // The update on which the delay ran out starts the tween from the scale the child has then.
+    let start = if elapsed - delay < dt.max(1) {
+        let s = c.env().kid(t).map_or([crate::ONE; 2], |k| k.scale);
+        c.set_scratch32(slot + 4, s[0]);
+        c.set_scratch32(slot + 8, s[1]);
+        s
+    } else {
+        [c.scratch32(slot + 4), c.scratch32(slot + 8)]
+    };
+    let run = elapsed - delay;
+    let done = run >= total;
+    let p = if done { 1 << 16 } else { psx_math::int32::mul_div_i32(run, 1 << 16, total.max(1)) };
+    let kind = c.int(b + 6);
+    let now = [ease(kind, start[0], end[0], p), ease(kind, start[1], end[1], p)];
+    if let Some(k) = c.env().kid(t) {
+        k.scale = now;
+    }
+    if done {
+        return r_with(true, c.event(b + 9));
+    }
     R_CONT
 }
 

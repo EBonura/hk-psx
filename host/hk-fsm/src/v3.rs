@@ -197,11 +197,14 @@ pub struct TreeCtx {
     /// A boss tree: its actions run the boss tier's handlers (shared/hk-sim fsm3b), which changes which pass the fixed-step
     /// types run in and sets the bank's boss flag.
     pub boss: bool,
+    /// The entity of the GameObject the FSM being encoded is attached to: an owner-default object operand names it (0, the
+    /// actor, unless the cook says otherwise).
+    pub owner: u8,
 }
 
 impl TreeCtx {
     pub fn new() -> Self {
-        let mut t = TreeCtx { events: vec![], event_ix: HashMap::new(), strings: HashMap::new(), entities: HashMap::new(), boss: false };
+        let mut t = TreeCtx { events: vec![], event_ix: HashMap::new(), strings: HashMap::new(), entities: HashMap::new(), boss: false, owner: 0 };
         t.event("FINISHED");
         t
     }
@@ -575,7 +578,7 @@ impl<'a> Enc<'a> {
         }
         let slot = self.ir.objs;
         self.ir.objs += 1;
-        self.ir.obj_init.push(0);
+        self.ir.obj_init.push(self.tree.owner);
         self.owner_obj = Some(slot);
         opd(T_OBJ, slot as u32)
     }
