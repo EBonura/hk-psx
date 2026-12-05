@@ -34,7 +34,8 @@ fn fsm_on(sc: &Scene, gid: i64, name: &str, every: bool) -> Result<Vec<(i64, Val
     }
 }
 
-/// The 60 Hz length of clip `name` of the placement's animation library when it plays once (None: it loops).
+/// The 60 Hz length of clip `name` of the placement's animation library when it plays once (None: it loops), rounded up to
+/// the tick it completes on.
 fn clip_ticks(sc: &Scene, gid: i64, name: &str) -> Result<Option<u16>> {
     let animator = records(sc, gid).into_iter().find(|r| r.1 == "tk2dSpriteAnimator").ok_or("no tk2dSpriteAnimator")?.2;
     let lib = sc.source.read(&sc.deref(animator.get("library").ok_or("library")?).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -51,10 +52,11 @@ fn clip_ticks(sc: &Scene, gid: i64, name: &str) -> Result<Option<u16>> {
     if wrap == 0 || wrap == 1 {
         return Ok(None);
     }
-    if wrap != 2 || fps.fract() != 0.0 || fps < 1.0 || (frames * 60) % fps as u32 != 0 {
-        return Err(format!("clip {name}: a once-clip that does not last a whole number of ticks").into());
+    if wrap != 2 || fps.fract() != 0.0 || fps < 1.0 {
+        return Err(format!("clip {name}: a once-clip at a fractional rate").into());
     }
-    Ok(Some(u16::try_from(frames * 60 / fps as u32)?))
+    // tk2d completes it on the frame its clock passes the last frame: the first whole tick at or past frames / fps.
+    Ok(Some(u16::try_from((frames * 60).div_ceil(fps as u32))?))
 }
 
 /// One output table: the banks of its rows and the generated lines.
