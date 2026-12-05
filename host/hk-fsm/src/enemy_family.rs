@@ -327,7 +327,11 @@ fn scan(sc: &Scene, row: &Row, out: &mut Vec<Placement>) -> Result<()> {
         }
         let body = if row.body.as_deref() == Some("boxes") {
             // Every enabled solid BoxCollider2D of the root, as the box that bounds them (the terrain solver's and the
-            // hurt box; the compound shape is not kept). The placement's scale is 1.
+            // hurt box; the compound shape is not kept), scaled by the placement's local scale (1 but for a `scaled` row's).
+            let tid = *sc.go_transform.get(&gid).ok_or("actor transform")?;
+            let scale = sc.transform(tid).and_then(|t| t.get("m_LocalScale")).ok_or("actor scale")?;
+            let sf = |k: &str| scale.get(k).and_then(Value::float).map(f64::abs).ok_or("actor scale");
+            let (sx, sy) = (sf("x")?, sf("y")?);
             let mut union: Option<[i32; 4]> = None;
             for b in own.iter().filter(|r| r.1 == "BoxCollider2D").map(|r| r.2) {
                 if !b.get("m_Enabled").is_some_and(Value::truthy) || b.get("m_IsTrigger").is_some_and(Value::truthy) {
@@ -335,8 +339,8 @@ fn scan(sc: &Scene, row: &Row, out: &mut Vec<Placement>) -> Result<()> {
                 }
                 let f = |v: Option<&Value>| v.and_then(Value::float).ok_or("box field");
                 let (offset, size) = (b.get("m_Offset"), b.get("m_Size"));
-                let (ox, oy) = (f(offset.and_then(|o| o.get("x")))?, f(offset.and_then(|o| o.get("y")))?);
-                let (hx, hy) = (f(size.and_then(|o| o.get("x")))? / 2.0, f(size.and_then(|o| o.get("y")))? / 2.0);
+                let (ox, oy) = (f(offset.and_then(|o| o.get("x")))? * sx, f(offset.and_then(|o| o.get("y")))? * sy);
+                let (hx, hy) = (f(size.and_then(|o| o.get("x")))? * sx / 2.0, f(size.and_then(|o| o.get("y")))? * sy / 2.0);
                 let one = [q16(ox - hx), q16(oy - hy), q16(ox + hx), q16(oy + hy)];
                 union = Some(match union {
                     None => one,

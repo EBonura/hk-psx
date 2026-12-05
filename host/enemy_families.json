@@ -257,7 +257,7 @@
       "moves": true,
       "gravity": true,
       "scaled": true,
-      "body": "box",
+      "body": "boxes",
       "rest": "Land",
       "clips": [
         "Land",
