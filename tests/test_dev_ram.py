@@ -84,6 +84,15 @@ class DevRam(unittest.TestCase):
         draws = int(re.search(r'pub const SCENE_DRAW_CAPACITY:\s*usize\s*=\s*(\d+);', manifest)[1])
         self.assertEqual(dict(dev_ram.high_buffers())['HK_SCISSOR_CACHE'], draws * entry)
 
+    def test_the_covers_size_matches_the_guest(self):
+        dev_ram = load('8')
+        render = (ROOT / 'game/src/render.rs').read_text()
+        self.assertIn('static mut COVERS: [[u8; 20]; MAX_TEXTURES];', render)
+        self.assertIn('#[link_name = "HK_RENDER_COVERS"]', render)
+        manifest = (ROOT / 'data/scene_manifest.rs').read_text()
+        textures = int(re.search(r'pub const SCENE_TEXTURE_CAPACITY:\s*usize\s*=\s*(\d+);', manifest)[1])
+        self.assertEqual(dict(dev_ram.high_buffers())['HK_RENDER_COVERS'], textures * dev_ram.COVER_BYTES)
+
     def test_other_values_are_refused(self):
         with self.assertRaises(ValueError):
             load('4')
