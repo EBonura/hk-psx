@@ -760,6 +760,7 @@ impl<'a> Block<'a> {
     pub fn bit_value(&self, f: u8, i: usize) -> bool {
         unsafe { *self.mem.add(layout(self.bank, f)[2] as usize).add(i >> 3) & (1 << (i & 7)) != 0 }
     }
+    #[inline(always)]
     pub fn set_bit(&self, f: u8, i: usize, v: bool) {
         unsafe {
             let byte = self.mem.add(layout(self.bank, f)[2] as usize).add(i >> 3);
@@ -871,6 +872,7 @@ impl<'a> Tree<'a> {
     pub fn bit_value(&self, f: u8, i: usize) -> bool {
         self.block().bit_value(f, i)
     }
+    #[inline(always)]
     pub fn set_bit(&mut self, f: u8, i: usize, v: bool) {
         self.block().set_bit(f, i, v)
     }

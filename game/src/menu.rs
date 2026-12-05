@@ -159,6 +159,7 @@ fn centered(y: i16, value: &str, gain: u8) {
 /// A space between capitals.
 const CAPS_SPACE: i16 = 6;
 /// The width of `value` in capitals (TrajanPro-Bold, as the source's buttons and headings).
+#[inline(always)] // inlined at opt-level 3 too; out of line it is a call from the shop module into the title module
 fn caps_width(value: &str) -> i16 {
     value
         .bytes()

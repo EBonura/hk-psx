@@ -635,6 +635,8 @@ mod live {
     const FLASH_TICKS: u16 = 12;
     /// The `shaman` module's (dialogue::prepare asks only where it is resident): never inlined.
     #[inline(never)]
+    // At opt-level s the state base reached the card branch on a shared `lui` the publisher pairs with the wrong HI16.
+    #[optimize(speed)]
     pub fn prepare(camera: (i32, i32)) -> bool {
         use crate::dialogue::{panel_pages, panel_prompt, panel_text, panel_width};
         let s = me();
