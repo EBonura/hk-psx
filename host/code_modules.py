@@ -88,10 +88,10 @@ RETAIL_POOL_BYTES = 0x1B000
 # the worst room with about 14 KiB for the next FSM rounds. Retail is unchanged. 2026-12-04: 20 KiB once the Acid Flyer and
 # the Mosquito run their trees: the `mosquito` module carries both adapters and banks, and Fungus1_09 (room 53) needs
 # 126,348 B; the dev link had room after the tree tables left it (enemies.rs walker_trees, HK_DEV_TREES). 12-05: 132,664 B
-# after the light tier's child identity (fsm3_body) and the features merge. 12-05: 0x9500 (37.25 KiB) when the Moss Walker and
-# the Moss Charger run their trees: room 54 carries both modules and needs 144,596 B, 9,428 over the 0x7000
-# pool's 135,168 B limit (fit-ledger.tsv).
-DEV_POOL_EXTRA = 0x9500
+# after the light tier's child identity (fsm3_body) and the features merge. 12-05: 0x9600 (37.5 KiB) when the Moss Walker and
+# the Moss Charger run their trees: room 54 carries both modules and needs 144,752 B, 9,584 over the 0x7000
+# pool's 135,168 B limit (fit-ledger.tsv); the low image's room came from the alpha covers (host/dev_ram.py).
+DEV_POOL_EXTRA = 0x9600
 import dev_ram as _dev_ram
 POOL_BYTES = RETAIL_POOL_BYTES + (DEV_POOL_EXTRA if _dev_ram.ON else 0)
 # Where `main` starts in every build (game/src/main.rs `.psx_hot.00_main`, aligned to 64 after psx-rt's 1,040-byte
