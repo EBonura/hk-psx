@@ -3165,9 +3165,15 @@ fn main() {
         "cook" => build(&root, &options, BuildMode::CookOnly),
         "build" => build(&root, &options, BuildMode::Normal),
         // The guest link before the cook on its own: a code change against the last cook, in minutes.
-        "prelink" => {
-            prelink::boundary(&mut prelink::start(&root, links_intro(&root, &options)), prelink::At::Wait)
-        }
+        // A skip fails here, unlike in a build: the command was asked for the link.
+        "prelink" => match prelink::start(&root, links_intro(&root, &options)) {
+            Some(prelink) => prelink::boundary(&mut Some(prelink), prelink::At::Wait),
+            None => Err(format!(
+                "the guest link did not run ({})",
+                prelink::skip_reason(&root).unwrap_or("skipped")
+            )
+            .into()),
+        },
         "test-split" => prepare_tools(&root, &options).and_then(|()| host_tests::classify(&root)),
         "pgo" => build(&root, &options, BuildMode::Pgo),
         "validate" => validate(&root, &options),

@@ -28,7 +28,8 @@ use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Arc, Mutex, Once};
 use std::time::Instant;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -116,13 +117,14 @@ pub(crate) enum At {
 /// Start the snapshot and the guest build in the background. `None` on a tree with no cook to link
 /// or with `HK_PRELINK=0`. `intro` is whether the real build links the intro feature (HK_INTRO).
 pub(crate) fn start(root: &Path, intro: bool) -> Option<Prelink> {
-    if std::env::var("HK_PRELINK").is_ok_and(|v| v == "0") {
+    if let Some(why) = skip_reason(root) {
+        // HK_PRELINK=0 is the user's own choice: a build says nothing of it.
+        if why != OFF {
+            note(&format!("skipped ({why})"));
+        }
         return None;
     }
-    if !root.join(".hkpsx/build-normal.json").is_file() || !root.join("data/regions.rs").is_file() {
-        note("skipped (no finished build to link against)");
-        return None;
-    }
+    stop_on_signals();
     let dir = root.join(DIR);
     let run = format!("{}-{}", now(), std::process::id());
     let log = dir.join(format!("log-{run}.txt"));
@@ -145,6 +147,7 @@ pub(crate) fn start(root: &Path, intro: bool) -> Option<Prelink> {
                 }
                 match spawn_low(&mut command) {
                     Ok(child) => {
+                        track(child.id() as i32);
                         let _ = std::fs::write(thread_root.join(DIR).join("run.pid"), child.id().to_string());
                         note(&format!(
                             "started ({copied} files refreshed in {:.1}s), log {}",
@@ -166,6 +169,38 @@ pub(crate) fn start(root: &Path, intro: bool) -> Option<Prelink> {
         verdict: None,
         done: false,
     })
+}
+
+const OFF: &str = "HK_PRELINK=0";
+const NO_BUILD: &str = "no finished build to link against: .hkpsx/build-normal.json or data/regions.rs is missing";
+const NO_CLONES: &str = "the checkout is not on an APFS volume, so the snapshot would be a full copy of it and its cook";
+
+/// Why `start` would not start a prelink in `root`, if it would not.
+pub(crate) fn skip_reason(root: &Path) -> Option<&'static str> {
+    if std::env::var("HK_PRELINK").is_ok_and(|v| v == "0") {
+        return Some(OFF);
+    }
+    if !root.join(".hkpsx/build-normal.json").is_file() || !root.join("data/regions.rs").is_file() {
+        return Some(NO_BUILD);
+    }
+    if !clones(root) {
+        return Some(NO_CLONES);
+    }
+    None
+}
+
+/// Whether the volume holding `path` is APFS, which clones files: elsewhere the snapshot would be a
+/// full copy (gigabytes), so the prelink stays off.
+fn clones(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
+    // SAFETY: statfs(2) reads a NUL-terminated path and fills a zeroed struct it is handed.
+    let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(path.as_ptr(), &mut fs) } != 0 {
+        return false;
+    }
+    // SAFETY: the kernel NUL-terminates f_fstypename within its 16 bytes.
+    unsafe { std::ffi::CStr::from_ptr(fs.f_fstypename.as_ptr()) }.to_bytes() == b"apfs"
 }
 
 fn note(text: &str) {
@@ -190,7 +225,8 @@ fn prepare(root: &Path, log: &Path, intro: bool) -> Result<Prepared> {
     let tree = dir.join("tree");
     std::fs::create_dir_all(&tree)?;
     // A prelink a killed driver left running would write the tree under this one.
-    stop_leftover(&dir, &tree);
+    stop_leftover(&dir);
+    prune(&dir, &tree)?;
     let copied = snapshot(root, &tree)?;
     // An empty repository of its own: the SDK's gate reads its root and the paths under it from
     // `git rev-parse --show-toplevel`, which would otherwise find the checkout around the snapshot.
@@ -326,6 +362,9 @@ impl Prelink {
             }
             Ok(None) => {}
             Ok(Some(status)) => {
+                if let Slot::Running(child) = &*slot {
+                    untrack(child.id() as i32);
+                }
                 *slot = Slot::Abandoned;
                 drop(slot);
                 self.forget_pid();
@@ -500,20 +539,26 @@ fn classify(log: &str, known: &Known) -> Verdict {
     let (pattern, rule) = STOP;
     if let Some(at) = lines.iter().position(|l| l.contains(pattern)) {
         let detail = text_at(at);
-        if detail.split(|c: char| c.is_whitespace() || "\"'(),:".contains(c)).any(|token| {
+        // Only the `caller -> [module] callee` lines are the refusal's subject: the rest is the
+        // publisher's fixed advice and the edge list's path, whose words say nothing of the cook.
+        let edges = detail.lines().filter(|l| l.contains(" -> [")).collect::<Vec<_>>().join("\n");
+        if edges.is_empty() {
+            return pass(format!("{rule}, with no edge line to read"), detail);
+        }
+        if edges.split(|c: char| c.is_whitespace() || "\"'(),:".contains(c)).any(|token| {
             token.starts_with("data/") || known.data_dirs.iter().any(|dir| token.starts_with(dir.as_str()))
         }) {
             return pass(format!("{rule}, naming a cooked file"), detail);
         }
-        // A refusal naming an item a cooked data/*.rs defines may be the cook's to fix, which the
-        // old data cannot show: it passes.
-        let words = identifiers(&detail);
+        // An edge naming an item a cooked data/*.rs defines may be the cook's to fix, which the old
+        // data cannot show: it passes.
+        let words = identifiers(&edges);
         if let Some(name) = words.iter().find(|w| w.len() > 3 && known.data_items.contains(**w)) {
             return pass(format!("{rule}, naming the generated item {name}"), detail);
         }
         // `[module]` in an edge line: a module the source does not declare by name is assigned
         // from cooked tables.
-        let computed = detail
+        let computed = edges
             .split('[')
             .skip(1)
             .filter_map(|rest| rest.split(']').next())
@@ -556,54 +601,197 @@ fn spawn_low(command: &mut Command) -> std::io::Result<Child> {
     command.spawn()
 }
 
-/// Stop a running prelink and everything it started (cargo, rustc, the publisher): SIGTERM, five
-/// seconds, then SIGKILL.
+/// Stop a running prelink and everything it started (cargo, rustc, the publisher), until its group
+/// is empty: the interpreter may exit first and leave cargo and rustc behind.
 fn stop_group(mut child: Child) {
-    let group = -(child.id() as i32);
-    if let Ok(None) = child.try_wait() {
-        // SAFETY: kill(2) on the process group this driver started; no memory is shared.
-        unsafe { libc::kill(group, libc::SIGTERM) };
-        let exited = (0..50).any(|_| {
-            let done = !matches!(child.try_wait(), Ok(None));
-            if !done {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-            done
-        });
-        if !exited {
-            // SAFETY: as above, for a group that ignored SIGTERM.
-            unsafe { libc::kill(group, libc::SIGKILL) };
-        }
+    let group = child.id() as i32;
+    let reaped = drain(group, true);
+    // Untracked at once: the group is empty, so its id may be reused, and a signal handler must
+    // never send it anything now.
+    untrack(group);
+    // A reaped leader's pid may already be another child's, so it is never waited on again. One
+    // `drain` could not stop is left running rather than waited on for good.
+    if !reaped {
+        let _ = child.try_wait();
     }
-    let _ = child.wait();
 }
 
-/// Stop the group of an earlier run (`run.pid`) still building this tree, after checking that the
-/// pid is still that run's interpreter and not a reused one. An unreadable pidfile is stale.
-fn stop_leftover(dir: &Path, tree: &Path) {
+/// The process group of the prelink running now, 0 for none, negated once its leader is reaped
+/// (its pid is then no longer this process's child to wait on): what a signal that ends the driver
+/// stops first. Its own group never sees the terminal's SIGINT, and a driver ended by a signal runs
+/// no `Drop`.
+static RUNNING: AtomicI32 = AtomicI32::new(0);
+
+fn track(group: i32) {
+    RUNNING.store(group, Ordering::SeqCst);
+}
+
+/// Forget `group`, and only `group`: a later prelink's stays tracked.
+fn untrack(group: i32) {
+    for tracked in [group, -group] {
+        let _ = RUNNING.compare_exchange(tracked, 0, Ordering::SeqCst, Ordering::SeqCst);
+    }
+}
+
+/// On SIGINT, SIGTERM or SIGHUP, stop the running prelink's group before the driver ends as the
+/// signal would have ended it. A signal the driver was started ignoring stays ignored.
+fn stop_on_signals() {
+    static INSTALLED: Once = Once::new();
+    INSTALLED.call_once(|| {
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            // SAFETY: sigaction(2) with zeroed (valid) structs; `on_signal` does only what is
+            // async-signal-safe.
+            unsafe {
+                let mut action: libc::sigaction = std::mem::zeroed();
+                action.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+                libc::sigemptyset(&mut action.sa_mask);
+                let mut old: libc::sigaction = std::mem::zeroed();
+                if libc::sigaction(signal, &action, &mut old) == 0 && old.sa_sigaction == libc::SIG_IGN {
+                    libc::sigaction(signal, &old, std::ptr::null_mut());
+                }
+            }
+        }
+    });
+}
+
+extern "C" fn on_signal(signal: libc::c_int) {
+    stop_tracked();
+    // SAFETY: signal(2) and raise(2) are async-signal-safe; the signal is blocked in its handler,
+    // so the default action ends the driver as soon as the handler returns.
+    unsafe {
+        libc::signal(signal, libc::SIG_DFL);
+        libc::raise(signal);
+    }
+}
+
+/// Stop the tracked group, if any (async-signal-safe: an atomic, kill, waitpid and nanosleep).
+fn stop_tracked() {
+    let group = RUNNING.swap(0, Ordering::SeqCst);
+    if group != 0 {
+        drain(group.abs(), group > 0);
+    }
+}
+
+/// Signal process group `group` until it is empty: SIGTERM, up to five seconds, SIGKILL, up to two
+/// more. The group is checked right before each signal and the loop ends the first time it is
+/// empty, so nothing is ever sent to the id once the system may hand it to another group. `own` is
+/// whether the leader is this process's unreaped child; a group of another run's is never waited
+/// on. Returns whether the leader is no longer to be waited on (reaped here, by another thread, or
+/// never this process's). Async-signal-safe.
+fn drain(group: i32, own: bool) -> bool {
+    let mut leader = own;
+    let pause = || {
+        let tenth = libc::timespec { tv_sec: 0, tv_nsec: 100_000_000 };
+        // SAFETY: nanosleep(2) reads a valid timespec.
+        unsafe { libc::nanosleep(&tenth, std::ptr::null_mut()) };
+    };
+    for (signal, tenths) in [(libc::SIGTERM, 50), (libc::SIGKILL, 20)] {
+        if gone(group, &mut leader) {
+            return true;
+        }
+        // SAFETY: kill(2) on a process group the caller has checked is the prelink's, and that
+        // still has a process.
+        unsafe { libc::kill(-group, signal) };
+        for _ in 0..tenths {
+            pause();
+            if gone(group, &mut leader) {
+                return true;
+            }
+        }
+    }
+    !leader
+}
+
+/// Whether process group `group` has no process left. While `leader` is set, the leader is this
+/// process's unreaped child and is reaped first if it has exited, so a zombie never keeps the group
+/// alive; once waitpid returns it or ECHILD, `leader` is cleared and the pid, which the system may
+/// hand to another of this process's children, is never waited on again (the tracked group is
+/// marked reaped for a signal handler). Only ESRCH counts as empty: a group that refuses the probe
+/// (EPERM) still exists. Async-signal-safe.
+fn gone(group: i32, leader: &mut bool) -> bool {
+    // SAFETY: waitpid(2) with WNOHANG on a pid this process has not yet reaped; kill(2) with
+    // signal 0 only asks whether the group still has a process.
+    unsafe {
+        if *leader {
+            let status = libc::waitpid(group, std::ptr::null_mut(), libc::WNOHANG);
+            if status == group || (status == -1 && *libc::__error() == libc::ECHILD) {
+                *leader = false;
+                let _ = RUNNING.compare_exchange(group, -group, Ordering::SeqCst, Ordering::SeqCst);
+            }
+        }
+        libc::kill(-group, 0) != 0 && *libc::__error() == libc::ESRCH
+    }
+}
+
+/// Stop the group of an earlier run (`run.pid`) still building this tree, its interpreter dead or
+/// not, after checking that the group still holds a process whose command line names the prelink's
+/// directory (the interpreter's script, rustc's paths): a pid or group id the system has since
+/// reused is left alone. An unreadable pidfile is stale.
+fn stop_leftover(dir: &Path) {
     let pidfile = dir.join("run.pid");
     let pid = std::fs::read_to_string(&pidfile).ok().and_then(|t| t.trim().parse::<i32>().ok());
     let _ = std::fs::remove_file(&pidfile);
-    let Some(pid) = pid.filter(|&pid| pid > 1) else { return };
-    let Ok(command) = Command::new("ps").args(["-o", "command=", "-p", &pid.to_string()]).output() else {
+    let Some(group) = pid.filter(|&pid| pid > 1) else { return };
+    let Ok(ps) = Command::new("ps").args(["-A", "-o", "pgid=,command="]).output() else {
         return;
     };
-    let script = tree.join("host/build_guest.py");
-    if !String::from_utf8_lossy(&command.stdout).contains(&*script.to_string_lossy()) {
+    if !in_group_naming(&String::from_utf8_lossy(&ps.stdout), group, &dir.to_string_lossy()) {
         return;
     }
-    note(&format!("stopping a leftover prelink (process group {pid})"));
-    // SAFETY: kill(2) on a process group whose leader runs this tree's build_guest.py.
-    unsafe { libc::kill(-pid, libc::SIGTERM) };
-    for _ in 0..50 {
-        // SAFETY: signal 0 only asks whether the group still has a process.
-        if unsafe { libc::kill(-pid, 0) } != 0 {
-            return;
+    note(&format!("stopping a leftover prelink (process group {group})"));
+    // Another run's group: its leader is not this process's child and is never waited on.
+    drain(group, false);
+}
+
+/// Whether a `ps -o pgid=,command=` listing has a process in `group` whose command names `needle`.
+fn in_group_naming(listing: &str, group: i32, needle: &str) -> bool {
+    listing.lines().any(|line| {
+        let (pgid, command) = line.trim_start().split_once(' ').unwrap_or((line, ""));
+        pgid.parse() == Ok(group) && command.contains(needle)
+    })
+}
+
+/// The most the prelink's cargo target may hold before it is dropped whole (about twice a warm one,
+/// measured at 455 MB): cargo never removes the artifacts of a tool or SDK revision it no longer
+/// builds. The next prelink after a drop builds cold and may be abandoned at the guest step.
+const TARGET_CAP: u64 = 1 << 30;
+
+/// Keep what a warm prelink reuses and drop what only grows. In the snapshot's `build/`, the
+/// publisher's `shared-publication-*` directories (one per run, kept as evidence the prelink never
+/// reads) and the content-named linker scripts and orders (`*-<16 hex>.ld`, `.order`), which each
+/// run writes before cargo reads them; the maps, images and chunks it overwrites in place stay, as
+/// a cargo with nothing to relink rewrites none of them. The cargo target goes whole past
+/// `TARGET_CAP`. Everything removed is under `dir`, and nothing is followed through a link.
+fn prune(dir: &Path, tree: &Path) -> Result<()> {
+    let build = tree.join("build");
+    let real = std::fs::symlink_metadata(&build).is_ok_and(|meta| meta.is_dir());
+    for entry in real.then(|| std::fs::read_dir(&build)).into_iter().flatten().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let hashed = name
+            .rsplit_once('.')
+            .and_then(|(stem, _)| stem.rsplit_once('-'))
+            .is_some_and(|(_, tail)| tail.len() == 16 && tail.bytes().all(|b| b.is_ascii_hexdigit()));
+        if name.starts_with("shared-publication-") || hashed {
+            remove(&entry.path())?;
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    // SAFETY: as above; for whatever ignored SIGTERM for five seconds.
-    unsafe { libc::kill(-pid, libc::SIGKILL) };
+    let target = dir.join("target");
+    if size(&target) > TARGET_CAP {
+        note(&format!("dropping its cargo target ({} MB), the next link builds cold", size(&target) >> 20));
+        remove(&target)?;
+    }
+    Ok(())
+}
+
+/// The bytes of the files under `path`, links not followed.
+fn size(path: &Path) -> u64 {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => {
+            std::fs::read_dir(path).into_iter().flatten().flatten().map(|entry| size(&entry.path())).sum()
+        }
+        Ok(meta) => meta.len(),
+        Err(_) => 0,
+    }
 }
 
 /// Bring `tree` in line with `root`: every top-level entry but the linked, uncopied and build ones,
@@ -691,12 +879,21 @@ fn sync(src: &Path, dst: &Path, rel: &str) -> Result<usize> {
         }
         remove(dst)?;
     }
+    // `skip_reason` has checked that the volume clones; a file that still cannot be cloned (one on
+    // another volume mounted inside the checkout) is copied on its own.
     crate::cook_store::clone_file(src, dst)?;
-    // clonefile keeps the source's times; a fallback copy does not.
-    if std::fs::metadata(dst)?.modified()? != meta.modified()? {
-        std::fs::File::options().write(true).open(dst)?.set_modified(meta.modified()?)?;
-    }
+    keep_time(dst, meta.modified()?)?;
     Ok(1)
+}
+
+/// Give `dst` the modification time `when`: clonefile keeps the source's times, a fallback copy
+/// does not. The copy keeps the source's mode, which may be read-only (the cook store's 0444), so
+/// the time is set through a read-only handle, which futimens(2) allows the file's owner.
+fn keep_time(dst: &Path, when: std::time::SystemTime) -> Result<()> {
+    if std::fs::metadata(dst)?.modified()? != when {
+        std::fs::File::open(dst)?.set_modified(when)?;
+    }
+    Ok(())
 }
 
 fn remove(path: &Path) -> Result<()> {
@@ -774,6 +971,28 @@ mod tests {
         assert_eq!(outcome(&edge.replace("render::draw", "/work/hk/data/x.rs")), Outcome::Pass);
         // Not the checkout's data/: a path that merely contains it is still code.
         assert_eq!(outcome(&edge.replace("render::draw", "/work/hk/game/data/x.rs")), Outcome::Stop);
+    }
+
+    #[test]
+    fn only_the_edge_lines_are_read_for_generated_names() {
+        // The publisher's own text, as module_publish.rs writes it, around one declared edge.
+        let refusal = "Error: 1 resident call(s) into a code module that /work/hk/.hkpsx/prelink/tree/host/\
+                       module_edges.json does not approve:\n  hk_psx::render::draw -> [dialogue] hk_psx::dialogue::tick\n\
+                       A resident function that calls into a module traps (a frozen game) in every room that does \
+                       not carry the module. Either make the callee resident (drop it from the module in \
+                       host/code_modules.py), or guard the call with `modules::require` and approve the edge with \
+                       HK_MODULE_EDGES=update after checking each one.";
+        let mut known = known();
+        // Cooked items named like the advice's common words, and a data path in the edge file's.
+        known.data_items.extend(["require", "module", "approve", "resident", "frozen", "checking"].map(String::from));
+        known.data_dirs.push("/work/hk/.hkpsx/prelink/tree/".into());
+        let verdict = classify(refusal, &known);
+        assert_eq!(verdict.outcome, Outcome::Stop, "{}", verdict.rule);
+        // The same names in the edge itself still pass.
+        let verdict = classify(&refusal.replace("dialogue::tick", "dialogue::require"), &known);
+        assert!(verdict.outcome == Outcome::Pass && verdict.rule.contains("require"), "{}", verdict.rule);
+        // A refusal with no edge line to read passes.
+        assert_eq!(outcome("Error: 1 resident call(s) into a code module that x does not approve:\n"), Outcome::Pass);
     }
 
     #[test]
@@ -893,41 +1112,203 @@ mod tests {
         assert_eq!(target, Some(std::ffi::OsStr::new("/r/.hkpsx/prelink/target")));
     }
 
+    /// Until `ps` shows `pid` running with `needle` in its command line (a spawned process starts as
+    /// a fork of this test).
+    fn shows(pid: u32, needle: &Path) -> bool {
+        (0..100).any(|_| {
+            let out = Command::new("ps").args(["-o", "command=", "-p", &pid.to_string()]).output().unwrap();
+            let ready = String::from_utf8_lossy(&out.stdout).contains(&*needle.to_string_lossy());
+            if !ready {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            ready
+        })
+    }
+
     #[test]
     fn a_leftover_prelink_of_the_tree_is_stopped_and_nothing_else() {
         let root = temp("leftover");
-        let tree = root.join("tree");
-        let script = tree.join("host/build_guest.py");
+        let script = root.join("tree/host/build_guest.py");
         write(&script, "import time\ntime.sleep(30)\n");
-        let other = root.join("other.py");
+        let elsewhere = temp("leftover-elsewhere");
+        let other = elsewhere.join("other.py");
         write(&other, "import time\ntime.sleep(30)\n");
         let mut leftover = spawn_low(Command::new("python3").arg(&script)).unwrap();
         let mut unrelated = spawn_low(Command::new("python3").arg(&other)).unwrap();
-        // Until ps shows the interpreter running the script (it starts as the fork of this test).
-        let shows = |pid: u32, needle: &Path| {
-            let out = Command::new("ps").args(["-o", "command=", "-p", &pid.to_string()]).output().unwrap();
-            String::from_utf8_lossy(&out.stdout).contains(&*needle.to_string_lossy())
+        assert!(shows(leftover.id(), &script) && shows(unrelated.id(), &other));
+        let group = leftover.id() as i32;
+        std::fs::write(root.join("run.pid"), group.to_string()).unwrap();
+        // A real leftover is another run's, reaped by its own parent: stop_leftover never waits
+        // on it, so a thread stands in for that parent.
+        let parent = std::thread::spawn(move || leftover.wait());
+        stop_leftover(&root);
+        let _ = parent.join();
+        assert!(group_gone(group));
+        assert!(!root.join("run.pid").exists());
+        // A pid that is not this tree's prelink is left alone, and a corrupt pidfile is dropped.
+        std::fs::write(root.join("run.pid"), unrelated.id().to_string()).unwrap();
+        stop_leftover(&root);
+        assert!(unrelated.try_wait().unwrap().is_none(), "the unrelated process still runs");
+        std::fs::write(root.join("run.pid"), "").unwrap();
+        stop_leftover(&root);
+        assert!(!root.join("run.pid").exists());
+        stop_group(unrelated);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&elsewhere);
+    }
+
+    #[test]
+    fn a_leftover_whose_interpreter_died_is_stopped_by_its_other_members() {
+        let root = temp("orphans");
+        let script = root.join("tree/host/build_guest.py");
+        write(&script, "import time\ntime.sleep(30)\n");
+        // The leader starts the "build" and exits, as a killed interpreter leaves cargo behind.
+        let command = format!("python3 '{}' & exit 0", script.display());
+        let mut leader = spawn_low(Command::new("sh").args(["-c", &command])).unwrap();
+        let group = leader.id() as i32;
+        let _ = leader.wait();
+        let listing = || {
+            let out = Command::new("ps").args(["-A", "-o", "pgid=,command="]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
         };
+        let needle = root.to_string_lossy().into_owned();
         assert!((0..100).any(|_| {
-            let ready = shows(leftover.id(), &script) && shows(unrelated.id(), &other);
+            let ready = in_group_naming(&listing(), group, &needle);
             if !ready {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
             ready
         }));
-        std::fs::write(root.join("run.pid"), leftover.id().to_string()).unwrap();
-        stop_leftover(&root, &tree);
-        let _ = leftover.wait();
-        assert!(group_gone(leftover.id() as i32));
-        assert!(!root.join("run.pid").exists());
-        // A pid that is not this tree's prelink is left alone, and a corrupt pidfile is dropped.
-        std::fs::write(root.join("run.pid"), unrelated.id().to_string()).unwrap();
-        stop_leftover(&root, &tree);
-        assert!(unrelated.try_wait().unwrap().is_none(), "the unrelated process still runs");
-        std::fs::write(root.join("run.pid"), "").unwrap();
-        stop_leftover(&root, &tree);
-        assert!(!root.join("run.pid").exists());
-        stop_group(unrelated);
+        std::fs::write(root.join("run.pid"), group.to_string()).unwrap();
+        stop_leftover(&root);
+        assert!(group_gone(group), "the orphaned member is gone");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stop_group_empties_the_group_even_after_its_leader_exits() {
+        // Leader alive: both sleeps go.
+        let child = spawn_low(Command::new("sh").args(["-c", "sleep 60 & sleep 60"])).unwrap();
+        let group = child.id() as i32;
+        stop_group(child);
+        assert!(group_gone(group));
+        // Leader already exited, its sleep still in the group: the sleep goes too.
+        let mut child = spawn_low(Command::new("sh").args(["-c", "sleep 60 & exit 0"])).unwrap();
+        let group = child.id() as i32;
+        let _ = child.try_wait();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        // SAFETY: signal 0 only asks whether the group still has a process.
+        assert_eq!(unsafe { libc::kill(-group, 0) }, 0, "the sleep outlives its leader");
+        stop_group(child);
+        assert!(group_gone(group), "nothing of the group is left");
+    }
+
+    #[test]
+    fn a_group_is_gone_only_once_its_last_process_is() {
+        let child = spawn_low(Command::new("sh").args(["-c", "sleep 60 & exit 0"])).unwrap();
+        let group = child.id() as i32;
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!gone(group, &mut true), "the sleep keeps the group alive after its leader exits");
+        stop_group(child);
+        assert!(gone(group, &mut false));
+        // An exited leader left unreaped (a zombie) does not keep its empty group alive.
+        let child = spawn_low(&mut Command::new("true")).unwrap();
+        let group = child.id() as i32;
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let mut leader = true;
+        assert!(gone(group, &mut leader), "the zombie leader is reaped and the group is empty");
+        assert!(!leader, "a reaped leader is not waited on again");
+        let started = Instant::now();
+        stop_group(child);
+        assert!(started.elapsed().as_millis() < 100, "an empty group is not waited on");
+    }
+
+    #[test]
+    fn a_group_not_our_own_is_never_reaped() {
+        let mut child = spawn_low(&mut Command::new("true")).unwrap();
+        let group = child.id() as i32;
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!gone(group, &mut false), "the unreaped zombie still holds the group");
+        assert!(child.try_wait().unwrap().is_some(), "the exit status is still this process's to collect");
+    }
+
+    #[test]
+    fn a_fallback_copy_of_a_read_only_file_keeps_its_time() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp("keep-time");
+        let src = dir.join("src.bin");
+        write(&src, "cooked");
+        let when = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        std::fs::File::options().write(true).open(&src).unwrap().set_modified(when).unwrap();
+        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o444)).unwrap();
+        // What the fallback does: a plain copy, which keeps the mode and not the time.
+        let dst = dir.join("dst.bin");
+        std::fs::copy(&src, &dst).unwrap();
+        assert_eq!(std::fs::metadata(&dst).unwrap().permissions().mode() & 0o777, 0o444);
+        keep_time(&dst, when).unwrap();
+        assert_eq!(std::fs::metadata(&dst).unwrap().modified().unwrap(), when);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_group_is_matched_by_its_members_command_lines() {
+        let listing = "  412 /x/.venv/bin/python /x/.hkpsx/prelink/tree/host/build_guest.py\n\
+                         412 cargo build --locked --release\n\
+                         413 rustc --out-dir /x/.hkpsx/prelink/target/release\n\
+                        4120 /x/.hkpsx/prelink/elsewhere\n";
+        assert!(in_group_naming(listing, 412, "/x/.hkpsx/prelink"));
+        assert!(in_group_naming(listing, 413, "/x/.hkpsx/prelink"));
+        assert!(!in_group_naming(listing, 41, "/x/.hkpsx/prelink"), "a prefix of a group id is not it");
+        assert!(!in_group_naming(listing, 412, "/y/.hkpsx/prelink"));
+    }
+
+    /// Run by `a_signal_stops_the_running_prelink_first` in a process of its own: track a group,
+    /// then end by SIGINT. Does nothing in an ordinary test run.
+    #[test]
+    fn signalled_driver() {
+        if std::env::var_os("HK_PRELINK_SIGNAL_TEST").is_none() {
+            return;
+        }
+        let child = spawn_low(Command::new("sh").args(["-c", "sleep 60 & sleep 60"])).unwrap();
+        track(child.id() as i32);
+        stop_on_signals();
+        println!("group {}", child.id());
+        std::io::stdout().flush().unwrap();
+        // SAFETY: raise(2) on this test process, which the handler ends.
+        unsafe { libc::raise(libc::SIGINT) };
+        // Not reached when the handler ends the process as it should.
+        stop_group(child);
+    }
+
+    #[test]
+    fn a_signal_stops_the_running_prelink_first() {
+        use std::os::unix::process::ExitStatusExt;
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "prelink::tests::signalled_driver", "--nocapture", "--test-threads=1"])
+            .env("HK_PRELINK_SIGNAL_TEST", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let group: i32 = stdout
+            .lines()
+            .find_map(|l| l.rsplit_once("group ").map(|(_, g)| g))
+            .and_then(|g| g.trim().parse().ok())
+            .unwrap_or_else(|| panic!("no group in {stdout}"));
+        assert_eq!(out.status.signal(), Some(libc::SIGINT), "the driver still ends by the signal");
+        assert!(group_gone(group), "the prelink's group, both sleeps, is gone");
+    }
+
+    #[test]
+    fn a_tree_without_a_finished_build_is_skipped_with_a_reason() {
+        let root = temp("skip");
+        assert!(skip_reason(&root).is_some());
+        write(&root.join(".hkpsx/build-normal.json"), "{}");
+        assert!(skip_reason(&root).is_some(), "data/regions.rs is missing");
+        write(&root.join("data/regions.rs"), "r");
+        // Absent HK_PRELINK=0 in the environment the tests run in, the tree is ready.
+        if std::env::var("HK_PRELINK").map_or(true, |v| v != "0") {
+            assert_eq!(skip_reason(&root), None);
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -942,6 +1323,57 @@ mod tests {
         assert_eq!(text.lines().count(), HISTORY_LINES);
         assert!(text.starts_with("{\"n\":3}"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prune_drops_what_only_grows() {
+        let dir = temp("prune");
+        let tree = dir.join("tree");
+        let kept = ["build/hk-psx.map", "build/chunks/art_0.raw", "build/psoxide-dev-target/CACHEDIR.TAG", "data/x.rs"];
+        for kept in kept {
+            write(&tree.join(kept), "kept");
+        }
+        for gone in [
+            "build/shared-publication-abc/images/x",
+            "build/hk-psx-ovl-7fc1251a5e6dbdeb.ld",
+            "build/hot-text-321af12d9c60487e.order",
+        ] {
+            write(&tree.join(gone), "gone");
+        }
+        write(&dir.join("target/release/x"), "warm");
+        // A link out of the prelink's directory is removed as a link, never followed.
+        let outside = temp("prune-outside");
+        write(&outside.join("keep.txt"), "outside");
+        std::os::unix::fs::symlink(&outside, tree.join("build/shared-publication-link")).unwrap();
+        prune(&dir, &tree).unwrap();
+        for kept in kept {
+            assert!(tree.join(kept).is_file(), "{kept}");
+        }
+        assert!(!tree.join("build/shared-publication-abc").exists());
+        assert!(!tree.join("build/hk-psx-ovl-7fc1251a5e6dbdeb.ld").exists());
+        assert!(!tree.join("build/hot-text-321af12d9c60487e.order").exists());
+        assert!(std::fs::symlink_metadata(tree.join("build/shared-publication-link")).is_err());
+        assert!(outside.join("keep.txt").is_file(), "nothing outside is touched");
+        assert!(dir.join("target/release/x").is_file(), "a target under the cap stays warm");
+        // Past the cap the target goes whole (a sparse file counts its length).
+        std::fs::File::create(dir.join("target/big")).unwrap().set_len(TARGET_CAP + 1).unwrap();
+        prune(&dir, &tree).unwrap();
+        assert!(!dir.join("target").exists());
+        // A `build` that is itself a link is not read through: what it points at stays whole.
+        write(&outside.join("shared-publication-x/y"), "outside");
+        remove(&tree.join("build")).unwrap();
+        std::os::unix::fs::symlink(&outside, tree.join("build")).unwrap();
+        prune(&dir, &tree).unwrap();
+        assert!(outside.join("shared-publication-x/y").is_file(), "nothing is pruned through a linked build");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn only_an_apfs_volume_clones() {
+        assert!(clones(&std::env::temp_dir()), "the temporary directory is on the APFS data volume");
+        assert!(!clones(Path::new("/dev")), "devfs has no clones");
+        assert!(!clones(Path::new("/no/such/path")), "an unreadable volume is taken as one without clones");
     }
 
     #[test]
