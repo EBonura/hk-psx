@@ -163,7 +163,7 @@ pub(crate) fn children(sc: &Scene, gid: i64) -> Result<Vec<(String, i64)>> {
 
 /// The actor `root`'s hierarchy for the cook (`cook3::Hierarchy`): its descendants' names under each parent and their offsets
 /// from it in world units (each local position through the scales above it; the root's own scale by magnitude).
-pub(crate) fn hierarchy(sc: &Scene, root: i64) -> Result<crate::cook3::Hierarchy> {
+pub fn hierarchy(sc: &Scene, root: i64) -> Result<crate::cook3::Hierarchy> {
     let mut h = crate::cook3::Hierarchy::default();
     let scale_of = |g: i64| -> Result<[f64; 2]> {
         let tid = *sc.go_transform.get(&g).ok_or("object has no transform")?;
