@@ -546,7 +546,7 @@ const fn window_of(address: u32) -> u32 {
 /// it while anything else is free, and takes it back (stopping the reads into it) when not.
 static mut CLAIM: (u32, u32) = (0, 0);
 /// A background install's offset and length while it copies in, length 0 when none is. Its module is not resident
-/// until it binds, so allocation does not see these bytes: pool fetches and lent reads wait until it is done (12-05: an
+/// until it binds, so allocation does not see these bytes: a pool fetch planned onto them and lent reads wait until it is done (12-05: an
 /// art fetch landed on the Toll module while it copied in, the Toll bound over the art, and the first Toll call ran it).
 static mut INSTALLING: (u32, u32) = (0, 0);
 /// Lend the pool's top `bytes` if no resident module or pending read sits there.
@@ -1376,7 +1376,7 @@ pub fn plan_code(scene: usize) {
     }
 }
 fn plan(kind: Kind, scene: usize, c: usize, gate: bool) {
-    if unsafe { PF_GAVE_UP } == (kind as u8, scene) || unsafe { INSTALLING.1 } != 0 {
+    if unsafe { PF_GAVE_UP } == (kind as u8, scene) {
         return;
     }
     let bytes = reserve_bytes(c);
@@ -1389,7 +1389,10 @@ fn plan(kind: Kind, scene: usize, c: usize, gate: bool) {
     if at.is_none() && gate && kind == Kind::Art && art_chunk(scene) == Some(c) {
         at = allocate_in(bytes, scene_modules(scene), false);
     }
+    let (i, n) = unsafe { INSTALLING };
     match at {
+        // On a background install's bytes: not yet, a later frame plans again.
+        Some(at) if n != 0 && i < at + bytes && at < i + n => {}
         Some(at) => {
             unsafe {
                 RESERVE = (at, bytes);
