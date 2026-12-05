@@ -41,7 +41,9 @@ hold left for 20
 wait until y between 7.24 7.54 timeout 240 # land at x 24.50
 wait 6
 wait until HK_WALK_READY == 1 timeout 300
-walk 25.15   # run-up
+# The y 7.39 ledge ends at x 25.2: a run-up to 25.15 from a landing short of 24.50 (23.88 on m8, take-off 0.35 late after the
+# side-gate walk-in moved the arrival) overshoots the end and drops him under the ledge's wall (12-05). Run up to 24.85.
+walk 24.85   # run-up
 walk 24.50   # take-off
 hold left+cross for 34
 hold left for 18
