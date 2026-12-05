@@ -643,6 +643,46 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
             .into());
         }
     }
+    // A room's code modules must also pack into the pool's windows together, not only each alone: the gate, when it
+    // finds no place beside what is resident, starts over from an empty pool and installs the room's code largest first
+    // (first of equals by id), each at the lowest offset that holds it inside one window (game/src/modules.rs
+    // `install_missing`, `gap_in`). This replays that from an empty pool. 12-05: in id order Fungus1_09's seven modules,
+    // 142,716 of 148,992 B, left the Mosquito and the actor FSM nowhere and the load failed as a checksum error.
+    let packs = |ids: &[usize]| -> bool {
+        let window = |address: u32| address.wrapping_add(0x8000) & 0xffff_0000;
+        let mut code: Vec<usize> = ids.iter().copied().filter(|&id| id < code_count).collect();
+        code.sort_by_key(|&id| (std::cmp::Reverse(sizes[id]), id));
+        let mut placed: Vec<(u32, u32)> = Vec::new();
+        for id in code {
+            let bytes = sizes[id];
+            if bytes == 0 {
+                continue;
+            }
+            let mut at = 0u32;
+            loop {
+                let mut moved = false;
+                let start = base + at;
+                if window(start) != window(start + bytes - 1) {
+                    at = window(start).wrapping_add(0x8000).wrapping_sub(base);
+                    moved = true;
+                }
+                for &(offset, length) in &placed {
+                    if offset < at + bytes && at < offset + length {
+                        at = offset + length;
+                        moved = true;
+                    }
+                }
+                if !moved {
+                    break;
+                }
+            }
+            if at + bytes > pool {
+                return false;
+            }
+            placed.push((at, bytes));
+        }
+        true
+    };
     let mut table = Vec::new();
     for (index, room) in config["rooms"].as_array().ok_or("rooms")?.iter().enumerate() {
         let ids = room.as_array().ok_or("room modules")?;
@@ -656,6 +696,15 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
                 .checked_add(*sizes.get(id).ok_or("room module")?)
                 .ok_or("room sum")?;
             listed.push(format!("{}={}", names[id].as_str().unwrap_or("?"), sizes[id]));
+        }
+        let room_ids: Vec<usize> = ids.iter().filter_map(|id| id.as_u64()).map(|id| id as usize).collect();
+        if !packs(&room_ids) {
+            return Err(format!(
+                "room {index}'s code modules do not pack into the pool's 64 KiB windows (base {base:#x}, {pool} B), \
+                 largest first from an empty pool: {}",
+                listed.join(" ")
+            )
+            .into());
         }
         table.push((need, index, listed, shadeless));
     }

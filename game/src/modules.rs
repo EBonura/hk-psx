@@ -1120,15 +1120,20 @@ pub fn admit(scene: usize, chunk: impl FnOnce() -> Option<&'static [u8]>) -> boo
         HK_MODULE_GATE_MISSES = HK_MODULE_GATE_MISSES.saturating_add(1);
     }
     let t0 = hblanks();
-    let Some(bytes) = chunk() else { return false };
+    let Some(bytes) = chunk() else {
+        fail(AdmitFail::Chunk);
+        return false;
+    };
     let t1 = hblanks();
     unsafe {
         HK_MODULE_GATE_WAIT_HBLANKS = t1.wrapping_sub(t0) as u32;
     }
     let Some(c) = code_chunk(scene) else {
+        fail(AdmitFail::Chunk);
         return false;
     };
     if bytes.len() != chunk_len(c) || bytes.as_ptr() as usize % 4 != 0 {
+        fail(AdmitFail::Length);
         return false;
     }
     let words =
@@ -1141,53 +1146,86 @@ pub fn admit(scene: usize, chunk: impl FnOnce() -> Option<&'static [u8]>) -> boo
         crate::input::checkpoint();
     }
     if h != chunk_hash(c) {
+        fail(AdmitFail::Hash);
         return false;
     }
-    // A fragmented restart may drop modules installed earlier in the pass;
-    // the second pass fills them.
-    for _ in 0..2 {
-        if !install_missing(want, words) {
-            return false;
-        }
-        if want.and_not(resident()).is_empty() {
-            break;
-        }
+    // True only once every wanted module is resident.
+    if !install_missing(want, words) {
+        return false;
     }
     unsafe {
         HK_MODULE_GATE_HBLANKS = hblanks().wrapping_sub(t1) as u32;
     }
-    want.and_not(resident()).is_empty()
+    true
+}
+/// Why the last gate admission failed (`AdmitFail`), 0 while none has. The load reports any of them as
+/// `LoadError::Checksum` (disc.rs `prepare_code`); this says which.
+#[no_mangle]
+pub static mut HK_MODULE_ADMIT_FAIL: u8 = 0;
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum AdmitFail {
+    /// The scene's code chunk could not be staged, or the scene has none.
+    Chunk = 1,
+    /// The staged chunk's length or alignment is not the build's.
+    Length = 2,
+    /// The staged chunk's word hash is not the build's.
+    Hash = 3,
+    /// A wanted module is not in the chunk, or the chunk does not parse.
+    NotInChunk = 4,
+    /// No place in the pool, even after starting over with only this room's code.
+    NoPlace = 5,
+    /// A fix-up could not be applied (`psx_residency::overlay::Error`).
+    Relocate = 6,
+}
+fn fail(reason: AdmitFail) {
+    unsafe {
+        HK_MODULE_ADMIT_FAIL = reason as u8;
+    }
 }
 /// Words of install work (copy or fix-up) or hash between two pad services on the gate path: about 20,000 cycles of each.
 const INSTALL_STEP: usize = 4096;
+/// Installs the wanted modules missing from the pool, largest first (first fit decreasing), each at the lowest
+/// place `allocate` finds. When one finds no place beside what is resident, the pool starts over with only this
+/// room's code, again largest first: from an empty pool that order packs every room's modules into the pool's
+/// `lui` windows, which the build proves for each room (host/hk-build module_publish.rs). In module order it did
+/// not (12-05: Fungus1_09's seven modules, 142,716 of 148,992 B, left the Mosquito and the actor FSM nowhere).
+// Out of line and at size (dev 8 MiB fit, 12-05): gate-time only, its cost is the copy and fix-ups.
+#[inline(never)]
+#[cfg_attr(target_arch = "mips", optimize(size))]
 fn install_missing(want: Mods, words: &[u32]) -> bool {
-    for m in 0..CODE_MODULES {
-        if !want.and_not(resident()).test(m) {
-            continue;
+    let mut restarted = false;
+    loop {
+        let missing = want.and_not(resident());
+        if missing.is_empty() {
+            return true;
         }
-        let Some(pkg) = find(words, m) else {
+        let Some(pkg) = largest(words, missing).and_then(|m| find(words, m)) else {
+            fail(AdmitFail::NotInChunk);
             return false;
         };
-        let mut job = match begin(pkg, want) {
-            Some(job) => job,
-            None => {
-                // Fragmented: start over with only this room's code.
-                for r in 0..MODULE_COUNT {
-                    if is_resident(r) {
-                        evict(r);
-                    }
-                }
-                let Some(job) = find(words, m).and_then(|p| begin(p, want)) else {
-                    return false;
-                };
-                job
+        let Some(mut job) = begin(pkg, want) else {
+            if restarted {
+                fail(AdmitFail::NoPlace);
+                return false;
             }
+            restarted = true;
+            for r in 0..MODULE_COUNT {
+                if is_resident(r) {
+                    evict(r);
+                }
+            }
+            reclaim();
+            continue;
         };
         loop {
             match job.run(INSTALL_STEP) {
                 Ok(true) => break,
                 Ok(false) => crate::input::checkpoint(),
-                Err(_) => return false,
+                Err(_) => {
+                    fail(AdmitFail::Relocate);
+                    return false;
+                }
             }
         }
         unsafe {
@@ -1195,7 +1233,20 @@ fn install_missing(want: Mods, words: &[u32]) -> bool {
         }
         crate::input::checkpoint();
     }
-    true
+}
+/// The largest package in `chunk` whose module is in `missing`; the first of equals (the chunk lists modules in id
+/// order, as the build's check assumes). None when one is not there or the chunk does not parse.
+fn largest(chunk: &[u32], missing: Mods) -> Option<usize> {
+    let mut rest = chunk;
+    let (mut best, mut words) = (None, 0);
+    while !rest.is_empty() {
+        let (pkg, consumed) = package(rest)?;
+        if missing.test(pkg.module) && (best.is_none() || pkg.words > words) {
+            (best, words) = (Some(pkg.module), pkg.words);
+        }
+        rest = &rest[consumed..];
+    }
+    best
 }
 
 // ---- pool fetch: a room's code chunk (ahead of its gate) or art chunk
