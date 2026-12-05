@@ -274,6 +274,8 @@ impl World {
         true
     }
     /// One 60 Hz step against the scene terrain.
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     pub fn tick(
         &mut self,
         hero: [i32; 2],

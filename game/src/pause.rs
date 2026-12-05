@@ -251,6 +251,8 @@ impl State {
         self.map.open = false;
     }
     /// Open one pane (closing any other) and remember it (`currentInvPane`).
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     fn open_pane(&mut self, pane: u8) {
         self.close_panes();
         match pane {

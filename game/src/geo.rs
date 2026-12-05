@@ -462,6 +462,7 @@ impl World {
     /// Called by EnemyWorld's explicit one-time death event. The ledger also
     /// rejects duplicate calls; reset_enemies is tied to real actor respawn.
     #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     pub fn spawn_enemy(
         &mut self,
         scene: usize,
@@ -859,6 +860,7 @@ impl Coin {
             support_edge: [0; 4],
         }
     }
+    #[cfg_attr(not(test), optimize(size))]
     #[inline(never)]
     fn step(
         &mut self,

@@ -20,6 +20,21 @@
     "hk_psx::boss_bank::upload"
   ],
   [
+    "hk_psx::dialogue::npc_tick",
+    "cornifer",
+    "hk_psx::mapper::live::tick"
+  ],
+  [
+    "hk_psx::dialogue::npc_tick",
+    "shop",
+    "hk_psx::salubra::live::tick"
+  ],
+  [
+    "hk_psx::dialogue::npc_tick",
+    "shop",
+    "hk_psx::sly::live::tick"
+  ],
+  [
     "hk_psx::dialogue::prepare",
     "shaman",
     "hk_psx::shaman::live::prepare"
@@ -863,6 +878,21 @@
     "hk_psx::enemies::baldur_tree",
     "baldur",
     "hk_psx::enemies::baldur_tree_new"
+  ],
+  [
+    "hk_psx::enemies::hatcher_tree",
+    "hatcher",
+    "hk_sim::hatcher_fsm::BabyFsm::new"
+  ],
+  [
+    "hk_psx::enemies::hatcher_tree",
+    "hatcher",
+    "hk_sim::hatcher_fsm::HatcherFsm::new"
+  ],
+  [
+    "hk_psx::enemies::hatcher_tree",
+    "hatcher",
+    "hk_sim::hatcher_fsm::family_of"
   ],
   [
     "hk_psx::enemies::moss_walker_tree",

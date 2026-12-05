@@ -521,6 +521,7 @@ impl Body {
             self.stopped = true;
         }
     }
+    #[cfg_attr(not(test), optimize(size))]
     fn contact_impulse(&mut self, spec: Spec, point: [i32; 2], normal: [i32; 2]) {
         let lever = [point[0] - self.center[0], point[1] - self.center[1]];
         let inverse_inertia = spec.inv_i;

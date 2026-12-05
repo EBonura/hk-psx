@@ -1965,6 +1965,7 @@ pub static mut HK_CAMERA_VIEW_MISS: u32 = 0;
 /// A no-op while that view is already bound. Every view of the admitted scene
 /// is resident, so this only rebuilds the renderer's draw tables, which a
 /// region change used to do every time.
+#[cfg_attr(not(test), optimize(size))]
 #[inline(never)]
 fn bind_view(
     cache: &disc::Cache,

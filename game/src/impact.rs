@@ -26,6 +26,8 @@ impl Pool {
             dropped: 0,
         }
     }
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     pub fn spawn(
         &mut self,
         scene: usize,

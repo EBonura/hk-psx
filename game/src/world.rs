@@ -1397,6 +1397,8 @@ impl State {
     /// nail's attack type and ignores both: grass (`GrassCut`, `GrassBehaviour`), a vine's `VinePlatformCut`, a switch's
     /// `Switch Control` trigger (host/world_links.py cooks only the `Nail Attack` variant), a toll, and a secret's `Check If
     /// Nail` (a spell's own answer there is `spell_strike`).
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     pub fn strike(
         &mut self,
         region: &Region,
@@ -1638,6 +1640,7 @@ impl State {
     }
     /// One nail swing against one secret whose object carries flag 8.
     #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     fn strike_secret(
         &mut self,
         object: Breakable,
@@ -1674,6 +1677,7 @@ impl State {
     /// sends attackType 2 to `Spell Destroy`, which breaks a hidden wall at
     /// once. A cracked floor refuses spells.
     #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     pub fn spell_strike(&mut self, region: &Region, ball: [i32; 4]) -> Option<SecretEvent> {
         let square = [
             [ball[0], ball[1]],

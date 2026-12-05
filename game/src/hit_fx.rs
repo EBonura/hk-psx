@@ -154,6 +154,8 @@ const fn per_tick2(units_per_second2: i32) -> i32 {
     units_per_second2 * 65536 / 3600
 }
 /// Take a free mote (one whose life is over), or none when all are busy.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 fn spawn(mote: Mote) {
     if let Some(m) = motes().iter_mut().find(|m| m.age >= m.life) {
         *m = mote;

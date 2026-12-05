@@ -734,6 +734,7 @@ pub fn spawn_specs_salted(
 ) {
     spawn_specs_with_bases(pool, scene, owner, 2, 1, emitters, styles, &[], offset, salt);
 }
+#[cfg_attr(not(test), optimize(size))]
 #[inline(never)]
 fn spawn_specs_with_bases(
     pool: &mut Pool,

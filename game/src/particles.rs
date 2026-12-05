@@ -295,6 +295,7 @@ impl Pool {
         );
     }
     #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     fn spawn(&mut self, scene: usize, kind: usize, emitter: EmitterSpec, bank: Bank) {
         assert!(scene < 256);
         let style = bank.styles[kind];

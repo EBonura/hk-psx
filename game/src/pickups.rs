@@ -272,6 +272,7 @@ impl World {
     /// inspect; a shiny answers the press (`START INSPECT`), a piece the
     /// Knight's touch (`GET`). `taken` records each one taken.
     #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     pub fn collect(
         &mut self,
         body: [i32; 4],

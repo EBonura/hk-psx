@@ -7539,6 +7539,8 @@ impl Actor {
     /// Recoil's global RECOIL HORIZONTAL for the Runner, after TOOK DAMAGE: the tree's (with the Walker's probes) when it
     /// drives, else the controller's (dev builds; a retail build calls the controller directly).
     #[cfg(feature = "dev-ram-8m")]
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     fn horizontal_recoil(
         &self,
         runner: &mut RunnerRuntime,
