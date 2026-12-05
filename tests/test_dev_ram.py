@@ -63,6 +63,15 @@ class DevRam(unittest.TestCase):
         sector = int(re.search(r'const SECTOR: usize = (\d+);', src)[1])
         self.assertEqual(dict(dev_ram.high_buffers())['HK_MUSIC_FIFO'], sectors * sector)
 
+    def test_the_covers_size_matches_the_guest(self):
+        dev_ram = load('8')
+        render = (ROOT / 'game/src/render.rs').read_text()
+        self.assertIn('static mut COVERS: [[u8; 20]; MAX_TEXTURES]', render)
+        self.assertIn('#[link_name = "HK_RENDER_COVERS"]', render)
+        self.assertEqual(dev_ram.COVER_BYTES, 20)
+        self.assertEqual(dict(dev_ram.high_buffers())['HK_RENDER_COVERS'],
+                         dev_ram.template_bytes() // dev_ram.TEMPLATE_BYTES * 20)
+
     def test_the_scissor_cache_size_matches_the_guest(self):
         dev_ram = load('8')
         render = (ROOT / 'game/src/render.rs').read_text()

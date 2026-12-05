@@ -25,7 +25,7 @@ Not cooked: the yes/no box and the conversation's own audio.
 import hashlib, json, re
 from source import ROOT, dump
 from language import sheet as language_sheet
-from npcs import CONVO_FSM, DEACTIVATORS, choice_rows, conversation_chain, playerdata_defaults
+from npcs import CONVO_FSM, DEACTIVATORS, _fsms, choice_rows, conversation_chain, playerdata_defaults
 from read_points import wrap_page
 
 # Same panel as the tablets, so the same page and glyph bounds hold.
@@ -264,6 +264,19 @@ def conversations(source, scene, npc, advances, sheets, defaults=None):
     return cooked
 
 
+def _hero_looks(scene, gid):
+    """Whether the NPC's Conversation Control has a `Hero Look` state that plays the hero's `LookUp`."""
+    fsm = _fsms(scene, gid).get(CONVO_FSM)
+    if fsm is None:
+        return False
+    for state in fsm[1]['states']:
+        if state['name'] == 'Hero Look':
+            if not any('LookUp' in json.dumps(p, default=str) for p in state['actionData'].get('fsmStringParams', [])):
+                raise ValueError(f'{scene.gos[gid]["m_Name"]}: `Hero Look` no longer plays LookUp')
+            return True
+    return False
+
+
 def cook(source, scenes, npcs):
     """Write data/npc_lines.rs for the cooked NPC placements."""
     advances = font_advances(source)
@@ -294,6 +307,8 @@ def cook(source, scenes, npcs):
                         'label': npc['prompt'], 'marker': npc['marker'],
                         'slot': slot, 'chain': chain, 'name': npc['name'],
                         'rows': rows, 'extra': extra,
+                        # Conversation Control's `Hero Look` plays the hero's LookUp before `Box Up` (Elderbug's).
+                        'look_up': _hero_looks(scene, npc['game_object']),
                         # metElderbug is the one source field an existing route
                         # asserts by name, so its slot stays addressable.
                         'writes_met_elderbug': any(write['field'] == 'metElderbug'
@@ -331,11 +346,11 @@ def cook(source, scenes, npcs):
                            r['conversation'], r['advance_page'],
                            ','.join(_effect(e) for e in r['effects']))
                         for r in record['rows'])
-        out.append('NpcLines{scene:%d,source_id:%d,label:%s,marker:[%d,%d],slot:%d,conversations:&[%s],'
+        out.append('NpcLines{scene:%d,source_id:%d,label:%s,marker:[%d,%d],slot:%d,look_up:%s,conversations:&[%s],'
                    'choices:&[%s]},'
                    % (record['scene'], record['source_id'], _quote(record['label']),
                       round(record['marker'][0] * 65536), round(record['marker'][1] * 65536),
-                      record['slot'], chain, rows))
+                      record['slot'], 'true' if record['look_up'] else 'false', chain, rows))
     out.append('];')
     witness = [r['slot'] for r in records if r['writes_met_elderbug']]
     # The town-elderbug route asserts the source field by name; this is the slot

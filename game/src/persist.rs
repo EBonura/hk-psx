@@ -74,6 +74,10 @@ pub enum Kind {
     /// `PORT_SCENES_MAPPED` as it loads (`save::migrate`); nothing writes them.
     /// 8, 9 and 10 are fix/slice-gaps-3's (soul totems, title cards, pickups).
     MapScene = 11,
+    /// A one-shot scene trigger's `Activated` (game/src/scene_triggers.rs): the interact reminders and
+    /// the single-use respawn triggers, whose `PersistentBoolItem` keeps it. Local id is the trigger's
+    /// index among its scene's persistent triggers (host/scene_triggers.py); value 1.
+    Trigger = 12,
 }
 impl Kind {
     fn of(bits: u32) -> Option<Kind> {
@@ -89,6 +93,7 @@ impl Kind {
             9 => Kind::Visited,
             10 => Kind::Pickup,
             11 => Kind::MapScene,
+            12 => Kind::Trigger,
             _ => return None,
         })
     }
@@ -511,12 +516,13 @@ mod tests {
             (Kind::Visited, 3, 0, 1),
             (Kind::Pickup, 11, 1, 1),
             (Kind::MapScene, 59, 0, 3),
+            (Kind::Trigger, 1, 2, 1),
         ] {
             let item = pack(kind, scene, local, value).unwrap();
             assert_eq!(unpack(item), Some((kind, scene, local, value)));
         }
         // The first kind no build has written.
-        assert_eq!(unpack(0xC000_0000), None);
+        assert_eq!(unpack(0xD000_0000), None);
         assert_eq!(unpack(0), None);
     }
 }

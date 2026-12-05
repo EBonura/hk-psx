@@ -147,6 +147,8 @@ mod texture_upload;
 mod title;
 mod toll;
 mod title_card;
+mod reminder;
+mod scene_triggers;
 mod vram_cache;
 /// Canonical source admission remains closed until Runner audio and Charge Dust
 /// have resident bindings. Native integration tests supply a recording sink.

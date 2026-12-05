@@ -1,0 +1,50 @@
+name walk-kp-reminders
+title A new game's King's Pass: the opening credits play once over it, the Attack reminder at the first wall and the Jump reminder in the pit come up and go on their own inputs, and entering Dirtmouth moves the death respawn to its gate, where a Quit and Continue resumes
+max_ticks 26000
+sync poll
+# host/scene_triggers.py, game/src/scene_triggers.rs, game/src/reminder.rs. Tutorial_01 `Attack Reminder` sends REMINDER
+# ATTACK 4 s after the Knight enters its box (x 55.5 to 60.1); the display's `Attack` state ends on ListenForAttack.
+# `Jump Reminder` sends REMINDER JUMP after 4 s inside the pit's box (x 108.8 to 114.6); `Jump` ends once he leaves x 109
+# to 114. HK_REMINDER is the id up (1 attack, 2 jump, 3 interact, 4 focus), HK_REMINDERS_SHOWN one byte a count each.
+# OpeningGameplayCredits: HK_CREDITS_TICK counts the scene ticks the credits have run (the last card is gone at 3216).
+# Town `Death Respawn Trigger` (x 5, at the gate from King's Pass, single use): `SetBenchRespawn` to `Death Respawn
+# Marker` (10.15, 45.78; region 93), type 0. A Quit to Menu saves that respawn, and Continue stands there.
+include new-game.walk
+check credits-running expr u32(HK_CREDITS_TICK) >= 1 ; HK_REMINDER == 0 ; HK_REMINDERS_SHOWN == 0
+at 34.5 11.39
+walk 58.7
+wait until HK_REMINDER == 1 timeout 420
+check attack-up HK_REMINDER == 1 ; HK_REMINDERS_SHOWN == 1
+wait 60                                        # fully faded in, for the clip
+bash 8                                         # the first wall: the attack ends the reminder
+wait until HK_REMINDER == 0 timeout 400
+check attack-gone HK_REMINDERS_SHOWN == 1
+walk 70.8
+bash 8
+walk 82.8
+bash 8
+walk 101.8
+bash 8
+walk 113.7                                     # the pit
+at 113.75 9.39
+wait until HK_REMINDER == 2 timeout 420        # four seconds inside its box
+check jump-up HK_REMINDER == 2 ; HK_REMINDERS_SHOWN == 257
+wait 60
+hop 120.0 11.39                                # out of the pit: x past 114 ends it
+wait until HK_REMINDER == 0 timeout 400
+check jump-gone HK_REMINDERS_SHOWN == 257 ; expr u32(HK_CREDITS_TICK) >= 1500
+fight 3                                        # the Crawler on the rim
+walk 126.7
+bash 8
+walk 131.0
+bash 8
+walk 156.7 tol 0.1
+include kings-shaft.walk
+wait until HK_WALK_READY == 1 timeout 900
+check dirtmouth-respawn HK_RESPAWN_TRIGGERS == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold start until HK_PAUSED == 1 timeout 60     # the pause menu
+press up rest 3                                # Resume wraps to Quit to Menu
+press cross rest 3                             # Quit to Menu: the save, then the program again
+wait until HK_GAME_MODE == 0 timeout 900
+include title-continue.walk
+check continued-at-gate HK_SAVE_LOADED == 1 ; HK_REGION_ID == 93 ; HK_DEATHS == 0

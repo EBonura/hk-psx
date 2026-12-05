@@ -201,7 +201,7 @@ impl State {
         match self.phase {
             Phase::Idle => {
                 if !(grounded && can_control) {
-                    unsafe { crate::dialogue::HINT_ONLY = false };
+                    unsafe { crate::dialogue::BENCH_PROMPT = None };
                     return events;
                 }
                 // The hint needs the search only every eighth tick (it walks the room's objects: on
@@ -219,14 +219,18 @@ impl State {
                         && b.bounds[1] <= hero_body[3]
                         && b.bounds[3] >= hero_body[1]
                 });
-                // The original shows its `Interact` hint at a bench in reach as at an NPC.
-                unsafe { crate::dialogue::HINT_ONLY = bench.is_some() };
+                // Bench Control's `In Range` raises the `Rest` marker over the bench (`ShowPromptMarker` at its
+                // `Prompt Marker` child; host/scene_triggers.py cooks the point).
+                unsafe {
+                    crate::dialogue::BENCH_PROMPT =
+                        bench.map(|b| crate::scene_triggers::bench_marker(region.scene, b.seat))
+                };
                 if !up_pressed {
                     return events;
                 }
                 if let Some(bench) = bench {
                     events.sat = true;
-                    unsafe { crate::dialogue::HINT_ONLY = false };
+                    unsafe { crate::dialogue::BENCH_PROMPT = None };
                     self.phase = Phase::Sitting(0);
                     self.seat = bench.seat;
                     self.clip_base = bench.clip_base;

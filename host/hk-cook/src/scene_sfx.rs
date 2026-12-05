@@ -1857,6 +1857,27 @@ pub const EVENTS: &[Event] = &[
         104,
         None,
     ),
+    // Elderbug's ranges (host/scene_triggers.py): Turn Range's `First Call?` and Call Range's `In`.
+    ev(
+        "elderbug_first_call",
+        "sharedassets7.assets",
+        123,
+        "Elderbug_first_call",
+        5512,
+        &["scene", "Town"],
+        105,
+        None,
+    ),
+    ev(
+        "elderbug_sad",
+        "sharedassets7.assets",
+        127,
+        "Elderbug_sad",
+        5512,
+        &["scene", "Town"],
+        106,
+        None,
+    ),
     ev(
         "sly_wake_talk",
         "sharedassets10.assets",
