@@ -36,7 +36,7 @@ one store of named fields. What persists, and who owns it in a session:
 
 | What | Source counterpart | Owner in a session | On the card (HKS6) |
 | --- | --- | --- | --- |
-| Respawn scene, seat, facing, region | `respawnScene`, `respawnMarkerName` | `frame::Game` | record header |
+| Respawn scene, seat, facing, region | `respawnScene`, `respawnMarkerName` | `frame::Game`: the last bench rested at, or the last `RespawnTrigger` entered (`scene_triggers.rs`, Town's two), whichever came later | record header |
 | Geo wallet | `geo` | `geo::World` | record header |
 | Great Door hits | (scene state) | `great_door` | record header |
 | The Shade owed | `shadeScene`, `geoPool`, ... | `shade` | record header |
@@ -51,7 +51,8 @@ one store of named fields. What persists, and who owns it in a session:
 | The Greenpath map and the mappers (`mapGreenpath`, `corn_crossroadsEncountered`, `corn_greenpathEncountered`, `corn_greenpathLeft`) | PlayerData bools | `player_data` (`mapper.rs`) | ids 79 to 82 |
 | `scenesVisited`, `scenesMapped` | PlayerData string lists | `player_data`, a bit per catalogue scene id (`game_map.rs`) | ids 83 to 88 (`port.scenesVisited_*`, `port.scenesMapped_*`) |
 | Iselda's pins and markers (`hasPin`, `hasMarker`, `hasPinCocoon`, ... `hasMarker_w`) | PlayerData bools | `player_data` (`shop.rs` `Flag::Field`) | ids 89 to 99 |
-| Broken walls, mined rocks, cocoon, secrets, arenas, enemy deaths, grubs, totems, area titles seen, pickups | SceneData persistent items | `persist::Store` (walls and rocks from `world::State` and `geo::World`) | item list after PlayerData |
+| Elderbug's ranges, the opening credits, the Focus reminder, a ground respawn (`elderbug`, `elderbugFirstCall`, `openingCreditsPlayed`, `promptFocus`, `port.respawnOnGround`) | PlayerData (the last the port's own stand-in for `respawnType` 0) | `player_data` (`scene_triggers.rs`) | ids 139 to 143 |
+| Broken walls, mined rocks, cocoon, secrets, arenas, enemy deaths, grubs, totems, area titles seen, pickups, one-shot triggers (`Kind::Trigger`) | SceneData persistent items | `persist::Store` (walls and rocks from `world::State` and `geo::World`) | item list after PlayerData |
 | Title style unlocks | roaming shared data | `save::UNLOCKED` | its own file (below) |
 
 Records written before ids 83 to 88 kept the map's scenes as `persist::Kind::MapScene` items (value bit 0

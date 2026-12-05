@@ -1,0 +1,354 @@
+//! Scripted trigger boxes and the one-shot overlays the scenes raise, cooked from the source
+//! (host/scene_triggers.py writes data/scene_triggers.rs; the kinds are documented there):
+//!
+//! * `Remind` boxes send a control reminder to the HUD (reminder.rs), at once, after a delay, or after
+//!   the Knight has stayed inside; the interact reminders are one-shot (`PersistentBoolItem`), gated on
+//!   a PlayerData answer, and Town's waits out the area title and 3.5 s more.
+//! * `RespawnTrigger` boxes move the death respawn (`SetBenchRespawn`): type 0 wakes on the ground at
+//!   the marker, type 1 asleep on the bench there; a single-use one keeps its `Activated`.
+//! * Elderbug's `Turn Range` calls out the first time (`elderbugFirstCall`) and his `Call Range` sets
+//!   `elderbug` to 1 when the Knight walks on past him unmet, which his `Meeting Choice` reads.
+//!
+//! Beside them: each bench's `Rest` marker point and the opening gameplay credits over King's Pass
+//! (`tutorial_credits`, once, `openingCreditsPlayed`), and the Focus reminder the first hurt raises
+//! (Knight Damage `Check Focus Prompt`).
+
+use crate::persist::{self, Kind};
+use crate::player_data as pd;
+
+#[derive(Clone, Copy)]
+pub enum Gate {
+    None,
+    /// A PlayerData bool (the cook writes it for a `Remind` gated on a bool that is not an area's visited one).
+    #[allow(dead_code)]
+    Field(usize),
+    /// An area's visited bool (title_card.rs index).
+    Visited(u8),
+    MetElderbug,
+}
+pub struct Trigger {
+    pub scene: usize,
+    pub kind: u8,
+    /// Its `Activated` slot (persist `Kind::Trigger`), or 255 when it keeps none.
+    pub local: u8,
+    pub bounds: [i32; 4],
+    pub a: i32,
+    pub b: i32,
+    pub c: i32,
+    /// Remind: inert once this holds. Respawn and ranges: none.
+    pub gate: Gate,
+}
+pub struct BenchMarker {
+    pub scene: usize,
+    pub seat_x: i32,
+    pub marker: [i32; 2],
+}
+/// One card of the credits: the scene tick it starts lighting, is full, starts fading and is gone; its
+/// lines (a small line over a name, or a name alone).
+pub struct CreditCard {
+    pub ticks: [u16; 4],
+    pub lines: [&'static str; 2],
+    pub count: u8,
+}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/scene_triggers.rs"));
+
+const REMIND: u8 = 1;
+const RESPAWN: u8 = 2;
+const TURN: u8 = 3;
+const CALL: u8 = 4;
+/// Remind flags (`c` low byte); the title wait in ticks is `c >> 8`.
+const DWELL: i32 = 1;
+const PERSIST: i32 = 2;
+const HOLD_AFTER_TITLE: i32 = 4;
+/// Respawn `c`: type in bit 0, flags from bit 1, region slot from bit 8.
+const SINGLE_USE: i32 = 1;
+const FACING_RIGHT: i32 = 2;
+
+const SEEN_FOCUS_TABLET: pd::Field = pd::find("seenFocusTablet");
+const _: () = assert!(SEEN_FOCUS_TABLET < pd::COUNT);
+const COUNT: usize = TRIGGERS.len();
+const _: () = assert!(COUNT <= 32);
+
+struct State {
+    scene: usize,
+    /// Triggers the body was inside last tick, fired this visit, and gone inert this visit.
+    inside: u32,
+    fired: u32,
+    inert: u32,
+    /// Remind: ticks inside (dwell) or since entry (delay), per trigger.
+    timer: [u16; COUNT],
+    /// Town's title wait: ticks left before its reminder listens.
+    hold: u16,
+    /// The credits' scene tick, while they play.
+    credits: Option<u16>,
+    previous_bits: u16,
+    health: u16,
+}
+static mut STATE: State = State {
+    scene: usize::MAX,
+    inside: 0,
+    fired: 0,
+    inert: 0,
+    timer: [0; COUNT],
+    hold: 0,
+    credits: None,
+    previous_bits: 0,
+    health: 0,
+};
+fn state() -> &'static mut State {
+    unsafe { &mut *(&raw mut STATE) }
+}
+#[no_mangle]
+pub static mut HK_RESPAWN_TRIGGERS: u32 = 0;
+#[no_mangle]
+pub static mut HK_ELDERBUG_CALLS: u32 = 0;
+#[no_mangle]
+pub static mut HK_CREDITS_TICK: u32 = 0;
+
+/// A new session: the next tick starts its scene afresh.
+pub fn reset() {
+    state().scene = usize::MAX;
+    state().credits = None;
+}
+/// The `Rest` marker of the bench whose seat is at `seat` in `scene`; over the seat when the cook has none.
+pub fn bench_marker(scene: usize, seat: [i32; 2]) -> [i32; 2] {
+    BENCH_MARKERS
+        .iter()
+        .find(|m| m.scene == scene && m.seat_x == seat[0])
+        .map_or([seat[0], seat[1] + (3 << 16)], |m| m.marker)
+}
+
+fn visited(title: u8) -> bool {
+    persist::get(Kind::Visited, title as usize, 0).is_some()
+}
+fn gate_holds(gate: Gate) -> bool {
+    match gate {
+        Gate::None => false,
+        Gate::Field(field) => pd::store().flag(field),
+        Gate::Visited(title) => visited(title),
+        Gate::MetElderbug => unsafe { crate::dialogue::HK_MET_ELDERBUG != 0 },
+    }
+}
+fn activated(t: &Trigger) -> bool {
+    t.local != 0xFF && persist::get(Kind::Trigger, t.scene, t.local as usize).is_some()
+}
+fn activate(t: &Trigger) {
+    if t.local != 0xFF {
+        persist::set(Kind::Trigger, t.scene, t.local as usize, 1);
+    }
+}
+
+pub struct Inputs {
+    pub scene: usize,
+    pub body: [i32; 4],
+    pub hero_x: i32,
+    pub bits: u16,
+    pub paused: bool,
+    /// A conversation or a tablet is open.
+    pub panel: bool,
+    /// The Knight is in Spell Control's `Focus` (the drain).
+    pub focusing: bool,
+    pub health: u16,
+    pub max_health: u16,
+    pub soul: u16,
+    pub focus_cost: u16,
+}
+/// A respawn trigger moved the death respawn: the point, facing, region slot, and whether he wakes on the
+/// ground (type 0) rather than on the bench there.
+pub struct Respawn {
+    pub at: [i32; 2],
+    pub facing: i32,
+    pub region: usize,
+    pub ground: bool,
+}
+
+/// One simulation tick.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+pub fn tick(i: &Inputs) -> Option<Respawn> {
+    let s = state();
+    if s.scene != i.scene {
+        // `LEVEL LOADED`: the display goes back to Idle and every FSM starts over.
+        crate::reminder::reset();
+        *s = State {
+            scene: i.scene,
+            inside: 0,
+            fired: 0,
+            inert: 0,
+            timer: [0; COUNT],
+            hold: 0,
+            credits: None,
+            previous_bits: i.bits,
+            health: i.health,
+        };
+        // OpeningGameplayCredits.Start: once a save, as the scene starts.
+        if i.scene == CREDITS_SCENE && !pd::store().flag(pd::OPENING_CREDITS_PLAYED) {
+            pd::store().put(pd::OPENING_CREDITS_PLAYED, true);
+            s.credits = Some(0);
+        }
+    }
+    if i.paused {
+        return None;
+    }
+    let pressed = i.bits & !s.previous_bits;
+    s.previous_bits = i.bits;
+    if let Some(age) = s.credits {
+        let last = CREDIT_CARDS.last().map_or(0, |c| c.ticks[3]);
+        s.credits = (age < last).then_some(age + 1);
+        unsafe { HK_CREDITS_TICK = u32::from(age) };
+    }
+    crate::reminder::tick(&crate::reminder::Inputs {
+        attack_pressed: pressed & crate::input::bind::ATTACK != 0,
+        hero_x: i.hero_x,
+        focusing: i.focusing,
+        looking_down: i.bits & psx_pad::button::DOWN != 0,
+        panel: i.panel,
+    });
+    // Knight Damage `Check Focus Prompt`: the first hurt that leaves him short of masks, alive, with the
+    // SOUL to focus and the Focus tablet read.
+    if i.health < s.health
+        && i.health > 0
+        && i.health < i.max_health
+        && i.soul >= i.focus_cost
+        && !pd::store().flag(pd::PROMPT_FOCUS)
+        && pd::store().flag(SEEN_FOCUS_TABLET)
+    {
+        pd::store().put(pd::PROMPT_FOCUS, true);
+        crate::reminder::show(crate::reminder::FOCUS);
+    }
+    s.health = i.health;
+    // Town's interact reminder is `Inert` while an area title is up and listens again `c >> 8` ticks after.
+    if crate::title_card::up() {
+        s.hold = u16::MAX;
+    } else if s.hold == u16::MAX {
+        s.hold = TRIGGERS
+            .iter()
+            .find(|t| t.scene == i.scene && t.kind == REMIND && t.c & HOLD_AFTER_TITLE != 0)
+            .map_or(0, |t| (t.c >> 8) as u16);
+    } else {
+        s.hold = s.hold.saturating_sub(1);
+    }
+    let body = i.body;
+    let mut respawn = None;
+    for (n, t) in TRIGGERS.iter().enumerate() {
+        if t.scene != i.scene {
+            continue;
+        }
+        let bit = 1u32 << n;
+        let b = t.bounds;
+        let inside = b[0] <= body[2] && b[2] >= body[0] && b[1] <= body[3] && b[3] >= body[1];
+        let entered = inside && s.inside & bit == 0;
+        s.inside = if inside { s.inside | bit } else { s.inside & !bit };
+        if s.inert & bit != 0 {
+            continue;
+        }
+        match t.kind {
+            REMIND => {
+                if s.fired & bit != 0 || activated(t) || gate_holds(t.gate) {
+                    s.inert |= bit;
+                    continue;
+                }
+                if t.c & HOLD_AFTER_TITLE != 0 && s.hold != 0 {
+                    continue;
+                }
+                let due = if t.c & DWELL != 0 {
+                    // `Check`: inside for the wait; leaving goes back to `Idle`.
+                    s.timer[n] = if inside { s.timer[n].saturating_add(1) } else { 0 };
+                    s.timer[n] > t.b as u16
+                } else if s.timer[n] > 0 || entered {
+                    // `Trigger2dEvent ENTER`; the send's own delay runs on once the box was entered.
+                    s.timer[n] = s.timer[n].saturating_add(1);
+                    s.timer[n] > t.b as u16
+                } else {
+                    false
+                };
+                if due {
+                    s.fired |= bit;
+                    crate::reminder::show(t.a as u8);
+                    if t.c & PERSIST != 0 {
+                        activate(t);
+                    }
+                }
+            }
+            RESPAWN => {
+                let flags = t.c >> 1 & 0x7F;
+                if !entered || (flags & SINGLE_USE != 0 && activated(t)) {
+                    continue;
+                }
+                if flags & SINGLE_USE != 0 {
+                    activate(t);
+                }
+                unsafe { HK_RESPAWN_TRIGGERS += 1 };
+                respawn = Some(Respawn {
+                    at: [t.a, t.b],
+                    facing: if flags & FACING_RIGHT != 0 { 1 } else { -1 },
+                    region: (t.c >> 8) as usize,
+                    ground: t.c & 1 == 0,
+                });
+            }
+            TURN => {
+                // `First Call?`: once a save, unless he has been below already.
+                if entered
+                    && !pd::store().flag(pd::ELDERBUG_FIRST_CALL)
+                    && !visited(crate::title_card::CROSSROADS)
+                {
+                    pd::store().put(pd::ELDERBUG_FIRST_CALL, true);
+                    voice(crate::scene_sfx::ELDERBUG_FIRST_CALL);
+                }
+            }
+            CALL => {
+                // `Init` and `In`: cancelled for good once he is met, has been below, or was walked past.
+                let cancelled = pd::store().get(pd::ELDERBUG) > 1 || visited(crate::title_card::CROSSROADS);
+                if cancelled {
+                    s.inert |= bit;
+                } else if entered {
+                    voice(crate::scene_sfx::ELDERBUG_SAD);
+                    pd::store().set(pd::ELDERBUG, 1);
+                    unsafe { HK_ELDERBUG_CALLS += 1 };
+                    if gate_holds(Gate::MetElderbug) {
+                        s.inert |= bit;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    respawn
+}
+fn voice(event: u8) {
+    if crate::scene_sfx::resident(event) {
+        crate::scene_sfx::play(event);
+    }
+}
+
+/// The credits over the first King's Pass for this frame, after the rest of the panel: left aligned at
+/// the lower right, a small line over a name, faded in and out as the animator's `m_fontColor.a` curves.
+#[inline(never)]
+pub fn prepare(paused: bool) {
+    let Some(age) = state().credits else { return };
+    if paused {
+        return;
+    }
+    for card in CREDIT_CARDS.iter() {
+        let [lit, full, fade, gone] = card.ticks;
+        if age < lit || age >= gone {
+            continue;
+        }
+        let ramp = |from: u16, to: u16| ((age - from) as u32 * 128 / u32::from((to - from).max(1))) as u8;
+        let gain = if age < full {
+            ramp(lit, full)
+        } else if age < fade {
+            128
+        } else {
+            128 - ramp(fade, gone)
+        };
+        if card.count == 2 {
+            crate::dialogue::hud_text(CREDITS_X, 165, card.lines[0], gain);
+            crate::dialogue::hud_text(CREDITS_X, 177, card.lines[1], gain);
+        } else {
+            crate::dialogue::hud_text(CREDITS_X, 173, card.lines[0], gain);
+        }
+    }
+}
+/// The panes' left edge as hkref frames of the first King's Pass place them.
+const CREDITS_X: i16 = 201;

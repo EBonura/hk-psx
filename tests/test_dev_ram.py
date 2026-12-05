@@ -69,7 +69,6 @@ class DevRam(unittest.TestCase):
         self.assertIn('#[link_name = "HK_DEV_TREES"]', src)
         self.assertEqual(int(re.search(r'const TREES_BYTES: usize = ([\d_]+);', src)[1].replace('_', '')), dev_ram.TREES_BYTES)
         self.assertEqual(dict(dev_ram.high_buffers())['HK_DEV_TREES'], dev_ram.TREES_BYTES)
-
     def test_the_scissor_cache_size_matches_the_guest(self):
         dev_ram = load('8')
         render = (ROOT / 'game/src/render.rs').read_text()

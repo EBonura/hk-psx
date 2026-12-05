@@ -94,6 +94,10 @@ impl LookPose {
             Phase::Off => {}
         }
     }
+    /// A conversation's LookUpEnd is playing: it plays out while control comes back.
+    pub fn ending(&self) -> bool {
+        self.phase == Phase::UpEnd
+    }
     /// The ability clip that owns the Knight's body and its age in ticks, if a look does.
     pub fn pose(&self) -> Option<(usize, u32)> {
         let clip = match self.phase {

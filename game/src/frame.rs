@@ -701,7 +701,6 @@ pub fn render(
     // The Geo coin is a cell of the panel font now (dialogue::prepare draws it
     // with the count); it still counts as the frame's one HUD primitive.
     prims += 1;
-    unsafe { dialogue::HERO = [game.player.x, game.player.y] };
     dialogue::prepare(
         camera,
         game.geo.wallet(),
@@ -724,6 +723,8 @@ pub fn render(
         dialogue::panel_prompt(camera, p, "INSPECT");
     }
     title_card::prepare(game.paused);
+    crate::reminder::prepare(game.paused);
+    crate::scene_triggers::prepare(game.paused);
     render::submit(
         game.vitals.health,
         vitals.max_health,
@@ -883,6 +884,26 @@ pub fn interact(
     // same hero body the NPC range does, so a script and an NPC
     // standing in the same place agree on where the Knight is.
     script::tick(r.scene, body);
+    // The scenes' own trigger boxes (scene_triggers.rs): the control reminders, the respawn triggers,
+    // Elderbug's ranges and the opening credits.
+    let hero = hero_params::get(game.settings.cheats);
+    if let Some(moved) = crate::scene_triggers::tick(&crate::scene_triggers::Inputs {
+        scene: r.scene,
+        body,
+        hero_x: game.player.x,
+        bits: pad.bits(),
+        paused: game.paused,
+        panel: dialogue::open(),
+        focusing: game.focus.lines_active(),
+        health: game.vitals.health,
+        max_health: hero.vitals.max_health,
+        soul: game.vitals.soul,
+        focus_cost: hero.focus.cost as u16,
+    }) {
+        // `SetBenchRespawn`: where a death wakes him, and whether on the ground or on the bench there.
+        game.respawn = Some((r.scene, moved.at, moved.facing, moved.region));
+        crate::player_data::store().put(crate::player_data::PORT_RESPAWN_ON_GROUND, moved.ground);
+    }
     ambience::tick();
     let start = pad.is_held(button::START);
     let mut ui_consumed = game.paused;
@@ -1200,6 +1221,7 @@ fn wake(game: &mut Game, scene: usize, cache: &disc::Cache) {
     game.bench.prone();
     if let Some(id) = cache.locate(scene, x, y) {
         game.respawn = Some((scene, [x, y], 1, id));
+        crate::player_data::store().put(crate::player_data::PORT_RESPAWN_ON_GROUND, false);
         game.safe = (x, y, id);
         game.safe_facing = 1;
     }
@@ -1444,7 +1466,10 @@ pub fn simulate(
         game.bench.reset();
         // A bench respawn wakes asleep on the bench (Bench Control's `Init Resting`); the new-game
         // spawn gets up from the ground (`HeroController.Respawn`'s `Wake Up Ground`).
-        game.bench.respawn(game.respawn.is_some());
+        // A RespawnTrigger of type 0 (`port.respawnOnGround`) wakes him on the ground at its marker.
+        game.bench.respawn(
+            game.respawn.is_some() && !crate::player_data::store().flag(crate::player_data::PORT_RESPAWN_ON_GROUND),
+        );
         game.nail = Nail::new();
         game.nail_response = hk_sim::NailResponse::new();
         game.thunk = hk_sim::terrain_thunk::TerrainThunk::new();
@@ -1751,6 +1776,7 @@ pub fn simulate(
             // body spawned there starts inside the floor and falls through it.
             let stand = [game.bench.seat()[0], game.player.y];
             game.respawn = Some((r.scene, stand, game.player.facing, game.region_id));
+            crate::player_data::store().put(crate::player_data::PORT_RESPAWN_ON_GROUND, false);
             // The bench updates the map with the quill (`UpdateGameMap`).
             game_map::update_game_map();
             // A title card that is up fades out quickly first (the source's fadeOutTimeFast,
@@ -2347,7 +2373,9 @@ pub fn simulate(
         }
         {
             // HeroController's look state: it runs while `hero_state` is idle,
-            // and attacking, jumping, dashing or losing control resets it.
+            // and attacking, jumping, dashing or losing control resets it. A conversation whose
+            // Conversation Control has `Hero Look` holds LookUp while it is open (`Box Down`: LookUpEnd).
+            let convo_look = dialogue::hero_looks_up();
             let control = !locked
                 && game.vitals.can_control()
                 && game.vitals.recoil_velocity(VITAL_PARAMS).is_none();
@@ -2370,8 +2398,8 @@ pub fn simulate(
             });
             // HeroAnimationController: the look clips belong to a standing Knight only.
             game.look.tick(
-                game.camera.look_anim(),
-                idle && !game.nail.active && game.focus.animation().is_none(),
+                if convo_look { 1 } else { game.camera.look_anim() },
+                convo_look || (idle && !game.nail.active && game.focus.animation().is_none()) || game.look.ending(),
             );
         }
         if game.shade.active_here() {

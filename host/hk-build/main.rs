@@ -82,6 +82,9 @@ const ASSET_SCRIPTS: &[&str] = &[
     // before the scene sounds, which give their scenes the totem's sound.
     "soul_totems.py",
     "title_cards.py",
+    // The scenes' reminder, respawn and Elderbug range boxes, the bench `Rest` markers and the opening
+    // credits (data/scene_triggers.rs): reads data/regions.json and player_data.rs's names.
+    "scene_triggers.py",
     // Per-scene one-shot banks: placed around ambience's stems (ambience.json)
     // and selected from the gates, benches, secrets and actors the cook admitted.
     // Ported to Rust (hk-cook src/scene_sfx.rs).

@@ -129,7 +129,9 @@ const EMPTY: Glyph = Glyph {
     wh: 0,
 };
 static mut GLYPHS: [Glyph; CAP] = [const { EMPTY }; CAP];
-static mut BOXES: [RectFlat; 4] = [const { RectFlat::new(0, 0, 0, 0, 0, 0, 0) }; 4];
+/// Four for the panels; the HUD reminder (reminder.rs) appends its button after them.
+const BOX_CAP: usize = 8;
+static mut BOXES: [RectFlat; BOX_CAP] = [const { RectFlat::new(0, 0, 0, 0, 0, 0, 0) }; BOX_CAP];
 /// The ornate panel's backboard: a 3x3 grid of translucent quads, flat in the
 /// middle and fading out at every edge.
 static mut BACKBOARD: [QuadGouraudBlended; BACKBOARDS] = [const {
@@ -316,6 +318,7 @@ pub fn reset() {
     crate::toll::cancel();
     crate::stag::cancel();
     crate::game_map::cancel();
+    crate::scene_triggers::reset();
     publish_cursors();
 }
 pub fn tick(
@@ -341,6 +344,10 @@ pub fn tick(
         HK_READ_SOURCE = STATE.active.map_or(0, |i| POINTS[i].source_id);
         HK_READ_PAGE = STATE.page as u32;
     }
+}
+/// The open conversation's tree runs `Hero Look` (the Knight looks up at the speaker until `Box Down`).
+pub fn hero_looks_up() -> bool {
+    unsafe { CONVO.active.is_some_and(|i| NPC_LINES[i].look_up) }
 }
 /// The NPC whose conversation is open, by its cooked source object id.
 pub fn npc_speaking() -> Option<u32> {
@@ -778,15 +785,13 @@ pub fn prepare(
         } else if closing() {
         } else if let Some(id) = STATE.prompt {
             prompt_marker(camera, POINTS[id].marker, POINTS[id].label);
-            interact_hint(camera);
         } else if let Some(id) = CONVO.prompt {
             prompt_marker(camera, NPC_LINES[id].marker, NPC_LINES[id].label);
-            interact_hint(camera);
+        } else if let Some(p) = unsafe { BENCH_PROMPT } {
+            // Bench Control's `In Range`: ShowPromptMarker `Rest` at the bench's own `Prompt Marker`.
+            prompt_marker(camera, p, "Rest");
         } else {
             prompt_fade_out(camera);
-            if unsafe { HINT_ONLY } {
-                interact_hint(camera);
-            }
         }
         #[cfg(feature = "card-diag")]
         crate::card_diag::overlay();
@@ -1299,6 +1304,7 @@ pub(crate) fn prompt_up() -> bool {
             || crate::toll::prompting()
             || crate::stag::prompting()
             || crate::pickups::prompt().is_some()
+            || (*(&raw const BENCH_PROMPT)).is_some()
             || (!PROMPT.1.is_empty()
                 && psx_rt::interrupts::vblank_count().wrapping_sub(PROMPT.3) <= PROMPT_OUT + 2)
     }
@@ -1319,26 +1325,48 @@ fn prompt_marker(camera: (i32, i32), p: [i32; 2], label: &'static str) {
     };
     draw_prompt(camera, p, label, ramp(age.min(255) as u8, 0, 24), ramp(age.min(255) as u8, 0, 14), age);
 }
-/// The Knight stands at a bench (`bench::in_reach`): the hint alone, with no marker over the bench.
-pub(crate) static mut HINT_ONLY: bool = false;
-/// Where the Knight is (world, Q16), for the hint under him.
-pub(crate) static mut HERO: [i32; 2] = [0; 2];
-/// The original's `Interact` hint while an NPC or a sign is in reach (hkref frames of Dirtmouth): a white
-/// up arrow and the word, just under the Knight's feet.
-#[inline(never)]
-fn interact_hint(camera: (i32, i32)) {
-    let hero = unsafe { HERO };
-    let x = 160 + psx_math::int32::mul_shr_i32((hero[0] - camera.0) >> 8, crate::KNIGHT_SCALE as i32, 20);
-    let y = 120 - psx_math::int32::mul_shr_i32((hero[1] - camera.1) >> 8, crate::KNIGHT_SCALE as i32, 20);
-    let (x, y) = ((x - 6).clamp(8, 250) as i16, (y + 18).clamp(8, 224) as i16);
+/// The bench in reach (`bench.rs`): its `Prompt Marker` point (world, Q16), where the `Rest` marker stands.
+pub(crate) static mut BENCH_PROMPT: Option<[i32; 2]> = None;
+/// The HUD's own pieces, drawn after the panel's (the control reminder, reminder.rs; the opening credits,
+/// scene_triggers.rs): text at a brightness, with no typewriter and no panel fade.
+pub(crate) fn hud_text(x: i16, y: i16, value: &str, gain: u8) {
     unsafe {
-        BOXES[0] = RectFlat::new(x + 3, y, 1, 2, 230, 230, 230);
-        BOXES[1] = RectFlat::new(x + 2, y + 2, 3, 2, 230, 230, 230);
-        BOXES[2] = RectFlat::new(x + 1, y + 4, 5, 2, 230, 230, 230);
-        BOXES[3] = RectFlat::new(x + 2, y + 6, 3, 5, 230, 230, 230);
-        BOX_COUNT = 4;
+        TYPED = u16::MAX;
+        FADE = 128;
     }
-    text(x + 11, y - 3, "Interact");
+    text_gain(x, y, value, gain);
+}
+/// A flat box appended to what the panel drew this frame; dropped when the frame's boxes are used up.
+pub(crate) fn hud_box(x: i16, y: i16, w: u16, h: u16, (r, g, b): (u8, u8, u8)) {
+    unsafe {
+        if BOX_COUNT < BOX_CAP {
+            BOXES[BOX_COUNT] = RectFlat::new(x, y, w, h, r, g, b);
+            BOX_COUNT += 1;
+        }
+    }
+}
+/// A band darkened by `level` in its middle and not at all at its left and right ends (subtracted), as the
+/// reminder's `Backboard` (a soft-edged black fader).
+pub(crate) fn hud_shade(left: i16, right: i16, y: i16, height: i16, level: u8) {
+    let mid = (left + right) / 2;
+    let (dark, none) = ((level, level, level), (0, 0, 0));
+    unsafe {
+        let n = BACKBOARD_COUNT;
+        if n + 2 > BACKBOARDS {
+            return;
+        }
+        BACKBOARD[n] = QuadGouraudBlended::new(
+            [(left, y), (mid, y), (left, y + height), (mid, y + height)],
+            [none, dark, none, dark],
+            BlendMode::Subtract,
+        );
+        BACKBOARD[n + 1] = QuadGouraudBlended::new(
+            [(mid, y), (right, y), (mid, y + height), (right, y + height)],
+            [dark, none, dark, none],
+            BlendMode::Subtract,
+        );
+        BACKBOARD_COUNT = n + 2;
+    }
 }
 /// A prompt that was drawn a moment ago and is not any more.
 #[inline(never)]

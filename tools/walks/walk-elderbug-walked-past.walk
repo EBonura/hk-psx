@@ -1,0 +1,32 @@
+name walk-elderbug-walked-past
+title Dirtmouth before meeting Elderbug: the bench raises its Rest marker, the Interact reminder comes up once and leaves after 4 s, Elderbug calls out as the Knight passes him, the Knight walked on past him gets the walked-by greeting and looks up at him while he talks, and passing the bench's respawn trigger moves the respawn there
+max_ticks 9000
+sync poll
+# town-elderbug-news.mcd: a new-game save at the Dirtmouth bench (currentArea set, so no area title; not met, not below).
+# Town `Interact Reminder` (x 124.1 to 135.8, inert once metElderbug) sends REMINDER INTERACT once (PersistentBoolItem);
+# the display's `Interact` waits 4 s and fades (HK_REMINDER 3, then 0). Elderbug's `Turn Range` (x 119.8 to 127.2)
+# plays Elderbug_first_call once (elderbugFirstCall); `Call Range` (x 138.5 to 146.4) plays Elderbug_sad and sets
+# `elderbug` to 1 (HK_ELDERBUG_CALLS). `Meeting Choice` then takes `Intro 2` (ELDERBUG_INTRO_WALKEDBY), cooked
+# conversation 13 (.hkpsx/npc-lines.json). `Hero Look` holds the Knight's LookUp while the box is up (HK_LOOK_UP_TICKS).
+# `Death Respawn Trigger 1` (x 129.7 to 130.7) sets the respawn on the bench (type 1): HK_RESPAWN_TRIGGERS.
+card town-elderbug-news.mcd
+include title-continue.walk
+check start HK_REGION_ID == 100 ; HK_NPC_MET == 0 ; HK_ELDERBUG_CALLS == 0 ; HK_RESPAWN_TRIGGERS == 0
+wait until HK_REMINDER == 3 timeout 120
+check interact-up HK_REMINDER == 3
+wait until HK_REMINDER == 0 timeout 420        # Wait 4.0, then the 1 s fade
+walk 141.0
+wait until HK_ELDERBUG_CALLS >= 1 timeout 300
+check called HK_ELDERBUG_CALLS == 1 ; HK_REMINDER == 0
+walk 127.0
+check passed-bench-trigger HK_RESPAWN_TRIGGERS == 1
+wait 10
+press up rest 20
+check walkedby-open HK_NPC_SOURCE == 1001 ; HK_NPC_CONVERSATION == 13
+wait 60
+check looks-up expr u32(HK_LOOK_UP_TICKS) >= 40
+loop pages until HK_NPC_SOURCE == 0 max 12 timeout 900
+press cross rest 30
+end
+wait 30
+check met HK_MET_ELDERBUG == 1 ; HK_REMINDER == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
