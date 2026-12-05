@@ -592,6 +592,10 @@ mod audio {
         crate::boss_effects::record("swing voice");
     }
 }
+/// An infected enemy's hit effects (game/src/hit_fx.rs): drawn only.
+mod hit_fx {
+    pub fn infected(_at: [i32; 2], _direction: i32) {}
+}
 /// Glowing Womb's target list: no hatchlings in these fixtures.
 mod womb {
     pub fn note_target(_slot: usize, _source_id: u32, _origin: [i32; 2], _bounds: [i32; 4]) {}
