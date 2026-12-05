@@ -177,9 +177,11 @@ WAKE_GROUND = 'Wake Up Ground'
 WAKE_GROUND_LIE_FRAMES = 25
 # Its frames are large, so they are cooked at half texel density to fit the shared palette sheets.
 GROUND_SHRINK = 2
-# The slashes are soft white wisps, drawn additively like the Focus effects: cut to a third of their
-# length (a slot is 64 texels wide) and kept at full height, so they stay thin.
-SLASH_SHRINK = (3, 1)
+# The slashes are soft white wisps, drawn additively like the Focus effects. Cut to a third of their
+# length they read as blocky smears, so each is cooked at full texel density and narrowed only as far
+# as one 64-texel slot needs (the quad keeps the frame's full size).
+SLASH_SHRINK = 'fit'
+SLOT_TEXELS = 64
 
 def knight_animation(source):
     """The Knight's own tk2d animation table, found by the clips it carries."""
@@ -451,6 +453,8 @@ def cook():
     def sprite(collection_ref, index, place=None, shrink=1):
         obj = source.ref(resources, collection_ref)
         image, box = tk_sprite(source, obj.assets_file, source.read(obj), index, textures)
+        if shrink == 'fit':
+            shrink = (max(1.0, (box[2] - box[0]) * scale / (SLOT_TEXELS - 0.5)), 1)
         kx, ky = shrink if isinstance(shrink, tuple) else (shrink, shrink)
         dims = tuple(max(1, math.ceil((box[i + 2] - box[i]) * scale / k)) for i, k in ((0, kx), (1, ky)))
         images.append(image.resize(dims, Image.Resampling.LANCZOS))
