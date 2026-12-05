@@ -7,8 +7,8 @@ are in `.hkpsx/build.json`; every build replaces the sole playable disc.
 
 | Main RAM allocation | Bytes |
 | --- | ---: |
-| Linked code |807,832|
-| Code-to-data alignment |104|
+| Linked code |807,816|
+| Code-to-data alignment |120|
 | Linked data, including menu and HUD |251,144|
 | BSS, including shared scene arena and runtime pools |796,640|
 | Total static span |1,855,720|
