@@ -54,9 +54,11 @@ HIGH_END = 0x80800000
 # * the dev tree tables (enemies.rs walker_trees `TREES`, the Walker and critter family trees a dev build runs): every
 #   entry is valid as zeros (free), and main clears them once at boot (`enemies::clear_dev_trees`) since nothing else
 #   clears this RAM; `TREES_BYTES` there is this reservation, and a const assertion holds the tables to it.
-# * the alpha covers (render.rs COVERS): a CPU table `init` writes for every texture of a scene as the scene changes (the
-#   first load is a change) before a draw reads it; SCENE_TEXTURE_CAPACITY entries of 20 bytes. Moved 12-05, when the dev
-#   module pool grew by 9,472 bytes and the low image overflowed by 9,352.
+# * four more render tables (render.rs `dev_high!`), each all zero at power-on as its initial value is: the alpha covers
+#   (COVERS, filled per texture at each scene load), the draw pool info (POOL_INFO, read only under its own valid
+#   bits, which stay in .bss), the tile events (TILE_EVENTS, rebuilt before each read) and the secondary scissor cache
+#   (SCISSOR_SECONDARY, invalidated at every scene change). They joined when the menus' Inventory and Map panes, the
+#   shop's talk and the screens they raise outgrew the ones above (fit ledger, 2026-12-05).
 # Another buffer joins the list only when the overrun outgrows these.
 TREES_SYMBOL = 'HK_DEV_TREES'
 TREES_BYTES = 32_768
@@ -113,20 +115,35 @@ def scissor_bytes(root=None):
     return int(m[1]) * SCISSOR_ENTRY_BYTES
 
 
-COVERS_SYMBOL = 'HK_RENDER_COVERS'
-# render.rs COVERS: 20 bytes a texture.
 COVER_BYTES = 20
+TILE_EVENTS_BYTES = 5896
+SCISSOR_SECONDARY_BYTES = 5184
 
 
-def covers_bytes(root=None):
-    """render.rs COVERS: SCENE_TEXTURE_CAPACITY alpha covers (0 before the cook has written its manifest)."""
-    return template_bytes(root) // TEMPLATE_BYTES * COVER_BYTES
+def _manifest_const(root, file, name):
+    import re
+    from pathlib import Path
+    path = Path(root or Path(__file__).resolve().parents[1]) / 'data' / file
+    if not path.exists():
+        return 0
+    m = re.search(rf'pub const {name}:\s*usize\s*=\s*(\d+);', path.read_text())
+    if not m:
+        raise ValueError(f'{path}: no {name}')
+    return int(m[1])
+
+
+def render_buffers(root=None):
+    """render.rs `dev_high!` tables: (symbol, bytes)."""
+    textures = _manifest_const(root, 'scene_manifest.rs', 'SCENE_TEXTURE_CAPACITY')
+    pool = _manifest_const(root, 'scene_coverage_manifest.rs', 'COVERAGE_GROUP_POOL_CAPACITY')
+    return (('HK_RENDER_COVERS', textures * COVER_BYTES), ('HK_POOL_INFO', pool * 2),
+            ('HK_TILE_EVENTS', TILE_EVENTS_BYTES), ('HK_SCISSOR_SECONDARY', SCISSOR_SECONDARY_BYTES))
 
 
 def high_buffers(root=None):
     """(symbol, bytes) of every buffer linked above 2 MiB, in address order."""
     return FIXED_BUFFERS + ((COVERAGE_SYMBOL, coverage_bytes(root)), (TEMPLATES_SYMBOL, template_bytes(root)),
-                            (SCISSOR_SYMBOL, scissor_bytes(root)), (COVERS_SYMBOL, covers_bytes(root)))
+                            (SCISSOR_SYMBOL, scissor_bytes(root))) + render_buffers(root)
 
 
 def high_bytes(root=None):

@@ -1994,6 +1994,39 @@ pub const EVENTS: &[Event] = &[
         104,
         None,
     ),
+    // The shops' list (`Item List Control`, Room_shop 476, Room_mapper 475, Room_Charm_Shop 470): `Can't Buy` plays
+    // `sword_hit_reject` (resources.assets 1278) and `Confirm Control`'s `Thankyou` `shiny_item_pickup` (1337); Sly's
+    // `Shop Open Voice` (Room_shop 517/550) plays `Sly_shop_open` on SHOP WINDOW UP (game/src/shop.rs).
+    ev(
+        "sly_shop_open",
+        "sharedassets17.assets",
+        11,
+        "Sly_shop_open",
+        5512,
+        &["scene", "Room_shop"],
+        105,
+        None,
+    ),
+    ev(
+        "shop_reject",
+        "resources.assets",
+        1278,
+        "sword_hit_reject",
+        11025,
+        &["scene", "Room_shop", "Room_mapper", "Room_Charm_Shop"],
+        106,
+        None,
+    ),
+    ev(
+        "shop_thankyou",
+        "resources.assets",
+        1337,
+        "shiny_item_pickup",
+        11025,
+        &["scene", "Room_shop", "Room_mapper", "Room_Charm_Shop"],
+        107,
+        None,
+    ),
     // The stag stations (Crossroads_47, Fungus1_16_alt, Room_Town_Stag_Station): the `Bell`'s `Bell Control` `Get Parameters` plays
     // `bell_hit`; `Stag Control`'s `Arrive Pause` `stag_arrive`; `Meeting` and `Open map` one of `Stag_01` to
     // `Stag_05` (game/src/stag.rs).

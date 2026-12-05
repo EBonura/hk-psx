@@ -441,7 +441,11 @@ pub fn main(root: &Path, source: Option<&Path>) -> Result<()> {
                  pub const CAPS_CHARS: &[u8] = b\"{chars}\";\n\
                  pub const CAPS_ADVANCES: [u8; {fs}] = [{adv}];\n\
                  /// The Geo coin's cell, counted after the capitals (12x12 in a capital cell).\n\
-                 pub const COIN_CELL: usize = {fs};\n",
+                 pub const COIN_CELL: usize = {fs};\n\
+                 /// Trajan's apostrophe, in the texels the first row of capital cells leaves free: its column, width and advance.\n\
+                 pub const CAPS_APOS_U: usize = {au};\n\
+                 pub const CAPS_APOS_W: usize = {aw};\n\
+                 pub const CAPS_APOS_ADVANCE: u8 = {aa};\n",
                 rows = crate::font_strip::IMAGE_ROWS,
                 x = 320,
                 y = 360,
@@ -458,6 +462,9 @@ pub fn main(root: &Path, source: Option<&Path>) -> Result<()> {
                 chars = crate::font_strip::CAPS,
                 fs = fs,
                 adv = list(&strip.caps_advances),
+                au = strip.caps_apostrophe.0,
+                aw = strip.caps_apostrophe.1,
+                aa = strip.caps_apostrophe.2,
             );
         layout += &crate::font_strip::cards_rust(&cards);
         std::fs::write(root.join("data/font_layout.rs"), layout).map_err(|e| e.to_string())?;

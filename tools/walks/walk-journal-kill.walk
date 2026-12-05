@@ -34,6 +34,6 @@ check list-end HK_JOURNAL_PAGE == 3
 press left rest 5                              # `Arrow L`
 press left rest 5                              # `Move Pane L`
 check charm-board-again HK_JOURNAL_OPEN == 0 ; HK_PAUSED == 1
-repeat 2 press circle rest 5
+press circle rest 5                             # the board closes the inventory: back to the game
 wait until HK_PAUSED == 0 timeout 60
 check end HK_JOURNAL_KILLS == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0

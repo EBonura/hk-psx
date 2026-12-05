@@ -51,7 +51,8 @@ one store of named fields. What persists, and who owns it in a session:
 | The Greenpath map and the mappers (`mapGreenpath`, `corn_crossroadsEncountered`, `corn_greenpathEncountered`, `corn_greenpathLeft`) | PlayerData bools | `player_data` (`mapper.rs`) | ids 79 to 82 |
 | `scenesVisited`, `scenesMapped` | PlayerData string lists | `player_data`, a bit per catalogue scene id (`game_map.rs`) | ids 83 to 88 (`port.scenesVisited_*`, `port.scenesMapped_*`) |
 | Iselda's pins and markers (`hasPin`, `hasMarker`, `hasPinCocoon`, ... `hasMarker_w`) | PlayerData bools | `player_data` (`shop.rs` `Flag::Field`) | ids 89 to 99 |
-| Elderbug's ranges, the opening credits, the Focus reminder, a ground respawn (`elderbug`, `elderbugFirstCall`, `openingCreditsPlayed`, `promptFocus`, `port.respawnOnGround`) | PlayerData (the last the port's own stand-in for `respawnType` 0) | `player_data` (`scene_triggers.rs`) | ids 139 to 143 |
+| The inventory pane Select opens on, Sly's counter introduction (`currentInvPane`, `metSlyShop`) | PlayerData | `player_data` (`pause.rs`, `shop.rs`) | ids 139 and 140 |
+| Elderbug's ranges, the opening credits, the Focus reminder, a ground respawn (`elderbug`, `elderbugFirstCall`, `openingCreditsPlayed`, `promptFocus`, `port.respawnOnGround`) | PlayerData (the last the port's own stand-in for `respawnType` 0) | `player_data` (`scene_triggers.rs`) | ids 141 to 145 |
 | Broken walls, mined rocks, cocoon, secrets, arenas, enemy deaths, grubs, totems, area titles seen, pickups, one-shot triggers (`Kind::Trigger`) | SceneData persistent items | `persist::Store` (walls and rocks from `world::State` and `geo::World`) | item list after PlayerData |
 | Title style unlocks | roaming shared data | `save::UNLOCKED` | its own file (below) |
 

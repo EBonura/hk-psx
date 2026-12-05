@@ -321,8 +321,9 @@ pub fn render(
     // Build and start kicking the back pass now, before the actors, the
     // working set and its uploads below, so the GPU starts drawing while the
     // CPU does that work. Only where nothing bound below can change one of its
-    // packets (render::early_back), with this view's own room and no other
-    // view's NPC; the uploads then wait for its DMA. The packet order is the
+    // packets (render::early_back), with this view's own room, and an
+    // other view's NPC only when its frame binds nothing the back pass reads
+    // (render::early_back_frame); the uploads then wait for its DMA. The packet order is the
     // same either way.
     // The Shaman's veil at full strength subtracts white from everything drawn
     // before it (the world and the HUD): every one of those pixels ends black
@@ -355,7 +356,20 @@ pub fn render(
         Some(i) => ability_art::KEY_BASE + i as u16,
         None => u32_at(room.frame(body_frame), 0) as u16,
     };
-    let early = other_npc.is_none()
+    // An NPC of another view the camera shows: it idles (it can only talk to a
+    // Knight standing in its own view, which would make it `npc` above).
+    let view_npc_frame = other_npc
+        .filter(|(v, _)| npc.is_none_or(|n| n.source_id != v.source_id))
+        .map(|(v, vroom)| {
+            let (slot, age) = if v.source_id == grubfather::GRUBFATHER_SOURCE {
+                let (slot, age) = grubfather::pose();
+                (slot as usize, age)
+            } else {
+                (0, sim_clock)
+            };
+            (v.position, clip_frame(vroom, v.clip_base as usize + slot, age), vroom)
+        });
+    let early = view_npc_frame.is_none_or(|(_, f, vroom)| render::early_back_frame(vroom, f))
         && game.view == game.region_id
         && render::early_back(room)
         && animation_cache::resident(knight_key)
@@ -416,19 +430,6 @@ pub fn render(
         }
         (npc.position, frame)
     });
-    // An NPC of another view the camera shows: it idles (it can only talk to a
-    // Knight standing in its own view, which would make it `npc` above).
-    let view_npc_frame = other_npc
-        .filter(|(v, _)| npc.is_none_or(|n| n.source_id != v.source_id))
-        .map(|(v, vroom)| {
-            let (slot, age) = if v.source_id == grubfather::GRUBFATHER_SOURCE {
-                let (slot, age) = grubfather::pose();
-                (slot as usize, age)
-            } else {
-                (0, sim_clock)
-            };
-            (v.position, clip_frame(vroom, v.clip_base as usize + slot, age), vroom)
-        });
     // One key per slot the cache can be asked for in a frame. A tiled
     // actor or NPC contributes one key per tile, so twelve no longer
     // bounds the working set.
@@ -520,7 +521,7 @@ pub fn render(
             } else {
                 crate::dialogue_art::Art::None
             }
-        } else if game.pause_menu.charms.open || game.pause_menu.journal.open {
+        } else if game.pause_menu.pane_open() {
             crate::dialogue_art::Art::Board
         } else {
             crate::dialogue_art::Art::Pause
@@ -709,7 +710,11 @@ pub fn render(
         vitals.max_health.saturating_add(game.vitals.blue_health),
         game.save_ui,
     );
-    game_map::prepare(r.scene, [game.player.x, game.player.y]);
+    game_map::prepare(
+        r.scene,
+        [game.player.x, game.player.y],
+        (game.paused && game.pause_menu.map.open).then_some(game.pause_menu.map.area),
+    );
     if crate::modules::loaded(crate::modules::SHOP) {
         shop::prepare(&game.shop_screen, camera, game.paused);
     }
@@ -851,6 +856,14 @@ pub fn interact(
         pad.bits(),
         game.geo.wallet(),
     );
+    // The NPC title follows whoever is speaking (title_card.rs `npc_tick`).
+    title_card::npc_tick(
+        r.scene,
+        dialogue::npc_speaking().is_some()
+            || crate::stag::open()
+            || crate::shaman::open()
+            || game.shop_screen.talk.is_some(),
+    );
     // Shiny items answer UP the way the shop and NPCs do; heart and vessel
     // pieces are taken on touch. Each is saved as it is taken.
     let inspect =
@@ -912,18 +925,20 @@ pub fn interact(
         game.paused = !game.paused;
         ui_consumed = true;
         if game.paused {
+            crate::inventory::set_wallet(game.geo.wallet());
             game.pause_menu.enter(pad.bits());
         }
     }
     game.start_held = start;
-    // The inventory button (Select) opens the charm board, the port's inventory,
-    // and closes whatever pause screen is up.
+    // The inventory button (Select) opens the inventory on its remembered pane (pause.rs
+    // `enter_inventory`), and closes whatever pause screen is up.
     let inventory = pad.is_held(input::bind::INVENTORY);
     if inventory && !game.inventory_held && !dialogue::open() && !game.shop_screen.open && !game.quitting {
         game.paused = !game.paused;
         ui_consumed = true;
         if game.paused {
-            game.pause_menu.enter_inventory(pad.bits());
+            crate::inventory::set_wallet(game.geo.wallet());
+            game.pause_menu.enter_inventory(pad.bits(), game.bench.at_bench());
         } else {
             game.player.was_jump = pad.is_held(button::CROSS);
         }
@@ -934,25 +949,31 @@ pub fn interact(
             game.settings.sfx,
             game.settings.ambience,
             game.settings.music,
+            game.settings.master,
         );
+        let toggles = (game.settings.shake, game.settings.hud, game.settings.brightness);
         let previous_cheats = game.settings.cheats;
         let screen = (
             game.pause_menu.row,
             game.pause_menu.controls,
             game.pause_menu.cheats,
         );
+        // The Options page, the quit question and the panes: an open or close is a submit, a cursor a select.
+        let sub = (game.pause_menu.options, game.pause_menu.confirm_quit, game.pause_menu.pane());
+        let cursor = (
+            game.pause_menu.option,
+            game.pause_menu.quit_yes,
+            game.pause_menu.inventory.cursor,
+            game.pause_menu.inventory.arrow,
+            game.pause_menu.map.area,
+        );
         // The charm board's own cursor and whether it is up: the same select and submit
         // clips the pause list answers with (the inventory's own clips are not cooked).
         let board = (game.pause_menu.charms.open, game.pause_menu.charms.row);
         let page = (game.pause_menu.journal.open, game.pause_menu.journal.cursor, game.pause_menu.journal.arrow);
         game.pause_menu.charms.at_bench = game.bench.at_bench();
-        if game.pause_menu.step(
-            pad.bits(),
-            &mut game.settings.sfx,
-            &mut game.settings.ambience,
-            &mut game.settings.music,
-            &mut game.settings.cheats,
-        ) {
+        let blue_before = charms::blue_health();
+        if game.pause_menu.step(pad.bits(), &mut game.settings) {
             game.paused = false;
             game.player.was_jump = pad.is_held(button::CROSS);
             audio::ui_confirm();
@@ -966,7 +987,8 @@ pub fn interact(
                     game.pause_menu.cheats,
                     game.pause_menu.charms.open,
                 )
-                || page.0 != game.pause_menu.journal.open)
+                || page.0 != game.pause_menu.journal.open
+                || sub != (game.pause_menu.options, game.pause_menu.confirm_quit, game.pause_menu.pane()))
         {
             audio::ui_confirm();
         } else if game.paused
@@ -977,7 +999,15 @@ pub fn interact(
                     game.pause_menu.cheats,
                 )
                 || board.1 != game.pause_menu.charms.row
-                || (page.1, page.2) != (game.pause_menu.journal.cursor, game.pause_menu.journal.arrow))
+                || (page.1, page.2) != (game.pause_menu.journal.cursor, game.pause_menu.journal.arrow)
+                || cursor
+                    != (
+                        game.pause_menu.option,
+                        game.pause_menu.quit_yes,
+                        game.pause_menu.inventory.cursor,
+                        game.pause_menu.inventory.arrow,
+                        game.pause_menu.map.area,
+                    ))
         {
             audio::ui_select();
         } else if game.paused
@@ -986,10 +1016,17 @@ pub fn interact(
                     game.settings.sfx,
                     game.settings.ambience,
                     game.settings.music,
+                    game.settings.master,
                 )
+                || toggles != (game.settings.shake, game.settings.hud, game.settings.brightness)
                 || previous_cheats != game.settings.cheats)
         {
             audio::ui_slider();
+        }
+        // `CharmUpdate` at the bench: a Lifeblood charm put on or taken off moves the blue masks.
+        if game.bench.at_bench() && charms::blue_health() != blue_before {
+            game.vitals.reset_blue_health();
+            game.vitals.add_blue_health(charms::blue_health());
         }
         game.settings.cheats.apply(
             previous_cheats,
@@ -1015,14 +1052,20 @@ pub fn interact(
                 game.settings.sfx,
                 game.settings.ambience,
                 game.settings.music,
+                game.settings.master,
             )
         {
-            audio::set_volume(game.settings.sfx);
-            focus_audio::set_volume(game.settings.sfx);
-            geo_audio::set_volume(game.settings.sfx);
-            runner_audio::set_volume(game.settings.sfx);
-            ambience::set_volume(game.settings.ambience);
-            music::set_volume(game.settings.music);
+            // `AUDIO_MASTER_VOL` scales every channel.
+            let mix = |level: u8| crate::menu::state::mixed(level, game.settings.master);
+            audio::set_volume(mix(game.settings.sfx));
+            focus_audio::set_volume(mix(game.settings.sfx));
+            geo_audio::set_volume(mix(game.settings.sfx));
+            runner_audio::set_volume(mix(game.settings.sfx));
+            ambience::set_volume(mix(game.settings.ambience));
+            music::set_volume(mix(game.settings.music));
+        }
+        if toggles.2 != game.settings.brightness {
+            crate::display::set_brightness(game.settings.brightness);
         }
     }
     if game.paused
@@ -1035,6 +1078,8 @@ pub fn interact(
     {
         audio::stop_footsteps();
     }
+    crate::hud::set_shown(game.settings.hud);
+    crate::camera::set_shake(game.settings.shake);
     game.settings
         .cheats
         .maintain(&mut game.vitals, VITAL_PARAMS);
@@ -1045,6 +1090,11 @@ pub fn interact(
     unsafe {
         HK_PAUSED = u32::from(game.paused);
         HK_PAUSE_CONTROLS = u32::from(game.paused && game.pause_menu.controls);
+        HK_PAUSE_OPTIONS = u32::from(game.paused && game.pause_menu.options);
+        HK_OPTIONS = u32::from(game.settings.master)
+            | u32::from(game.settings.shake) << 8
+            | u32::from(game.settings.hud) << 9
+            | u32::from(game.settings.brightness as u8) << 16;
         HK_SFX_LEVEL = game.settings.sfx as u32;
         HK_AMBIENCE_LEVEL = game.settings.ambience as u32;
     }
@@ -1449,6 +1499,8 @@ pub fn simulate(
         game.enemies.reset_scene(r.scene);
         runner_audio::reset();
         game.vitals = game.settings.cheats.new_vitals(VITAL_PARAMS);
+        // `MaxHealth` -> `UpdateBlueHealth`: the worn Lifeblood charms' masks.
+        game.vitals.add_blue_health(charms::blue_health());
         thorns_reset();
         womb::reset();
         // Respawn at the last bench (standing at its seat) or the new-game spawn.
@@ -1772,6 +1824,13 @@ pub fn simulate(
             // writes the card unless the player says so.
             game.vitals
                 .heal(game.settings.cheats.params(), u16::MAX);
+            // `MaxHealth` -> `UpdateBlueHealth`: with a Lifeblood charm worn, the blue masks are its own.
+            // (Without one the port keeps whatever a cocoon gave, as before.)
+            let blue = charms::blue_health();
+            if blue > 0 {
+                game.vitals.reset_blue_health();
+                game.vitals.add_blue_health(blue);
+            }
             // Sitting keeps the Knight's floor y; the source seat y is the sprite's, and a
             // body spawned there starts inside the floor and falls through it.
             let stand = [game.bench.seat()[0], game.player.y];

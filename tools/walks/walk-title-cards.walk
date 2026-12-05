@@ -4,11 +4,11 @@ max_ticks 12000
 sync poll
 # town-continue.mcd was written before the save carried the current area, so its Continue announces Dirtmouth once (the bench is
 # inside the Area Title Controller's trigger). A save at that bench now carries it, and the Continue after a power cycle is
-# silent, as the original's is. HK_TITLE_CARD is the title index plus one (data/title_cards.rs: DIRTMOUTH 1).
+# silent, as the original's is. HK_TITLE_CARD is the title index plus one (data/title_cards.rs: DIRTMOUTH 2, after ACID_LAKE 0 and CROSSROADS 1).
 card town-continue.mcd
 include title-continue.walk
 wait until HK_TITLE_CARDS >= 1 timeout 900
-check announced HK_TITLE_CARDS == 1 ; HK_TITLE_CARD == 2
+check announced HK_TITLE_CARDS == 1 ; HK_TITLE_CARD == 3
 wait 600                                       # the card has gone
 press up                                       # sit: Save game?
 wait until HK_SAVE_UI == 1 timeout 600

@@ -1,5 +1,5 @@
 name walk-fungus1-13-vessel
-title Fungus1_13's Vessel Fragment taken on touch from a seeded card under it
+title Fungus1_13's Vessel Fragment taken on touch from a seeded card under it, its fragment screen held until a press
 max_ticks 6000
 sync poll
 # f13-vessel.mcd: --scene 74 --region 1168 --x 99.5 --y 37.400625 --facing 1 (the floor under the fragment's touch box x 100.55 to 101.35,
@@ -16,3 +16,7 @@ end
 wait until HK_PICKUPS_TAKEN ge 1 timeout 240
 wait 120
 show taken HK_PICKUPS_TAKEN
+# The fragment screen (`Vessel Fragment` UI): one of three held, up until a press.
+check fragment-screen HK_PICKUPS_TAKEN == 1 ; HK_CARD_HELD == 1
+press cross rest 20
+check fragment-screen-closed HK_CARD_HELD == 0 ; HK_DEATHS == 0

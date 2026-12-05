@@ -94,10 +94,11 @@ mod journal {
     }
     pub struct Pane {
         pub open: bool,
+        pub arrow: i8,
     }
     impl Pane {
         pub const fn new() -> Self {
-            Self { open: false }
+            Self { open: false, arrow: 0 }
         }
         pub fn enter_live(&mut self) {
             self.open = true;
@@ -117,106 +118,118 @@ mod journal {
         false
     }
 }
+mod save {
+    pub const PROFILES: usize = 4;
+}
+// The title's settings, for real: the pause Options page moves the same struct.
+#[allow(clippy::all, unexpected_cfgs)]
+#[path = "../../../game/src/menu_state.rs"]
+pub mod menu_state;
+mod menu {
+    pub use crate::menu_state as state;
+    pub use state::Settings;
+}
+// The Inventory and Map panes, stubbed to what `pause` drives, as the journal is: they open, step and close, and
+// Left or Right goes onto a pane arrow, the same press again changes pane. game/src/inventory.rs and
+// game/src/game_map.rs link cooked tables this harness cannot reach.
+macro_rules! pane_stub {
+    ($name:ident, $enter:ident, $step:ident) => {
+        mod $name {
+            use crate::journal::{Step, CIRCLE, CROSS, LEFT, RIGHT};
+            pub struct Pane {
+                pub open: bool,
+                pub arrow: i8,
+            }
+            impl Pane {
+                pub const fn new() -> Self {
+                    Self { open: false, arrow: 0 }
+                }
+                pub fn $enter(&mut self) {
+                    self.open = true;
+                    self.arrow = 0;
+                }
+                pub fn $step(&mut self, press: u16) -> Step {
+                    if press & CIRCLE != 0 {
+                        self.open = false;
+                        return Step::Close;
+                    }
+                    let side = i8::from(press & RIGHT != 0) - i8::from(press & LEFT != 0);
+                    if self.arrow != 0 && (side == self.arrow || press & CROSS != 0) {
+                        self.open = false;
+                        return Step::Pane;
+                    }
+                    if side != 0 {
+                        self.arrow = side;
+                    }
+                    Step::Stay
+                }
+            }
+        }
+    };
+}
+pane_stub!(inventory, enter_live, step_live);
+pane_stub!(game_map, enter, step);
 #[path = "../../../game/src/pause.rs"]
 mod pause;
-fn step(p: &mut pause::State, c: &mut cheats::Settings, b: u16) -> bool {
-    p.step(b, &mut 10, &mut 10, &mut 10, c)
-}
-fn tap(p: &mut pause::State, c: &mut cheats::Settings, b: u16) -> bool {
-    step(p, c, 0);
-    step(p, c, b)
+fn tap(p: &mut pause::State, s: &mut menu::Settings, b: u16) -> bool {
+    p.step(0, s);
+    p.step(b, s)
 }
 #[test]
 fn actions_are_edges_and_back_does_not_resume() {
     let mut p = pause::State::new();
-    let mut c = cheats::Settings::new();
-    // Charms joined the menu at row 6 and a shipping disc ends it with Quit to
-    // Menu, so Up from Resume lands on the last row and Cheats is behind Charms.
-    tap(&mut p, &mut c, 0x10);
-    assert_eq!(p.row, pause::rows() - 1);
-    if pause::quit_row() {
-        tap(&mut p, &mut c, 0x10);
-    }
-    assert_eq!(p.row, 6);
-    tap(&mut p, &mut c, 0x10);
-    assert_eq!(p.row, 5);
-    tap(&mut p, &mut c, 0x4000);
-    assert!(p.cheats);
-    tap(&mut p, &mut c, 0x4000);
-    assert!(c.invincible);
-    step(&mut p, &mut c, 0x4000);
-    assert!(c.invincible);
-    // Down from the first toggle to the first action row.
-    for _ in 0..cheats::CHEAT_ROWS {
-        tap(&mut p, &mut c, 0x40);
-    }
-    tap(&mut p, &mut c, 0x4000);
-    assert_eq!(p.action, cheats::Action::Restore);
-    step(&mut p, &mut c, 0x4000);
-    assert_eq!(p.action, cheats::Action::None);
-    tap(&mut p, &mut c, 0x40);
-    tap(&mut p, &mut c, 0x4000);
-    assert_eq!(p.action, cheats::Action::AddBlue);
-    tap(&mut p, &mut c, 0x40);
-    tap(&mut p, &mut c, 0x4000);
-    assert_eq!(p.action, cheats::Action::AddGeo);
-    assert!(c.invincible, "Add Geo is an action, not a toggle reset");
-    tap(&mut p, &mut c, 0x40);
-    tap(&mut p, &mut c, 0x4000);
-    assert_eq!(p.action, cheats::Action::Reset);
-    assert_eq!(c, cheats::Settings::new());
-    assert!(!tap(&mut p, &mut c, 0x2000));
-    assert!(!p.cheats);
-    assert_eq!(p.row, 5);
-    assert!(tap(&mut p, &mut c, 0x2000));
-}
-
-#[test]
-fn music_volume_and_adjacent_pages_preserve_each_other() {
-    let mut p = pause::State::new();
-    let mut c = cheats::Settings::new();
-    let (mut sfx, mut ambience, mut music) = (7, 6, 10);
-    let mut tap = |p: &mut pause::State, c: &mut cheats::Settings, b| {
-        assert!(!p.step(0, &mut sfx, &mut ambience, &mut music, c));
-        p.step(b, &mut sfx, &mut ambience, &mut music, c)
-    };
+    let mut s = menu::Settings::new();
+    // Up from Resume: Quit to Menu, Charms, then Cheats.
     for _ in 0..3 {
-        tap(&mut p, &mut c, 0x40);
+        tap(&mut p, &mut s, 0x10);
     }
-    assert_eq!(p.row, 3);
-    for _ in 0..15 {
-        tap(&mut p, &mut c, 0x80);
-    }
-    tap(&mut p, &mut c, 0x20);
-    assert!(!tap(&mut p, &mut c, 0x4000));
-    assert!(!p.controls && !p.cheats);
-    tap(&mut p, &mut c, 0x40);
-    assert_eq!(p.row, 4);
-    tap(&mut p, &mut c, 0x4000);
-    assert!(p.controls);
-    assert!(!tap(&mut p, &mut c, 0x2000));
-    assert!(!p.controls);
-    assert_eq!(p.row, 4);
-    tap(&mut p, &mut c, 0x40);
-    assert_eq!(p.row, 5);
-    tap(&mut p, &mut c, 0x4000);
+    assert_eq!(pause::row_at(p.row), pause::Row::Cheats);
+    tap(&mut p, &mut s, 0x4000);
     assert!(p.cheats);
-    // Up from row 0 wraps to the last row, which is Back.
-    tap(&mut p, &mut c, 0x10);
-    assert_eq!(p.row, cheats::CHEAT_ROWS + pause::cheat_actions() - 1);
-    assert!(!tap(&mut p, &mut c, 0x4000));
-    // Down from Cheats passes through Charms (and Quit to Menu) before wrapping to Resume.
-    assert!(!p.cheats);
-    assert_eq!(p.row, 5);
-    tap(&mut p, &mut c, 0x40);
-    assert_eq!(p.row, 6);
-    if pause::quit_row() {
-        tap(&mut p, &mut c, 0x40);
-        assert_eq!(p.row, pause::QUIT_INDEX);
+    tap(&mut p, &mut s, 0x4000);
+    assert!(s.cheats.invincible);
+    p.step(0x4000, &mut s);
+    assert!(s.cheats.invincible);
+    for _ in 0..cheats::CHEAT_ROWS {
+        tap(&mut p, &mut s, 0x40);
     }
-    tap(&mut p, &mut c, 0x40);
-    assert_eq!(p.row, 0);
-    assert!(tap(&mut p, &mut c, 0x4000));
-    assert_eq!((sfx, ambience, music), (7, 6, 1));
-    assert_eq!(c, cheats::Settings::new());
+    tap(&mut p, &mut s, 0x4000);
+    assert_eq!(p.action, cheats::Action::Restore);
+    p.step(0x4000, &mut s);
+    assert_eq!(p.action, cheats::Action::None);
+    tap(&mut p, &mut s, 0x40);
+    tap(&mut p, &mut s, 0x4000);
+    assert_eq!(p.action, cheats::Action::AddBlue);
+    tap(&mut p, &mut s, 0x40);
+    tap(&mut p, &mut s, 0x4000);
+    assert_eq!(p.action, cheats::Action::AddGeo);
+    tap(&mut p, &mut s, 0x40);
+    tap(&mut p, &mut s, 0x4000);
+    assert_eq!(p.action, cheats::Action::Reset);
+    assert_eq!(s.cheats, cheats::Settings::new());
+    assert!(!tap(&mut p, &mut s, 0x2000));
+    assert!(!p.cheats);
+    assert_eq!(pause::row_at(p.row), pause::Row::Cheats);
+    assert!(tap(&mut p, &mut s, 0x2000));
+}
+#[test]
+fn the_volumes_live_on_the_options_page() {
+    let mut p = pause::State::new();
+    let mut s = menu::Settings::new();
+    tap(&mut p, &mut s, 0x40);
+    assert_eq!(pause::row_at(p.row), pause::Row::Options);
+    tap(&mut p, &mut s, 0x4000);
+    assert!(p.options);
+    for _ in 0..pause::OPT_MUSIC {
+        tap(&mut p, &mut s, 0x40);
+    }
+    for _ in 0..15 {
+        tap(&mut p, &mut s, 0x80);
+    }
+    tap(&mut p, &mut s, 0x20);
+    assert_eq!((s.sfx, s.ambience, s.music, s.master), (10, 10, 1, 10));
+    assert_eq!(menu::state::mixed(7, 5), 3);
+    assert!(!tap(&mut p, &mut s, 0x2000));
+    assert!(!p.options);
+    assert!(tap(&mut p, &mut s, 0x2000));
 }

@@ -111,6 +111,11 @@ pub enum Effect {
     /// Thorns of Agony: as a hit's recoil ends, the vines strike around the
     /// Knight for the nail's damage before Fragile Strength (`HeroParams::thorns`).
     Thorns,
+    /// Wayward Compass: no stat; the map draws the Knight's marker while it is worn (game_map.rs).
+    Compass,
+    /// Lifeblood Heart and Core: the masks `PlayerData.UpdateBlueHealth` adds at a bench rest and a respawn
+    /// (`blue_health`).
+    BlueHealth(u16),
     /// Glowing Womb: `Hatchling Spawn`'s `Hatch Time` (ticks), `Soul Cost` and `Hatchling Max`, and the hatchling's
     /// damage (`HeroParams::womb`, game/src/womb.rs).
     Womb {
@@ -500,10 +505,21 @@ fn compose(s: &State, mut p: HeroParams) -> HeroParams {
                 max,
                 damage,
             } => p.womb = hk_sim::hatchling::WombParams { hatch_ticks, soul_cost, max, damage },
-            Effect::None | Effect::SoulOnDamage { .. } => {}
+            Effect::None | Effect::SoulOnDamage { .. } | Effect::Compass | Effect::BlueHealth(_) => {}
         }
     }
     p
+}
+/// `PlayerData.UpdateBlueHealth`'s charm half: the Lifeblood masks the worn charms add.
+pub fn blue_health() -> u16 {
+    let s = state();
+    (1..=CHARM_COUNT)
+        .filter(|&c| s.equipped(c))
+        .map(|c| match State::charm(c).effect {
+            Effect::BlueHealth(n) => n,
+            _ => 0,
+        })
+        .sum()
 }
 /// An enemy's three drop counts (small, medium, large) as `HealthManager::Die` flings them:
 /// with Fragile Greed each gains `ceil(n * GREED_SHARE)`, more coins of the same sizes.

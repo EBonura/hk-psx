@@ -128,6 +128,11 @@ pub fn request(kind: Shake) {
 }
 /// One 60 Hz sample, which is also the action's own `FpsLimit`. Costs a branch
 /// on a tick with no shake running, which is every tick outside a boss arena.
+/// The pause Options page's Camera Shake (frame.rs sets it from the settings every tick).
+static mut SHAKE_ON: bool = true;
+pub fn set_shake(on: bool) {
+    unsafe { SHAKE_ON = on };
+}
 fn advance_shake() {
     unsafe {
         let shaker = &mut *(&raw mut SHAKER);
@@ -149,6 +154,10 @@ fn advance_shake() {
             shake_axis(&mut shaker.rng, extents, amount),
             shake_axis(&mut shaker.rng, extents, amount),
         );
+        // `GAME_CAMERA_SHAKE` off: the shake runs its course (its timers are gameplay's) and moves nothing.
+        if !SHAKE_ON {
+            shaker.offset = (0, 0);
+        }
     }
 }
 /// `CancelAllShake` / `New Scene Reset`: zero the priority and the displacement.

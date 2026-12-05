@@ -83,14 +83,19 @@ class DevRam(unittest.TestCase):
         draws = int(re.search(r'pub const SCENE_DRAW_CAPACITY:\s*usize\s*=\s*(\d+);', manifest)[1])
         self.assertEqual(dict(dev_ram.high_buffers())['HK_SCISSOR_CACHE'], draws * entry)
 
-    def test_the_covers_size_matches_the_guest(self):
+    def test_the_render_tables_match_the_guest(self):
         dev_ram = load('8')
         render = (ROOT / 'game/src/render.rs').read_text()
-        self.assertIn('static mut COVERS: [[u8; 20]; MAX_TEXTURES];', render)
-        self.assertIn('#[link_name = "HK_RENDER_COVERS"]', render)
+        for sym in ('HK_RENDER_COVERS', 'HK_POOL_INFO', 'HK_TILE_EVENTS', 'HK_SCISSOR_SECONDARY'):
+            self.assertIn(f'"{sym}"', render)
+        self.assertIn(f'size_of::<tile_events::Events<MAX_DRAWS>>() == {dev_ram.TILE_EVENTS_BYTES}', render)
+        self.assertIn(f'size_of::<alpha_scissor_cache::Secondary>() == {dev_ram.SCISSOR_SECONDARY_BYTES}', render)
+        self.assertIn('[[u8; 20]; MAX_TEXTURES]', render)
+        self.assertIn('[u16; POOL_INFO_CAPACITY]', render)
+        sizes = dict(dev_ram.high_buffers())
         manifest = (ROOT / 'data/scene_manifest.rs').read_text()
         textures = int(re.search(r'pub const SCENE_TEXTURE_CAPACITY:\s*usize\s*=\s*(\d+);', manifest)[1])
-        self.assertEqual(dict(dev_ram.high_buffers())['HK_RENDER_COVERS'], textures * dev_ram.COVER_BYTES)
+        self.assertEqual(sizes['HK_RENDER_COVERS'], textures * 20)
 
     def test_other_values_are_refused(self):
         with self.assertRaises(ValueError):

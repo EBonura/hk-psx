@@ -1,0 +1,43 @@
+name walk-clip-journal
+title Clip (feat-video.sh, not a gate): Fungus1_08: the Hunter met on the ledge under his eyes (Meet sets metHunter and speaks HUNTER_MEET), the Journal he spits taken (hasJournal), his next line (CONVO 1, fewer than 50 entries), and the journal pane opened from the charm board with R1, empty, and left with R1
+max_ticks 14000
+sync poll
+# A seeded card (tools/seed_card.py from fungus1-06-entry.mcd: scene 52, region index 822, HK_REGION_ID 823) on the
+# ledge under the Hunter's eyes (48.35, 38.62), left of the middle of his talk trigger (x 44.2 to 51.9, y 36.75 to 37.6).
+# It proves the conversation, the pickup and the pane, not the way to the ledge. His `Spit` turns the trigger off while
+# the Journal lies there (`SetCollider` false) and `Reactivate After Journal Collected` turns it on at `SHINY ITEM GET`,
+# so the second UP inspects the shiny and the third talks to him again.
+card hunter-f08.mcd
+include title-continue.walk
+check start HK_HUNTER_TALKS == 0 ; HK_HUNTER_CONVO == 0 ; HK_PICKUPS_TAKEN == 0 ; HK_REGION_ID == 823 ; HK_DEATHS == 0
+walk 47.6
+wait until HK_WALK_READY == 1 timeout 300
+check under-eyes x between 47.1 48.1
+press up rest 20
+check meet HK_HUNTER_TALKS == 1 ; HK_HUNTER_CONVO == 1
+loop meet-pages until HK_HUNTER_CONVO == 0 max 12 timeout 1200
+press cross rest 30
+end
+check spat HK_HUNTER_CONVO == 0 ; HK_HUNTER_TALKS == 1 ; HK_PICKUPS_TAKEN == 0
+walk 48.16                                     # the shiny, where Shiny Item rests
+wait until HK_WALK_READY == 1 timeout 300
+press up rest 10
+wait until HK_PICKUPS_TAKEN == 1 timeout 400
+check journal-taken HK_PICKUPS_TAKEN == 1 ; HK_HUNTER_TALKS == 1
+wait until HK_WALK_READY == 1 timeout 600
+wait 280                                       # the item's banner
+press up rest 20
+check convo-1 HK_HUNTER_TALKS == 2 ; HK_HUNTER_CONVO == 2
+loop convo-pages until HK_HUNTER_CONVO == 0 max 12 timeout 1200
+press cross rest 30
+end
+hold select until HK_PAUSED == 1 timeout 60    # the inventory: the charm board
+wait 60
+press r1 rest 30
+check journal-pane HK_JOURNAL_OPEN == 1 ; HK_JOURNAL_LISTED == 2 ; HK_JOURNAL_PAGE == 1 ; HK_PAUSED == 1
+wait 150
+press r1 rest 60
+check charm-board-again HK_JOURNAL_OPEN == 0 ; HK_PAUSED == 1
+press circle rest 25                           # the board closes the inventory: back to the game
+wait until HK_PAUSED == 0 timeout 60
+check end HK_HUNTER_TALKS == 2 ; HK_DEATHS == 0 ; HK_CHEATS == 0

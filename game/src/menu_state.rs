@@ -12,6 +12,16 @@ pub const CROSS: u16 = 1 << 14;
 // The font image's layout (host/hk-cook/src/font_strip.rs): where it sits in VRAM, the body glyph
 // cells, the capitals and the Geo coin's cell.
 include!("../../data/font_layout.rs");
+/// One capital (`b` upper cased): its texel column and row in the font image, its cell width and its advance.
+/// None for a character the capitals do not have (drawn as a gap).
+pub fn caps_glyph(b: u8) -> Option<(usize, usize, usize, i16)> {
+    if b == b'\'' {
+        return Some((CAPS_APOS_U, CAPS_V0, CAPS_APOS_W, CAPS_APOS_ADVANCE as i16));
+    }
+    let i = CAPS_CHARS.iter().position(|&c| c == b.to_ascii_uppercase())?;
+    let (col, row) = (i % CAPS_PER_ROW, i / CAPS_PER_ROW);
+    Some((GLYPH_U0 + col * CAPS_W, CAPS_V0 + row * CAPS_H, CAPS_W, CAPS_ADVANCES[i] as i16))
+}
 pub const BRIGHT_STEPS: i8 = 5;
 pub const SCREEN_RANGE: i8 = 16;
 /// Word aligned so that the opening movies' mailbox (intro.rs) moves it in whole words.
@@ -21,6 +31,12 @@ pub struct Settings {
     pub sfx: u8,
     pub ambience: u8,
     pub music: u8,
+    /// The pause Options page's `AUDIO_MASTER_VOL` (0 to 10): every channel plays at its own level times this
+    /// over ten.
+    pub master: u8,
+    /// `GAME_CAMERA_SHAKE` and `GAME_HUD_VISIBILITY`: off stops the camera's shake and hides the HUD.
+    pub shake: bool,
+    pub hud: bool,
     pub cheats: crate::cheats::Settings,
     /// Rows 3 to 5: brightness (-BRIGHT_STEPS darker to BRIGHT_STEPS brighter, 0 as drawn), and the
     /// picture's position right and down of centre. They reach the screen through display.rs.
@@ -40,6 +56,9 @@ impl Settings {
             sfx: 10,
             ambience: 10,
             music: 10,
+            master: 10,
+            shake: true,
+            hud: true,
             cheats: crate::cheats::Settings::new(),
             brightness: 0,
             screen_x: 0,
@@ -108,6 +127,10 @@ pub fn signed(value: i8, out: &mut [u8; 3]) -> &str {
     out[at] = b'0' + n % 10;
     at += 1;
     core::str::from_utf8(&out[..at]).unwrap_or("")
+}
+/// A channel's level under the master volume, 0 to 10.
+pub fn mixed(level: u8, master: u8) -> u8 {
+    (u16::from(level) * u16::from(master) / 10) as u8
 }
 impl Default for Settings {
     fn default() -> Self {

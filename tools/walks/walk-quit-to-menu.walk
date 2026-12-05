@@ -13,7 +13,9 @@ press cross rest 3
 check granted HK_PAUSED == 1 ; HK_GEO_WALLET == 1006
 press circle rest 3                            # back to the pause list, on Cheats
 repeat 2 press down rest 3                     # Charms, then Quit to Menu
-press cross rest 3                             # Quit to Menu: the save, then the program again
+press cross rest 3                             # Quit to Menu: `MODAL_QUIT_TO_MENU` asks first
+check asked HK_PAUSED == 1 ; HK_SAVE_WRITES == 0 ; HK_GAME_MODE == 1
+press cross rest 3                             # Yes: the save, then the program again
 wait until HK_GAME_MODE == 0 timeout 900       # a fresh program: every static is back to zero
 check restarted HK_PAUSED == 0
 hold down until HK_MENU_ROW == 1 timeout 4000  # the title's menu reads the pad again

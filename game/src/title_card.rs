@@ -121,10 +121,15 @@ fn show(title: u8, style: Style, delay: u16) {
         HK_TITLE_CARD = title as u32 + 1;
     }
 }
-/// A scene became current (gate, respawn or load).
+/// A scene became current (gate, respawn or load). `Area Title Control`'s global `LEVEL LOADED` goes to
+/// `Destroy`, so an area card still up from the last scene is gone, in a shop or any other room; a boss's or
+/// an item's card is not that FSM's and goes its own way.
 pub fn enter_scene(scene: usize) {
     let s = state();
     s.armed = None;
+    if matches!(s.style, Style::Area | Style::Seen) {
+        s.showing = NONE;
+    }
     if let Some(i) = AREAS.iter().position(|a| a.scene as usize == scene) {
         if AREAS[i].sub_area || area_id(AREAS[i].title) != current_area() {
             s.armed = Some(i);
@@ -347,6 +352,9 @@ fn level(s: &State) -> u8 {
 /// which empties it. A paused game shows none: its clock is stopped, and the
 /// pause pages are drawn over the view rather than in an opaque box that used to hide the card.
 pub fn prepare(paused: bool) {
+    if !paused {
+        npc_prepare();
+    }
     let s = state();
     if s.showing == NONE || paused {
         return;
@@ -380,5 +388,42 @@ pub fn prepare(paused: bool) {
     big_line(main, y + 16, level, centre, false);
     if !sub.is_empty() {
         line(sub, y + 16 + 42, level, centre);
+    }
+}
+
+/// The NPC title (`Area Title` with `NPC Title` set): the speaker's name, up while their conversation is (`Convo
+/// Choice` raises it, `NPC TITLE DOWN` at box down takes it away). Its own state, beside the area card's: the
+/// source holds it with no timer, and an area card cut by the same conversation goes its own way.
+static mut NPC: Option<&'static [&'static str; 3]> = None;
+static mut NPC_AGE: u8 = 0;
+#[no_mangle]
+pub static mut HK_NPC_TITLE: u32 = 0;
+/// One tick: `talking` is whether an NPC's conversation is up in `scene`. The title follows it.
+pub fn npc_tick(scene: usize, talking: bool) {
+    unsafe {
+        if talking && NPC.is_none() {
+            NPC = crate::menu_text::npc_title(scene);
+            NPC_AGE = 0;
+            HK_NPC_TITLE = NPC.map_or(0, |_| scene as u32 + 1);
+        } else if !talking && NPC.is_some() {
+            NPC = None;
+            HK_NPC_TITLE = 0;
+        }
+        NPC_AGE = NPC_AGE.saturating_add(1);
+    }
+}
+/// The NPC title at the top centre, the main line in the menus' capitals, faded in over a quarter second.
+fn npc_prepare() {
+    let Some(&[sup, main, sub]) = (unsafe { NPC }) else {
+        return;
+    };
+    let level = (u16::from(unsafe { NPC_AGE }) * 8).min(0x80) as u8;
+    let (y, centre) = (30, 160);
+    if !sup.is_empty() {
+        line(sup, y, level, centre);
+    }
+    crate::dialogue::caps_text(centre - crate::dialogue::caps_width(main) / 2, y + 14, main, level);
+    if !sub.is_empty() {
+        line(sub, y + 34, level, centre);
     }
 }

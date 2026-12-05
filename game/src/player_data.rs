@@ -163,21 +163,26 @@ pub const PORT_JOURNAL_KILLS: Field = 125;
 /// game/src/enemies/mega_moss_charger.rs.
 pub const MEGA_MOSS_CHARGER_ENCOUNTERED: Field = 137;
 pub const MEGA_MOSS_CHARGER_DEFEATED: Field = 138;
+pub const JOURNAL_NAMES: usize = 48;
+pub const JOURNAL_KILL_WORDS: usize = JOURNAL_NAMES / 4;
+
+/// `currentInvPane`: the inventory pane Select opens on (pause.rs `Pane`), 0 Inventory, 1 Charms, 2 Journal, 3 Map.
+pub const CURRENT_INV_PANE: Field = 139;
+/// `metSlyShop`: Room_shop's counter introduced Sly (`Shop Region` `Intro Msg`, shop.rs).
+pub const MET_SLY_SHOP: Field = 140;
 /// The cooked scene triggers (game/src/scene_triggers.rs): Elderbug's `elderbug` int (Call Range sets 1 when the
 /// Knight walks past him before they meet; Meeting Choice reads it) and `elderbugFirstCall` (Turn Range's call),
 /// `openingCreditsPlayed` (OpeningGameplayCredits), `promptFocus` (Knight Damage `Check Focus Prompt`), and the
 /// port's own `respawnOnGround`: set when a RespawnTrigger of type 0 moved the respawn (the original's
 /// `respawnType` 0), cleared by a bench rest. A port field, not `respawnType` itself, so a record written before
 /// it existed (a bench respawn, which reads 0) keeps waking on its bench.
-pub const ELDERBUG: Field = 139;
-pub const ELDERBUG_FIRST_CALL: Field = 140;
-pub const OPENING_CREDITS_PLAYED: Field = 141;
-pub const PROMPT_FOCUS: Field = 142;
-pub const PORT_RESPAWN_ON_GROUND: Field = 143;
-pub const JOURNAL_NAMES: usize = 48;
-pub const JOURNAL_KILL_WORDS: usize = JOURNAL_NAMES / 4;
+pub const ELDERBUG: Field = 141;
+pub const ELDERBUG_FIRST_CALL: Field = 142;
+pub const OPENING_CREDITS_PLAYED: Field = 143;
+pub const PROMPT_FOCUS: Field = 144;
+pub const PORT_RESPAWN_ON_GROUND: Field = 145;
 
-pub const COUNT: usize = 144;
+pub const COUNT: usize = 146;
 pub const NAMES: [&str; COUNT] = [
     "falseKnightDefeated",
     "falseKnightFirstPlop",
@@ -318,6 +323,8 @@ pub const NAMES: [&str; COUNT] = [
     "port.journalKillsTaken_44to47",
     "megaMossChargerEncountered",
     "megaMossChargerDefeated",
+    "currentInvPane",
+    "metSlyShop",
     "elderbug",
     "elderbugFirstCall",
     "openingCreditsPlayed",
@@ -607,6 +614,7 @@ const _: () = {
     assert!(PORT_JOURNAL_KILLS + JOURNAL_KILL_WORDS == MEGA_MOSS_CHARGER_ENCOUNTERED && JOURNAL_NAMES <= 64);
     assert!(same(NAMES[MEGA_MOSS_CHARGER_ENCOUNTERED], "megaMossChargerEncountered"));
     assert!(same(NAMES[MEGA_MOSS_CHARGER_DEFEATED], "megaMossChargerDefeated"));
+    assert!(same(NAMES[CURRENT_INV_PANE], "currentInvPane") && MET_SLY_SHOP + 1 == ELDERBUG);
     assert!(same(NAMES[ELDERBUG], "elderbug") && same(NAMES[ELDERBUG_FIRST_CALL], "elderbugFirstCall"));
     assert!(same(NAMES[OPENING_CREDITS_PLAYED], "openingCreditsPlayed") && same(NAMES[PROMPT_FOCUS], "promptFocus"));
     assert!(same(NAMES[PORT_RESPAWN_ON_GROUND], "port.respawnOnGround") && PORT_RESPAWN_ON_GROUND + 1 == COUNT);
@@ -626,7 +634,8 @@ const _: () = {
     assert!(same(NAMES[OPENED_CROSSROADS], "openedCrossroads") && same(NAMES[OPENED_GREENPATH], "openedGreenpath"));
     assert!(same(NAMES[OPENED_TOWN_BUILDING], "openedTownBuilding") && same(NAMES[OPENED_TOWN], "openedTown"));
     assert!(same(NAMES[STATIONS_OPENED], "stationsOpened") && same(NAMES[STAG_POSITION], "stagPosition"));
-    assert!(same(NAMES[MET_STAG], "metStag"));
+    assert!(same(NAMES[MET_STAG], "metStag") && same(NAMES[CURRENT_INV_PANE], "currentInvPane"));
+    assert!(same(NAMES[MET_SLY_SHOP], "metSlyShop"));
     assert!(same(NAMES[SHADE_MP], "shadeMP") && same(NAMES[SHADE_FIREBALL_LEVEL], "shadeFireballLevel"));
 };
 #[cfg(not(test))]
