@@ -1245,13 +1245,47 @@ impl FatFlyRuntime {
 struct MossChargerRuntime {
     controller: hk_sim::moss_charger::MossCharger,
     animation_tick: u32,
+    /// The placement's original `Mossy Control` tree (hk_sim::moss_charger_fsm), which drives it instead of `controller`
+    /// when host/critter_families.json switches the `moss_charger` row on (dev builds only): a handle on `walker_trees`.
+    #[cfg(feature = "dev-ram-8m")]
+    tree: Option<walker_trees::Handle>,
 }
 impl MossChargerRuntime {
+    /// Its tree when it drives it (dev builds), else None.
+    #[inline(never)]
+    fn tree(&self) -> Option<&'static mut hk_sim::moss_charger_fsm::MossChargerFsm> {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(h) = self.tree.filter(|_| hk_sim::moss_charger_fsm::switched_on()) {
+            return walker_trees::get_moss_charger(h);
+        }
+        None
+    }
     fn clip(&self, spec: &ActorSpec) -> u16 {
         let ActorController::MossCharger { clips, .. } = spec.controller else {
             panic!("Moss Charger runtime with other metadata")
         };
-        clips[self.controller.clip() as usize]
+        clips[self.tree().map_or_else(|| self.controller.clip(), |t| t.clip()) as usize]
+    }
+    fn dir(&self) -> i32 {
+        self.tree().map_or_else(|| self.controller.dir(), |t| t.dir())
+    }
+    fn visible(&self) -> bool {
+        self.tree().map_or_else(|| self.controller.visible(), |t| t.visible())
+    }
+    fn invincible(&self) -> bool {
+        self.tree().map_or_else(|| self.controller.invincible(), |t| t.invincible())
+    }
+    fn collider(&self) -> Option<[i32; 4]> {
+        match self.tree() {
+            Some(t) => t.collider(),
+            None => self.controller.collider(),
+        }
+    }
+    fn die(&mut self) {
+        if let Some(t) = self.tree() {
+            t.die();
+        }
+        self.controller.die();
     }
 }
 /// Rolling Baldur: the controller owns the roll speed, launches and clips;
@@ -2418,6 +2452,72 @@ fn moss_walker_tree_tick(
 ) -> Option<(hk_sim::moss_walker::Step, Option<[i32; 2]>)> {
     None
 }
+/// A Moss Charger's original `Mossy Control` tree, when host/critter_families.json switches the `moss_charger` row on (dev
+/// builds); None leaves the controller in charge, as does a room without the tree's action modules.
+#[cfg(feature = "dev-ram-8m")]
+fn moss_charger_tree(scene: usize, source: u32, range: [i32; 2], scale_y: i32, seed: u32) -> Option<walker_trees::Handle> {
+    if !hk_sim::moss_charger_fsm::switched_on() || !crate::modules::require(crate::modules::MOSS_CHARGER) {
+        return None;
+    }
+    moss_charger_tree_new(scene, source, range, scale_y, seed)
+}
+/// The rest of `moss_charger_tree`, in the `moss_charger` module.
+#[cfg(feature = "dev-ram-8m")]
+#[inline(never)]
+fn moss_charger_tree_new(scene: usize, source: u32, range: [i32; 2], scale_y: i32, seed: u32) -> Option<walker_trees::Handle> {
+    if hk_sim::moss_charger_fsm::family_of(scene, source) != Some(true)
+        || !crate::modules::require_all(crate::modules::FSM3_MOSS_CHARGERS)
+    {
+        return None;
+    }
+    hk_sim::moss_charger_fsm::MossChargerFsm::new(scene, source, range, scale_y, seed).map(walker_trees::put_moss_charger)
+}
+/// One tick of a Moss Charger's tree in place of its controller (dev builds), or None when the controller drives it. The
+/// hero against `Attack Range`, which stays at the tuft (`Init` unparents it). Counted in HK_WALKER_TREE_TICKS.
+#[cfg(feature = "dev-ram-8m")]
+#[inline(never)]
+fn moss_charger_tree_tick(
+    m: &MossChargerRuntime,
+    pos: [i32; 2],
+    range: [i32; 4],
+    hero: [i32; 2],
+    hero_body: [i32; 4],
+    floor: bool,
+) -> Option<hk_sim::moss_charger::Step> {
+    let t = m.tree()?;
+    if !crate::modules::require_all(crate::modules::FSM3_MOSS_CHARGERS) {
+        return None;
+    }
+    // SAFETY: the simulation is single-threaded; nothing else writes the counter.
+    unsafe {
+        HK_WALKER_TREE_TICKS = HK_WALKER_TREE_TICKS.wrapping_add(1);
+    }
+    let s = m.controller.start();
+    let in_range = overlap(hero_body, [s[0] + range[0], s[1] + range[1], s[0] + range[2], s[1] + range[3]]);
+    Some(t.tick(hk_sim::moss_charger_fsm::Senses { position: pos, hero, in_range, floor, terrain: walker_trees::terrain() }))
+}
+/// `BLOCKED HIT` into a Moss Charger's tree (dev builds), or None when the controller drives it.
+#[cfg(feature = "dev-ram-8m")]
+#[inline(never)]
+fn moss_charger_tree_blocked(m: &MossChargerRuntime, cardinal: u8, pos: [i32; 2]) -> Option<hk_sim::moss_charger::Step> {
+    let t = m.tree()?;
+    if !crate::modules::require_all(crate::modules::FSM3_MOSS_CHARGERS) {
+        return None;
+    }
+    // `Line Loop` and `Burst` read nothing of the hero, the range or the terrain.
+    Some(t.blocked_hit(
+        cardinal,
+        hk_sim::moss_charger_fsm::Senses { position: pos, hero: pos, in_range: false, floor: false, terrain: &[] },
+    ))
+}
+#[cfg(not(feature = "dev-ram-8m"))]
+fn moss_charger_tree_tick(_: &MossChargerRuntime, _: [i32; 2], _: [i32; 4], _: [i32; 2], _: [i32; 4], _: bool) -> Option<hk_sim::moss_charger::Step> {
+    None
+}
+#[cfg(not(feature = "dev-ram-8m"))]
+fn moss_charger_tree_blocked(_: &MossChargerRuntime, _: u8, _: [i32; 2]) -> Option<hk_sim::moss_charger::Step> {
+    None
+}
 /// A Baldur's original `Roller` tree, when host/critter_families.json switches the `baldur` row on (dev builds); None leaves
 /// the controller in charge, as does a room without the tree's action modules.
 #[cfg(feature = "dev-ram-8m")]
@@ -2517,6 +2617,7 @@ mod walker_trees {
     use hk_sim::mosquito_fsm::MosquitoFsm;
     use hk_sim::moss_walker_fsm::MossWalkerFsm;
     use hk_sim::baldur_fsm::BaldurFsm;
+    use hk_sim::moss_charger_fsm::MossChargerFsm;
     use hk_sim::pigeon_fsm::PigeonFsm;
     use hk_sim::walker_fsm::WalkerFsm;
     /// An entry and the generation it had when the tree was put there.
@@ -2566,6 +2667,7 @@ mod walker_trees {
         Mosquito(MosquitoFsm),
         MossWalker(MossWalkerFsm),
         Baldur(BaldurFsm),
+        MossCharger(MossChargerFsm),
     }
     /// Every tree table. It is linked above the retail 2 MiB (host/dev_ram.py `HK_DEV_TREES`, at most `TREES_BYTES`), out
     /// of the resident image, and cleared once at boot (`clear`), since nothing else clears that RAM.
@@ -2714,6 +2816,15 @@ mod walker_trees {
     pub fn get_moss_walker(h: Handle) -> Option<&'static mut MossWalkerFsm> {
         match get_critter(h) {
             Some(Critter::MossWalker(t)) => Some(t),
+            _ => None,
+        }
+    }
+    pub fn put_moss_charger(tree: MossChargerFsm) -> Handle {
+        put_critter(Critter::MossCharger(tree))
+    }
+    pub fn get_moss_charger(h: Handle) -> Option<&'static mut MossChargerFsm> {
+        match get_critter(h) {
+            Some(Critter::MossCharger(t)) => Some(t),
             _ => None,
         }
     }
@@ -2970,7 +3081,7 @@ impl Actor {
                 ..spec.health
             },
             _ if matches!(self.runtime, Runtime::MossCharger(_)) => hk_sim::EnemyParams {
-                invincible: self.moss_charger().is_some_and(|m| m.controller.invincible()),
+                invincible: self.moss_charger().is_some_and(|m| m.invincible()),
                 ..spec.health
             },
             // `SetInvincible` from `Submerge CD` until `Emerge`/`Leap Start`.
@@ -3441,6 +3552,14 @@ impl Actor {
                         scale_y,
                     ),
                     animation_tick: 0,
+                    #[cfg(feature = "dev-ram-8m")]
+                    tree: moss_charger_tree(
+                        scene,
+                        placement.source_id,
+                        [range[2] - range[0], range[3] - range[1]],
+                        scale_y,
+                        seed,
+                    ),
                 }),
                 ActorController::Mosquito { .. } => Runtime::Mosquito(MosquitoRuntime {
                     controller: hk_sim::mosquito::Mosquito::new([placement.x, placement.y], seed),
@@ -3670,7 +3789,7 @@ impl Actor {
             return mega_moss_charger::frame_box(m);
         }
         if let Some(m) = self.moss_charger() {
-            return m.controller.collider_or(NO_FRAME_BOX);
+            return m.collider().unwrap_or(NO_FRAME_BOX);
         }
         if let Some(climber) = self.climber() {
             // The source box collider turns with the transform; at rest the
@@ -5023,8 +5142,11 @@ impl Actor {
         context: RunnerContext,
     ) {
         use hk_sim::moss_charger as mc;
-        let need = m.controller.needs();
         let pos = [self.x, self.y];
+        if let Some(step) = moss_charger_tree_tick(m, pos, range, context.hero, context.hero_body, self.grounded) {
+            return self.finish_moss_charger(m, step, count, edge);
+        }
+        let need = m.controller.needs();
         let dir = m.controller.dir();
         let mut senses = mc::Senses {
             hero_x: context.hero[0],
@@ -5073,11 +5195,23 @@ impl Actor {
             senses.dig_ground = ray([0, 0], [0, -ONE], mc::DIG_LENGTH);
         }
         let step = m.controller.tick(senses);
+        self.finish_moss_charger(m, step, count, edge);
+    }
+    /// The rest of a Moss Charger's step, for its controller or its tree: the teleport, the sounds, then the body.
+    #[inline(always)]
+    fn finish_moss_charger(
+        &mut self,
+        m: &mut MossChargerRuntime,
+        step: hk_sim::moss_charger::Step,
+        count: usize,
+        edge: &impl Fn(usize) -> [i32; 4],
+    ) {
         if let Some(p) = step.teleport {
             self.x = p[0];
             self.y = p[1];
             self.grounded = false;
         }
+        let tree = m.tree();
         {
             use crate::scene_sfx as sfx;
             use hk_sim::moss_charger::{Phase, Sound};
@@ -5099,32 +5233,50 @@ impl Actor {
             if event != u8::MAX {
                 sfx::play_at(event, at);
             }
-            let phase = m.controller.phase();
-            if phase == Phase::Charge {
+            use hk_sim::moss_charger::Clip;
+            let looping = match &tree {
+                Some(t) => t.looping(),
+                None => match m.controller.phase() {
+                    Phase::Charge => Some(Clip::Charge),
+                    Phase::Run => Some(Clip::TurnRun),
+                    _ => None,
+                },
+            };
+            if looping == Some(Clip::Charge) {
                 sfx::loop_near(sfx::MOSS_CHARGER_CHARGING, at, 4096, 4096);
-            } else if phase == Phase::Run {
+            } else if looping == Some(Clip::TurnRun) {
                 sfx::loop_near(sfx::MOSS_CHARGER_SMALL_RUN, at, 4096, 4096);
             }
         }
-        m.animation_tick = if step.play.is_some() { 0 } else { m.animation_tick.saturating_add(1) };
-        self.walk.direction = m.controller.dir();
-        let v = m.controller.velocity();
+        m.animation_tick = match &tree {
+            Some(t) => t.clip_ticks() as u32,
+            None if step.play.is_some() => 0,
+            None => m.animation_tick.saturating_add(1),
+        };
+        self.walk.direction = m.dir();
+        let (v, gravity_scale) = match &tree {
+            Some(t) => (t.velocity(), t.gravity_scale()),
+            None => (m.controller.velocity(), m.controller.gravity_scale()),
+        };
         // `Recoil.preventRecoilUp`: an upward strike moves nothing.
         if self.recoil[1] > 0 {
             self.recoil_left = 0;
         }
-        let Some(b) = m.controller.collider() else {
+        let Some(b) = m.collider() else {
             self.x += v[0] / 60;
             self.y += v[1] / 60;
             self.vy = v[1];
             self.grounded = false;
-            m.controller.moved_to([self.x, self.y], v);
+            match tree {
+                Some(t) => t.moved_to(v, false),
+                None => m.controller.moved_to([self.x, self.y], v),
+            }
             return;
         };
         let offset = b[0] + (b[2] - b[0]) / 2;
         let mut p = Params {
             speed: v[0].abs(),
-            gravity: m.controller.gravity_scale() * 60,
+            gravity: gravity_scale * 60,
             fall: 100 * ONE,
             half_width: (b[2] - b[0]) / 2,
             bottom: b[1],
@@ -5142,7 +5294,10 @@ impl Actor {
         self.y = body.y;
         self.vy = body.vy;
         self.grounded = body.grounded;
-        m.controller.moved_to([self.x, self.y], [vx, body.vy]);
+        match tree {
+            Some(t) => t.moved_to([vx, body.vy], body.grounded),
+            None => m.controller.moved_to([self.x, self.y], [vx, body.vy]),
+        }
     }
     /// One 60 Hz step of the Mosquito: senses (the 8.68 alert circle against
     /// the hero body, then the terrain ray), the FSM, and the gravity-free
@@ -8998,7 +9153,7 @@ impl EnemyWorld {
                                 Runtime::AcidFlyer(f) => f.die(),
                                 Runtime::Mosquito(m) => m.die(),
                                 Runtime::MossWalker(m) => m.die(),
-                                Runtime::MossCharger(m) => m.controller.die(),
+                                Runtime::MossCharger(m) => m.die(),
                                 Runtime::FatFly(f) => f.die(),
                                 Runtime::Baldur(r) => r.die(),
                                 Runtime::Aspid(a) => a.die(),
@@ -9257,10 +9412,13 @@ impl EnemyWorld {
                     Hit::Blocked => {
                         // `BLOCKED HIT` -> `Line Loop`, which bursts it out of the grass (its
                         // preventInvincibleEffect keeps the block silent).
+                        let at = [actor.x, actor.y];
                         if let (Runtime::MossCharger(m), true) =
                             (&mut actor.runtime, crate::modules::require(crate::modules::MOSS_CHARGER))
                         {
-                            if m.controller.blocked_hit(cardinal).play.is_some() {
+                            let step = moss_charger_tree_blocked(m, cardinal, at)
+                                .unwrap_or_else(|| m.controller.blocked_hit(cardinal));
+                            if step.play.is_some() {
                                 m.animation_tick = 0;
                             }
                         }
@@ -9610,14 +9768,14 @@ impl EnemyWorld {
             } else if let Some(m) = actor.moss_charger() {
                 // `SetMeshRenderer` off in the tuft. The art faces right at scale +1, which this
                 // draw path calls -1.
-                if !m.controller.visible() {
+                if !m.visible() {
                     continue;
                 }
                 (
                     m.clip(spec),
                     m.animation_tick,
                     (actor.x, actor.y),
-                    -m.controller.dir(),
+                    -m.dir(),
                 )
             } else if let Some(m) = actor.mosquito() {
                 (

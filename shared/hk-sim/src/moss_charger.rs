@@ -606,6 +606,34 @@ impl MossCharger {
         self.velocity = velocity;
     }
 }
+/// The box tk2d builds for the frame `clip_ticks` into `clip`, facing `dir` (+1 right), at sprite y scale `scale_y` (Q16):
+/// `frame_box` read off the clip rather than the phase, for the tree adapter (moss_charger_fsm.rs), whose renderer says
+/// when it is hidden.
+pub fn clip_box(clip: Clip, clip_ticks: u16, dir: i32, scale_y: i32) -> Option<[i32; 4]> {
+    let frame = clip_ticks / frame_ticks(clip);
+    let right = match clip {
+        Clip::Appear | Clip::Charge => BIG,
+        Clip::Disappear => match frame {
+            0 | 2 => BIG,
+            1 => BIG_LOW,
+            3 => BIG_MID,
+            4 => BIG_HIGH,
+            _ => return None,
+        },
+        Clip::Stun | Clip::GetUp => STUN,
+        Clip::TurnRun if frame < 2 => STUN,
+        Clip::TurnRun => RUN,
+        Clip::Escape if frame <= 5 => STUN,
+        Clip::Escape => return None,
+    };
+    let b = if dir >= 0 { right } else { [-right[2], right[1], -right[0], right[3]] };
+    Some(if scale_y == ONE {
+        b
+    } else {
+        let y = |v: i32| psx_math::Wide::mul(v, scale_y).shr_i32(16);
+        [b[0], y(b[1]), b[2], y(b[3])]
+    })
+}
 /// Ticks one frame of a clip lasts at its authored rate (Charge 15 fps, Get Up 18, the
 /// rest 12; Get Up's 3.3 rounds down, which only shifts its collider frame).
 const fn frame_ticks(clip: Clip) -> u16 {

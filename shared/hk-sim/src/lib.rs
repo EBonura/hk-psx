@@ -7,6 +7,7 @@ mod actors;
 pub mod aspid;
 pub mod baldur;
 pub mod baldur_fsm;
+pub mod moss_charger_fsm;
 pub mod blocker;
 pub mod boss;
 pub mod buzz;
