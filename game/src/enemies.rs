@@ -1263,8 +1263,33 @@ struct BaldurRuntime {
     clip: hk_sim::baldur::Clip,
     vx: i32,
     wall: bool,
+    /// The placement's original `Roller` tree (hk_sim::baldur_fsm), which drives it instead of `controller` when
+    /// host/critter_families.json switches the `baldur` row on (dev builds only): a handle on `walker_trees`.
+    #[cfg(feature = "dev-ram-8m")]
+    tree: Option<walker_trees::Handle>,
 }
 impl BaldurRuntime {
+    /// Its tree when it drives it (dev builds), else None.
+    #[inline(never)]
+    fn tree(&self) -> Option<&'static mut hk_sim::baldur_fsm::BaldurFsm> {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(h) = self.tree.filter(|_| hk_sim::baldur_fsm::switched_on()) {
+            return walker_trees::get_baldur(h);
+        }
+        None
+    }
+    fn facing(&self) -> i32 {
+        self.tree().map_or_else(|| self.controller.facing(), |t| t.facing())
+    }
+    fn rolling(&self) -> bool {
+        self.tree().map_or_else(|| self.controller.phase() == hk_sim::baldur::Phase::Roll, |t| t.rolling())
+    }
+    fn die(&mut self) {
+        if let Some(t) = self.tree() {
+            t.die();
+        }
+        self.controller.die();
+    }
     fn clip(&self, spec: &ActorSpec) -> u16 {
         use hk_sim::baldur::Clip;
         let ActorController::Baldur {
@@ -2393,6 +2418,83 @@ fn moss_walker_tree_tick(
 ) -> Option<(hk_sim::moss_walker::Step, Option<[i32; 2]>)> {
     None
 }
+/// A Baldur's original `Roller` tree, when host/critter_families.json switches the `baldur` row on (dev builds); None leaves
+/// the controller in charge, as does a room without the tree's action modules.
+#[cfg(feature = "dev-ram-8m")]
+fn baldur_tree(scene: usize, source: u32, facing: i8, seed: u32) -> Option<walker_trees::Handle> {
+    if !hk_sim::baldur_fsm::switched_on() || !crate::modules::require(crate::modules::BALDUR) {
+        return None;
+    }
+    baldur_tree_new(scene, source, facing, seed)
+}
+/// The rest of `baldur_tree`, in the `baldur` module.
+#[cfg(feature = "dev-ram-8m")]
+#[inline(never)]
+fn baldur_tree_new(scene: usize, source: u32, facing: i8, seed: u32) -> Option<walker_trees::Handle> {
+    if hk_sim::baldur_fsm::family_of(scene, source) != Some(true) || !crate::modules::require_all(crate::modules::FSM3_BALDURS) {
+        return None;
+    }
+    hk_sim::baldur_fsm::BaldurFsm::new(scene, source, facing, seed).map(walker_trees::put_baldur)
+}
+/// The senses of a Baldur's tree: the body's velocity (zero along a blocked axis) and last move's contacts.
+#[cfg(feature = "dev-ram-8m")]
+fn baldur_tree_senses(roller: &BaldurRuntime, pos: [i32; 2], hero: [i32; 2], vy: i32, grounded: bool) -> hk_sim::baldur_fsm::Senses {
+    use hk_sim::baldur_fsm::{CONTACT_DOWN, CONTACT_LEFT, CONTACT_RIGHT};
+    let side = if roller.vx > 0 { CONTACT_RIGHT } else { CONTACT_LEFT };
+    hk_sim::baldur_fsm::Senses {
+        position: pos,
+        hero,
+        in_alert_range: false,
+        can_see_hero: false,
+        velocity: [if roller.wall { 0 } else { roller.vx }, vy],
+        contacts: if roller.wall { side } else { 0 } | if grounded { CONTACT_DOWN } else { 0 },
+    }
+}
+/// One tick of a Baldur's tree in place of its controller (dev builds), or None when the controller drives it. Counted in
+/// HK_WALKER_TREE_TICKS.
+#[cfg(feature = "dev-ram-8m")]
+#[inline(never)]
+fn baldur_tree_tick(
+    roller: &BaldurRuntime,
+    pos: [i32; 2],
+    hero: [i32; 2],
+    in_alert_range: bool,
+    can_see_hero: bool,
+    vy: i32,
+    grounded: bool,
+) -> Option<hk_sim::baldur::Actions> {
+    let t = roller.tree()?;
+    if !crate::modules::require_all(crate::modules::FSM3_BALDURS) {
+        return None;
+    }
+    // SAFETY: the simulation is single-threaded; nothing else writes the counter.
+    unsafe {
+        HK_WALKER_TREE_TICKS = HK_WALKER_TREE_TICKS.wrapping_add(1);
+    }
+    let mut senses = baldur_tree_senses(roller, pos, hero, vy, grounded);
+    senses.in_alert_range = in_alert_range;
+    senses.can_see_hero = can_see_hero;
+    Some(t.tick(senses))
+}
+/// The Recoil component's RECOIL HORIZONTAL into a Baldur's tree (dev builds), or None when the controller drives it.
+#[cfg(feature = "dev-ram-8m")]
+#[inline(never)]
+fn baldur_tree_recoil(roller: &BaldurRuntime, pos: [i32; 2], vy: i32) -> Option<hk_sim::baldur::Actions> {
+    let t = roller.tree()?;
+    if !crate::modules::require_all(crate::modules::FSM3_BALDURS) {
+        return None;
+    }
+    // `Recoil Decel R`/`L` read nothing of the hero.
+    Some(t.horizontal_recoil(baldur_tree_senses(roller, pos, pos, vy, false)))
+}
+#[cfg(not(feature = "dev-ram-8m"))]
+fn baldur_tree_tick(_: &BaldurRuntime, _: [i32; 2], _: [i32; 2], _: bool, _: bool, _: i32, _: bool) -> Option<hk_sim::baldur::Actions> {
+    None
+}
+#[cfg(not(feature = "dev-ram-8m"))]
+fn baldur_tree_recoil(_: &BaldurRuntime, _: [i32; 2], _: i32) -> Option<hk_sim::baldur::Actions> {
+    None
+}
 /// The dev build's Walker and critter family trees (hk_sim::walker_fsm::WalkerFsm, about 150 bytes each; hk_sim::pigeon_fsm::
 /// PigeonFsm, about 280), outside the actors: a runtime slot is held to the widest controller's size (the assertion on
 /// `Runtime`), so a Runner or a Pigeon keeps a handle. One entry per live tree;
@@ -2414,6 +2516,7 @@ mod walker_trees {
     use hk_sim::hatcher_fsm::{BabyFsm, HatcherFsm};
     use hk_sim::mosquito_fsm::MosquitoFsm;
     use hk_sim::moss_walker_fsm::MossWalkerFsm;
+    use hk_sim::baldur_fsm::BaldurFsm;
     use hk_sim::pigeon_fsm::PigeonFsm;
     use hk_sim::walker_fsm::WalkerFsm;
     /// An entry and the generation it had when the tree was put there.
@@ -2462,6 +2565,7 @@ mod walker_trees {
         AcidFlyer(AcidFlyerFsm),
         Mosquito(MosquitoFsm),
         MossWalker(MossWalkerFsm),
+        Baldur(BaldurFsm),
     }
     /// Every tree table. It is linked above the retail 2 MiB (host/dev_ram.py `HK_DEV_TREES`, at most `TREES_BYTES`), out
     /// of the resident image, and cleared once at boot (`clear`), since nothing else clears that RAM.
@@ -2610,6 +2714,15 @@ mod walker_trees {
     pub fn get_moss_walker(h: Handle) -> Option<&'static mut MossWalkerFsm> {
         match get_critter(h) {
             Some(Critter::MossWalker(t)) => Some(t),
+            _ => None,
+        }
+    }
+    pub fn put_baldur(tree: BaldurFsm) -> Handle {
+        put_critter(Critter::Baldur(tree))
+    }
+    pub fn get_baldur(h: Handle) -> Option<&'static mut BaldurFsm> {
+        match get_critter(h) {
+            Some(Critter::Baldur(t)) => Some(t),
             _ => None,
         }
     }
@@ -3342,6 +3455,8 @@ impl Actor {
                     clip: hk_sim::baldur::Clip::Idle,
                     vx: 0,
                     wall: false,
+                    #[cfg(feature = "dev-ram-8m")]
+                    tree: baldur_tree(scene, placement.source_id, if placement.initial_direction > 0 { 1 } else { -1 }, seed),
                 }),
                 ActorController::Aspid { .. } => {
                     let controller = if placement.start_alert {
@@ -6532,14 +6647,16 @@ impl Actor {
             Err(q::QueryError::ZeroLengthSight) => false,
             Err(_) => panic!("Baldur LOS outside validated coordinates"),
         };
-        let senses = hk_sim::baldur::Senses {
-            actor_x: self.x,
-            hero_x: context.hero[0],
-            can_see_hero,
-            wall: roller.wall,
-            grounded: self.grounded,
+        let actions = match baldur_tree_tick(roller, pos, context.hero, in_alert_range, can_see_hero, self.vy, self.grounded) {
+            Some(actions) => actions,
+            None => roller.controller.tick(hk_sim::baldur::Senses {
+                actor_x: self.x,
+                hero_x: context.hero[0],
+                can_see_hero,
+                wall: roller.wall,
+                grounded: self.grounded,
+            }),
         };
-        let actions = roller.controller.tick(senses);
         for action in actions.iter() {
             match action {
                 Action::VelocityX(v) => roller.vx = v,
@@ -6560,7 +6677,7 @@ impl Actor {
             }
         }
         // `Left or right?` keys `roller_rolling` until `Stop` or a `Collide *`, which plays `roller_hit_wall`.
-        if roller.controller.phase() == hk_sim::baldur::Phase::Roll {
+        if roller.rolling() {
             crate::scene_sfx::loop_near(crate::scene_sfx::ROLLER_ROLLING, pos, 4096, 4096);
         }
         let was_wall = roller.wall;
@@ -8883,7 +9000,7 @@ impl EnemyWorld {
                                 Runtime::MossWalker(m) => m.die(),
                                 Runtime::MossCharger(m) => m.controller.die(),
                                 Runtime::FatFly(f) => f.die(),
-                                Runtime::Baldur(r) => r.controller.die(),
+                                Runtime::Baldur(r) => r.die(),
                                 Runtime::Aspid(a) => a.die(),
                                 Runtime::Hatcher(h) => h.die(),
                                 // A baby is not removed: `Death` puts it back in
@@ -9072,11 +9189,13 @@ impl EnemyWorld {
                                 }
                             }
                         } else if begin_recoil {
+                            let (at, vy) = ([actor.x, actor.y], actor.vy);
                             if let (Some(roller), true) =
                                 (actor.baldur_mut(), hit.kind < 2 && !dead)
                             {
                                 // Recoil's global RECOIL HORIZONTAL: Recoil Decel resets the roll speed.
-                                let actions = roller.controller.horizontal_recoil();
+                                let actions = baldur_tree_recoil(roller, at, vy)
+                                    .unwrap_or_else(|| roller.controller.horizontal_recoil());
                                 for action in actions.iter() {
                                     match action {
                                         hk_sim::baldur::Action::VelocityX(v) => roller.vx = v,
@@ -9519,7 +9638,7 @@ impl EnemyWorld {
                     roller.clip(spec),
                     roller.animation_tick,
                     (actor.x, actor.y),
-                    roller.controller.facing(),
+                    roller.facing(),
                 )
             } else if let Some(aspid) = actor.aspid() {
                 (

@@ -145,7 +145,9 @@ MODULES = {
                     + ('*7enemies17mega_moss_charger*',),
     # The Baldur's module also holds the Elder Baldur's Blocker (its rooms carry both modules, so the merge costs no pool
     # bytes anywhere): a resident mask bit for the Knight's second optional effects pack.
-    'baldur': _sim('baldur', 'blocker') + _actor('advance_baldur', 'advance_blocker'),
+    'baldur': _sim('baldur', 'blocker', 'baldur_fsm') + _actor('advance_baldur', 'advance_blocker')
+              + ('*7enemies16baldur_tree_tick*', '*7enemies15baldur_tree_new*', '*7enemies18baldur_tree_recoil*',
+                 '*7enemies18baldur_tree_senses*'),
     'aspid': _sim('aspid', 'aspid_fsm') + _actor('advance_aspid') + ('*7enemies15aspid_tree_tick*',),
     'hatcher': _sim('hatcher', 'hatcher_fsm') + _actor('advance_hatcher', 'advance_baby')
                + ('*7enemies17hatcher_tree_tick*', '*7enemies14baby_tree_tick*'),

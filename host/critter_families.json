@@ -240,6 +240,30 @@
       ],
       "trigger_on": "Wake Range",
       "interpreter": true
+    },
+    {
+      "name": "baldur",
+      "kind": "Baldur",
+      "table": "baldur",
+      "fsms": [
+        {
+          "on": "",
+          "name": "Roller"
+        }
+      ],
+      "clips": [
+        "Idle",
+        "Start",
+        "Roll",
+        "Stop"
+      ],
+      "events": ["RECOIL HORIZONTAL"],
+      "states": [
+        "Roll R",
+        "Roll L"
+      ],
+      "trigger_on": null,
+      "interpreter": true
     }
   ]
 }
