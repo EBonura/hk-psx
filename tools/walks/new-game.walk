@@ -1,3 +1,4 @@
+needs intro                                    # the opening movies are on the disc (a dev disc gets them from --intro)
 # Cold boot to the first standing tick in King's Pass, on the shipping disc, no cheats and no
 # route-input feature: the title, Start Game, an empty profile (a new game), two presses for each of the
 # three opening parts (the poem, the Prologue, the Intro: each skips on its own, as in the original), the drop

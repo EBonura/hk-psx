@@ -34,6 +34,7 @@
 //! probe      NAME WORD [WORD...]         checkpoint that reports each word (never passes; hk-walkplan room reads its log lines)
 //! show       NAME WORD [WORD...]         checkpoint that records each word and passes (XFAIL: the value is in the report page)
 //! check      NAME COND [; COND...]       checkpoint whose conditions must hold
+//! needs      intro                       refuse a disc built without the opening movies (no `intro_cook` in its provenance record)
 //! sync       poll                        from here on, every wait/hold/press acts on the game's own pad polls (`sync = "poll"`,
 //!                                        psoxide-gate 03b72e6f or later) instead of video frames; HK polls once per simulation tick
 //! snapshot                               hand the memory card to the next journey
@@ -222,6 +223,68 @@ fn parse_cond(tokens: &[&str], words: &BTreeMap<String, Word>) -> Result<Cond> {
     Ok(Cond { word: Word { signed, ..word }, op, value: low, high, expr: None })
 }
 
+/// Why `disc` carries no opening movies, when its provenance record says so: the record of a build with
+/// them has an `intro_cook` entry (disc.rs `provenance_base`). None when it has them, or when there is no
+/// record to read (a disc that was not built here is taken as it is).
+fn lacks_intro(disc: &Path) -> Option<String> {
+    let record = disc.with_extension("provenance.json");
+    let text = std::fs::read_to_string(&record).ok()?;
+    if text.contains("\"intro_cook\"") {
+        None
+    } else {
+        Some(format!("{} has no intro_cook, so the disc was built without the opening movies", record.display()))
+    }
+}
+
+/// `HK_INPUT_PENDING` at a pad poll in the steady state of the input queue: one sample in flight (the sample
+/// the previous poll queued, not yet consumed). The simulation can trail the polls by a frame or two (a long
+/// frame, a load), so the position read at a poll is older by every sample beyond that one; a hold that
+/// releases on the stale read stops that many ticks late, and the same walk on another disc or boot phase
+/// lands a fraction of a unit apart, where a take-off from the end of a ledge has a tenth of a unit to spare.
+const SIM_CAUGHT_UP: u32 = 1;
+
+/// The Knight's x travel per consumed sample while a direction is held (Q16): 0.138 of a unit, constant at
+/// walking and in the air alike (the tick log of the Crossroads and Greenpath walks shows 9065 on every tick).
+const STEP_Q16: i64 = 9065;
+
+/// The condition of a poll-synchronous `hold ... until` on the Knight's position word, made independent of how far
+/// the simulation trails the polls. A walk to an x (`ge` with right held, `le` with left held) reads the x the
+/// Knight has once the queued samples are consumed: the stale read plus (minus) one `STEP_Q16` for every
+/// sample beyond `SIM_CAUGHT_UP` still waiting, so the release lands on the same input sample on every disc.
+/// Any other position condition needs the queue at `SIM_CAUGHT_UP` to count; other words are returned as they are.
+fn settled(cond: Cond) -> Cond {
+    let position = |text: &str| text.contains("HK_PLAYER_X") || text.contains("HK_PLAYER_Y");
+    let guard = format!("u32(HK_INPUT_PENDING) == {SIM_CAUGHT_UP}");
+    // An `expr` hold is a reaction (leave a volley's line, get out of a gas cloud): it ends at once when there is
+    // nothing to react to, and waiting for the queue would delay it; it is left as written.
+    if cond.expr.is_some() || !position(&cond.word.symbol) {
+        return cond;
+    }
+    let word = if cond.word.signed { format!("i32({})", cond.word.symbol) } else { format!("u32({})", cond.word.symbol) };
+    let behind = format!("(i32(HK_INPUT_PENDING) - {SIM_CAUGHT_UP}) * {STEP_Q16}");
+    let expr = match (cond.op, cond.high, cond.word.symbol.as_str()) {
+        ("ge" | "gt", None, "HK_PLAYER_X") => {
+            format!("{word} + {behind} {} {}", if cond.op == "ge" { ">=" } else { ">" }, cond.value)
+        }
+        ("le" | "lt", None, "HK_PLAYER_X") => {
+            format!("{word} - {behind} {} {}", if cond.op == "le" { "<=" } else { "<" }, cond.value)
+        }
+        ("between", Some(high), _) => format!("{word} >= {} && {word} <= {high} && {guard}", cond.value),
+        (op, _, _) => {
+            let op = match op {
+                "eq" => "==",
+                "ne" => "!=",
+                "lt" => "<",
+                "le" => "<=",
+                "gt" => ">",
+                _ => ">=",
+            };
+            format!("{word} {op} {} && {guard}", cond.value)
+        }
+    };
+    Cond { expr: Some(expr), ..cond }
+}
+
 fn write_cond(out: &mut String, table: &str, cond: &Cond, note: Option<&str>) {
     if let Some(expr) = &cond.expr {
         let _ = writeln!(out, "[{table}]\nkind = \"expr\"\nexpr = \"{}\"", escape(expr));
@@ -342,6 +405,17 @@ pub fn compile(text: &str, setup: &Setup) -> Result<String> {
                 };
                 words.insert(alias.to_string(), word);
             }
+            // `needs intro`: the script presses through the opening movies, so a disc without them (built without
+            // `--intro`: the movies are cooked into a dev disc only on request) would start playing at once and
+            // every blind press and wait after it would land on the wrong screen.
+            "needs" => match rest {
+                ["intro"] => {
+                    if let Some(reason) = lacks_intro(setup.disc) {
+                        return Err(located(format!("needs intro: {reason}; rebuild with --intro (HK_BUILD_EXTRA=--intro)")));
+                    }
+                }
+                _ => return Err(located("needs intro".into())),
+            },
             "sync" => match rest {
                 ["poll"] => sync = true,
                 ["frame"] => sync = false,
@@ -383,6 +457,7 @@ pub fn compile(text: &str, setup: &Setup) -> Result<String> {
                         let (cond, opts) = cond.split_at(at.unwrap_or(cond.len()));
                         let timeout = options(opts).map_err(located)?.get("timeout").copied();
                         let cond = parse_cond(cond, &words).map_err(located)?;
+                        let cond = if sync { settled(cond) } else { cond };
                         let _ = writeln!(body, "press = [{pad}]");
                         let _ = writeln!(body, "timeout = {}", timeout.unwrap_or(DEFAULT_TIMEOUT));
                         write_cond(&mut body, "step.hold_until", &cond, None);
@@ -1268,6 +1343,49 @@ mod tests {
         assert!(toml.contains("signed = true"));
         assert!(toml.contains("op = \"ge\"\nvalue = 819200"));
         assert!(toml.contains("label = \"walk\""));
+    }
+
+    #[test]
+    fn a_poll_synchronous_position_exit_waits_for_the_simulation_to_catch_up() {
+        // Frame sync reads the word as it is; poll sync adds the queue guard, to a word condition and not to a reaction expression.
+        let frame = compile_text("name t\nhold right until x ge 12.5\n").unwrap();
+        assert!(!frame.contains("HK_INPUT_PENDING"), "{frame}");
+        let guard = format!("u32(HK_INPUT_PENDING) == {SIM_CAUGHT_UP}");
+        let ram = compile_text("name t\nsync poll\nhold right until x ge 12.5\n").unwrap();
+        assert!(ram.contains("expr = \"i32(HK_PLAYER_X) + (i32(HK_INPUT_PENDING) - 1) * 9065 >= 819200\""), "{ram}");
+        let left = compile_text("name t\nsync poll\nhold left until x le 12.5\n").unwrap();
+        assert!(left.contains("expr = \"i32(HK_PLAYER_X) - (i32(HK_INPUT_PENDING) - 1) * 9065 <= 819200\""), "{left}");
+        let vertical = compile_text("name t\nsync poll\nhold up until y ge 3\n").unwrap();
+        assert!(vertical.contains(&format!("i32(HK_PLAYER_Y) >= 196608 && {guard}")), "{vertical}");
+        let between = compile_text("name t\nsync poll\nhold left until y between 1 2\n").unwrap();
+        assert!(between.contains(&format!("i32(HK_PLAYER_Y) >= 65536 && i32(HK_PLAYER_Y) <= 131072 && {guard}")), "{between}");
+        // A reaction written as an expression is left as it is.
+        let expr = compile_text("name t\nsync poll\nhold left until expr i32(HK_PLAYER_X) <= 5 || i32(HK_PLAYER_Y) > 3\n").unwrap();
+        assert!(!expr.contains("HK_INPUT_PENDING"), "{expr}");
+        // Not a position: left alone.
+        let other = compile_text("name t\nsync poll\nhold circle until HK_FOCUS_LOCKED eq 0\n").unwrap();
+        assert!(!other.contains("HK_INPUT_PENDING"), "{other}");
+    }
+
+    #[test]
+    fn a_walk_that_needs_the_intro_refuses_a_disc_built_without_it() {
+        let dir = std::env::temp_dir().join(format!("hk-walk-intro-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cue = dir.join("d.cue");
+        let setup = Setup { disc: &cue, symbols: Path::new("/g.map"), cards: Path::new("/cards") };
+        let text = "name t\nneeds intro\nwait 3\n";
+        // No record: taken as it is.
+        assert!(compile(text, &setup).is_ok());
+        std::fs::write(dir.join("d.provenance.json"), "{\"artifacts\": {}}").unwrap();
+        let error = compile(text, &setup).unwrap_err();
+        assert!(error.contains("no intro_cook") && error.contains("--intro"), "{error}");
+        std::fs::write(dir.join("d.provenance.json"), "{\"intro_cook\": {}}").unwrap();
+        assert!(compile(text, &setup).is_ok());
+        // A walk that does not say so is not held to it.
+        std::fs::write(dir.join("d.provenance.json"), "{}").unwrap();
+        assert!(compile("name t\nwait 3\n", &setup).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(compile("name t\nneeds sleep\n", &setup).unwrap_err().contains("needs intro"));
     }
 
     #[test]
