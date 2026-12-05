@@ -14,11 +14,14 @@
 //! (`Env::spawn`), which this adapter answers with the controller's `Fire`. `Fire Long`'s trigger frame (frame 9 of 12)
 //! is `aspid::FIRE_TRIGGER_TICKS` after the clip starts.
 //!
-//! What this tier does not carry: the pitch and the one-shot, `Fire Dribble`'s spatter (cosmetic, as for the controller),
-//! a FireAtTarget spread (the Spitter's is zero).
+//! `Fire`'s AudioPlay of `spitter_spit` on the Spitter's own source comes back as `Action::Sound` at that source's pitch,
+//! which `Idle` (0.8) and `Alert` (1.2) set with SetAudioPitch; the adapter keeps it across ticks.
+//!
+//! What this tier does not carry: the pitch on the source's own fly loop, `Fire Dribble`'s spatter (cosmetic, as for the
+//! controller), a FireAtTarget spread (the Spitter's is zero).
 use crate::aspid::{Action, Actions, Clip, Phase, FIRE_TRIGGER_TICKS};
-use crate::critter_family::{fixed_steps, CritterFamily};
-use crate::fsm3::{Block, Env, Tree, DIRTY_FACING, DIRTY_VEL, PH_FIXED, PH_UPDATE};
+use crate::critter_family::{fixed_steps, pitch_q12, CritterFamily};
+use crate::fsm3::{Block, Env, Tree, DIRTY_FACING, DIRTY_VEL, PH_FIXED, PH_UPDATE, SOUND_ONE_SHOT};
 use hk_format::fsm3::{Bank, ENT_HERO};
 
 include!("../../../data/aspid_fsm3.rs");
@@ -83,6 +86,8 @@ pub struct AspidFsm {
     anim_left: u16,
     /// Ticks since `Fire Long` started (0xffff: it is not playing).
     fire_long: u16,
+    /// The pitch of the Spitter's own AudioSource (Q16.16) as SetAudioPitch left it.
+    pitch: i32,
 }
 
 impl AspidFsm {
@@ -100,6 +105,7 @@ impl AspidFsm {
             graph,
             anim_left: 0xffff,
             fire_long: 0xffff,
+            pitch: crate::ONE,
         };
         let mut env = Env::new();
         env.set_points(points(graph));
@@ -178,6 +184,7 @@ impl AspidFsm {
         env.vel = self.velocity;
         env.facing = self.facing;
         env.anim_left = self.anim_left;
+        env.pitch = self.pitch;
         env.clips = family.env_clips;
         env.can_see_hero = senses.can_see_hero;
         env.in_alert_range = senses.in_alert_range;
@@ -198,6 +205,7 @@ impl AspidFsm {
             tree.step(PH_UPDATE);
         }
         self.anim_left = env.anim_left;
+        self.pitch = env.pitch;
         // The clip the tick ends on (a later play replaces an earlier one on the same animator).
         let last = env.plays[..env.play_count as usize].iter().rev().find_map(|&(id, from)| {
             let slot = family.clips.iter().position(|c| *c == id)?;
@@ -225,6 +233,12 @@ impl AspidFsm {
                 psx_math::int32::mul_div_i32(dx, s.speed, length as i32),
                 psx_math::int32::mul_div_i32(dy, s.speed, length as i32),
             ]));
+        }
+        if env.sound & SOUND_ONE_SHOT != 0 {
+            if let Some(clip) = family.sound(env.one_shot) {
+                let p = pitch_q12(self.pitch);
+                out.push(Action::Sound(clip, [p, p]));
+            }
         }
         out
     }
@@ -297,6 +311,12 @@ mod tests {
         for (t, _) in &shots {
             let started = seen.iter().rev().find(|(u, x)| u <= t && *x == Action::Play(Clip::FireLong, 0)).expect("Fire Long");
             assert_eq!(t - started.0, u32::from(FIRE_TRIGGER_TICKS), "{t}");
+        }
+        // Each shot comes with `Fire`'s AudioPlay of spitter_spit, at the pitch `Alert` set on the source (1.2).
+        let sounds: Vec<_> = seen.iter().filter_map(|(t, x)| if let Action::Sound(c, p) = x { Some((*t, *c, *p)) } else { None }).collect();
+        assert_eq!(sounds.len(), shots.len());
+        for ((t, clip, pitch), (u, _)) in sounds.iter().zip(&shots) {
+            assert_eq!((*t, *clip, *pitch), (*u, "spitter_spit", [4915, 4915]));
         }
         a.die();
         assert_eq!(a.phase(), Phase::Dead);

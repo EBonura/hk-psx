@@ -8,7 +8,7 @@
 //! `data/<table>_fsm3.rs`, and per row `data/<name>3_names.txt`, `data/<name>3_families.txt`. Every bank of a row must give its
 //! events, clip names and states the ids the first does.
 use crate::cook3::{cook_tree_in, write_families_pub, write_names_pub, Cooked};
-use crate::enemy_family::{children, hierarchy, records};
+use crate::enemy_family::{children, hierarchy, named_clips, records};
 use hk_format::fsm3::Bank;
 use hk_unity::scene::Scene;
 use hk_unity::{Source, Value};
@@ -129,6 +129,8 @@ pub fn cook_critters(root: &std::path::Path) -> Result<()> {
         let mut banks: Vec<Cooked> = vec![];
         let mut offsets: Vec<usize> = vec![];
         let mut finite: Option<Vec<Option<u16>>> = None;
+        // `(string id, AudioClip name)` of the clips the trees name (CritterFamily::sounds), the same for every placement.
+        let mut sounds: Option<Vec<(u32, String)>> = None;
         for ((scene, id), (file, gid)) in &selected {
             if !scenes.contains_key(file) {
                 scenes.insert(file.clone(), Scene::new(&source, file).map_err(|e| e.to_string())?);
@@ -147,6 +149,16 @@ pub fn cook_critters(root: &std::path::Path) -> Result<()> {
             let refs: Vec<(i64, &Value)> = trees.iter().map(|(g, f)| (*g, f)).collect();
             let hier = hierarchy(sc, *gid).map_err(|e| format!("{name} {scene}:{id}: {e}"))?;
             let cooked = cook_tree_in(&refs, None, &[], Some(&hier)).map_err(|e| format!("{name} {scene}:{id}: {e}"))?;
+            // A reference's file id is its scene's, so the string ids are compared, not the references.
+            let mut named: Vec<(u32, String)> = named_clips(sc, &trees)?
+                .into_iter()
+                .filter_map(|(key, clip)| cooked.string_id(&key).map(|i| (i, clip)))
+                .collect();
+            named.sort();
+            if sounds.as_ref().is_some_and(|s| *s != named) {
+                return Err(format!("{name} {scene}:{id}: the trees' AudioClips differ from the first placement's").into());
+            }
+            sounds = Some(named);
             let set = match table.point_sets.iter().position(|p| *p == cooked.points) {
                 Some(i) => i,
                 None => {
@@ -210,7 +222,10 @@ pub fn cook_critters(root: &std::path::Path) -> Result<()> {
         writeln!(table.consts, "pub const RUNTIME_{}:usize={runtime};", name.to_uppercase())?;
         writeln!(
             table.families,
-            "    CritterFamily {{ name: \"{name}\", interpreter: {interpreter}, events: {events:?}, clips: {clips:?}, env_clips: {env_clips:?}, states: {states:?}, trigger_fsm: {trigger_fsm} }},"
+            "    CritterFamily {{ name: \"{name}\", interpreter: {interpreter}, events: {events:?}, clips: {clips:?}, env_clips: {env_clips:?}, states: {states:?}, trigger_fsm: {trigger_fsm}, sounds: &{:?} }},",
+            // Only a row whose adapter presents its sounds carries the names (`sounds` true): the rest would be resident
+            // strings nothing reads.
+            if row["sounds"].as_bool().unwrap_or(false) { sounds.unwrap_or_default() } else { vec![] }
         )?;
         let label = format!("{name}3");
         write_names_pub(root, &label, first).map_err(|e| e.to_string())?;

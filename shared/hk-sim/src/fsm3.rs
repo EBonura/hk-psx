@@ -195,6 +195,10 @@ pub struct Env {
     pub audio_clip: u32,
     /// The clip AudioPlay played as a one-shot (a cooked string id), with `SOUND_ONE_SHOT`.
     pub one_shot: u32,
+    /// The clip AudioPlayerOneShot picked (a cooked string id, `NO_PLAY`: none) and its player's pitch range (pitchMin,
+    /// pitchMax; Q16.16), with `SOUND_STARTLE`. The pitch is not drawn here: the tree's generator is left to its own draws.
+    pub player_clip: u32,
+    pub player_pitch: [i32; 2],
     /// SetCircleCollider switched the actor's circle collider (`COLLIDER_*`).
     pub collider: u8,
     /// Switches the actions threw on the actor this step (`SW_*`): its MeshRenderer, its Collider2D, its Rigidbody2D's
@@ -278,6 +282,8 @@ pub struct Env {
     pub forced_wait: [i32; 24],
 }
 pub const NO_PLAY: u32 = u32::MAX;
+/// `AudioPlayerOneShot`: a pooled player plays one of the action's clips (`Env::player_clip`, `Env::player_pitch`). The
+/// Vengefly's startle cry was its first user, hence the name.
 pub const SOUND_STARTLE: u8 = 1;
 /// `AudioPlaySimple`: a one-shot on the actor's own audio source.
 pub const SOUND_SIMPLE: u8 = 2;
@@ -473,6 +479,8 @@ impl Env {
             geo: [-1; 3],
             volume: -1,
             one_shot: 0,
+            player_clip: NO_PLAY,
+            player_pitch: [0; 2],
             collider: 0,
             sprite_scale: [crate::ONE; 2],
             trigger_frame: false,

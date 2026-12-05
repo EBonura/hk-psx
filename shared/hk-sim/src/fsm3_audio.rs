@@ -7,9 +7,7 @@ use hk_format::fsm3::ops::audio;
 #[inline(never)]
 pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     if op == audio::AUDIO_PLAYER_ONE_SHOT {
-        // AudioPlayerOneShot: the Vengefly's startle cry is its only user.
-        c.env().sound |= SOUND_STARTLE;
-        r_stateless(c.flags)
+        one_shot(c)
     } else if op == audio::AUDIO_PLAY_SIMPLE {
         // AudioPlaySimple [gameObject, volume, oneShotClip]: a one-shot on the actor's own source; a named clip (a cooked
         // string id) rides in `Env::one_shot`, which the adapter reads with `SOUND_SIMPLE`.
@@ -84,6 +82,32 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     } else {
         R_CONT
     }
+}
+
+/// AudioPlayerOneShot [audioPlayer, spawnPoint, audioClips[], weights[], pitchMin, pitchMax, volume, delay, store]: a pooled
+/// player plays one of the clips (DoPlayRandomClip, IL). One clip is played as it is; of several, GetRandomWeightedIndex
+/// picks one (a fall-through plays none). The clip and the pitch range ride in `Env::player_clip` and `Env::player_pitch`
+/// with `SOUND_STARTLE`; the adapter draws the pitch. The volume and the delay are not kept (every light-tier user plays at
+/// once at volume 1).
+#[inline(never)]
+fn one_shot(c: &mut Ctx<'_, '_>) -> u16 {
+    let (n, clips) = c.array(2);
+    let pick = if n > 1 {
+        let (_, weights) = c.array(3);
+        c.weighted_index(weights, n)
+    } else {
+        (n == 1).then_some(0)
+    };
+    let clip = match pick {
+        Some(i) => c.value_of(c.array_word(clips, i), false) as u32,
+        None => crate::fsm3::NO_PLAY,
+    };
+    let pitch = [c.fixed(4), c.fixed(5)];
+    let e = c.env();
+    e.player_clip = clip;
+    e.player_pitch = pitch;
+    e.sound |= SOUND_STARTLE;
+    r_stateless(c.flags)
 }
 
 /// AudioPlayerOneShotSingle [audioPlayer, spawnPoint, audioClip, pitchMin, pitchMax, volume, delay, store]: a pooled player

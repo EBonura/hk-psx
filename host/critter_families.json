@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Critter families on the HKFSM03 kernel (shared/hk-sim pigeon_fsm.rs, hatcher_fsm.rs, aspid_fsm.rs, fat_fly_fsm.rs, acid_flyer_fsm.rs, mosquito_fsm.rs; host/hk-fsm critter.rs). A row names the controller kind whose placements it takes, the FSMs of the placement's tree (`on`: the child GameObject, empty for the root) in bank order, the tree clips that stand for the controller's clips (in the adapter's order), the events the adapter hands the tree and the states of the first FSM it reads (in its order), the child whose trigger volume is the hero's (`trigger_on`, null: none), the generated table the row's banks go to (`table`: data/<table>_fsm3.rs, `critter` unless named), and the switch: with `interpreter` true a dev build (feature dev-ram-8m) runs the tree instead of the hand-written controller. `every` on an FSM entry takes each FSM of that name on the object, in component order (the Acid Flyer's lead Tween).",
+  "note": "Critter families on the HKFSM03 kernel (shared/hk-sim pigeon_fsm.rs, hatcher_fsm.rs, aspid_fsm.rs, fat_fly_fsm.rs, acid_flyer_fsm.rs, mosquito_fsm.rs; host/hk-fsm critter.rs). A row names the controller kind whose placements it takes, the FSMs of the placement's tree (`on`: the child GameObject, empty for the root) in bank order, the tree clips that stand for the controller's clips (in the adapter's order), the events the adapter hands the tree and the states of the first FSM it reads (in its order), the child whose trigger volume is the hero's (`trigger_on`, null: none), the generated table the row's banks go to (`table`: data/<table>_fsm3.rs, `critter` unless named), and the switch: with `interpreter` true a dev build (feature dev-ram-8m) runs the tree instead of the hand-written controller. `every` on an FSM entry takes each FSM of that name on the object, in component order (the Acid Flyer's lead Tween). `sounds` true carries the names of the AudioClips the trees name (CritterFamily::sounds), for a row whose adapter presents its sounds.",
   "families": [
     {
       "name": "pigeon",
@@ -63,7 +63,8 @@
         "Fire"
       ],
       "trigger_on": "Alert Range New",
-      "interpreter": true
+      "interpreter": true,
+      "sounds": true
     },
     {
       "name": "hatcher_baby",
@@ -120,7 +121,8 @@
         "Fire Dribble"
       ],
       "trigger_on": "Unalert Range",
-      "interpreter": true
+      "interpreter": true,
+      "sounds": true
     },
     {
       "name": "fat_fly",

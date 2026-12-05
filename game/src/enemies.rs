@@ -1059,8 +1059,18 @@ fn fsm_clip_event(clip: &str) -> Option<u8> {
         "plant_turret_emerge" => sfx::PLANT_TURRET_EMERGE,
         "plant_turret_spit" => sfx::PLANT_TURRET_SPIT,
         "acid_walker_walk_loop" => sfx::ACID_WALKER_WALK_LOOP,
+        "hatcher_give_birth" => sfx::HATCHER_GIVE_BIRTH,
+        "spitter_spit" => sfx::ASPID_SPIT,
         _ => return None,
     })
+}
+/// A one-shot a critter family's tree played (`hatcher::Action::Sound`, `aspid::Action::Sound`): the scene sound of the
+/// AudioClip it names, from `at`, at a pitch drawn in the range (Q12). A clip with no row is silent.
+#[inline(never)]
+fn critter_sound(clip: &str, pitch: [u16; 2], at: [i32; 2]) {
+    if let Some(event) = fsm_clip_event(clip) {
+        crate::scene_sfx::play_at_pitch(event, at, u32::from(pitch[0]), u32::from(pitch[1]));
+    }
 }
 /// The last actor whose contact took masks: its source id, and 1 when it is a Moss Walker (walk-moss-walker-tree).
 #[no_mangle]
@@ -7211,12 +7221,13 @@ impl Actor {
             in_unalert_range: in_unalert && clear,
             sight_clear: clear,
         };
-        let actions = if !enabled {
-            hk_sim::aspid::Actions::new()
+        // The tree plays `Fire`'s sound itself (`Action::Sound`); for the controller its caller does.
+        let (actions, tree) = if !enabled {
+            (hk_sim::aspid::Actions::new(), false)
         } else if let Some(actions) = aspid_tree_tick(aspid, pos, context, clear, in_alert, in_unalert) {
-            actions
+            (actions, true)
         } else {
-            aspid.controller.tick(senses)
+            (aspid.controller.tick(senses), false)
         };
         let ActorController::Aspid {
             shot_clip,
@@ -7234,9 +7245,11 @@ impl Actor {
                 }
                 Action::Facing(f) => self.walk.direction = f,
                 Action::Fire(velocity) => {
-                    // `spitter` Fire's one shot and its sound (the Fat Fly throws the same
-                    // bullet with a sound of its own, which no bank carries yet).
-                    crate::scene_sfx::play(crate::scene_sfx::ASPID_SPIT);
+                    // `spitter` Fire's one shot and, for the controller, its sound (the Fat Fly
+                    // throws the same bullet with a sound of its own, which no bank carries yet).
+                    if !tree {
+                        crate::scene_sfx::play(crate::scene_sfx::ASPID_SPIT);
+                    }
                     emit(RunnerEvent {
                         scene: self.scene,
                         source_id: self.source_id,
@@ -7251,6 +7264,7 @@ impl Actor {
                         },
                     })
                 }
+                Action::Sound(clip, pitch) => critter_sound(clip, pitch, pos),
                 Action::Velocity(_) => {}
             }
         }
@@ -7342,15 +7356,18 @@ impl Actor {
             alert_range: in_alert && clear,
             cage_children: context.cage_children,
         };
-        // Its AudioSource loops `hatcher_fly_loop`; `Fire` plays `hatcher_give_birth` as it releases a baby.
+        // Its AudioSource loops `hatcher_fly_loop`; `Fire` plays `hatcher_give_birth` as it releases a baby: the tree asks
+        // for it (`Action::Sound`, at its player's drawn pitch), the controller's caller plays it with the release.
         crate::scene_sfx::loop_near(crate::scene_sfx::HATCHER_FLY_LOOP, [self.x, self.y], 4096, 4096);
-        let actions = match hatcher_tree_tick(hatcher, pos, context, in_alert) {
-            Some(actions) => actions,
-            None => hatcher.controller.tick(senses),
+        let (actions, tree) = match hatcher_tree_tick(hatcher, pos, context, in_alert) {
+            Some(actions) => (actions, true),
+            None => (hatcher.controller.tick(senses), false),
         };
         for action in actions.iter() {
             if let Action::Release { .. } = action {
-                crate::scene_sfx::play_at(crate::scene_sfx::HATCHER_GIVE_BIRTH, [self.x, self.y]);
+                if !tree {
+                    crate::scene_sfx::play_at(crate::scene_sfx::HATCHER_GIVE_BIRTH, [self.x, self.y]);
+                }
             }
             match action {
                 Action::Play(clip, tick) => {
@@ -7365,6 +7382,7 @@ impl Actor {
                     facing: self.walk.direction,
                     kind: RunnerEventKind::Release { velocity },
                 }),
+                Action::Sound(clip, pitch) => critter_sound(clip, pitch, [self.x, self.y]),
                 Action::Velocity(_) => {}
             }
         }

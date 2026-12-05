@@ -16,6 +16,22 @@ pub struct CritterFamily {
     pub states: [u8; 8],
     /// The FSM whose trigger volume is the hero's (255: none).
     pub trigger_fsm: u8,
+    /// `(string id, AudioClip name)` of the clips the trees' actions name: the guest maps the name to its scene sound.
+    pub sounds: &'static [(u32, &'static str)],
+}
+
+impl CritterFamily {
+    /// The name of the AudioClip string `string` names, if it names one of the family's.
+    #[inline(never)]
+    pub fn sound(&self, string: u32) -> Option<&'static str> {
+        self.sounds.iter().find(|s| s.0 == string).map(|s| s.1)
+    }
+}
+
+/// A Q16.16 pitch as the Q12 scale the guest's sounds take.
+#[inline(always)]
+pub(crate) fn pitch_q12(pitch: i32) -> u16 {
+    (pitch >> 4).clamp(0, u16::MAX as i32) as u16
 }
 
 /// The 50 Hz fixed steps that fall in this 60 Hz tick (five ticks hold four), from the owed count.

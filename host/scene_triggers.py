@@ -20,12 +20,16 @@ when its shape is not the one written down here:
   sets `Activated` (a PersistentBoolItem). Type 0 wakes on the ground at the marker,
   type 1 asleep on the bench there.
 * Elderbug's two `Detect Hero` ranges (Town `Elderbug/Ranges`): `Turn Range`
-  turns him to the Knight and calls out once (`elderbugFirstCall`), `Call Range`
+  turns him to the Knight (`In` plays `Turn Left`, `Out` `Turn Right`, the clips
+  host/npc_sources.py cooks into his turn slots) and calls out once
+  (`elderbugFirstCall`), `Call Range`
   sets PlayerData `elderbug` to 1 and reaches out when the Knight walks past him
   before they have met.
 
 Beside the rows: every RestBench's `Prompt Marker` point (its `Bench Control`
-`In Range` raises `ShowPromptMarker` with the label `Rest` there), and the opening
+`In Range` raises `ShowPromptMarker` with the label `Rest` there), its glow (the
+`Detect Range` child's `Detect Hero` FSM eases its `Light` and `Lit` children's
+material colour as the Knight comes and goes, `bench_glow`), and the opening
 gameplay credits over Tutorial_01 (`Credits` / `tutorial_credits`, an Animator
 that fades seven TextMeshPro lines in and out once, keyed on PlayerData
 `openingCreditsPlayed`), as cards with their fade times.
@@ -197,8 +201,20 @@ def elderbug_ranges(sc, npc_gid):
         need = ('elderbugFirstCall', 'visitedCrossroads') if kind == KIND_TURN else ('elderbug', 'metElderbug', 'visitedCrossroads')
         if any(n not in text for n in need):
             raise ValueError(f'{name} no longer reads {need}')
-        rows.append({'kind': kind, 'bounds': _trigger_box(sc, gid), 'a': 0, 'b': 0, 'c': 0, 'gate': (GATE_NONE, 0),
+        # The Turn Range row carries the NPC it turns (`a`, the object id world::Npc keys him by, so the guest draws
+        # the pose on that NPC only) and his x (`b`), which Conversation Control's `Check Direction 2` measures the
+        # Knight against as the talk ends.
+        a, b = (npc_gid, _q(sc.point(npc_gid)[0])) if kind == KIND_TURN else (0, 0)
+        rows.append({'kind': kind, 'bounds': _trigger_box(sc, gid), 'a': a, 'b': b, 'c': 0, 'gate': (GATE_NONE, 0),
                      'name': name, 'persistent': False})
+    # As a talk ends `Check Direction 2` faces him to the Knight: `Face Right` plays `Idle`, `Face Left` plays `Turn Left`
+    # from frame 4, its loop section's start (game/src/scene_triggers.rs `turn_pose`).
+    states = {s['name']: s for s in npcs._fsms(sc, npc_gid)['Conversation Control'][1]['states']}
+    face = {s: [(k, _plain(a.get('clipName', a.get('frame')))) for k, a in _actions(states[s])
+                if k in ('Tk2dPlayAnimation', 'Tk2dPlayFrame')] for s in ('Face Right', 'Face Left')}
+    if face != {'Face Right': [('Tk2dPlayAnimation', 'Idle')],
+                'Face Left': [('Tk2dPlayAnimation', 'Turn Left'), ('Tk2dPlayFrame', 4)]}:
+        raise ValueError(f'Elderbug faces the Knight with {face}')
     return rows
 
 
@@ -218,6 +234,152 @@ def bench_markers(sc, scene_id):
         mx, my = sc.point(kids[0])[:2]
         out.append({'scene': scene_id, 'seat': [x, y], 'marker': [mx, my]})
     return out
+
+
+# ------------------------------------------------------------ bench glow
+
+GLOW_MEMBERS = ('Light', 'Lit')
+GLOW_EMITTERS = ('Particle B', 'Particle F')
+# EaseFsmAction.EaseType: `linear` follows the 21 easeIn/Out curves.
+EASE_LINEAR = 21
+
+
+def _colors(state, index):
+    """An action's FsmColor parameters (`EaseColor` `toValue`, which focus.action_fields does not decode) as
+    ((r, g, b, a), uses a variable) by name: four floats, then the variable flag and name."""
+    d = state['actionData']
+    names = d['actionNames']
+    start = d['actionStartIndex'][index]
+    end = d['actionStartIndex'][index + 1] if index + 1 < len(names) else len(d['paramName'])
+    out = {}
+    for k in range(start, end):
+        if d['paramDataType'][k] == 25:
+            pos = d['paramDataPos'][k]
+            raw = bytes(d['byteData'][pos:pos + 17])
+            out[d['paramName'][k]] = (struct.unpack('<4f', raw[:16]), raw[16] != 0)
+    return out
+
+
+def _eases(state):
+    """One state's `Detect Hero` actions as {member: (seconds, ease type, target alpha)}, each a GetMaterialColor /
+    EaseColor / SetMaterialColor run on one member's `_Color`, and {emitter: rate} from its SetParticleEmissionRate."""
+    d = state['actionData']
+    enabled = [i for i, n in enumerate(d['actionNames']) if d['actionEnabled'][i]]
+    acts = _actions(state)
+    eases, rates = {}, {}
+    for n, (kind, f) in enumerate(acts):
+        if kind == 'EaseColor':
+            get, put = acts[n - 1], acts[n + 1]
+            if get[0] != 'GetMaterialColor' or put[0] != 'SetMaterialColor':
+                raise ValueError('EaseColor not between GetMaterialColor and SetMaterialColor')
+            member = get[1]['gameObject']['gameObject']['name']
+            if put[1]['gameObject']['gameObject']['name'] != member or not put[1]['everyFrame'] \
+                    or any(_plain(a['namedColor']) != '_Color' or _plain(a['materialIndex']) != 0 for a in (get[1], put[1])):
+                raise ValueError(f'EaseColor on {member} does not set its own _Color')
+            colors = _colors(state, enabled[n])
+            (r, g, b, a), variable = colors['toValue']
+            if variable or (r, g, b) != (1.0, 1.0, 1.0) or _plain(f['reverse']) or f['realTime'] \
+                    or not f['delay']['useVariable'] or not f['speed']['useVariable']:
+                raise ValueError(f'EaseColor on {member} is not a plain white fade')
+            ease = struct.unpack('<i', bytes(d['byteData'][d['paramDataPos'][_param(d, enabled[n], 'easeType')]:][:4]))[0]
+            eases[member] = (_plain(f['time']), ease, a)
+        elif kind == 'SetParticleEmissionRate':
+            rates[f['gameObject']['gameObject']['name']] = _plain(f['emissionRate'])
+    return eases, rates
+
+
+def _param(d, index, name):
+    names = d['actionNames']
+    start = d['actionStartIndex'][index]
+    end = d['actionStartIndex'][index + 1] if index + 1 < len(names) else len(d['paramName'])
+    return next(k for k in range(start, end) if d['paramName'][k] == name)
+
+
+def bench_glow(source, sc, gid, scene_id):
+    """A RestBench's `Detect Range` / `Detect Hero`: `Idle` (the Knight away, entered from `Init` as the scene loads)
+    and `Close` (inside) each ease the `_Color` of its `Light` and `Lit` children over the same time, linearly, to a
+    white of their own alpha, and set its `Particle B` / `Particle F` emission rates.
+
+    Sprites/Default multiplies the material colour into the renderer's, which the cook bakes into the texture
+    (cook.py `scenery_texture`), so each member's alpha is a gain of its cooked draw: the material's own at load
+    (refused unless white), then the state's target. Light rests at 0.37 of its authored 0.37 and lights to it.
+    """
+    import npcs
+    kids = [g for g in npcs._descendants(sc, gid) if sc.gos[g]['m_Name'] == 'Detect Range']
+    if len(kids) != 1 or not sc.active(kids[0]):
+        raise ValueError(f'{len(kids)} Detect Range children')
+    fsm = npcs._fsms(sc, kids[0])['Detect Hero'][1]
+    states = {st['name']: st for st in fsm['states']}
+    shape = {name: [(t['fsmEvent']['name'], t['toState']) for t in st['transitions']] for name, st in states.items()}
+    if fsm['startState'] != 'Init' or shape != {'Init': [('FINISHED', 'Idle')], 'Idle': [('ENTER', 'Close')],
+                                                  'Close': [('EXIT', 'Idle')]}:
+        raise ValueError(f'Detect Hero runs {fsm["startState"]} {shape}')
+    found = [_plain(f['childName']) for k, f in _actions(states['Init']) if k == 'FindChild']
+    if sorted(found) != sorted(GLOW_MEMBERS + GLOW_EMITTERS):
+        raise ValueError(f'Detect Hero finds {found}')
+    for name in ('Idle', 'Close'):
+        triggers = [f for k, f in _actions(states[name]) if k == 'Trigger2dEvent']
+        if [f['sendEvent'] for f in triggers] != ['ENTER' if name == 'Idle' else 'EXIT'] \
+                or triggers[0]['collideTag']['useVariable'] != 1:
+            raise ValueError(f'{name} listens for {[f["sendEvent"] for f in triggers]}')
+    out_ease, out_rates = _eases(states['Idle'])
+    in_ease, in_rates = _eases(states['Close'])
+    times = {e[0] for e in list(out_ease.values()) + list(in_ease.values())}
+    if set(out_ease) != set(GLOW_MEMBERS) or set(in_ease) != set(GLOW_MEMBERS) or len(times) != 1 \
+            or any(e[1] != EASE_LINEAR for e in list(out_ease.values()) + list(in_ease.values())):
+        raise ValueError(f'Detect Hero eases {out_ease} / {in_ease}, not one linear fade of {GLOW_MEMBERS}')
+    children = {sc.gos[g]['m_Name']: g for g in npcs._descendants(sc, gid)}
+    members = []
+    for name in GLOW_MEMBERS:
+        renderers = [(i, t) for i, (typ, t) in sc.objects.items()
+                     if typ == 'SpriteRenderer' and t['m_GameObject']['m_PathID'] == children.get(name)]
+        if len(renderers) != 1 or len(renderers[0][1]['m_Materials']) != 1:
+            raise ValueError(f'{name} is not one single-material sprite')
+        i, t = renderers[0]
+        material = source.read(source.ref(sc.file, t['m_Materials'][0]))
+        colors = material['m_SavedProperties']['m_Colors']
+        color = dict(colors).get('_Color') if isinstance(colors, list) else colors.get('_Color')
+        if color is None or (color['r'], color['g'], color['b']) != (1.0, 1.0, 1.0):
+            raise ValueError(f'{name} material _Color {color} is not white')
+        gain = lambda a: max(0, min(128, round(a * 128)))
+        members.append({'name': name, 'renderer': sc.sid(i), 'load': gain(color['a']),
+                        'out': gain(out_ease[name][2]), 'in': gain(in_ease[name][2])})
+    return {'scene': scene_id, 'bench': sc.gos[gid]['m_Name'], 'detect_range': sc.sid(kids[0]),
+            'bounds': _trigger_box(sc, kids[0]), 'fade_ticks': max(1, round(times.pop() * TICKS)),
+            'members': members, 'emitter_rates': {'away': out_rates, 'close': in_rates}}
+
+
+def bench_glows(source, sc, scene_id, refused, scene_name):
+    out = []
+    for _sid, (typ, tree) in sorted(sc.objects.items()):
+        if typ != 'RestBench':
+            continue
+        gid = tree['m_GameObject']['m_PathID']
+        if not sc.active(gid):
+            continue
+        try:
+            out.append(bench_glow(source, sc, gid, scene_id))
+        except (ValueError, KeyError) as error:
+            refused.append({'scene': scene_name, 'object': f'{sc.gos[gid]["m_Name"]} glow', 'error': str(error)})
+    return out
+
+
+def glow_draws(report, glows):
+    """(catalogue slot, glow, member, draw) for every view drawing a glow member, by slot: the draws whose source is
+    the member's renderer, as host/lift.py binds a lift's."""
+    rows = []
+    for slot, region in enumerate(report['regions']):
+        mine = [(g, glow) for g, glow in enumerate(glows) if glow['scene'] == region['scene_id']]
+        if not mine:
+            continue
+        sources = [d['source'] for d in json.loads(
+            (ROOT / f'data/regions/region-{region["chunk_id"]:03}/scene.json').read_text())['draws']]
+        if len(sources) != region['draws']:
+            raise ValueError(f'view {region["chunk_id"]} draw provenance count mismatch')
+        for g, glow in mine:
+            for m, member in enumerate(glow['members']):
+                rows.extend((slot, g, m, d) for d, source in enumerate(sources) if source == member['renderer'])
+    return rows
 
 
 # ------------------------------------------------------------ opening credits
@@ -340,7 +502,7 @@ def opening_credits(source, sc):
 def survey(source, report):
     from scene import Scene
     import activation
-    rows, refused, benches, credits = [], [], [], None
+    rows, refused, benches, credits, glows = [], [], [], None, []
     for entry in report['scenes']:
         sc = Scene(source, entry['file'])
         scene_id = entry['scene_id']
@@ -370,14 +532,15 @@ def survey(source, report):
             local += 1 if row['persistent'] else 0
             rows.append(row)
         benches.extend(bench_markers(sc, scene_id))
+        glows.extend(bench_glows(source, sc, scene_id, refused, entry['scene_name']))
         if entry['scene_name'] == CREDITS_SCENE:
             credits = {'scene': scene_id, 'cards': opening_credits(source, sc)}
     if credits is None:
         raise ValueError('Tutorial_01 is not admitted: no opening credits')
-    return rows, refused, benches, credits
+    return rows, refused, benches, credits, glows
 
 
-def rust(rows, benches, credits):
+def rust(rows, benches, credits, glows, glow_rows):
     gate_name = {GATE_NONE: 'Gate::None', GATE_FIELD: 'Gate::Field({})', GATE_VISITED: 'Gate::Visited(crate::title_card::{})',
                  GATE_MET_ELDERBUG: 'Gate::MetElderbug'}
     out = ['// Generated by host/scene_triggers.py from the source scenes.',
@@ -392,6 +555,16 @@ def rust(rows, benches, credits):
     for m in benches:
         out.append(f'BenchMarker{{scene:{m["scene"]},seat_x:{_q(m["seat"][0])},marker:[{_q(m["marker"][0])},{_q(m["marker"][1])}]}},')
     out.append('];')
+    out.append(f'pub static BENCH_GLOWS:[BenchGlow;{len(glows)}]=[')
+    for g in glows:
+        b = ','.join(str(_q(v)) for v in g['bounds'])
+        gains = ','.join(f'[{m["load"]},{m["out"]},{m["in"]}]' for m in g['members'])
+        out.append(f'BenchGlow{{scene:{g["scene"]},bounds:[{b}],fade_ticks:{g["fade_ticks"]},gains:[{gains}]}},')
+    out.append('];')
+    out.append('/// (catalogue slot, glow, member, draw), by slot.')
+    out.append(f'pub static GLOW_DRAWS:[(u16,u8,u8,u16);{len(glow_rows)}]=[')
+    out.extend(f'({s},{g},{m},{d}),' for s, g, m, d in glow_rows)
+    out.append('];')
     out.append(f'pub const CREDITS_SCENE:usize={credits["scene"]};')
     out.append(f'pub static CREDIT_CARDS:[CreditCard;{len(credits["cards"])}]=[')
     for c in credits['cards']:
@@ -405,7 +578,8 @@ def rust(rows, benches, credits):
 def main():
     from source import Source
     report = json.loads((ROOT / 'data/regions.json').read_text())
-    rows, refused, benches, credits = survey(Source(), report)
+    rows, refused, benches, credits, glows = survey(Source(), report)
+    glow_rows = glow_draws(report, glows)
     for want in ('REMINDER ATTACK', 'REMINDER JUMP', 'REMINDER INTERACT'):
         if not any(r.get('event') == want for r in rows):
             raise ValueError(f'no {want} trigger cooked: {refused}')
@@ -413,19 +587,27 @@ def main():
         raise ValueError(f'Town respawn triggers or Elderbug ranges missing: {refused}')
     if any(r['local'] != 0xFF and r['local'] >= 1024 for r in rows):
         raise ValueError('persistent trigger local id past the store layout')
-    (ROOT / 'data/scene_triggers.rs').write_text(rust(rows, benches, credits))
+    if not glows or any(len(g['members']) != len(GLOW_MEMBERS) for g in glows):
+        raise ValueError(f'no bench glow cooked: {refused}')
+    (ROOT / 'data/scene_triggers.rs').write_text(rust(rows, benches, credits, glows, glow_rows))
     (ROOT / '.hkpsx/scene-triggers.json').write_text(json.dumps({
         'rows': rows, 'refused': refused, 'bench_markers': benches, 'credits': credits,
+        'bench_glows': glows, 'glow_draws': glow_rows,
         'limitations': [
             'Reminder boxes test the hero body against the trigger box only (Trigger2dEvent on any collider of the hero)',
-            'Elderbug: the first-call and walked-past voices and their PlayerData play; his Turn Left/Right, Idle Left, '
-            'Reach and Reach To Idle clips (about 21 new sprites) are not cooked, so he stays in Idle',
+            'Elderbug: the first-call and walked-past voices and their PlayerData play, and Turn Range turns him '
+            '(Turn Left / Turn Right, and Conversation Control\'s Face Left / Face Right as a talk ends); Call Range\'s '
+            'Reach and Reach To Idle clips are not cooked, so he does not reach out',
             'The interact reminders listen for an entry (Trigger2dEvent ENTER): a Knight already inside when Town\'s '
             'title wait ends gets no reminder until he leaves and comes back, as in the source',
             'Crossroads_ShamanTemple Death Respawn Trigger 1 is refused: its collider is off until shaman > 5 (Trigger Activate), which the first part never reaches',
             'Opening credits: drawn in the panel font at one size; the original sets the small line smaller',
+            'Bench glow: Light and Lit fade through their draw\'s gain, which is an alpha fade for additive (soft) texels '
+            'and darkens opaque ones on the way out; Particle B and Particle F (10 and 5 a second while the Knight is '
+            'in range) are not raised',
         ]}, indent=1, default=str) + '\n')
-    print(f'{len(rows)} scene triggers, {len(refused)} refused, {len(benches)} bench markers, '
+    print(f'{len(glows)} bench glows over {len(glow_rows)} draws, '
+          f'{len(rows)} scene triggers, {len(refused)} refused, {len(benches)} bench markers, '
           f'{len(credits["cards"])} credit cards', flush=True)
 
 

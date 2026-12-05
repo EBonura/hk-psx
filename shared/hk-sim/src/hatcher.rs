@@ -87,16 +87,19 @@ pub enum Action {
         position: [i32; 2],
         velocity: [i32; 2],
     },
+    /// A one-shot the tree played (hatcher_fsm: `Fire`'s AudioPlayerOneShot): the AudioClip's name and the pitch range
+    /// its player draws in (Q12, low and high). The controller never asks it; its caller plays the release's sound.
+    Sound(&'static str, [u16; 2]),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Actions {
-    values: [Option<Action>; 4],
+    values: [Option<Action>; 5],
     count: u8,
 }
 impl Actions {
     pub(crate) const fn new() -> Self {
         Self {
-            values: [None; 4],
+            values: [None; 5],
             count: 0,
         }
     }

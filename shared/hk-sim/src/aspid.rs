@@ -62,6 +62,10 @@ pub enum Action {
     Facing(i32),
     /// Spawn the shot at the actor with this Q16 velocity.
     Fire([i32; 2]),
+    /// A one-shot the tree played (aspid_fsm: `Fire`'s AudioPlay on the Spitter's own source): the AudioClip's name and
+    /// the pitch range (Q12, low and high; the source's pitch, so equal). The controller never asks it; its caller plays
+    /// the shot's sound.
+    Sound(&'static str, [u16; 2]),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Actions {
