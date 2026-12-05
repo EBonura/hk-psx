@@ -972,7 +972,9 @@ impl<'a> Tree<'a> {
                 PH_UPDATE => flags & F_UPDATE != 0,
                 PH_FIXED => flags & F_FIXED != 0,
                 PH_LATE => flags & F_LATE != 0,
-                _ => true,
+                // OnCollisionEnter2D/OnCollisionStay2D reach only the actions that override them; an everyFrame
+                // FloatSubtract or SetVelocity2d must not run a second time in the frame's contact callback.
+                _ => listens_to_contacts(fam, op),
             };
             if !done && wanted {
                 let mut c = Ctx { t: &mut *(self as *mut Self), f, flags, phase, index: i, ops: at + 2, at: lay };
@@ -1106,6 +1108,15 @@ impl<'a> Tree<'a> {
 }
 
 // ---- family dispatch ------------------------------------------------------------------
+
+/// The actions with a collision callback (family 5 CheckCollisionSide and its Enter twin, family 2 Collision2dEvent):
+/// the only ones a contact phase runs.
+#[inline(always)]
+fn listens_to_contacts(family: u8, op: u8) -> bool {
+    use hk_format::fsm3::ops::{ai, events};
+    (family == 5 && (op == ai::CHECK_COLLISION_SIDE || op == ai::CHECK_COLLISION_SIDE_ENTER))
+        || (family == 2 && op == events::COLLISION2D_EVENT)
+}
 
 /// A family whose module code is not written yet refuses its actions: the cook never emits one.
 #[inline(never)]
