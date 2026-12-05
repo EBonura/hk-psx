@@ -10,7 +10,8 @@
 //!   (`elderbugFirstCall`), and his `Call Range` sets
 //!   `elderbug` to 1 when the Knight walks on past him unmet, which his `Meeting Choice` reads.
 //!
-//! Beside them: each bench's `Rest` marker point and the opening gameplay credits over King's Pass
+//! Beside them: each bench's `Rest` marker point, its glow (`Detect Hero` eases its `Light` and `Lit` as the Knight
+//! comes and goes, `apply_glows`), and the opening gameplay credits over King's Pass
 //! (`tutorial_credits`, once, `openingCreditsPlayed`), and the Focus reminder the first hurt raises
 //! (Knight Damage `Check Focus Prompt`).
 
@@ -44,6 +45,15 @@ pub struct BenchMarker {
     pub seat_x: i32,
     pub marker: [i32; 2],
 }
+/// A RestBench's `Detect Range`, its fade, and per member (`Light`, `Lit`) the gain of its cooked draw at load, away
+/// (`Idle`) and close (`Close`).
+pub struct BenchGlow {
+    pub scene: usize,
+    pub bounds: [i32; 4],
+    pub fade_ticks: u16,
+    pub gains: [[u8; 3]; GLOW_MEMBERS],
+}
+pub const GLOW_MEMBERS: usize = 2;
 /// One card of the credits: the scene tick it starts lighting, is full, starts fading and is gone; its
 /// lines (a small line over a name, or a name alone).
 pub struct CreditCard {
@@ -69,6 +79,20 @@ const SEEN_FOCUS_TABLET: pd::Field = pd::find("seenFocusTablet");
 const _: () = assert!(SEEN_FOCUS_TABLET < pd::COUNT);
 const COUNT: usize = TRIGGERS.len();
 const _: () = assert!(COUNT <= 32);
+const GLOWS: usize = BENCH_GLOWS.len();
+
+/// One bench's `Detect Hero`: in `Close` or `Idle`, ticks into the state's ease and the gains it eases from.
+#[derive(Clone, Copy)]
+struct Glow {
+    inside: bool,
+    elapsed: u16,
+    from: [u8; GLOW_MEMBERS],
+}
+const GLOW_IDLE: Glow = Glow {
+    inside: false,
+    elapsed: 0,
+    from: [128; GLOW_MEMBERS],
+};
 
 struct State {
     scene: usize,
@@ -91,6 +115,7 @@ struct State {
     turn_held: bool,
     /// The `Turn Range` NPC was speaking last tick.
     turn_spoke: bool,
+    glows: [Glow; GLOWS],
 }
 const NO_TURN: u8 = u8::MAX;
 /// host/npc_sources.py `TURN_SLOTS`, after the idle and the two talk slots.
@@ -110,6 +135,7 @@ static mut STATE: State = State {
     turn_age: 0,
     turn_held: false,
     turn_spoke: false,
+    glows: [GLOW_IDLE; GLOWS],
 };
 fn state() -> &'static mut State {
     unsafe { &mut *(&raw mut STATE) }
@@ -202,7 +228,12 @@ pub fn tick(i: &Inputs) -> Option<Respawn> {
             turn_age: 0,
             turn_held: false,
             turn_spoke: false,
+            glows: [GLOW_IDLE; GLOWS],
         };
+        // `Init` finds the members and goes to `Idle`, which eases them from their material's colour to away.
+        for (glow, spec) in s.glows.iter_mut().zip(BENCH_GLOWS.iter()) {
+            glow.from = spec.gains.map(|g| g[0]);
+        }
         // OpeningGameplayCredits.Start: once a save, as the scene starts.
         if i.scene == CREDITS_SCENE && !pd::store().flag(pd::OPENING_CREDITS_PLAYED) {
             pd::store().put(pd::OPENING_CREDITS_PLAYED, true);
@@ -252,6 +283,22 @@ pub fn tick(i: &Inputs) -> Option<Respawn> {
         s.hold = s.hold.saturating_sub(1);
     }
     let body = i.body;
+    // `Detect Hero`: `Close` on ENTER, `Idle` on EXIT, each easing every member from where it is to its own target.
+    for (n, spec) in BENCH_GLOWS.iter().enumerate() {
+        if spec.scene != i.scene {
+            continue;
+        }
+        let b = spec.bounds;
+        let inside = b[0] <= body[2] && b[2] >= body[0] && b[1] <= body[3] && b[3] >= body[1];
+        let glow = &mut s.glows[n];
+        if inside != glow.inside {
+            glow.from = core::array::from_fn(|m| glow_gain(glow, spec, m));
+            glow.inside = inside;
+            glow.elapsed = 0;
+        } else {
+            glow.elapsed = glow.elapsed.saturating_add(1).min(spec.fade_ticks);
+        }
+    }
     let mut respawn = None;
     for (n, t) in TRIGGERS.iter().enumerate() {
         if t.scene != i.scene {
@@ -364,6 +411,28 @@ pub fn turn_pose(source_id: u32) -> Option<(usize, u32, bool)> {
     let s = state();
     let owns = TRIGGERS.iter().any(|t| t.scene == s.scene && t.kind == TURN && t.a as u32 == source_id);
     (owns && s.turn != NO_TURN).then_some((s.turn as usize, s.turn_age, s.turn_held))
+}
+/// Member `m`'s gain now: linear from where its ease started to its state's target.
+fn glow_gain(glow: &Glow, spec: &BenchGlow, m: usize) -> u8 {
+    let from = i32::from(glow.from[m]);
+    let to = i32::from(spec.gains[m][if glow.inside { 2 } else { 1 }]);
+    (from + (to - from) * i32::from(glow.elapsed) / i32::from(spec.fade_ticks)) as u8
+}
+/// Every bench glow member the drawn view (catalogue `slot`) draws, at its gain, after its visibility reset.
+pub fn apply_glows(slot: usize) {
+    let s = state();
+    let slot = slot as u16;
+    let first = GLOW_DRAWS.partition_point(|&(row, ..)| row < slot);
+    for &(_, glow, member, draw) in GLOW_DRAWS[first..].iter().take_while(|&&(row, ..)| row == slot) {
+        let spec = &BENCH_GLOWS[glow as usize];
+        // Before its scene's first tick the member stands as the scene loads it.
+        let gain = if spec.scene == s.scene {
+            glow_gain(&s.glows[glow as usize], spec, member as usize)
+        } else {
+            spec.gains[member as usize][0]
+        };
+        crate::render::set_gain(draw as usize, gain);
+    }
 }
 fn voice(event: u8) {
     if crate::scene_sfx::resident(event) {

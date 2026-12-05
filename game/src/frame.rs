@@ -308,6 +308,7 @@ pub fn render(
     lifeblood::apply(game.life, &mut game.state, game.region_id, game.view);
     props::apply(game.view);
     lift::hide(game.view);
+    crate::scene_triggers::apply_glows(game.view);
     pickups::apply(game.view);
     decor::apply(game.view, game.scene_ticks);
     great_door::apply(&game.door, &mut game.state, game.region_id);
