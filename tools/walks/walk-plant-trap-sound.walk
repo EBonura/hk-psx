@@ -1,0 +1,27 @@
+name walk-plant-trap-sound
+title the Plant Trap at Fungus1_22 (x 29.4, y 14.5) plays its `Ready` bite (plant_trap_bite_new) from the scene bank when the Knight trips it, no cheat
+max_ticks 4000
+sync poll
+# Boots as walk-plant-trap-kill does (seeded: the card of walk-fungus1-22-gate, upper floor east of the gate, x 31.5, y 13.39).
+# The trap's `Plant Trap Control` `Ready` runs AudioPlaySimple plant_trap_bite_new (sharedassets128); the compact tier hands the
+# clip's string id out (`fsm_actor::Out::one_shot`), the family table names it (`Family::sounds`) and FsmRuntime::sound plays it at
+# the trap. HK_FSM_SOUNDS counts the compact-tier one-shots the scene's bank holds and starts. The jump into the detector is the
+# kill walk's; Ready plays the `Snap Ready` clip (HK_FSM_ACTOR_PLAY 1: family 0, slot 1).
+# Video: the frame HK_FSM_ACTOR_PLAY turns 1 (the trap rears up) is the frame the bite sounds.
+card greenpath-22-switch.mcd
+wait 300
+press cross
+wait 40
+press cross
+wait until HK_GAME_MODE == 1 timeout 1200
+at 31.5 13.39
+wait 30
+check trap-quiet HK_FSM_SOUNDS == 0 ; HK_FSM_ACTOR_PLAY == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold left until x le 29.6 timeout 300
+hold left until expr i32(HK_PLAYER_FACING) < 0 timeout 20
+walk 30.4
+hold cross for 12
+wait until HK_FSM_ACTOR_PLAY == 1 timeout 180
+wait until HK_FSM_SOUNDS ge 1 timeout 30
+check trap-bites HK_FSM_SOUNDS ge 1 ; HK_FSM_ACTOR_PLAY == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+show trap-sound HK_FSM_SOUNDS HK_SCENE_SFX_MISSED HK_SCENE_SFX_SCENE

@@ -63,10 +63,11 @@ def _one(records, kind):
     return hits[0]
 
 
-def _grant(fsm):
+def _grant(fsm, variables=None):
+    """What the shiny gives; `variables` overrides its own FSM variables (a corpse sets them before it frees one)."""
     from items import _shiny_grant
     from props import _variables
-    grant = _shiny_grant(fsm, _variables(fsm))
+    grant = _shiny_grant(fsm, dict(_variables(fsm), **(variables or {})))
     route, state = grant['route'], grant.get('state', '')
     if route == 'charm' and grant.get('charm_id'):
         return 'charm', grant['charm_id']
@@ -280,7 +281,110 @@ def collect(sc, ui):
                         'fps': 1.0, 'hide': [sc.sid(renderer_id)]})
     if sum(p.get('after_arena', False) for p in pickups) > 1:
         raise ValueError('Battle Control hides one Heart Piece by tag; this scene has more')
+    # Last, so a scene's other pickups keep the local ids their saves use.
+    pickups += _corpse_shinies(sc, ui)
     return chests, pickups, refused
+
+
+def _prefab_records(source, obj):
+    """A prefab object's components as (path id, type, tree), the shape actors._component_records gives."""
+    return [(c.path_id, source.typename(c), source.read(c))
+            for c in (source.ref(obj.assets_file, ref['component']) for ref in source.read(obj)['m_Component'])]
+
+
+def _prefab_kids(source, obj):
+    """A prefab object's children by name, each with its Transform."""
+    transform = next(d for _i, t, d in _prefab_records(source, obj) if t == 'Transform')
+    out = {}
+    for child in transform['m_Children']:
+        tree = source.read(source.ref(obj.assets_file, child))
+        out[source.read(source.ref(obj.assets_file, tree['m_GameObject']))['m_Name']] = \
+            (source.ref(obj.assets_file, tree['m_GameObject']), tree)
+    return out
+
+
+def _corpse_shinies(sc, ui):
+    """Shinies an enemy's corpse frees: the Egg Sac's (Crossroads_50).
+
+    `EnemyDeathEffects` spawns the corpse prefab where the enemy stood. Its `Control` FSM's `Init` takes the
+    PreInstantiateGameObject prefab (a `Shiny Item`), sets its `Shiny Control` `Trinket Num` and `Fling On Start`
+    and switches it off; `Spit` waits; `Burst` switches it on, and `Fling On Start` throws it up (`Fling R` 25 at
+    82 to 86 degrees, `Fling L` 20 at 98 to 102, gravity 0.85) to fall until it stops. Here it comes down on the
+    terrain under the corpse, along the arc a chest's shiny takes, once the guest's corpse reaches `Burst`
+    (`released_by`, the enemy's HealthManager: game/src/pickups.rs `release`). The shiny carries its own
+    PersistentBoolItem, so it is saved once taken; the enemy's own keeps it dead on a reload, with no corpse and
+    so no shiny: an item left lying is lost, as in the original."""
+    from actors import _component_records
+    from props import _states, _actions, _scalar
+    source = sc.source
+    out = []
+    for gid in sorted(sc.gos):
+        if not sc.active(gid):
+            continue
+        records = _component_records(sc, gid)
+        deaths = [d for _, t, d in records if t == 'EnemyDeathEffects']
+        if len(deaths) != 1 or not deaths[0]['corpsePrefab']['m_PathID']:
+            continue
+        corpse = source.ref(sc.file, deaths[0]['corpsePrefab'])
+        crecords = _prefab_records(source, corpse)
+        made = [d for _, t, d in crecords if t == 'PreInstantiateGameObject']
+        if len(made) != 1:
+            continue
+        shiny = source.ref(corpse.assets_file, made[0]['prefab'])
+        srecords = _prefab_records(source, shiny)
+        sfsms = {d['fsm']['name']: d['fsm'] for _, t, d in srecords if t == 'PlayMakerFSM'}
+        if 'Shiny Control' not in sfsms:
+            continue
+        control = [d['fsm'] for _, t, d in crecords if t == 'PlayMakerFSM' and d['fsm']['name'] == 'Control']
+        if len(control) != 1:
+            raise ValueError(f'{sc.gos[gid]["m_Name"]}\'s corpse frees a shiny without one Control FSM')
+        states = _states(control[0], {'Init': [('FINISHED', 'Spit')], 'Spit': [('FINISHED', 'Burst')],
+                                      'Burst': [('FINISHED', 'End')]}, 'corpse Control')
+
+        def target(a):
+            return a['gameObject']['gameObject']['name'] if a['gameObject']['ownerOption'] == 1 else None
+        ints = [a for a in _actions(states['Init'], 'SetFsmInt') if _scalar(a['fsmName']) == 'Shiny Control']
+        bools = [a for a in _actions(states['Init'], 'SetFsmBool') if _scalar(a['fsmName']) == 'Shiny Control']
+        off = [a for a in _actions(states['Init'], 'ActivateGameObject') if not _scalar(a['activate'])]
+        on = [a for a in _actions(states['Burst'], 'ActivateGameObject') if _scalar(a['activate'])]
+        held = {target(a) for a in ints + bools + off + on}
+        if len(ints) != 1 or _scalar(ints[0]['variableName']) != 'Trinket Num' or len(on) != 1 or len(off) != 1 \
+                or [(_scalar(a['variableName']), _scalar(a['setValue'])) for a in bools] != [('Fling On Start', True)] \
+                or len(held) != 1 or None in held or len(_actions(states['Init'], 'GetPreInstantiatedGameObject')) != 1:
+            raise ValueError(f'{sc.gos[gid]["m_Name"]}\'s corpse no longer sets one shiny\'s Trinket Num and frees '
+                             'it on Burst')
+        fsm = sfsms['Shiny Control']
+        _states(fsm, SHINY_TRANSITIONS, 'shiny')
+        grant = _grant(fsm, {'Trinket Num': _scalar(ints[0]['setValue']), 'Fling On Start': True})
+        if grant is None:
+            raise ValueError(f'{sc.gos[gid]["m_Name"]}\'s corpse frees an item the port has no inventory for')
+        source_ids = [cid for cid, t, _ in records if t == 'HealthManager']
+        if len(source_ids) != 1:
+            raise ValueError(f'{sc.gos[gid]["m_Name"]} has no HealthManager to key its shiny to')
+        spawn = deaths[0]['corpseSpawnPoint']
+        start = sc.point(gid, spawn['x'], spawn['y'])
+        _, body = _one(srecords, 'BoxCollider2D')
+        bottom = start[1] + body['m_Offset']['y'] - body['m_Size']['y'] / 2
+        drop = _floor_under(sc, start[0], bottom) - bottom
+        kids = _prefab_kids(source, shiny)
+        if 'Inspect Region' not in kids:
+            raise ValueError('corpse shiny without its Inspect Region')
+        region, transform = kids['Inspect Region']
+        if any(abs(transform['m_LocalPosition'][k]) > 1e-6 for k in 'xy') \
+                or any(abs(transform['m_LocalScale'][k] - 1) > 1e-6 for k in 'xy'):
+            raise ValueError('the corpse shiny\'s Inspect Region is moved or scaled')
+        _, box = _one(_prefab_records(source, region), 'BoxCollider2D')
+        x, y = start[0], start[1] + drop
+        w, h = box['m_Size']['x'] / 2, box['m_Size']['y'] / 2
+        reach = [x + box['m_Offset']['x'] - w, y + box['m_Offset']['y'] - h,
+                 x + box['m_Offset']['x'] + w, y + box['m_Offset']['y'] + h]
+        out.append({'source': source.sid(shiny), 'position': [x, y], 'z': start[2], 'touch': False,
+                    'reach': reach, 'grant': grant, 'chest': None, 'after_false_knight': False,
+                    'fling_from': [start[0], start[1]], 'released_by': source_ids[0],
+                    'name': _name(fsm, grant, ui),
+                    'images': _glint(source, sc, srecords, shiny.assets_file)[::GLINT_STEP],
+                    'fps': 15.0 / GLINT_STEP, 'hide': []})
+    return out
 
 
 def _floor_under(sc, x, top):
@@ -353,11 +457,12 @@ def _stack(layers):
     return canvas, u
 
 
-def _glint(source, sc, records):
-    """The Shiny Item's Animator loop: one clip of Unity sprites."""
+def _glint(source, sc, records, file=None):
+    """The Shiny Item's Animator loop: one clip of Unity sprites. `file` is the assets file a prefab's
+    records resolve against (the scene's by default)."""
     from cook import native_sprite
     _, animator = _one(records, 'Animator')
-    controller = source.ref(sc.file, animator['m_Controller']).read()
+    controller = source.ref(file or sc.file, animator['m_Controller']).read()
     if len(controller.m_AnimationClips) != 1:
         raise ValueError('shiny glint is no longer one clip')
     clip = controller.m_AnimationClips[0].read()
@@ -370,7 +475,9 @@ def _glint(source, sc, records):
     return out
 
 
-NEEDLES = (b'Chest Control', b'Shiny Control', b'Heart Container Control', b'Vessel Fragment Control')
+# A corpse's shiny is in its prefabs' file, not the scene's, and EnemyDeathEffects' serialized fields carry no
+# type name to scan for: the Egg Sac's is found by its `playerDataName`, the one source enemy whose corpse frees one.
+NEEDLES = (b'Chest Control', b'Shiny Control', b'Heart Container Control', b'Vessel Fragment Control', b'EggSac')
 
 
 _COLLECTED = {}
@@ -555,7 +662,7 @@ def rust(metadata):
                          f'after_hunter:{str(p.get("after_hunter", False)).lower()},'
                          f'first:{p["frames"][0]},count:{len(p["frames"])},fps:{round(p["fps"] * 256)},scale:{p["scale"]},'
                          f'fling:{"Some(" + b4(p["fling_from"]) + ")" if p.get("fling_from") else "None"},'
-                         f'name:{json.dumps(p["name"])}}},')
+                         f'name:{json.dumps(p["name"])},released_by:{p.get("released_by", 0)}}},')
     # Runs of consecutive views whose rooms put the pickup frames at the same
     # index: most of a scene's views share one.
     runs = []

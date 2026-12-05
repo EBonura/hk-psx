@@ -536,6 +536,9 @@ pub fn render(
     let pickup_draws =
         game.pickups
             .append_needed(room, game.region_id, &mut needed, &mut needed_len);
+    // The grubs freed so far, at home in the Grubfather's room (game/src/grubfather.rs), from the same bank.
+    let grub_homes = (crate::modules::loaded(crate::modules::GRUBFATHER) && r.scene == grubfather::GRUBFATHER_SCENE)
+        .then(|| grubfather::homes_prepare(room, camera, &mut needed, &mut needed_len));
     // The ability effects and then the slashes are the things that may go undrawn when the cache is
     // spoken for.
     let fx = !game.vitals.dead && !game.door.hidden() && ability_fx::request(&mut needed, &mut needed_len);
@@ -564,6 +567,10 @@ pub fn render(
             prims += game.state.draw_secrets(view, camera, false);
             prims += lift::draw(game.view, camera, false);
         }
+    }
+    // Behind everything else drawn over the scenery: the homes sit far back in the room.
+    if let Some(homes) = &grub_homes {
+        prims += homes.draw(room, camera);
     }
     prims += enemy_draws.draw();
     prims += crate::boss_hooks::draw();
@@ -818,7 +825,7 @@ pub fn interact(
     dialogue::card_tick(pad.bits());
     // The Shaman's conversation and pickup are room logic in the `shaman` module his rooms carry.
     if crate::modules::loaded(crate::modules::SHAMAN) {
-        let event = shaman::tick(r.scene, body, can_inspect && !dialogue::open(), pad.bits());
+        let event = shaman::tick(r.scene, body, can_inspect && !dialogue::open(), pad.bits(), &mut game.state);
         if event.wake {
             game.wake = true;
         }
@@ -888,7 +895,7 @@ pub fn interact(
     // the next entry is a fresh scene load. A pause stops his clock, as timeScale 0 does.
     if crate::modules::loaded(crate::modules::GRUBFATHER) && r.scene == grubfather::GRUBFATHER_SCENE {
         if !game.paused {
-            grubfather::tick(game.player.x, &mut game.geo);
+            grubfather::tick(game.player.x, body, &mut game.geo);
         }
     } else {
         grubfather::idle();
@@ -1374,6 +1381,55 @@ fn fury_tick(vitals: &hk_sim::Vitals, fury: (u16, u16, u16)) {
         // `Activate`'s `AudioPlayerOneShotSingle`: `hero_fury_charm_burst`, from the spell block where it is in SPU.
         scene_sfx::play(scene_sfx::HERO_FURY_CHARM_BURST);
         unsafe { HK_FURY_WAKES = HK_FURY_WAKES.wrapping_add(1) };
+    }
+}
+/// The swing (`Game::attacks`) a TinkEffect last answered: one answer a swing, as the trigger enters
+/// once per swing; the original's own 0.25 s `nextTinkTime` is shorter than the time between swings.
+static mut TINK_SWING: u32 = u32::MAX;
+/// TinkEffect answers, and the recoils they gave the Knight, for the walks.
+#[no_mangle]
+pub static mut HK_TINKS: u32 = 0;
+#[no_mangle]
+pub static mut HK_TINK_RECOILS: u32 = 0;
+/// Down slashes that bounced the Knight off a Goam (props.rs `goam_struck`).
+#[no_mangle]
+pub static mut HK_GOAM_POGOS: u32 = 0;
+/// `TinkEffect.OnTriggerEnter2D` for the nail (`Nail Attack`) on spikes, a Goam whose collider is on, a
+/// gate or a lift block, by slash `kind` (0 and 1 side, 2 up, 3 down) facing `facing`: the
+/// `Block Hit v2` sound (pitch 0.85 to 1.15, scene_sfx::tink), `EnemyKillShake`, the hero's
+/// RecoilLeft for a right slash, RecoilRight for a left one and RecoilDown for an up one (a down
+/// slash has none; its bounce is NailSlash's), and the `blockEffect` spark turned 0, 90, 180 or
+/// 270 degrees by the slash's direction. The spark stands 2 units from the Knight that way, where
+/// the Goams' `useNailPosition` puts it; the original puts a spike's at the struck face of its
+/// collider instead.
+#[inline(never)]
+fn tink_answer(game: &mut Game, scene: usize, kind: u16, facing: i32) {
+    unsafe {
+        if TINK_SWING == game.attacks {
+            return;
+        }
+        TINK_SWING = game.attacks;
+        HK_TINKS = HK_TINKS.wrapping_add(1);
+    }
+    scene_sfx::tink();
+    camera::request(camera::Shake::Kill);
+    let (turn, dx, dy) = match kind {
+        2 => (1, 0, 2 * ONE),
+        3 => (3, 0, -2 * ONE),
+        _ if facing > 0 => (0, 2 * ONE, 0),
+        _ => (2, -2 * ONE, 0),
+    };
+    fx::raise(scene, fx::TINK | turn, [game.player.x + dx, game.player.y + dy]);
+    if kind != 3 && game.vitals.can_control() {
+        game.nail_response.contact(
+            hero_params::get(game.settings.cheats).nail_response,
+            kind,
+            facing,
+            &mut game.player,
+        );
+        unsafe {
+            HK_TINK_RECOILS = HK_TINK_RECOILS.wrapping_add(1);
+        }
     }
 }
 /// UPDATE: one simulation tick that the player's input drives. Death and the
@@ -1971,6 +2027,10 @@ pub fn simulate(
         // FallCheck, ShouldHardLand and DoHardLanding. A gate entry's drop is `no_input` in the
         // source, which lands through FinishedEnteringScene, never a hard landing.
         // A Dive's fall is `no_input` too: it lands in `Quake1 Land`, never a hard landing.
+        // `collapse tute`'s `Force Hard Landing`, the frame after its `Break`.
+        if unsafe { core::mem::take(&mut *core::ptr::addr_of_mut!(FORCE_HARD_LANDING)) } {
+            game.player.force_hard_landing(hard_landing::RULE);
+        }
         let hard = game.player.hard_landing_tick(
             hard_landing::RULE,
             was_grounded,
@@ -2054,9 +2114,12 @@ pub fn simulate(
                     );
                 }
             }
-            // A gate's, a toll gate's or the lift block's TinkEffect.
+            // A gate's, a toll gate's or the lift block's TinkEffect. A wall slash faces away from
+            // the wall the Knight faces (`HeroHit::facing`).
             if struck & hk_sim::terrain_thunk::TINK != 0 {
-                scene_sfx::tink();
+                let facing = if game.player.wall_sliding { -game.player.facing } else { game.player.facing };
+                let kind = game.nail.kind;
+                tink_answer(game, r.scene, kind, facing);
             }
         }
         // Every hero attack live this tick, transformed once for all the
@@ -2098,7 +2161,27 @@ pub fn simulate(
             && !strike_shroom(r, &attacks, &mut game.player)
             && !game.player.shroom_bouncing
         {
-            enemies::pogo_contact(r, &game.state, &mut game.player, &attacks, &mut game.nail_response);
+            // A Goam (props.rs `goam_struck`) is a plain bouncer while its collider is on; the
+            // static pogo table does not hold it, since `Worm Control` owns that collider.
+            match attacks.slash().filter(|hit| hit.pogo() && game.props.goam_struck(hit.points())) {
+                Some(hit) => {
+                    let before = game.nail_response.bounce_left;
+                    game.nail_response.contact(
+                        hero_params::get(game.settings.cheats).nail_response,
+                        hit.kind,
+                        hit.facing,
+                        &mut game.player,
+                    );
+                    if before == 0 && game.nail_response.bounce_left != 0 {
+                        unsafe {
+                            HK_GOAM_POGOS = HK_GOAM_POGOS.wrapping_add(1);
+                        }
+                    }
+                }
+                None => {
+                    enemies::pogo_contact(r, &game.state, &mut game.player, &attacks, &mut game.nail_response);
+                }
+            }
         }
         let hero_body = [
             game.player.x - PARAMS.half_width,
@@ -2160,6 +2243,22 @@ pub fn simulate(
             .find_map(|hit| game.state.spell_strike(r, hit.bounds));
         if let Some(e) = spell_break {
             secret_feedback(game, r, e);
+        }
+        // A collapsing floor the Knight touches (`collapse small`): `Split` plays its dust and
+        // breakable_wall_hit_1 / _2, and its `Break` 0.4 s later is a secret's break.
+        // `collapse tute`'s `Crumble` plays breakable_wall_hit_2 alone and shakes (`AverageShake`).
+        if let Some(e) = game.state.touch_secrets(r, hero_body) {
+            if e.broke {
+                secret_feedback(game, r, e);
+            } else {
+                game.state.secret_particles(r, &e, game.player.facing);
+                if e.tute {
+                    crate::secret_breaks::tute_hit_sound();
+                    camera::request(camera::Shake::Average);
+                } else {
+                    crate::secret_breaks::wall_hit_sound();
+                }
+            }
         }
         if strike.door_sounds > 0 {
             audio::door();
@@ -2696,10 +2795,15 @@ pub fn simulate(
             .world_metadata()
             .region(meta_region)
             .expect("admitted world metadata covers the selected region");
-        // Spikes and worms carry a TinkEffect: the nail on one answers with `sword_hit_reject`.
-        if let Some(nail) = crate::nail_bounds(&attacks) {
-            if game.state.hazard_tink(bank_region, nail) {
-                scene_sfx::tink();
+        // Spikes and Goams carry a TinkEffect. A Goam's answers only while its collider is on (props.rs),
+        // so its cooked hazard, if it has one, is left out of the static table's answer.
+        if let Some(hit) = attacks.slash() {
+            let (kind, facing) = (hit.kind, hit.facing);
+            let props = &*game.props;
+            let tinked = props.goam_struck(hit.points())
+                || game.state.hazard_tink(bank_region, hit.bounds, |id| props.owns_hazard(id));
+            if tinked {
+                tink_answer(game, r.scene, kind, facing);
             }
         }
         if let Some((damage, hazard, direction)) =
@@ -2870,6 +2974,8 @@ pub fn simulate(
 }
 /// A hidden wall's or cracked floor's answer to an accepted hit, or to its
 /// break (host/secret_breaks.py has the states each comes from).
+/// Set by `collapse tute`'s `Break`; the next tick's hard-landing check takes it.
+static mut FORCE_HARD_LANDING: bool = false;
 #[cfg_attr(not(test), optimize(size))]
 fn secret_feedback(game: &mut Game, r: &world::Region, e: world::SecretEvent) {
     use crate::secret_breaks::{FAMILY_WALL, FAMILY_WALL_TK2D};
@@ -2878,13 +2984,33 @@ fn secret_feedback(game: &mut Game, r: &world::Region, e: world::SecretEvent) {
     // owner; the port draws its nail Slash Impact there.
     let o = e.origin;
     let half = hk_sim::ONE / 2;
-    game.state.hit_impact(
-        r,
-        e.id,
-        [o[0] - half, o[1] - half, o[0] + half, o[1] + half],
-        game.player.x,
-    );
+    // `collapse tute` has no `Strike Nail R`.
+    if !e.tute {
+        game.state.hit_impact(
+            r,
+            e.id,
+            [o[0] - half, o[1] - half, o[0] + half, o[1] + half],
+            game.player.x,
+        );
+    }
     game.state.secret_particles(r, &e, game.player.facing);
+    if e.tute && e.broke {
+        // `collapse tute` `Break`: `BigShake`, breakable_wall_death, break_wall_after_tutorial_area
+        // (6.7 s, on the shared voice) and false_knight_land_1st_time at once, then `Force Hard
+        // Landing` the next frame.
+        camera::request(camera::Shake::Big);
+        for event in [scene_sfx::BREAKABLE_WALL_DEATH, scene_sfx::FALSE_KNIGHT_LAND_1ST_TIME] {
+            if scene_sfx::resident(event) {
+                scene_sfx::play(event);
+            }
+        }
+        if scene_sfx::resident(scene_sfx::BREAK_WALL_AFTER_TUTORIAL_AREA) {
+            scene_sfx::play_shared(scene_sfx::BREAK_WALL_AFTER_TUTORIAL_AREA);
+        }
+        unsafe { FORCE_HARD_LANDING = true };
+        game.reveals.fire_driver(e.id % world::BREAKABLES_PER_SCENE);
+        return;
+    }
     if e.broke {
         // Both families' `Break` send `AverageShake` and play two clips at
         // once; the second rides the shared voice so the first is not cut.
@@ -2899,7 +3025,8 @@ fn secret_feedback(game: &mut Game, r: &world::Region, e: world::SecretEvent) {
         } else {
             scene_sfx::BARREL_DEATH_1
         };
-        if scene_sfx::resident(second) {
+        // A collapsing floor's `Break` plays breakable_wall_death alone.
+        if e.family != crate::secret_breaks::FAMILY_COLLAPSE && scene_sfx::resident(second) {
             scene_sfx::play_shared(second);
         }
         game.reveals.fire_driver(e.id % world::BREAKABLES_PER_SCENE);

@@ -707,6 +707,15 @@ mod scene_sfx {
     pub const BLOCKER_CLOSE: u8 = 69;
     pub const BLOCKER_SPIT: u8 = 70;
     pub const BLOCKER_SPIT_B: u8 = 71;
+    pub const BIG_FLY_FLYING: u8 = 82;
+    pub const BIG_FLY_CHARGE_LOOP: u8 = 83;
+    pub const PLANT_TRAP_BITE_NEW: u8 = 84;
+    pub const PLANT_TURRET_EMERGE: u8 = 85;
+    pub const PLANT_TURRET_SPIT: u8 = 86;
+    pub const ACID_WALKER_WALK_LOOP: u8 = 87;
+    pub fn resident(_event: u8) -> bool {
+        false
+    }
     pub fn loop_offer(_event: u8, _level: i32, _scale: u32) {}
     pub fn loop_near(_event: u8, _at: [i32; 2], _volume: i32, _scale: u32) {}
     pub fn play_at(_event: u8, _at: [i32; 2]) {}
@@ -723,6 +732,10 @@ mod scene_sfx {
     pub fn play_shared(_event: u8) {
         crate::boss_effects::record("scene clip, shared voice");
     }
+}
+// A held corpse's `Burst` frees the shiny parked on it; no harness case holds one.
+mod pickups {
+    pub fn release(_source_id: u32) {}
 }
 // The spat Roller needs the spell, which no enemy harness case has.
 mod blocker_roller {

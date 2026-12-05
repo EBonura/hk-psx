@@ -236,6 +236,48 @@ pub fn shroom_sources(sc: &Scene, bounds: Option<[f64; 4]>) -> Result<Vec<Json>>
     Ok(result)
 }
 
+/// actors.py `STATIC_DAMAGES_ENEMY_ACTIONS`: the enabled actions of a static hazard's `damages_enemy`
+/// (level52 `Cave Spikes Invis`), none of which moves, toggles or resizes its object.
+const STATIC_DAMAGES_ENEMY_ACTIONS: [&str; 12] = [
+    "Collision2dEvent",
+    "Trigger2dEvent",
+    "IntCompare",
+    "GetLayer",
+    "CheckSendEventLimit",
+    "GetName",
+    "CompareNames",
+    "SendEventByName",
+    "TakeDamage",
+    "SendEvent",
+    "GetParent",
+    "GameObjectIsNull",
+];
+
+/// actors.py `static_fsm`: whether one PlayMakerFSM is a `damages_enemy` that never changes its
+/// object, so the object stays a plain NailSlash target. Any other FSM (a Goam's `Worm Control`
+/// turns its collider off and on) keeps it refused.
+fn static_fsm(tree: &Value) -> bool {
+    let Some(fsm) = tree.get("fsm") else {
+        return false;
+    };
+    if fsm.get("name").and_then(Value::str).as_deref() != Some("damages_enemy") {
+        return false;
+    }
+    fsm.get("states").and_then(Value::list).unwrap_or(&[]).iter().all(|state| {
+        let Some(data) = state.get("actionData") else {
+            return true;
+        };
+        let names = data.get("actionNames").and_then(Value::list).unwrap_or(&[]);
+        let enabled = data.get("actionEnabled").and_then(Value::list).unwrap_or(&[]);
+        names.iter().zip(enabled).all(|(name, on)| {
+            !on.truthy()
+                || name.str().is_some_and(|n| {
+                    STATIC_DAMAGES_ENEMY_ACTIONS.contains(&n.rsplit('.').next().unwrap_or(""))
+                })
+        })
+    })
+}
+
 /// `pogo_sources(sc)`: static, enabled source NailSlash targets; special and dynamic bouncers explicit.
 pub fn pogo_sources(sc: &Scene) -> Result<Json> {
     let (mut result, mut unsupported): (Vec<Json>, Vec<Json>) = (Vec::new(), Vec::new());
@@ -261,10 +303,13 @@ pub fn pogo_sources(sc: &Scene) -> Result<Json> {
         if found.is_empty() {
             continue;
         }
-        let mut blockers: Vec<&str> = ["BigBouncer", "BounceShroom", "PlayMakerFSM"]
+        let mut blockers: Vec<&str> = ["BigBouncer", "BounceShroom"]
             .into_iter()
             .filter(|k| has(k))
             .collect();
+        if records.iter().any(|r| r.1 == "PlayMakerFSM" && !static_fsm(r.2)) {
+            blockers.push("PlayMakerFSM");
+        }
         if records.iter().any(|r| {
             r.1 == "Rigidbody2D"
                 && get(r.2, "m_BodyType")

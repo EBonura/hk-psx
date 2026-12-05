@@ -51,6 +51,32 @@ class ActorCookTests(unittest.TestCase):
         self.assertEqual([t['horizontal_and_up'] for t in result['targets']],[False,False,True])
         self.assertEqual(len(result['unsupported']),2)
 
+    def test_static_damages_enemy_fsm_keeps_a_pogo_target_and_other_fsms_refuse_it(self):
+        def fsm(name, actions):
+            return {'name': name, 'states': [{'actionData': {
+                'actionNames': [f'HutongGames.PlayMaker.Actions.{a}' for a in actions],
+                'actionEnabled': [1] * len(actions)}}]}
+        gos = {i: {'m_Layer': 17, 'm_Name': f'fixture{i}'} for i in (1, 2, 3)}
+        objects = {}
+        for gid in gos:
+            objects[100 + gid] = ('BoxCollider2D', {'m_GameObject': {'m_PathID': gid}, 'm_Enabled': 1,
+                'm_Offset': {'x': 0, 'y': 0}, 'm_Size': {'x': 2, 'y': 1}, 'm_IsTrigger': False})
+        # Spikes: `damages_enemy` alone. A Goam: `Worm Control` toggles the collider.
+        objects[201] = ('PlayMakerFSM', {'m_GameObject': {'m_PathID': 1},
+            'fsm': fsm('damages_enemy', ['Trigger2dEvent', 'GetLayer', 'TakeDamage', 'SendEvent'])})
+        objects[202] = ('PlayMakerFSM', {'m_GameObject': {'m_PathID': 2},
+            'fsm': fsm('damages_enemy', ['Trigger2dEvent', 'TakeDamage'])})
+        objects[203] = ('PlayMakerFSM', {'m_GameObject': {'m_PathID': 2},
+            'fsm': fsm('Worm Control', ['Wait', 'SetCollider'])})
+        # A `damages_enemy` that also moves its object is not the static one.
+        objects[204] = ('PlayMakerFSM', {'m_GameObject': {'m_PathID': 3},
+            'fsm': fsm('damages_enemy', ['Trigger2dEvent', 'SetPosition'])})
+        scene = SimpleNamespace(gos=gos, objects=objects, file=SimpleNamespace(name='fixture'),
+            sid=lambda i: f'fixture:{i}', active=lambda gid: True, point=lambda gid, x, y: (x, y, 0))
+        result = pogo_sources(scene)
+        self.assertEqual([t['game_object'] for t in result['targets']], ['fixture:1'])
+        self.assertEqual([u['game_object'] for u in result['unsupported']], ['fixture:2', 'fixture:3'])
+
     def test_vital_duration_rounding_and_fixed_width_bounds(self):
         values = {'max_health': 5, 'max_soul': 99, 'nail_damage': 5, 'soul_per_hit': 11,
                   'INVUL_TIME': 1.3, 'DAMAGE_FREEZE_DOWN': .001, 'DAMAGE_FREEZE_WAIT': .25,

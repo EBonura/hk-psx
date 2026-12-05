@@ -102,9 +102,10 @@ def pogo_coverage(source, scene_files):
     `GetComponent<NonBouncer>`, `<BigBouncer>` and `<BounceShroom>` on that same
     object. It never reads `TinkEffect`, so a tink surface is not a pogo surface
     and the two populations are counted apart here. `TinkEffect` is the spark:
-    its own `OnTriggerEnter2D` answers a collider tagged `Nail Attack` with a
-    camera shake, a flash and a sound on a 0.25 s throttle, and never touches
-    hero velocity.
+    its own `OnTriggerEnter2D` answers a collider tagged `Nail Attack` with
+    `EnemyKillShake`, the `Block Hit v2` spark and its sound on a 0.25 s
+    throttle, and the hero's recoil away from a side or up slash (RecoilLeft,
+    RecoilRight, RecoilDown); the down slash's bounce is NailSlash's own.
 
     `pogo_sources` owns the policy. This reads that function's own refusals
     rather than re-deriving them, so the measurement cannot drift from the
@@ -177,8 +178,11 @@ def report(source, scene_files):
         'response is SHROOM_BOUNCE_VELOCITY and BOUNCE_SHROOM_TIME on HeroController, '
         'next to the pogo it shares machinery with.',
         'Pogo targets an FSM owns. The source bounces off them regardless of the '
-        'FSM; the cooker refuses them because it cannot tell a cosmetic FSM from '
-        'one that moves or removes the object. See pogo_coverage.refused.',
+        'FSM. The cooker admits an object whose only FSMs are a static '
+        '`damages_enemy` (actors.py `static_fsm`: spikes) and refuses the rest, '
+        'since it cannot tell a cosmetic FSM from one that moves or removes the '
+        'object; the Goams (`Worm Control`) bounce through game/src/props.rs '
+        'instead. See pogo_coverage.refused.',
         'Pogo targets whose only collider is a circle: CircleCollider2D has no '
         'exact segment form, and the cooked contact model is polygon-only.',
     ]

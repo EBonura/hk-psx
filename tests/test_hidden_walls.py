@@ -267,6 +267,33 @@ class Selection(unittest.TestCase):
         self.assertIn(WALL_V2, b.HIDDEN_WALL_SHAPES)
         self.assertIn(WALL_NAMED, b.HIDDEN_WALL_SHAPES)
         self.assertEqual(set(b.CRACKED_FLOOR_SHAPES), {FLOOR_STAGED, FLOOR_WOOD})
+        for digest, shape in b.COLLAPSE_FLOOR_SHAPES.items():
+            self.assertEqual(len(digest), 64)
+            self.assertIn('Break', shape['states'])
+            self.assertIn(shape['start'], shape['states'])
+
+    def test_a_collapsing_floor_is_screened_by_its_states_and_decided_by_its_digest(self):
+        unrelated = {'name': 'collapse small', 'startState': 'Idle', 'globalTransitions': [],
+                     'states': [state('Idle')], 'variables': {'categories': ['']}}
+        self.assertIsNone(b.collapse_floor_shape(unrelated))
+        edited = {'name': 'collapse small', 'startState': 'Pause', 'globalTransitions': [],
+                  'states': [state(n) for n in ('Pause', 'Idle', 'Split', 'Break', 'Activate')],
+                  'variables': {'categories': ['']}}
+        with self.assertRaises(ValueError) as caught:
+            b.collapse_floor_shape(edited)
+        self.assertIn('unverified collapsing floor variant', str(caught.exception))
+
+    def test_the_tute_floor_is_its_own_pinned_shape(self):
+        # King's Pass's `collapse tute`: seven states, a trigger touch, its own digest.
+        shapes = {s['definition']: s for s in b.COLLAPSE_FLOOR_SHAPES.values()}
+        self.assertEqual(shapes['collapse tute']['touch'], 'trigger')
+        self.assertEqual(shapes['collapse small']['touch'], 'collision')
+        edited = {'name': 'collapse tute', 'startState': 'Pause', 'globalTransitions': [],
+                  'states': [state(n) for n in shapes['collapse tute']['states']],
+                  'variables': {'categories': ['']}}
+        with self.assertRaises(ValueError) as caught:
+            b.collapse_floor_shape(edited)
+        self.assertIn('unverified collapsing floor variant', str(caught.exception))
 
 
 class UncoverRouting(unittest.TestCase):

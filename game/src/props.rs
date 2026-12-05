@@ -536,6 +536,19 @@ impl World {
                     .flatten()
                     .any(|s| STALACTITES[s.index as usize].hazard == source_id))
     }
+    /// Whether the nail's swept `polygon` reaches a Goam whose collider is on. A Goam is on layer 17
+    /// with no NonBouncer, so `NailSlash.OnTriggerEnter2D` bounces the Knight off it on a down slash,
+    /// and its TinkEffect answers any slash; both are trigger callbacks on its one BoxCollider2D,
+    /// which `Worm Control` turns off in `Down` and on in `Burst`, so a retracted Goam answers
+    /// neither. Read from the props table, so a Goam cooked without a hazard answers too.
+    pub fn goam_struck(&self, polygon: &[[i32; 2]]) -> bool {
+        polygon.len() >= 3
+            && self
+                .goams
+                .iter()
+                .flatten()
+                .any(|g| g.collider && polygon_hits_box(polygon, GOAMS[g.index as usize].hurt))
+    }
     /// `HK_WALK_GOAM_LEFT` and `_RIGHT` for a Knight at (`x`, `y`): on each side, the ticks left in the
     /// Down window of the Goam whose damage box is nearest across, among those within `GOAM_SENSE_Y` up
     /// or down (a room has Goams on every level of a shaft; only the ones on his own level can reach

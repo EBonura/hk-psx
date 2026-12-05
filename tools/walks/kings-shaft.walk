@@ -52,9 +52,83 @@ bash 8
 walk 113.7
 bash 8
 fight 4                                        # the Crawler that followed him along the corridor
-walk 130
-fight 2
-walk 145
+# The collapsing floor (`collapse tute`, x 118.63 to 129.17) takes him down: he stops on it, it crumbles, breaks
+# 0.4 s later and he lands hard on the ledge below. From there (hk-walkplan Tutorial_01 122 47.39 150 63.39
+# --open 116,58,132,62.5 --open 140.5,59.5,147.5,62.5) across the three floating platforms, up the steps on the
+# right, back left into the pocket under Break Floor 1, three up slashes, and up through it onto the corridor.
+hold right until HK_COLLAPSE_TOUCHES ge 1 timeout 300 # onto the collapsing floor
+wait until HK_COLLAPSES ge 1 timeout 60                # `Crumble`'s Wait 0.4
+wait until y le 48.0 timeout 300                       # down through both slabs
+wait until HK_WALK_READY == 1 timeout 300              # the hard landing's lock
+at 119.0 47.39
+walk 122.0
+walk 124.49
+walk 124.06   # run-up
+walk 124.49   # take-off
+hold right+cross for 34
+hold right for 47
+wait until y between 40.68 40.98 timeout 240   # land on the first floating platform
+wait until HK_WALK_READY == 1 timeout 300
+walk 135.97
+walk 135.54   # run-up
+walk 135.97   # take-off
+hold right+cross for 34
+hold right for 28
+wait until y between 40.62 40.92 timeout 240   # the second
+wait until HK_WALK_READY == 1 timeout 300
+walk 144.12   # run-up
+walk 144.55   # take-off
+hold right+cross for 34
+hold right for 26
+wait until y between 41.03 41.33 timeout 240   # the third
+wait until HK_WALK_READY == 1 timeout 300
+walk 152.42   # run-up
+walk 152.85   # take-off
+hold right+cross for 20
+hold right for 9
+wait until y between 45.24 45.54 timeout 240   # the first step
+wait until HK_WALK_READY == 1 timeout 300
+walk 156.43   # run-up
+walk 156.86   # take-off
+hold right+cross for 28
+hold right for 4
+wait until y between 50.24 50.54 timeout 240   # the second step
+wait until HK_WALK_READY == 1 timeout 300
+walk 160.56   # run-up
+walk 160.13   # take-off
+hold left+cross for 28
+hold left for 9
+wait until y between 55.24 55.54 timeout 240   # back left into the pocket
+wait until HK_WALK_READY == 1 timeout 300
+walk 154.07
+walk 154.50   # run-up
+walk 154.07   # take-off
+hold left+cross for 16
+hold left for 13
+wait until y between 58.24 58.54 timeout 240   # up a step
+wait until HK_WALK_READY == 1 timeout 300
+walk 149.50
+walk 149.93   # run-up
+walk 149.50   # take-off
+hold left+cross for 5
+hold left for 14
+wait until y between 58.24 58.54 timeout 240
+wait until HK_WALK_READY == 1 timeout 300
+walk 147.31   # run-up
+walk 146.88   # take-off
+hold left+cross for 5
+hold left for 14
+wait until y between 58.24 58.54 timeout 240   # under Break Floor 1
+wait until HK_WALK_READY == 1 timeout 300
+walk 144.25
+repeat 4 press up+square for 3 rest 24         # Break Floor 1 takes 3 hits from below (`Hit 1`, `Hit 2` lock out 0.25 s)
+walk 143.82   # run-up
+walk 144.25   # take-off
+hold right+cross for 28
+hold right for 9
+wait until y between 63.24 63.54 timeout 240   # up through it onto the corridor
+wait until HK_WALK_READY == 1 timeout 300
+at 149.37 63.39
 fight 2
 walk 160
 fight 2

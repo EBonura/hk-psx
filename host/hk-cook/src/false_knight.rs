@@ -652,7 +652,7 @@ pub fn recognize_placement(sc: &Scene, source: &Source, gid: i64, health: &Value
                 [
                     "Six of the thirty-four clips are cooked (Idle, Turn, Jump Antic, Land, Stun Opened, Attack); the rest of the fight plays the nearest of those. The limit is Crossroads_10's 393,216-byte room budget, not palettes: see docs/FALSE_KNIGHT.md.",
                     "BG OPEN and BG QUICK OPEN reach the two gates the source loads closed, which lift for good once the fight is won. BG CLOSE reaches the other three and moves nothing: they are open on the first frame, so host/cook.py bakes no terrain for them and the arena never seals at its ends.",
-                    "The three pre-battle Zombies are recorded rather than admitted, so KILL ALL ENEMIES has no target; the arena counts only the boss, as the source does.",
+                    "The three pre-battle Zombies are admitted through Crossroads_10's actor bank and KILL ALL ENEMIES removes them with no corpse or Geo; the arena counts only the boss, as the source does.",
                     "The Hitter overlay plays its attack clip on the body rather than as a second draw, and its DamageHero trigger is reproduced as a box.",
                     "The barrels fall and hurt. What the barrel does not do is spin, vary its scale or answer the nail; the break is the collider and the sprite going away, with no Bits, Dust Puff, Splat or one-shot.",
                     "The shockwave, the floor crack and break, the staff, the Death Head and every particle are recorded, not presented.",

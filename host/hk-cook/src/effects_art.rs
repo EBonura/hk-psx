@@ -1159,7 +1159,7 @@ fn egg_sac_corpse(
             .unwrap_or_default(),
         literal(&fv(&burst, "clipName")?)?.str().unwrap_or_default(),
     ];
-    // The Shiny the burst releases is recorded, not presented.
+    // The Shiny the burst releases is a pickup of its own (host/pickups.py `_corpse_shinies`).
     let trinket = only("Init", "SetFsmInt")?;
     if literal(&fv(&trinket, "fsmName")?)?.str().as_deref() != Some("Shiny Control")
         || literal(&fv(&trinket, "variableName")?)?.str().as_deref() != Some("Trinket Num")
@@ -1205,7 +1205,7 @@ fn egg_sac_corpse(
         ("hold_ticks".into(), ji(ticks(hold))),
         ("remove_after_land".into(), ji(ticks(burst_seconds))),
         ("shiny_trinket_num".into(), jv(&literal(&fv(&trinket, "setValue")?)?)),
-        ("limitations".into(), Json::List(vec![jstr("No rigid body or collider: the corpse holds the first clip in place and is removed when the second completes"), jstr("The Shiny it releases is recorded as its Trinket Num and never spawned; the EnemyKillShake, one shot, looping audio and particles are not presented")])),
+        ("limitations".into(), Json::List(vec![jstr("No rigid body or collider: the corpse holds the first clip in place and is removed when the second completes"), jstr("The Shiny it releases (Trinket Num, the Rancid Egg) is a pickup that host/pickups.py places on the floor under the corpse and the guest frees at Burst, coming down on a fixed arc rather than its own fling; the EnemyKillShake, one shot, looping audio and particles are not presented")])),
     ];
     Ok(CorpseSource {
         fields,

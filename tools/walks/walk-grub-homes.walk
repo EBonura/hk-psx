@@ -1,0 +1,21 @@
+name walk-grub-homes
+title Each grub saved is shown in its home in the Grubfather's room, and waves when the Knight comes near
+max_ticks 6000
+sync poll
+# Crossroads_38 `GrubBGControl` homes (host/grubfather.py): a home is shown when its grub was saved at the load, waves on
+# entry with the Knight inside its wave region, and again on each later entry. grubfather-2.mcd saves grubs 1 and 2. Grub
+# 2's wave band is x 20.15 to 31.73 (the Knight starts at 26, so it waves on entry); grub 1's is x 42.2 to 54.18.
+# HK_GRUB_HOMES_SHOWN is the homes shown, HK_GRUB_HOMES_DRAWN the frames a home was drawn, HK_GRUB_WAVES the waves started.
+# A seeded card (scene 30, view 470, x 26): it proves the room, not the grubs' rescues.
+# Still points for frames: 10 ticks after HK_WALK_READY (grub 2 waving), and the tick HK_GRUB_WAVES turns 2 plus 20
+# (grub 1 waving).
+card grubfather-2.mcd
+include title-continue.walk
+wait until HK_WALK_READY == 1 timeout 300
+wait 10
+check shown HK_GRUB_HOMES_SHOWN == 2 ; HK_GRUB_WAVES ge 1 ; HK_GRUB_HOMES_DRAWN gt 0
+walk 34.0                                      # out of grub 2's band
+walk 46.0                                      # into grub 1's band
+wait until HK_GRUB_WAVES ge 2 timeout 120
+wait 20
+check waved HK_GRUB_HOMES_SHOWN == 2 ; HK_GRUB_WAVES ge 2 ; HK_DEATHS == 0 ; HK_CHEATS == 0

@@ -221,6 +221,10 @@ struct Placement {
     /// The child that carries the sprite (`Row::sprite_child`), and the root Rigidbody2D's gravity scale (Q16; 1 without one).
     art_kid: Option<i64>,
     gravity_scale: i32,
+    /// Every AudioClip the live trees name, as the string the cook gives an object reference (`obj:file:path`, v3.rs) and
+    /// the clip's name, sorted; and the root's own looping AudioSource (its clip's name and PlayOnAwake).
+    sounds: Vec<(String, String)>,
+    voice: Option<(String, bool)>,
 }
 
 /// The GameObject that carries the row's sprite and animator: the object itself, or its `sprite_child`, which must sit on it
@@ -242,6 +246,54 @@ fn art_object(sc: &Scene, row: &Row, gid: i64) -> Result<i64> {
         return Err(format!("{}: the {want} child is not seated on the object", row.name).into());
     }
     Ok(kid)
+}
+
+/// Unity's class id of an AudioClip.
+const AUDIO_CLIP: i32 = 83;
+
+/// The AudioClips the trees of `fsms` name in their actions' object parameters (the unity and fsm object lists the v3 cook
+/// turns into `obj:file:path` strings), with their names, sorted and without repeats.
+fn named_clips(sc: &Scene, fsms: &[(i64, Value)]) -> Result<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    for (_, fsm) in fsms {
+        for state in fsm.get("states").and_then(Value::list).unwrap_or_default() {
+            let Some(ad) = state.get("actionData") else { continue };
+            let unity = ad.get("unityObjectParams").and_then(Value::list).unwrap_or_default().iter();
+            let objects = ad.get("fsmObjectParams").and_then(Value::list).unwrap_or_default().iter().filter_map(|it| it.get("value"));
+            for pptr in unity.chain(objects) {
+                let Some((file, path)) = pptr.pptr() else { continue };
+                let Ok(obj) = sc.deref(pptr) else { continue };
+                if obj.class_id() != AUDIO_CLIP {
+                    continue;
+                }
+                let name = sc.source.read(&obj)?.get("m_Name").and_then(Value::str).ok_or("AudioClip without a name")?;
+                out.push((format!("obj:{file}:{path}"), name));
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+/// The object's own AudioSource when it is enabled and loops: its clip's name and PlayOnAwake.
+fn looping_voice(sc: &Scene, own: &[(i64, &str, &Value)], name: &str) -> Result<Option<(String, bool)>> {
+    let mut voice = None;
+    for a in own.iter().filter(|r| r.1 == "AudioSource").map(|r| r.2) {
+        if !a.get("m_Enabled").is_some_and(Value::truthy) || !a.get("Loop").is_some_and(Value::truthy) {
+            continue;
+        }
+        let clip = ["m_Resource", "m_audioClip"]
+            .iter()
+            .filter_map(|k| a.get(k))
+            .find_map(|p| sc.deref(p).ok().filter(|o| o.class_id() == AUDIO_CLIP))
+            .ok_or(format!("{name}: a looping AudioSource with no clip"))?;
+        let clip = sc.source.read(&clip)?.get("m_Name").and_then(Value::str).ok_or("AudioClip without a name")?;
+        if voice.replace((clip, a.get("m_PlayOnAwake").is_some_and(Value::truthy))).is_some() {
+            return Err(format!("{name}: two looping AudioSources, the family table holds one").into());
+        }
+    }
+    Ok(voice)
 }
 
 /// The box of the one enabled BoxCollider2D of `kid` (a trigger or a solid one, as `trigger` says), seated on the object
@@ -392,6 +444,8 @@ fn scan(sc: &Scene, row: &Row, out: &mut Vec<Placement>) -> Result<()> {
             .and_then(|r| r.2.get("m_GravityScale"))
             .and_then(Value::float)
             .map_or(1 << 16, q16);
+        let sounds = named_clips(sc, &fsms)?;
+        let voice = looping_voice(sc, &own, &name)?;
         out.push(Placement {
             scene: sc.base.name.clone(),
             source_id: o.id,
@@ -406,6 +460,8 @@ fn scan(sc: &Scene, row: &Row, out: &mut Vec<Placement>) -> Result<()> {
             blocks_from,
             art_kid: row.sprite_child.is_some().then_some(art),
             gravity_scale,
+            sounds,
+            voice,
         });
     }
     Ok(())
@@ -571,6 +627,8 @@ pub fn cook_families(root: &std::path::Path) -> Result<()> {
         // The row's points as `(entity handle, local offset)`, and the body box: the same for every placement.
         let mut points: Option<Vec<(u8, [i32; 2])>> = None;
         let mut art: Option<u8> = None;
+        // `(string id, AudioClip name)` of the clips the trees name (Family::sounds), the same for every placement.
+        let mut sounds: Option<Vec<(u32, String)>> = None;
         for p in &placements {
             let trees: Vec<(i64, &Value)> = p.fsms.iter().map(|(g, f)| (*g, f)).collect();
             let zeroed: Vec<String> = row.vary.iter().chain(&row.unread_initials).cloned().collect();
@@ -605,6 +663,18 @@ pub fn cook_families(root: &std::path::Path) -> Result<()> {
                 || p.gravity_scale != first.gravity_scale
             {
                 return Err(format!("{}: the colliders or the HealthManager differ at {}:{}", row.name, p.scene, p.source_id).into());
+            }
+            // One sound table for the family: every placement's trees name the same clips under the same string ids (a
+            // reference's file id is its scene's, so the ids are compared, not the references), and its own source is the same.
+            let mut named: Vec<(u32, String)> =
+                p.sounds.iter().filter_map(|(key, clip)| c.string_id(key).map(|id| (id, clip.clone()))).collect();
+            named.sort();
+            match &sounds {
+                None => sounds = Some(named),
+                Some(s) if *s != named || p.voice != first.voice => {
+                    return Err(format!("{}: the AudioClips or the AudioSource differ at {}:{}", row.name, p.scene, p.source_id).into())
+                }
+                _ => {}
             }
             match &cooked {
                 None => cooked = Some(c),
@@ -702,6 +772,14 @@ pub fn cook_families(root: &std::path::Path) -> Result<()> {
         )?;
         let opt = |b: Option<[i32; 4]>| b.map_or("None".to_owned(), |b| format!("Some({b:?})"));
         let first = &placements[0];
+        let sounds = sounds.unwrap_or_default();
+        writeln!(
+            rs,
+            "static SOUNDS_{up}: [(u32, &str); {}] = [{}];",
+            sounds.len(),
+            sounds.iter().map(|(i, c)| format!("({i}, {c:?})")).collect::<Vec<_>>().join(", ")
+        )?;
+        let (voice_loop, voice_awake) = first.voice.clone().unwrap_or_default();
         let body = opt(first.body);
         // The FSM (bank index) owned by a child: the bank holds the row's live FSMs in manifest order.
         let live: Vec<&FsmRow> = row.fsms.iter().filter(|f| !f.inert).collect();
@@ -731,7 +809,8 @@ pub fn cook_families(root: &std::path::Path) -> Result<()> {
              env_clips: {env:?}, death_slot: {death}, rest_slot: {rest}, runtime: RUNTIME_{up} as u16, points: &POINTS_{up}, \
              turns: {}, vary: &VARY_{up}, shot_slot: {}, moves: {}, gravity: {}, shell: {}, bounce_high: {}, blocks_from: {}, \
              ev_blocked_down: {ev_blocked_down}, terrain_box: {}, terrain_fsm: {terrain_fsm}, trigger_fsms: {trigger_fsms}, \
-             after_flag: {after}, art: {}, gravity_scale: {} }},",
+             after_flag: {after}, art: {}, gravity_scale: {}, sounds: &SOUNDS_{up}, voice_loop: {voice_loop:?}, \
+             voice_awake: {voice_awake} }},",
             row.name,
             row.turns,
             if row.shot { row.clips.len() } else { 255 },

@@ -33,7 +33,7 @@ wait until HK_WALK_READY == 1 timeout 300
 check back-in-crossroads HK_SLY_RESCUED == 1 ; HK_DEATHS == 0
 walk 87.0                                      # off the door's strip and back onto it
 walk 85.05
-wait 10
+wait 90                                        # past the 90-tick gate cooldown the exit from the house started (frame.rs gate_cooldown)
 press up
 wait until HK_REGION_ID == 1079 timeout 900
 wait until HK_GAME_MODE == 1 timeout 1800

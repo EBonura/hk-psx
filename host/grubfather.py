@@ -35,6 +35,21 @@ are read the way host/pickups.py reads every other shiny (`items._shiny_grant`).
 
 Every number, name and transition below is read from the install and asserted,
 so an install whose Grubfather changed fails this cook.
+
+The freed grubs' homes: the room also holds 43 `Grub Saved N` objects in its
+background, each a tk2dSprite with `GrubBGControl` (grubNumber 1 to 43 and 46;
+`Grub Saved 14` carries 46). Its IL (`_home_contract` asserts it): `Start`
+deactivates the object when grubNumber > grubsCollected, otherwise starts `Idle`
+and listens for its `waveRegion` trigger. `Idle` plays `Home Bounce` (a loop)
+and plays an idle sound every Random(3, 10) s. A trigger entry with no wave
+running starts `Wave`: it stops `Idle`, plays a wave sound, plays `Home Wave`
+once to its end, then starts `Idle` again (so the bounce starts over). Each also
+carries DeactivateIfPlayerdataTrue fatGrubKing, which nothing in the port sets.
+`home_art` appends the two clips to the scene's actor bank (host/regions.py
+postpack_actor_bank), cut at the largest scale any home is drawn at; `cook`
+writes `HOMES` for the grubs a save can free: the port admits fewer grub jars
+than the original's 46 grubs, so a home numbered past the admitted jar count can
+never show and is left out. The idle and wave sounds are not reproduced.
 """
 import hashlib, json, re
 from source import Source, ROOT, dump
@@ -262,6 +277,195 @@ def _item_grant(sc, item_name, loose):
     return kind, _name(fsm, kind, ui)
 
 
+HOME_BEHAVIOUR = 'GrubBGControl'
+HOME_CLIPS = ('Home Bounce', 'Home Wave')
+
+
+def _home_contract(source):
+    """`GrubBGControl`'s IL, as the module doc reads it."""
+    from inspect_il import inspect
+    text = inspect(source.directory / 'Managed/Assembly-CSharp.dll', [HOME_BEHAVIOUR, '<Idle>d__10', '<Wave>d__11'])
+
+    def body(name):
+        parts = [p for p in text.split('\n\n') if p.startswith(name + ' ')]
+        if len(parts) != 1:
+            raise ValueError(f'{name}: {len(parts)} bodies')
+        return parts[0]
+
+    def ops(name):
+        return [line[5:].split(None, 1) + [''] for line in body(name).split('\n')[1:]]
+
+    def has(name, *sequence):
+        flat = [f'{op} {arg}'.strip() for op, arg, *_ in ops(name)]
+        at = 0
+        for want in sequence:
+            while at < len(flat) and flat[at] != want:
+                at += 1
+            if at == len(flat):
+                raise ValueError(f'{name} no longer runs {want!r} in order ({sequence})')
+            at += 1
+
+    # Start: grubNumber > grubsCollected deactivates it, else Idle and the wave trigger.
+    has(f'{HOME_BEHAVIOUR}::Start', "ldstr 'grubsCollected'", 'callvirt GetPlayerDataInt', 'ldfld grubNumber',
+        'ldloc.0 None', 'ble.s 50', 'ldc.i4.0 None', 'callvirt SetActive', 'call Idle', 'call StartCoroutine',
+        'ldfld waveRegion', 'callvirt add_OnTriggerEntered')
+    # The trigger: a wave only when none runs.
+    has(f'{HOME_BEHAVIOUR}::<Start>b__9_0', 'ldfld waveRoutine', 'brtrue.s 27', 'call Wave', 'call StartCoroutine',
+        'stfld waveRoutine')
+    has('<Idle>d__10::MoveNext', "ldstr 'Home Bounce'", 'callvirt Play', 'ldc.r4 3.0', 'ldc.r4 10.0', 'call Range',
+        'ldflda idleSounds', 'call SpawnAndPlayOneShot')
+    has('<Wave>d__11::MoveNext', 'ldfld idleRoutine', 'call StopCoroutine', 'ldflda waveSounds',
+        'call SpawnAndPlayOneShot', "ldstr 'Home Wave'", 'call PlayAnimWait', 'ldnull None', 'stfld waveRoutine',
+        'call Idle', 'call StartCoroutine', 'stfld idleRoutine')
+
+
+def home_sources(sc):
+    """Every `GrubBGControl` home of the scene, by grubNumber: where it sits, its scale and its wave box."""
+    from props import _box_world
+    found = [(c, t) for c, (typ, t) in sc.objects.items() if typ == HOME_BEHAVIOUR]
+    homes, library, collection = {}, set(), set()
+    for _cid, control in found:
+        gid = control['m_GameObject']['m_PathID']
+
+        def one(kind, owner=gid):
+            hits = [t for _c, (typ, t) in sc.objects.items()
+                    if typ == kind and t.get('m_GameObject', {}).get('m_PathID') == owner]
+            if len(hits) != 1:
+                raise ValueError(f'{sc.gos[owner]["m_Name"]} carries {len(hits)} {kind}')
+            return hits[0]
+        if not sc.active(gid) or not control['m_Enabled']:
+            raise ValueError(f'{sc.gos[gid]["m_Name"]} starts switched off; GrubBGControl.Start would not run')
+        number = control['grubNumber']
+        if not isinstance(number, int) or number <= 0 or number in homes:
+            raise ValueError(f'grubNumber {number!r} of {sc.gos[gid]["m_Name"]}')
+        hide = one('DeactivateIfPlayerdataTrue')
+        if hide.get('boolName') != 'fatGrubKing':
+            raise ValueError(f'{sc.gos[gid]["m_Name"]} hides on {hide.get("boolName")!r}')
+        sprite, animator = one('tk2dSprite'), one('tk2dSpriteAnimator')
+        library.add(sc.source.sid(sc.source.ref(sc.file, animator['library'])))
+        collection.add(sc.source.sid(sc.source.ref(sc.file, sprite['collection'])))
+        if any(abs(sprite['_scale'][k] - 1) > 1e-6 for k in 'xy'):
+            raise ValueError(f'{sc.gos[gid]["m_Name"]} scales its sprite')
+        # Most homes are turned a few degrees (up to about 8) and scaled a little unevenly. The guest draws an
+        # upright rectangle, so each axis keeps its own length and the turn is dropped; a larger turn is refused.
+        import math
+        matrix = sc.world(sc.go_transform[gid])
+        sx, sy = math.hypot(matrix[0][0], matrix[1][0]), math.hypot(matrix[0][1], matrix[1][1])
+        det = matrix[0][0] * matrix[1][1] - matrix[0][1] * matrix[1][0]
+        turn = math.degrees(math.atan2(matrix[1][0], abs(matrix[0][0])))
+        if matrix[1][1] <= 0 or abs(turn) > 10 or not sx or not sy:
+            raise ValueError(f'{sc.gos[gid]["m_Name"]} is turned {turn:.1f} degrees or flipped on y')
+        region = control['waveRegion']['m_PathID']
+        if not region or region not in sc.objects:
+            raise ValueError(f'{sc.gos[gid]["m_Name"]} has no wave region')
+        region_go = sc.objects[region][1]['m_GameObject']['m_PathID']
+        box = one('BoxCollider2D', region_go)
+        if not box['m_IsTrigger'] or not box['m_Enabled']:
+            raise ValueError(f'{sc.gos[gid]["m_Name"]}\'s wave region is not a trigger')
+        x, y, z = sc.point(gid)
+        # Some homes' `Wave Region` objects start switched off (nothing turns them on): those grubs never wave.
+        homes[number] = {'number': number, 'name': sc.gos[gid]['m_Name'], 'position': [x, y], 'z': z,
+                         'size': [sx, sy], 'mirrored': det < 0,
+                         'wave': list(_box_world(sc, region_go, box)) if sc.active(region_go) else None}
+    if found and (len(library) != 1 or len(collection) != 1):
+        raise ValueError(f'the grub homes use more than one library or collection: {library} {collection}')
+    return [homes[n] for n in sorted(homes)], (library.pop() if library else None)
+
+
+def home_art(source, sc, atlas, frames, clips):
+    """Append `Home Bounce` and `Home Wave` to a scene actor bank, or None for a scene without grub homes.
+
+    The frames are sized for the home drawn largest (FOCAL/(z-CAM_Z) times its scale), on one palette."""
+    from cook import FOCAL, CAM_Z, tk_sprite, guest_wrap
+    homes, library_sid = home_sources(sc)
+    if not homes:
+        return None
+    _home_contract(source)
+    library_o = next(o for o in [source.ref(sc.file, t['library']) for _c, (typ, t) in sc.objects.items()
+                                 if typ == 'tk2dSpriteAnimator'] if source.sid(o) == library_sid)
+    library = source.read(library_o)
+    scale = max(FOCAL / (h['z'] - CAM_Z) * max(h['size']) for h in homes)
+    textures, collections, order, images = {}, {}, [], {}
+    table = []
+    for name in HOME_CLIPS:
+        clip = next((c for c in library['clips'] if c['name'] == name), None)
+        if clip is None:
+            raise ValueError(f'the grub library has no {name!r}')
+        keys = []
+        for f in clip['frames']:
+            co = source.ref(library_o.assets_file, f['spriteCollection'])
+            key = (source.sid(co), f['spriteId'])
+            if key not in images:
+                if key[0] not in collections:
+                    collections[key[0]] = source.read(co)
+                im, box = tk_sprite(source, co.assets_file, collections[key[0]], f['spriteId'], textures)
+                images[key] = (im, list(box))
+                order.append(key)
+            keys.append(key)
+        table.append((name, clip, keys))
+    firsts = atlas.add_frames_shared([(images[k][0], (images[k][1][2] - images[k][1][0]) * scale,
+                                       (images[k][1][3] - images[k][1][1]) * scale) for k in order])
+    texture = dict(zip(order, firsts))
+    first_clip = len(clips)
+    for name, clip, keys in table:
+        start = len(frames)
+        for key in keys:
+            frames.append({'texture': texture[key], 'box': images[key][1], 'sprite': f'{key[0]}:{key[1]}', 'event': {}})
+        clips.append({'name': f'{library_sid}/{name}', 'start': start, 'count': len(keys), 'fps': clip['fps'],
+                      'wrap': guest_wrap(clip), 'loopStart': clip.get('loopStart', 0)})
+    wave = table[1][1]
+    ticks = len(wave['frames']) * TICKS / wave['fps']
+    if ticks != int(ticks) or table[0][1]['wrapMode'] != 0 or wave['wrapMode'] != 2:
+        raise ValueError('Home Bounce is no longer a loop, or Home Wave no longer plays once in whole ticks')
+    return {'first_clip': first_clip, 'wave_ticks': int(ticks), 'scale': scale, 'images': len(order)}
+
+
+def bind_home_art(record, clip_base):
+    """One view's binding: the scene-wide clip indices of `Home Bounce` and `Home Wave`."""
+    if record is None:
+        return None
+    return {'clips': [clip_base + record['first_clip'] + k for k in range(len(HOME_CLIPS))],
+            'wave_ticks': record['wave_ticks']}
+
+
+def _admitted_jars():
+    """How many grub jars the port places (data/props.rs, written by hk-cook props before this runs)."""
+    text = (ROOT / 'data/props.rs').read_text()
+    count = len(re.findall(r'\bGrub\{scene:', text))
+    if count == 0:
+        raise ValueError('data/props.rs places no grub jar')
+    return count
+
+
+def _homes_rust(sc, regions, scene):
+    from cook import FOCAL, CAM_Z
+    rows = [r for r in regions['regions'] if r['scene_id'] == scene['scene_id']]
+    bound = {json.dumps(r.get('grub_homes'), sort_keys=True) for r in rows}
+    if len(bound) != 1 or rows[0].get('grub_homes') is None:
+        raise ValueError(f'{SCENE}\'s views disagree on the grub home clips, or none carries them: {bound}')
+    binding = rows[0]['grub_homes']
+    homes, _ = home_sources(sc)
+    jars = _admitted_jars()
+    drawn = [h for h in homes if h['number'] <= jars]
+
+    def home(h):
+        scale = FOCAL / (h['z'] - CAM_Z)
+        size = [round(scale * h['size'][0] * 4096) * (-1 if h['mirrored'] else 1), round(scale * h['size'][1] * 4096)]
+        wave = 'Some([' + ','.join(str(q16(v)) for v in h['wave']) + '])' if h['wave'] else 'None'
+        return (f'Home{{number:{h["number"]},position:[{q16(h["position"][0])},{q16(h["position"][1])}],'
+                f'scale:{round(scale * 4096)},size:[{size[0]},{size[1]}],wave:{wave}}}')
+    lines = ['/// The `Grub Saved N` homes a save can show (grubNumber up to the admitted grub jars), by number.',
+             f'pub const HOME_COUNT:usize={len(drawn)};',
+             f'pub static HOMES:[Home;HOME_COUNT]=[' + ','.join(home(h) for h in drawn) + '];',
+             '/// `Home Bounce` and `Home Wave`: their clip indices in every view of the room (the scene actor bank).',
+             f'pub const HOME_CLIPS:[u16;2]=[{binding["clips"][0]},{binding["clips"][1]}];',
+             '/// `Home Wave` played once to its end (PlayAnimWait), in ticks.',
+             f'pub const WAVE_TICKS:u16={binding["wave_ticks"]};']
+    report = {'jars': jars, 'homes': len(homes), 'drawn': [h['number'] for h in drawn],
+              'left_out': [h['number'] for h in homes if h['number'] > jars], 'binding': binding}
+    return lines, report
+
+
 def cook():
     source = Source()
     catalog = Catalog(source)
@@ -334,18 +538,25 @@ def cook():
              f'pub const COIN_VALUES:[u16;3]=[{",".join(map(str, fling["coins"]))}];',
              '/// `Reward 1` to `Reward N`, in order; `grubRewards` after the gift is the number.',
              f'pub static REWARDS:[Reward;{len(rewards)}]=[' + ','.join(rust_reward(rewards[n]) for n in sorted(rewards)) + '];']
+    home_lines, homes = _homes_rust(sc, regions, scene)
+    lines += home_lines
     OUTPUT.write_text('\n'.join(lines) + '\n')
     items = {n: [r[1][0], r[1][1], r[2]] for n, r in rewards.items() if r[0] == 'item'}
     dump(REPORT, {'format': 'HKGRUB01', 'scene': SCENE, 'scene_id': scene['scene_id'], 'source': gid,
                   'king': king, 'origin': origin, 'fling': fling,
-                  'geo': {n: r[1:] for n, r in rewards.items() if r[0] == 'geo'}, 'items': items,
+                  'geo': {n: r[1:] for n, r in rewards.items() if r[0] == 'geo'}, 'items': items, 'homes': homes,
                   'sha256': hashlib.sha256(OUTPUT.read_bytes()).hexdigest(),
                   'not_reproduced': ['his voice (the dream dialogue)',
                                      'Fat (fatGrubKing has no producer in the port)', 'StoryRecord_visited',
                                      'the items are handed over at once rather than flung out of Loose Rewards',
-                                     'the dream dialogue']})
+                                     'the dream dialogue',
+                                     'the grub homes\' idle and wave sounds',
+                                     'the grub homes past the admitted grub jars (they can never show)',
+                                     'the grub homes are drawn over the background scenery rather than sorted into '
+                                     'it at their depth']})
     print(f'Grubfather: {len(rewards)} rewards, {len(items)} items '
-          f'({", ".join(f"{n}: {v[0]}" for n, v in sorted(items.items()))})', flush=True)
+          f'({", ".join(f"{n}: {v[0]}" for n, v in sorted(items.items()))}); grub homes {homes["drawn"]} of '
+          f'{homes["homes"]} ({homes["jars"]} jars admitted)', flush=True)
 
 
 if __name__ == '__main__':

@@ -26,6 +26,9 @@ use hk_sim::{Grass, HeroHit, Params, Player, ONE};
 /// (`KIND_REMOTE_ART`): a cut patch or broken stone seen from a view that only draws it.
 #[no_mangle]
 pub static mut HK_REMOTE_ART_HIDDEN: u32 = 0;
+/// Route telemetry: waiting links whose bit `run_levers` set (a switch after its `Hit` wait, a toll, a scripted gate).
+#[no_mangle]
+pub static mut HK_LEVERS_OPENED: u32 = 0;
 pub const BREAKABLES_PER_SCENE: usize = 128;
 pub const GRASS_PER_SCENE: usize = 1024;
 /// A breakable's BreakablePoleSimple bit (tools/world_metadata.py POLE_FLAG), the top bit of its fade.
@@ -141,6 +144,19 @@ impl<'a> Breakable<'a> {
         let region = self.region;
         (self.index + 1..self.index + 1 + self.fades)
             .filter_map(move |i| region.object(i).map(|object| MaskFade { object }))
+    }
+    /// The Knight's `body` against each of the boxes of the cooked hit
+    /// polygons, each grown by `grow` on every side: a collapsing floor's
+    /// touch, on its one solid box or on any of its trigger boxes.
+    #[inline(never)]
+    pub fn touches(&self, body: [i32; 4], grow: i32) -> bool {
+        self.object.polygons().flatten().any(|polygon| {
+            let mut b = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+            for [x, y] in polygon.points().flatten() {
+                b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+            }
+            body[0] <= b[2] + grow && body[2] >= b[0] - grow && body[1] <= b[3] + grow && body[3] >= b[1] - grow
+        })
     }
     /// Exact transformed source hit polygons against a nail polygon.
     #[inline(never)]
@@ -886,6 +902,8 @@ pub struct Strike {
 pub struct SecretEvent {
     pub id: usize,
     pub family: u16,
+    /// `collapse tute` (secret_breaks::Spec::tute).
+    pub tute: bool,
     pub taken: u8,
     pub broke: bool,
     pub origin: [i32; 2],
@@ -1593,6 +1611,11 @@ impl State {
     pub fn toll_paid(&mut self, id: usize, wait: u16) -> bool {
         self.queue_lever(id, wait)
     }
+    /// A scripted gate's sender ran (host/world_links.py `scripted_gate_records`, the Mound's Bone Gate opened by
+    /// the Snail Shaman, game/src/shaman.rs): its bit `id` is set after the gate's own opening, `wait` ticks.
+    pub fn open_scripted_gate(&mut self, id: usize, wait: u16) -> bool {
+        self.queue_lever(id, wait)
+    }
     /// One tick of the waiting switches, which break when their wait runs out. With `flush`
     /// every waiting switch breaks now: the scene is being left, and the source's switch has
     /// already persisted its hit by then.
@@ -1604,7 +1627,11 @@ impl State {
                 slot.1 = if flush { 0 } else { slot.1 - 1 };
                 if slot.1 == 0 {
                     let id = slot.0 as usize;
-                    self.break_object(id, 0);
+                    if self.break_object(id, 0) {
+                        unsafe {
+                            HK_LEVERS_OPENED = HK_LEVERS_OPENED.wrapping_add(1);
+                        }
+                    }
                 }
             }
         }
@@ -1637,6 +1664,7 @@ impl State {
         Some(SecretEvent {
             id,
             family: spec.family(),
+            tute: spec.tute(),
             taken,
             broke,
             origin: spec.origin(),
@@ -1669,11 +1697,54 @@ impl State {
                 return Some(SecretEvent {
                     id,
                     family: spec.family(),
+                    tute: spec.tute(),
                     taken: spec.hits(),
                     broke: true,
                     origin: spec.origin(),
                 });
             }
+        }
+        None
+    }
+    /// The Knight's body against the region's collapsing floors (`collapse
+    /// small`), once a tick: a first touch of one's solid box is its `Split`
+    /// (an event with `broke` false), and 0.4 s later its `Break` takes the
+    /// box and the solids under it away through the broken bit, which its
+    /// PersistentBoolItem keeps (`Activate` on a reload).
+    #[inline(never)]
+    pub fn touch_secrets(&mut self, region: &Region, body: [i32; 4]) -> Option<SecretEvent> {
+        for object in region_breakables(region) {
+            let Some(spec) = object.secret() else {
+                continue;
+            };
+            let id = object.id();
+            if !spec.collapse() || self.broken(id) {
+                continue;
+            }
+            let broke = if self.secrets.collapse_due(id) {
+                if !self.break_object(id, 0) {
+                    continue;
+                }
+                unsafe {
+                    crate::secret_breaks::HK_COLLAPSES =
+                        crate::secret_breaks::HK_COLLAPSES.wrapping_add(1)
+                };
+                true
+            } else if self.secrets.touch(id, &spec, || {
+                object.touches(body, crate::secret_breaks::COLLAPSE_CONTACT)
+            }) {
+                false
+            } else {
+                continue;
+            };
+            return Some(SecretEvent {
+                id,
+                family: spec.family(),
+                tute: spec.tute(),
+                taken: 1,
+                broke,
+                origin: spec.origin(),
+            });
         }
         None
     }
@@ -2229,9 +2300,15 @@ impl State {
     }
     /// Whether the nail's world box `nail` reaches a hazard whose third word marks a TinkEffect
     /// (spikes, worms: tools/world_metadata.py): the first hazard the box reaches, through the
-    /// table `hazard_contact` reads.
-    pub fn hazard_tink(&mut self, region: meta::Region, nail: [i32; 4]) -> bool {
-        self.trigger(region, META_HAZARD, nail, &|_| false)
+    /// table `hazard_contact` reads. `skip` names hazards, by source id, whose TinkEffect is
+    /// answered elsewhere (a Goam's, which answers only while its collider is on: props.rs).
+    pub fn hazard_tink(
+        &mut self,
+        region: meta::Region,
+        nail: [i32; 4],
+        skip: impl Fn(u32) -> bool,
+    ) -> bool {
+        self.trigger(region, META_HAZARD, nail, &skip)
             .is_some_and(|hazard| hazard.extra(2) != 0)
     }
     /// Authored hazard checkpoint trigger, distinct from a bench or death save:

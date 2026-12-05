@@ -194,6 +194,14 @@ class AdditiveMergeTests(unittest.TestCase):
         self.assertEqual(sc.sid(325), 'level46:325')
         self.assertEqual(sc.sid(ADDITIVE_ID_BASE + 325), 'level48:325')
 
+    def test_a_merged_object_names_the_bool_that_keeps_its_scene_loaded(self):
+        from scene import Scene, ADDITIVE_ID_BASE
+        sc = Scene.__new__(Scene)
+        sc._origins = ((ADDITIVE_ID_BASE, 'level48'), (0, 'level46'))
+        sc.loaded = ((ADDITIVE_ID_BASE, 'falseKnightDefeated', False),)
+        self.assertIsNone(sc.load_gate(325))
+        self.assertEqual(sc.load_gate(ADDITIVE_ID_BASE + 297), ('falseKnightDefeated', False))
+
 
 @unittest.skipUnless((ROOT / '.hkpsx/doctor.json').is_file(), 'needs the installed game')
 class PlacedFalseKnightTests(unittest.TestCase):
@@ -210,6 +218,10 @@ class PlacedFalseKnightTests(unittest.TestCase):
         # falseKnightDefeated is false on a fresh save, so BossLoader takes
         # sceneNameToLoad rather than the defeated variant.
         self.assertEqual(self.scene.additive, ('level48',))
+        # And it loads only while the bool stays false: Crossroads_10_boss_defeated replaces it after the win.
+        from scene import ADDITIVE_ID_BASE
+        self.assertEqual(self.scene.load_gate(ADDITIVE_ID_BASE + 297), ('falseKnightDefeated', False))
+        self.assertIsNone(self.scene.load_gate(297))
 
     def test_the_boss_is_admitted_and_the_pre_battle_zombies_are_not(self):
         from actors import actor_sources

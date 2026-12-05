@@ -32,8 +32,35 @@ fn dead_index(i: usize) -> bool {
 pub fn dead(scene: usize, source_id: u32) -> bool {
     index(scene, source_id).is_some_and(dead_index)
 }
+/// PlayerData `shaman` after an Elder Baldur's death: its `EnemyDeathEffects` spawns `Corpse Blocker`, whose
+/// `corpse` FSM starts in `Shaman Update`: 3 (the Trapped Shaman heard) becomes 4, 2 (the spell taken, he not yet
+/// heard) becomes 5, anything else stays (host/shaman.py pins those states). Every Blocker shares that corpse, so
+/// any Baldur's death does it, the Ancestral Mound's or another's. The `UPDATE SHAMAN` it broadcasts is the Mound's
+/// `Check Active`, which game/src/shaman.rs reads from the field every tick.
+pub fn shaman_update(shaman: i32) -> i32 {
+    match shaman {
+        3 => 4,
+        2 => 5,
+        other => other,
+    }
+}
+/// Route telemetry: Baldur deaths that moved `shaman` (`shaman_update`).
+#[no_mangle]
+pub static mut HK_SHAMAN_UPDATES: u32 = 0;
 /// A kill: record it, the source's `PersistentBoolItem` going true.
 pub fn killed(scene: usize, source_id: u32) {
+    {
+        let pd = crate::player_data::store();
+        let before = pd.get(crate::player_data::SHAMAN);
+        let after = shaman_update(before);
+        if after != before {
+            pd.set(crate::player_data::SHAMAN, after);
+            persist::publish();
+            unsafe {
+                HK_SHAMAN_UPDATES += 1;
+            }
+        }
+    }
     if let Some(i) = index(scene, source_id) {
         persist::set(Kind::Enemy, scene, i, 1);
         unsafe {

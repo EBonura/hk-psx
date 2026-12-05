@@ -3,7 +3,9 @@
 //! A room the original additively loads a second scene into is read as one
 //! scene: `SceneAdditiveLoadConditional` picks the scene from a PlayerData
 //! bool answered from the fresh save, and the additive file's objects join the
-//! room's id space shifted by `ADDITIVE_ID_BASE` per merged file.
+//! room's id space shifted by `ADDITIVE_ID_BASE` per merged file. Such a scene
+//! loads only while the bool keeps its fresh-save value; `load_gate` names the
+//! bool and that value for its objects.
 //!
 //! With `HK_POST_BOSS_SCENES=1` (a dev switch, off by default) a loader's
 //! alternative scene (`altSceneNameToLoad`, what the room loads once the bool
@@ -55,6 +57,9 @@ pub struct Scene<'s> {
     pub gates: Option<Gates>,
     /// (id base, PlayerData bool) of each alternative scene merged under `HK_POST_BOSS_SCENES`.
     pub after: Vec<(i64, String)>,
+    /// (id base, PlayerData bool, the value it holds while the scene loads) of each scene merged as the fresh save
+    /// loads it (`load_gate`).
+    pub loaded: Vec<(i64, String, bool)>,
     world_cache: Mutex<HashMap<i64, [[f64; 4]; 4]>>,
     active_cache: Mutex<HashMap<i64, bool>>,
 }
@@ -165,6 +170,7 @@ impl<'s> Scene<'s> {
             gated_off: HashSet::new(),
             gates: None,
             after: Vec::new(),
+            loaded: Vec::new(),
             world_cache: Mutex::default(),
             active_cache: Mutex::default(),
         };
@@ -389,6 +395,12 @@ impl<'s> Scene<'s> {
                 f("altSceneNameToLoad")
             };
             let wanted = wanted.str().unwrap_or_default();
+            // The scene picked for the fresh save loads only while the bool keeps that value: once it flips, `Start`
+            // picks the other name. A loader whose two names agree loads its scene whatever the bool says.
+            let gate = (f("sceneNameToLoad").str() != f("altSceneNameToLoad").str())
+                .then(|| f("needsPlayerDataBool").str())
+                .flatten()
+                .map(|flag| (flag, value));
             let mut scenes = vec![(wanted.clone(), None)];
             let alt = f("altSceneNameToLoad").str().unwrap_or_default();
             if post_boss_scenes() && wanted == f("sceneNameToLoad").str().unwrap_or_default() && !alt.is_empty() {
@@ -401,6 +413,8 @@ impl<'s> Scene<'s> {
                 let id_base = self.merge_one(&wanted, merged.len())?;
                 if let Some(flag) = flag {
                     self.after.push((id_base.0, flag));
+                } else if let Some((flag, holds)) = &gate {
+                    self.loaded.push((id_base.0, flag.clone(), *holds));
                 }
                 merged.push(id_base);
             }
@@ -496,6 +510,14 @@ impl<'s> Scene<'s> {
     pub fn after_flag(&self, id: i64) -> Option<&str> {
         let base = self.origins.iter().find(|o| id > o.0)?.0;
         self.after.iter().find(|a| a.0 == base).map(|a| a.1.as_str())
+    }
+
+    /// The PlayerData bool an object of a scene merged for the fresh save needs, and the value that keeps that scene
+    /// loaded: `Crossroads_10_boss` loads only while `falseKnightDefeated` is false, so its objects are gone once the
+    /// bool flips. None for the room's own objects and for a `HK_POST_BOSS_SCENES` alternative (`after_flag`).
+    pub fn load_gate(&self, id: i64) -> Option<(&str, bool)> {
+        let base = self.origins.iter().find(|o| id > o.0)?.0;
+        self.loaded.iter().find(|a| a.0 == base).map(|a| (a.1.as_str(), a.2))
     }
 
     /// `file:id` of one object, under the file it was serialized in.

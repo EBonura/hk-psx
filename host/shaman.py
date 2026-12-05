@@ -29,8 +29,20 @@ What the source does, read out of the scene and asserted below:
   while `fireballLevel` is 0 or once `shaman` reaches 4). Below 3 he says
   SHAMAN_TRAPPED_1 and sets 3; at 3, SHAMAN_TRAPPED_2.
 
-`Shaman Killed Blocker`, the gate and the Mound's own Elder Baldur are the
-next step and are not cooked here.
+* An Elder Baldur's death spawns `Corpse Blocker`, whose `corpse` FSM starts in
+  `Shaman Update`: `shaman` 3 becomes 4, 2 becomes 5, and it broadcasts
+  UPDATE SHAMAN (game/src/blocker_terrain.rs `shaman_update`).
+* `Shaman Killed Blocker` stands behind the gate while `shaman` is 4 or 5
+  (`Check Active`, run on entry and on UPDATE SHAMAN; off below 4 and from 6).
+  Talking to him says SHAMAN_KILLED_BLOCKER_1 at 4 or SHAMAN_KILLED_BLOCKER_2
+  at 5; the box going down leads to `Open gate`: FindGameObject("Bone Gate"),
+  OPEN to it, a 1 s wait; then `Open Gate Dial` sets `shaman` 6 and says
+  SHAMAN_OPEN_GATE. `End` sends itself RESET CONVO (back to `Idle`) and nothing
+  runs `Check Active` again this visit, so he stays, and a talk at 6 says
+  SHAMAN_OPENED_GATE (`Opened`); from the next entry he is gone.
+* The `Bone Gate` is a link (host/world_links.py `scripted_gate_records`): its
+  bit is the record's, its wait the gate's own opening, and this cook writes
+  both for shaman.rs, after checking the record's sender is the state above.
 """
 import hashlib, json, math
 from PIL import Image
@@ -45,12 +57,21 @@ import language
 
 SCENE = 'Crossroads_ShamanTemple'
 MEETING, TRAPPED, ORB = 'Shaman Meeting', 'Shaman Trapped', 'Vengeful Spirit'
+KILLED = 'Shaman Killed Blocker'
 CLIPS = ('Idle', 'Summon', 'Sit Idle')
 KEYS = {'Meet': 'SHAMAN_MEET', 'Summoned1': 'SHAMAN_SUMMONED_1', 'Summoned2': 'SHAMAN_SUMMONED_2',
-        'Trapped1': 'SHAMAN_TRAPPED_1', 'Trapped2': 'SHAMAN_TRAPPED_2'}
+        'Trapped1': 'SHAMAN_TRAPPED_1', 'Trapped2': 'SHAMAN_TRAPPED_2',
+        'KilledBlocker1': 'SHAMAN_KILLED_BLOCKER_1', 'KilledBlocker2': 'SHAMAN_KILLED_BLOCKER_2',
+        'OpenGate': 'SHAMAN_OPEN_GATE', 'OpenedGate': 'SHAMAN_OPENED_GATE'}
 STATE_KEYS = {(MEETING, 'Meet'): 'SHAMAN_MEET', (MEETING, 'Summoned 1'): 'SHAMAN_SUMMONED_1',
               (MEETING, 'Summoned 2'): 'SHAMAN_SUMMONED_2', (TRAPPED, 'Trapped 1'): 'SHAMAN_TRAPPED_1',
-              (TRAPPED, 'Trapped 2'): 'SHAMAN_TRAPPED_2'}
+              (TRAPPED, 'Trapped 2'): 'SHAMAN_TRAPPED_2', (KILLED, 'Killed Blocker 1'): 'SHAMAN_KILLED_BLOCKER_1',
+              (KILLED, 'Killed Blocker 2'): 'SHAMAN_KILLED_BLOCKER_2', (KILLED, 'Open Gate Dial'): 'SHAMAN_OPEN_GATE',
+              (KILLED, 'Opened'): 'SHAMAN_OPENED_GATE'}
+# The gate `Shaman Killed Blocker` opens (host/world_links.py BONE_GATE_FSM) and the state that sends it OPEN.
+GATE = 'Bone Gate'
+GATE_SENDER = (KILLED, 'Conversation Control', 'Open gate')
+BLOCKER = 'Blocker'
 OUTPUT_RS = ROOT / 'data/shaman.rs'
 REPORT = ROOT / '.hkpsx/shaman.json'
 
@@ -96,8 +117,9 @@ def _action(state, kind):
 
 def _check(sc, meeting, trapped, get_fall):
     """The FSM facts this cook and shaman.rs rely on."""
+    owners = {MEETING: meeting, TRAPPED: trapped, KILLED: _gid(sc, KILLED)}
     for (owner, state), key in STATE_KEYS.items():
-        fsm = _fsm(sc, meeting if owner == MEETING else trapped, 'Conversation Control')
+        fsm = _fsm(sc, owners[owner], 'Conversation Control')
         states = {s['name']: s for s in fsm['states']}
         spoken = [a for a in _action(states[state], 'CallMethodProper')
                   if any(isinstance(v, dict) and v.get('stringValue') == key for v in a.values())]
@@ -129,6 +151,89 @@ def _check(sc, meeting, trapped, get_fall):
     if writes.get('fireballLevel') != 1:
         raise ValueError(f'the orb writes {writes}')
     return wake[0], mp[0]
+
+
+def _plain(v):
+    return v['value'] if isinstance(v, dict) and 'value' in v else v
+
+
+def _check_killed(sc, killed):
+    """`Shaman Killed Blocker`'s talk and gate, as game/src/shaman.rs plays them. Returns the `Open gate` wait (s)."""
+    fsm = _fsm(sc, killed, 'Conversation Control')
+    states = {s['name']: s for s in fsm['states']}
+    def to(state, event):
+        return next((t['toState'] for t in states[state]['transitions'] if t['fsmEvent']['name'] == event), None)
+    switch = states['Convo Choice']['actionData']
+    index = next(i for i, n in enumerate(switch['actionNames']) if n.endswith('IntSwitch'))
+    params = [v for k, v in action_parameters(switch, index) if k is None]
+    pairs = list(zip([p['value'] for p in params if isinstance(p, dict)], [p for p in params if isinstance(p, str)]))
+    if pairs != [(4, 'MEET'), (5, 'SUMMONED 1'), (6, 'SUMMONED 2')]:
+        raise ValueError(f'{KILLED} switches {pairs}')
+    # 4 and 5 each say their line and close into `Open gate`.
+    for event, talk in (('MEET', 'Killed Blocker 1'), ('SUMMONED 1', 'Killed Blocker 2')):
+        if to(to(to('Convo Choice', event), 'FINISHED'), 'CONVO_FINISH') != 'Box Down' or to(talk, 'CONVO_FINISH') != 'Box Down':
+            raise ValueError(f'{KILLED} {event} does not reach {talk} and Box Down')
+    if to('Box Down', 'FINISHED') != 'Open gate' or to('Open gate', 'FINISHED') != 'Open Gate Dial':
+        raise ValueError(f'{KILLED} Box Down no longer opens the gate')
+    # 6 says `Opened` (shaman.rs keeps him for the rest of the visit): both talks end in `End`, which resets the
+    # conversation to `Idle` by RESET CONVO to itself.
+    if (to(to('Convo Choice', 'SUMMONED 2'), 'FINISHED') != 'Opened' or to('Opened', 'CONVO_FINISH') != 'Box Down 3'
+            or to('Open Gate Dial', 'CONVO_FINISH') != 'Box Down 3' or to('Box Down 3', 'FINISHED') != 'End'):
+        raise ValueError(f'{KILLED} no longer ends the gate talk and the Opened talk in End')
+    resets = [(_plain(a['sendEvent']), a['eventTarget'].get('target')) for a in _action(states['End'], 'SendEventByName')]
+    globals_ = {t['fsmEvent']['name']: t['toState'] for t in fsm['globalTransitions']}
+    if ('RESET CONVO', 0) not in resets or globals_.get('RESET CONVO') != 'Idle' or globals_.get('UPDATE SHAMAN') != 'Check Active':
+        raise ValueError(f'{KILLED} End sends {resets}, globals {globals_}')
+    finds = [_plain(a['objectName']) for a in _action(states['Open gate'], 'FindGameObject')]
+    sends = [_plain(a['sendEvent']) for a in _action(states['Open gate'], 'SendEventByName')]
+    waits = [_plain(a['time']) for a in _action(states['Open gate'], 'Wait')]
+    if finds != [GATE] or sends != ['OPEN'] or len(waits) != 1:
+        raise ValueError(f'{KILLED} Open gate finds {finds}, sends {sends}, waits {waits}')
+    writes = [(_plain(a['intName']), _plain(a['value'])) for a in _action(states['Open Gate Dial'], 'SetPlayerDataInt')]
+    if writes != [('shaman', 6)]:
+        raise ValueError(f'{KILLED} Open Gate Dial writes {writes}')
+    # `Check Active`: off below 4 and from 6 on.
+    compares = [(_plain(a['integer2']), _plain(a['equal']), _plain(a['lessThan']), _plain(a['greaterThan']))
+                for a in _action(states['Check Active'], 'IntCompare')]
+    if compares != [(4, '', 'DEACTIVATE', ''), (6, 'DEACTIVATE', '', 'DEACTIVATE')]:
+        raise ValueError(f'{KILLED} Check Active compares {compares}')
+    return float(waits[0])
+
+
+def _check_corpse(source, sc):
+    """`Corpse Blocker`'s `Shaman Update`, which game/src/blocker_terrain.rs `shaman_update` plays."""
+    from actors import _component_records
+    deaths = [d for _, k, d in _component_records(sc, _gid(sc, BLOCKER)) if k == 'EnemyDeathEffects']
+    corpse = source.ref(sc.file, deaths[0]['corpsePrefab'])
+    fsms = [source.read(source.ref(corpse.assets_file, c['component']))['fsm']
+            for c in source.read(corpse)['m_Component']
+            if source.typename(source.ref(corpse.assets_file, c['component'])) == 'PlayMakerFSM']
+    fsm = next(f for f in fsms if f['name'] == 'corpse')
+    states = {s['name']: s for s in fsm['states']}
+    compares = [(_plain(a['integer2']), _plain(a['equal'])) for a in _action(states['Shaman Update'], 'IntCompare')]
+    writes = {}
+    for event, target in ((t['fsmEvent']['name'], t['toState']) for t in states['Shaman Update']['transitions']):
+        for a in _action(states[target], 'SetPlayerDataInt'):
+            writes[event] = (_plain(a['intName']), _plain(a['value']))
+    found = {value: writes.get(event) for value, event in compares}
+    if fsm.get('startState') != 'Shaman Update' or found != {3: ('shaman', 4), 2: ('shaman', 5)}:
+        raise ValueError(f'Corpse Blocker updates shaman {found}')
+
+
+def bone_gate(regions, scene_id):
+    """(state id, ticks) of the Mound's Bone Gate link: the bit shaman.rs sets and the gate's own opening before it."""
+    links = [l for l in regions['links'] if l['scene_id'] == scene_id and l.get('family') == GATE]
+    from world_links import SCRIPTED_GATES_ADMITTED
+    if not SCRIPTED_GATES_ADMITTED and not links:
+        # Not admitted yet (host/world_links.py SCRIPTED_GATES_ADMITTED): no bit, and the talk opens nothing.
+        return None, 0
+    if len(links) != 1:
+        raise ValueError(f'{SCENE} holds {len(links)} {GATE} links (host/world_links.py scripted_gate_records)')
+    link = links[0]
+    opener = link['opener']
+    if (opener['name'], opener['fsm'], opener['state']) != GATE_SENDER:
+        raise ValueError(f'the {GATE} is opened by {opener}, not the Shaman this module plays')
+    return scene_id * 128 + link['state_index'], link['hit_delay_ticks'] + max(g['delay_ticks'] for g in link['gates'])
 
 
 def _frames(source, sc, gid):
@@ -185,6 +290,10 @@ def cook():
     getter = _gid(sc, 'Knight Get Fireball')
     fall_owner = _child(sc, getter, 'Knight Cutscene Animator')
     wake, soul = _check(sc, meeting, trapped, _fsm(sc, fall_owner, 'Check Fall'))
+    killed = _gid(sc, KILLED)
+    gate_wait = _check_killed(sc, killed)
+    _check_corpse(source, sc)
+    gate_id, gate_ticks = bone_gate(regions, scene['scene_id'])
     words = language.sheet(source, 'Shaman')
     prompts = language.sheet(source, 'Prompts')
     advances = font_advances(source)
@@ -194,7 +303,7 @@ def cook():
             raise ValueError(f'Shaman {name} needs {len(p)} pages')
     control = {n: next(tree for _cid, (typ, tree) in sc.objects.items() if typ == 'PlayMakerFSM'
                        and tree['m_GameObject']['m_PathID'] == g and tree['fsm']['name'] == 'npc_control')
-               for n, g in ((MEETING, meeting), (TRAPPED, trapped))}
+               for n, g in ((MEETING, meeting), (TRAPPED, trapped), (KILLED, killed))}
     from focus import fsm_variables
     labels = {n: fsm_variables(f['fsm'])['Prompt Name'] for n, f in control.items()}
 
@@ -226,6 +335,15 @@ def cook():
              f'pub const WAKE_SOUL:u16={soul};',
              f'pub const MEETING_LABEL:&str={_quote(labels[MEETING])};',
              f'pub const TRAPPED_LABEL:&str={_quote(labels[TRAPPED])};',
+             f'pub const KILLED_AT:[i32;2]={point(killed)};',
+             f'pub const KILLED_TRIGGER:[i32;4]={rect(_box(sc, killed))};',
+             f'pub const KILLED_MARKER:[i32;2]={point(_child(sc, killed, "Prompt Marker"))};',
+             f'pub const KILLED_LABEL:&str={_quote(labels[KILLED])};',
+             '/// `Open gate`: OPEN to the Bone Gate, then this wait before `Open Gate Dial`.',
+             f'pub const GATE_TICKS:u16={round(gate_wait * 60)};',
+             '/// The Bone Gate\'s bit (`scene * 128 + state`, host/world_links.py) and the gate\'s own opening before it.',
+             f'pub const BONE_GATE_ID:usize={"usize::MAX" if gate_id is None else gate_id};',
+             f'pub const BONE_GATE_WAIT:u16={gate_ticks};',
              ]
     for name in KEYS:
         lines.append(f'pub static {name.upper()}:&[&[&str]]={rs_pages(name)};')
@@ -234,13 +352,15 @@ def cook():
               f'pub const SPELL_LINE:&str={_quote(prompts["GET_FIREBALL_1"])};',
               'pub const SPELL_NOTE:&[&str]=&[' + ','.join(_quote(t.strip()) for t in fire_2) + '];']
     OUTPUT_RS.write_text('\n'.join(lines) + '\n')
-    dump(REPORT, {'format': 'HKSHAMAN02', 'scene_id': scene['scene_id'], 'wake': wake, 'soul': soul,
+    dump(REPORT, {'format': 'HKSHAMAN03', 'scene_id': scene['scene_id'], 'wake': wake, 'soul': soul,
+                  'bone_gate': {'id': gate_id, 'wait_ticks': gate_ticks, 'sender_wait_ticks': round(gate_wait * 60)},
                   'art': 'packed into the quick map page by host/game_map.py (data/shaman_art.rs)',
                   'pages': {k: len(v) for k, v in pages.items()},
                   'sha256': hashlib.sha256(OUTPUT_RS.read_bytes()).hexdigest(),
                   'not_reproduced': ['the Talk clips (the Shaman idles while speaking)', 'the summon particles and the orb idle particles',
                                      'the Knight Get Fireball cutscene knight and its orbs, flash and wave',
-                                     'the gate, Shaman Killed Blocker and the Mound Elder Baldur']})
+                                     'the Bone Gate\'s opening clip and sound (it is drawn shut, then gone)',
+                                     'Shaman Killed Blocker\'s Talk clips and turn to the Knight (he idles)']})
     print(f'Shaman: wakes at {wake} with {soul} SOUL, {sum(len(v) for v in pages.values())} pages', flush=True)
 
 

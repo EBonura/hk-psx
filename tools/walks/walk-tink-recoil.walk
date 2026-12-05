@@ -1,0 +1,22 @@
+name walk-tink-recoil
+title A side slash on a Goam tinks: the sound, EnemyKillShake, the spark, and a recoil away from it
+max_ticks 4000
+sync poll
+# Crossroads_13 (level52): TinkEffect.OnTriggerEnter2D answers a `Nail Attack` with EnemyKillShake, the `Block Hit v2`
+# spark and RecoilRight for a left slash (RecoilLeft for a right one, RecoilDown for an up one). The Goam at x 37.5 was
+# cooked without a hazard box, so before this it never tinked; it answers only while its collider is on. The Knight
+# stands in its pit right of it (the pit floor is y 3 from x 36 to 39; its hurt box is low, y 2.6 to 3.4, so a slash from
+# the step above misses) facing it, his back to the pit's wall at x 39, which stops the recoil's push: the check is the recoil
+# given (HK_TINK_RECOILS, the same NailResponse::contact an enemy hit uses), not a distance. He waits for it to go down and come up again
+# (HK_WALK_GOAM_LEFT 0), and slashes once. HK_TINKS counts the answers, HK_TINK_RECOILS the recoils they gave him.
+# A seeded card (tools/seed_card.py from secret-c04.mcd: scene 13, region 260, x 38.75, y 4.39, facing left): it proves
+# the Goam, not the route to it.
+# Still points for frames: the tick HK_TINKS turns 1 and plus 4 (the spark at the Goam).
+card goam-c13.mcd
+include title-continue.walk
+wait until HK_WALK_GOAM_LEFT ge 20 timeout 600           # the Goam is down
+wait until HK_WALK_GOAM_LEFT == 0 timeout 120            # its Burst: the collider is on
+wait 4
+press square for 2                                       # a left slash
+wait 40
+check tinked HK_TINKS ge 1 ; HK_TINK_RECOILS ge 1 ; HK_HEALTH == 5 ; HK_CHEATS == 0

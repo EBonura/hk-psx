@@ -550,8 +550,14 @@ struct GruzRuntime {
     /// BoxCollider2D (an Unset sprite leaves it); NO_BOX until one has, which
     /// is the serialized collider (the body's, or the burster's once flung).
     box_sprite: u8,
+    /// What the body's own AudioSource plays (`hk_sim::gruz_mother::Loop`): `GZ_LOOP_OFF`, `GZ_LOOP_FLYING` or
+    /// `GZ_LOOP_CHARGE`.
+    body_loop: u8,
 }
 const NO_BOX: u8 = u8::MAX;
+const GZ_LOOP_OFF: u8 = 0;
+const GZ_LOOP_FLYING: u8 = 1;
+const GZ_LOOP_CHARGE: u8 = 2;
 impl GruzRuntime {
     /// The body box in the facing it has: the art and the cooked box are
     /// authored facing left, and SetScale -1.25 mirrors both.
@@ -629,6 +635,10 @@ pub static mut HK_GZ_Y: i32 = 0;
 pub static mut HK_GZ_ARENA: u32 = 0;
 #[no_mangle]
 pub static mut HK_GZ_ACTIVATED: u32 = 0;
+/// The body's AudioSource loop as the controller last set it (`GruzRuntime::body_loop`: 0 off, 1 big_fly_flying,
+/// 2 big_fly_charge_loop).
+#[no_mangle]
+pub static mut HK_GZ_LOOP: u32 = 0;
 /// The burster's `Geo` state: 50 Geo Small to fling from here, which the
 /// frame hands to the coin pool after the enemy pass (it owns `geo::World`).
 static mut GZ_GEO: Option<(usize, [i32; 2])> = None;
@@ -965,13 +975,16 @@ struct FsmRuntime {
     recoil_speed: i32,
     /// HealthManager.directionOfLastAttack: the last nail hit's cardinal (0 right, 1 up, 2 left, 3 down).
     attack_direction: u8,
+    /// The object's own looping AudioSource is playing (`fsm_actor::voice_loop`): from the start when it plays on awake,
+    /// then as the trees' AudioPlay and AudioStop leave it.
+    looping: bool,
 }
 const FSM_HIDDEN: u8 = 1;
 const FSM_NO_COLLIDER: u8 = 2;
 const FSM_KINEMATIC: u8 = 4;
 impl FsmRuntime {
-    /// Apply what the trees asked of the object's components this step (`fsm_actor::Out`). A family's sounds are not
-    /// presented, so an AudioStop has nothing to stop; a SendMessage reaches no modelled script.
+    /// Apply what the trees asked of the object's components this step (`fsm_actor::Out`); the sounds are `sound`'s. A
+    /// SendMessage reaches no modelled script.
     fn apply(&mut self, out: &hk_sim::fsm_actor::Out) {
         use hk_sim::fsm3 as k;
         for (sw, bit, on_means_set) in [(k::SW_MESH, FSM_HIDDEN, false), (k::SW_COLLIDER, FSM_NO_COLLIDER, false), (k::SW_KINEMATIC, FSM_KINEMATIC, true)] {
@@ -987,6 +1000,35 @@ impl FsmRuntime {
             self.recoil_speed = r;
         }
         self.art_rotation = out.art_rotation;
+    }
+    /// The trees' sounds this step from the object at `at`. A clip AudioPlaySimple, AudioPlay or AudioPlayerOneShotSingle
+    /// names plays once (`fsm_actor::sound_clip`); AudioPlay with no clip starts the object's own looping AudioSource and
+    /// AudioStop stops it, and while it plays the object offers its loop to the scene's loop voice (volume 1 and the actor
+    /// rolloff, as every compact-tier AudioSource of the first part has).
+    #[inline(never)]
+    fn sound(&mut self, out: &hk_sim::fsm_actor::Out, at: [i32; 2]) {
+        use crate::scene_sfx as sfx;
+        use hk_sim::fsm3 as k;
+        if out.sound & (k::SOUND_SIMPLE | k::SOUND_ONE_SHOT) != 0 {
+            if let Some(event) = hk_sim::fsm_actor::sound_clip(self.family, out.one_shot).and_then(fsm_clip_event) {
+                if sfx::resident(event) {
+                    // SAFETY: single-threaded; a probe the walks read.
+                    unsafe { HK_FSM_SOUNDS = HK_FSM_SOUNDS.saturating_add(1) }
+                }
+                sfx::play_at(event, at);
+            }
+        }
+        if out.sound & k::SOUND_PLAY != 0 {
+            self.looping = true;
+        }
+        if out.switches & k::SW_AUDIO_STOP != 0 {
+            self.looping = false;
+        }
+        if self.looping {
+            if let Some(event) = hk_sim::fsm_actor::voice_loop(self.family).and_then(|(clip, _)| fsm_clip_event(clip)) {
+                sfx::loop_near(event, at, 4096, 4096);
+            }
+        }
     }
     fn clip_id(&self, spec: &ActorSpec) -> u16 {
         let ActorController::FsmActor { clips, .. } = spec.controller else {
@@ -1004,6 +1046,22 @@ pub static mut HK_FSM_ACTOR_SHOTS: u32 = 0;
 /// Moves after which a compact-tier body under gravity touched a side it was not touching (walk-grass-hopper-tree).
 #[no_mangle]
 pub static mut HK_FSM_ACTOR_CONTACTS: u32 = 0;
+/// One-shot sounds the compact-tier trees started that the scene's bank holds (`FsmRuntime::sound`).
+#[no_mangle]
+pub static mut HK_FSM_SOUNDS: u32 = 0;
+/// The scene sound of an AudioClip a compact-tier family names (`fsm_actor::Family::sounds` and `voice_loop`), by the
+/// clip's name: the catalogue rows of those clips (host/hk-cook/src/scene_sfx.rs). A clip with no row is silent.
+#[inline(never)]
+fn fsm_clip_event(clip: &str) -> Option<u8> {
+    use crate::scene_sfx as sfx;
+    Some(match clip {
+        "plant_trap_bite_new" => sfx::PLANT_TRAP_BITE_NEW,
+        "plant_turret_emerge" => sfx::PLANT_TURRET_EMERGE,
+        "plant_turret_spit" => sfx::PLANT_TURRET_SPIT,
+        "acid_walker_walk_loop" => sfx::ACID_WALKER_WALK_LOOP,
+        _ => return None,
+    })
+}
 /// The room edges of the actor being stepped (`advance_in_view`), which the compact tier's RayCast2d casts against.
 static mut FSM_TERRAIN: (*const [i32; 4], usize) = (core::ptr::null(), 0);
 fn fsm_terrain() -> &'static [[i32; 4]] {
@@ -3529,6 +3587,7 @@ impl Actor {
                         rumble: false,
                         grounded: false,
                         box_sprite: NO_BOX,
+                        body_loop: GZ_LOOP_OFF,
                     })
                 }
                 // Facing left as authored (the art faces left); `Idle`'s first
@@ -4054,6 +4113,11 @@ impl Actor {
                 // plays its `splatAudioClipTable` there.
                 if flying && corpse_spec.breaker && corpse.phase == hk_sim::CorpsePhase::Removed {
                     crate::scene_sfx::corpse_smash([corpse.x, corpse.y]);
+                }
+                // A held corpse's second clip is its `Burst`, which frees the shiny `Corpse Egg Sac`'s
+                // `Init` parked on it (game/src/pickups.rs `release`; the table says who holds one).
+                if flying && corpse_spec.hold_ticks != 0 && corpse.phase != hk_sim::CorpsePhase::Air {
+                    crate::pickups::release(self.source_id);
                 }
             }
             // `End Wait` runs after the boss's death event, so the arena has to
@@ -4606,6 +4670,7 @@ impl Actor {
                 gravity_scale: hk_sim::fsm_actor::gravity_scale(family),
                 recoil_speed: -1,
                 attack_direction: 0,
+                looping: hk_sim::fsm_actor::voice_loop(family).is_some_and(|(_, awake)| awake),
             });
         }
         // SAFETY: as above.
@@ -4633,6 +4698,7 @@ impl Actor {
             gravity_scale: hk_sim::fsm_actor::gravity_scale(family),
             recoil_speed: -1,
             attack_direction: 0,
+            looping: hk_sim::fsm_actor::voice_loop(family).is_some_and(|(_, awake)| awake),
         };
         f.apply(&out);
         Runtime::FsmActor(f)
@@ -4706,6 +4772,7 @@ impl Actor {
         }
         f.invincible = f.fsm.invincible().map_or(0, |on| 1 + u8::from(on));
         f.apply(&out);
+        f.sound(&out, [self.x, self.y]);
         // A body its tree made kinematic (SetIsKinematic2d) moves as a kinematic one, without gravity or terrain.
         let gravity = hk_sim::fsm_actor::gravity(f.family) && f.switched & FSM_KINEMATIC == 0;
         let gravity_scale = f.gravity_scale;
@@ -5696,10 +5763,10 @@ impl Actor {
             let started = boss.controller.battle_start();
             self.apply_false_knight(boss, started);
         }
-        // Gates and the `Activated` write are every arena's. `KillMinions` has
-        // no target because the three pre-battle Zombies are recorded rather
-        // than admitted, and `ActivateFloor` names the arena floor, which is
-        // cooked terrain nothing can break.
+        // Gates and the `Activated` write are every arena's. `KillMinions`
+        // removes the three pre-battle Zombies Crossroads_10_boss brings (an
+        // actor bank admits them), and `ActivateFloor` names the arena floor,
+        // which is cooked terrain nothing can break.
         self.apply_battle_scene(actions);
     }
     /// One `FalseyControl` action list against the guest body.
@@ -5932,8 +5999,11 @@ impl Actor {
                 }
                 // BATTLE START answers the boss that sent START; the camera
                 // lock is the authored `CameraLockArea`s; neither arena has a
-                // floor to break, and KILL ALL ENEMIES only reaches Gruz
-                // Mother's counting `Start`.
+                // floor to break. KILL ALL ENEMIES (`Kill Zombies`) is only the
+                // False Knight's: Gruz Mother's and the Mawlek's `Battle
+                // Control` have no such state and count from `Start`
+                // (`Arena::start_counting`), so only the False Knight's arena
+                // sends it.
                 hk_sim::boss::Action::KillMinions => unsafe {
                     MINIONS_KILLED = (self.scene as u8).wrapping_add(1);
                 },
@@ -6029,7 +6099,7 @@ impl Actor {
                     let started = boss.arena.hero_entered();
                     self.apply_battle_scene(started);
                     // No `Kill Zombies` here: the counter waits from `Start`.
-                    let waiting = boss.arena.kill_all_enemies();
+                    let waiting = boss.arena.start_counting();
                     self.apply_battle_scene(waiting);
                 }
                 Action::Title => crate::title_card::show_boss(crate::title_card::MAWLEK, 0),
@@ -6341,21 +6411,30 @@ impl Actor {
                     }
                 }
                 // Read back off the controller where they are used: the
-                // invincibility, the `Hero Damager`, the body's loops (the one
-                // scene voice holds no AudioSource loop) and the snore.
-                Action::Invincible(_)
-                | Action::HeroDamager
-                | Action::Loop(_)
-                | Action::SnoreOff => {}
+                // invincibility, the `Hero Damager` and the snore.
+                Action::Invincible(_) | Action::HeroDamager | Action::SnoreOff => {}
+                // The body's AudioSource: `Fly`, `Buzz` and `Super End` play
+                // big_fly_flying, `Charge` swaps in big_fly_charge_loop, `Charge
+                // Antic` and `Charge Recover *` stop it. `advance_gruz` offers
+                // the loop to the scene's loop voice each tick it plays.
+                Action::Loop(l) => {
+                    boss.body_loop = match l {
+                        gz::Loop::Off => GZ_LOOP_OFF,
+                        gz::Loop::Flying => GZ_LOOP_FLYING,
+                        gz::Loop::Charge => GZ_LOOP_CHARGE,
+                    };
+                    unsafe { HK_GZ_LOOP = u32::from(boss.body_loop) }
+                }
                 Action::Title => crate::title_card::show_boss(crate::title_card::BIGFLY, 0),
                 Action::StartBattle => {
                     unsafe { HK_GZ_WOKEN = HK_GZ_WOKEN.saturating_add(1) }
                     let started = boss.arena.hero_entered();
                     self.apply_battle_scene(started);
                     // `Start`: Battle Enemies 7 and an every-frame compare,
-                    // which `Clearing` is.
+                    // which `Clearing` is. Its `Battle Control` has no `Kill
+                    // Zombies` state, so the floor's husks keep walking.
                     boss.arena.set_enemies(gz::BATTLE_ENEMIES);
-                    let counting = boss.arena.kill_all_enemies();
+                    let counting = boss.arena.start_counting();
                     self.apply_battle_scene(counting);
                 }
                 // `Fly`'s ApplyMusicCue EnemyBattle, the Mawlek's cue too.
@@ -6500,6 +6579,17 @@ impl Actor {
             landed: false,
         });
         self.apply_gruz(boss, actions, emit);
+        // The body's AudioSource (volume 1, the actor rolloff 39 to 50) while
+        // it plays. Its rows come last in Crossroads_04's bank, so where the
+        // bank had no room they are refused and nothing sounds.
+        let body_loop = match boss.body_loop {
+            GZ_LOOP_FLYING => Some(crate::scene_sfx::BIG_FLY_FLYING),
+            GZ_LOOP_CHARGE => Some(crate::scene_sfx::BIG_FLY_CHARGE_LOOP),
+            _ => None,
+        };
+        if let Some(event) = body_loop {
+            crate::scene_sfx::loop_near(event, [self.x, self.y], 4096, 4096);
+        }
     }
     /// The corpse hangs where the body died (its prefab has no Rigidbody2D);
     /// the burster it blows out falls on gravity 1 with ObjectBounce 0.5.
@@ -8319,7 +8409,12 @@ impl EnemyWorld {
             // until the bool is set the room loads the other scene, so the actor is seated as absent as a killed one.
             let waits = matches!(spec.controller, ActorController::FsmActor { family, .. }
                 if hk_sim::fsm_actor::after_flag(family).is_some_and(|f| !crate::persist::player(f)));
-            if waits || crate::actor_persistence::dead(region.scene, placement.source_id) {
+            // The other way round, a placement of the scene merged for the fresh save is gone once its loader's bool
+            // flips (Crossroads_10's pre-battle Zombies after the False Knight's win).
+            if waits
+                || crate::actor_persistence::unloaded(region.scene, placement.source_id)
+                || crate::actor_persistence::dead(region.scene, placement.source_id)
+            {
                 let a = slot.as_mut().expect("the actor just seated");
                 a.health.hp = 0;
                 a.health.dead = true;
@@ -9650,6 +9745,9 @@ impl EnemyWorld {
                 // against the original's journal; the walk-journal-* walks do not cover it).
                 actor.journal = hk_sim::NO_JOURNAL;
                 actor.corpse = None;
+                // TakeDamage 9999 is a death like any other: it writes the Zombie's `PersistentBoolItem`
+                // (semiPersistent in Crossroads_10_boss), so a return before a bench rest finds it gone.
+                crate::actor_persistence::killed(actor.scene, actor.source_id);
                 crate::boss_fx::request(crate::boss_fx::BURST, actor.x, actor.y, scene);
                 unsafe { HK_MINIONS_KILLED = HK_MINIONS_KILLED.wrapping_add(1) };
             }

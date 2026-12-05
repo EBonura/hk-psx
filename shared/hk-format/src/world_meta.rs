@@ -279,7 +279,10 @@ impl<'a> WorldMeta<'a> {
         for object in region.objects() {
             let object = object?;
             self.span(2, object.polygon_first(), object.polygon_count())?;
-            if object.polygon_count() > 16 {
+            // A secret's polygons are its sag quads, one per moving sprite
+            // (Tutorial_01's `collapse tute` moves 19); the rest stay at 16.
+            let cap = if object.kind() == KIND_SECRET { 32 } else { 16 };
+            if object.polygon_count() > cap {
                 return Err(Error::Limit);
             }
             // Index-list spans live in the payload words of list-bearing kinds.

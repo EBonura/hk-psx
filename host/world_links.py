@@ -39,6 +39,18 @@ the `Activated Plat` the platform falls onto, an inactive object the cook skips 
 becomes solid and visible (`bit_enabled` tells the cook which inactive objects to bake). Its
 edges are bound with `inverted`: present while the bit is SET.
 
+A `toll switch` (Crossroads_03's `Toll Gate Switch`) is the same lever written another way:
+its `Initiate` finds its gates by name (`FindGameObject`, into variables) rather than holding
+them in a `Target` variable, `Open` sends them `OPEN`, and on a reload its `Activate` state
+destroys them (`DestroyObject` on the same variables) instead of sending an event. The
+variables are resolved to the one active object of that name, and the destroy is the reload
+proof.
+
+A gate no switch opens, a `Bone Gate` (Crossroads_ShamanTemple), keeps its own
+`PersistentBoolItem` and opens on an `OPEN` another FSM sends it after finding it by name
+(`Shaman Killed Blocker`'s `Open gate`). It is a link record like a toll's: a bit the nail
+leaves alone, set by the guest module that plays the sender (`scripted_gate_records`).
+
 A gate target whose FSM is not one of the gate families (slide floors, doors,
 lifts, bells, stompers) is not opened: it is counted in the report by family so
 what is left for later areas is known. The cook never guesses: a target is bound
@@ -57,9 +69,24 @@ import language
 from breakables import _components, _state_actions as _authored_actions, collider_polygons, TERRAIN_LAYER
 
 SWITCH_FSM = 'Switch Control'
+# Every lever FSM this pass reads as a switch: `Switch Control` and Crossroads_03's `toll switch`.
+SWITCH_FSMS = (SWITCH_FSM, 'toll switch')
 TOLL_MACHINE_FSM = 'Toll Machine'
 TOLL_GATE_FSM = 'Toll Gate'
-GATE_FAMILIES = ('Pillar Control', 'Gate', 'Gate Control', 'Mantis Gate', 'Toll Gate')
+BONE_GATE_FSM = 'Bone Gate'
+# Scripted gates are read and checked (`scripted_gate_records`) but not admitted to the world yet. The Mound's Bone
+# Gate shuts the floor the Knight wakes on after the spell (x 46) off from the exit; the original's way out runs east
+# through the plank barricade, up the east side and back past the Elder Baldur, and hk-walkplan finds no such path on
+# the port's collision (12-05: from (46.28, 8.39) nothing above y 27, even with every plank and the Baldur's box open),
+# so admitting the gate would trap the Knight. Admit it once that climb is walkable.
+SCRIPTED_GATES_ADMITTED = False
+GATE_FAMILIES = ('Pillar Control', 'Gate', 'Gate Control', 'Mantis Gate', 'Toll Gate', BONE_GATE_FSM)
+# A switch whose reload state destroys its gates sends them no event: this stands in the reload
+# events for that destroy, which is proof enough that the gate is gone on load.
+DESTROYED_ON_RELOAD = '(DestroyObject)'
+# The event a scripted gate opens on, and the reload transition a switch's `Initiate` takes.
+OPEN_EVENT = 'OPEN'
+ACTIVATED_EVENT = 'ACTIVATED'
 OBSERVER_COMPONENT = 'DeactivateIfPlayerdataTrue'
 HIT_EVENT = 'NAIL HIT'
 LEVER_FLAG = 16
@@ -123,7 +150,7 @@ def _removes_collider(fsm, name):
     return False
 
 
-def delay_to(fsm, events, reached):
+def delay_to(fsm, events, reached, extra=None):
     """Seconds of `Wait` between receiving one of `events` and a state `reached` accepts.
 
     Each transition on an event is an entry point (a gate FSM takes `ACTIVATE` from its
@@ -131,7 +158,7 @@ def delay_to(fsm, events, reached):
     the answer is the longest entry's, which is the live one, and None when no entry
     reaches such a state. The walk follows every authored transition (an FSM's whole
     control flow once globals are included) and charges a state the longest wait it
-    holds before it leaves.
+    holds before it leaves, plus `extra(name)` seconds when given (a clip it waits out).
     """
     names = {state['name'] for state in fsm['states']}
     edges = {}
@@ -153,7 +180,7 @@ def delay_to(fsm, events, reached):
             if reached(name):
                 answers.append(cost)
                 break
-            cost += _state_wait(fsm, name)
+            cost += _state_wait(fsm, name) + (extra(name) if extra else 0.0)
             for target in edges.get(name, []):
                 heapq.heappush(queue, (cost, target))
     return max(answers) if answers else None
@@ -291,8 +318,9 @@ def gate_target(sc, gid, live_events, reload_events, sets_playerdata):
     # On a reload the switch re-sends `ACTIVATE AGAIN`, which the gate answers by opening at once
     # or, for a gate that keeps its own PersistentBoolItem (`Pillar Control`), ignores because it
     # reads its own bool in `Init`; either way it ends open.
-    # (or by `DeactivateIfPlayerdataTrue` on the switch's own PlayerData bool).
-    kept = any(kind == 'PersistentBoolItem' or (
+    # (or by `DeactivateIfPlayerdataTrue` on the switch's own PlayerData bool). A `toll switch`
+    # destroys its gates on a reload (DESTROYED_ON_RELOAD), which ends them open as surely.
+    kept = DESTROYED_ON_RELOAD in reload_events or any(kind == 'PersistentBoolItem' or (
         kind == OBSERVER_COMPONENT and sets_playerdata and tree['boolName'] == sets_playerdata)
         for _, kind, tree in _components(sc, gid))
     if seconds is None or not (kept or delay_to(
@@ -309,11 +337,50 @@ def gate_target(sc, gid, live_events, reload_events, sets_playerdata):
             'renderer_sources': renderers, 'delay_ticks': round(seconds * TICKS_PER_SECOND)}
 
 
-def open_targets(fsm):
-    """{object pointer: (events `Open` sends it on a hit, events `Activated` sends on a reload)}."""
+def _named_object(sc, name):
+    """The one active GameObject called `name` (what `GameObject.Find` returns), or None when there is not exactly one."""
+    found = [gid for gid, go in sc.gos.items() if go['m_Name'] == name and sc.active(gid)]
+    return found[0] if len(found) == 1 else None
+
+
+def found_by_name(sc, fsm, state):
+    """{variable: GameObject} that one state's `FindGameObject` actions store, by a literal name.
+
+    PlayMaker's FindGameObject with the tag `Untagged` is `GameObject.Find(objectName)`: the
+    active object of that name. A name that is not exactly one active object of the scene is left
+    out, so nothing is bound to a guess. A search by tag (the camera's) is not an object of the scene.
+    """
+    found = {}
+    if sc is None:
+        return found
+    for action, fields in _object_actions(fsm, state):
+        if action != 'FindGameObject':
+            continue
+        name, tag, store = _scalar(fields.get('objectName')), _scalar(fields.get('withTag')), fields.get('store')
+        if not name or tag != 'Untagged' or not (isinstance(store, dict) and store.get('useVariable')):
+            continue
+        gid = _named_object(sc, name)
+        if gid is not None:
+            found[store['name']] = gid
+    return found
+
+
+def open_targets(fsm, sc=None):
+    """{object pointer: (events `Open` sends it on a hit, events the reload state sends it)}.
+
+    The pointers are the FSM's GameObject variables that hold an object of the scene, and (given
+    the scene) the ones `Initiate` fills by `FindGameObject`. The reload state is `Activated`, and
+    whatever `Initiate` goes to on `ACTIVATED` (a `toll switch`'s `Activate`); a `DestroyObject`
+    there on a target's variable counts as its reload event (DESTROYED_ON_RELOAD).
+    """
     variables = _fsm_object_variables(fsm)
+    variables.update(found_by_name(sc, fsm, 'Initiate'))
     targets = {}
-    for state, slot in (('Open', 0), ('Activated', 1)):
+    reload_states = ['Activated']
+    on_load = _transition(fsm, 'Initiate', ACTIVATED_EVENT)
+    if on_load and on_load not in reload_states:
+        reload_states.append(on_load)
+    for state, slot in [('Open', 0)] + [(name, 1) for name in reload_states]:
         for action, fields in _state_actions(fsm, state):
             if action != 'SendEventByName':
                 continue
@@ -322,6 +389,11 @@ def open_targets(fsm):
             pointer = variables.get(owner.get('name')) if isinstance(owner, dict) else None
             if pointer is not None and isinstance(event, dict) and event.get('value'):
                 targets.setdefault(pointer, (set(), set()))[slot].add(event['value'])
+    for state in reload_states[1:]:
+        for action, fields in _object_actions(fsm, state):
+            owner = fields.get('gameObject') if action == 'DestroyObject' else None
+            if isinstance(owner, dict) and owner.get('useVariable') and owner.get('name') in variables:
+                targets.setdefault(variables[owner['name']], (set(), set()))[1].add(DESTROYED_ON_RELOAD)
     return {p: events for p, events in targets.items() if events[0] and events[1]}
 
 
@@ -334,7 +406,7 @@ def tk2d_art(sc):
     """
     found = []
     for index, (kind, tree) in sorted(sc.objects.items()):
-        if kind != 'PlayMakerFSM' or tree['fsm']['name'] != SWITCH_FSM:
+        if kind != 'PlayMakerFSM' or tree['fsm']['name'] not in SWITCH_FSMS:
             continue
         gid = tree['m_GameObject']['m_PathID']
         if gid not in sc.gos or not sc.active(gid):
@@ -342,7 +414,7 @@ def tk2d_art(sc):
         scalars = _fsm_scalars(tree['fsm'])
         sets = scalars.get('Player Data') if scalars.get('SetPlayerData') else None
         gates = []
-        for pointer, (live, reload) in open_targets(tree['fsm']).items():
+        for pointer, (live, reload) in open_targets(tree['fsm'], sc).items():
             if pointer in sc.gos and sc.active(pointer):
                 try:
                     gate_target(sc, pointer, live, reload, sets)
@@ -352,16 +424,23 @@ def tk2d_art(sc):
         for under in [gid, *gates]:
             found.extend(sc.sid(i) for i, k, t in _components(sc, under) if k == 'tk2dSprite')
     found.extend(toll_art(sc))
+    try:
+        scripted = scripted_gate_records(sc) if SCRIPTED_GATES_ADMITTED else []
+    except Refused:
+        scripted = []
+    for record in scripted:
+        gid = int(record['game_object'].split(':')[1])
+        found.extend(sc.sid(i) for i, k, t in _components(sc, gid) if k == 'tk2dSprite')
     return sorted(set(found))
 
 
 def switch_record(sc, index, fsm, refusals):
-    """The record of one `Switch Control`, or a Refused."""
+    """The record of one `Switch Control` or `toll switch`, or a Refused."""
     gid = _components_gid(sc, index)
     states = {state['name'] for state in fsm['states']}
     if not {'Initiate', 'Idle', 'Hit', 'Open'} <= states:
         raise Refused('switch states are not Initiate, Idle, Hit, Open')
-    targets = open_targets(fsm)
+    targets = open_targets(fsm, sc)
     if not targets:
         raise Refused('switch sends no event to an object of its scene')
     scalars = _fsm_scalars(fsm)
@@ -602,6 +681,103 @@ def vine_records(sc):
     return records
 
 
+def _clip_wait(sc, gid, fsm):
+    """`extra` for delay_to: seconds a state waits out its own animation (`Tk2dWatchAnimationEvents` on the clip its
+    `Tk2dPlayAnimation` plays, from the object's own tk2dSpriteAnimator library, played once)."""
+    animators = [t for _, k, t in _components(sc, gid) if k == 'tk2dSpriteAnimator']
+
+    def seconds(name):
+        actions = _object_actions(fsm, name)
+        if not any(action == 'Tk2dWatchAnimationEvents' for action, _ in actions):
+            return 0.0
+        clips = [_scalar(fields.get('clipName')) for action, fields in actions if action == 'Tk2dPlayAnimation']
+        if len(clips) != 1 or len(animators) != 1:
+            raise Refused(f'gate state {name} waits on an animation this pass cannot time')
+        library = sc.source.read(sc.source.ref(sc.file, animators[0]['library']))
+        clip = [c for c in library['clips'] if c['name'] == clips[0]]
+        if len(clip) != 1 or clip[0]['wrapMode'] != 2 or clip[0]['fps'] <= 0:
+            raise Refused(f'gate clip {clips[0]} is not one clip played once')
+        return len(clip[0]['frames']) / clip[0]['fps']
+    return seconds
+
+
+def openers(sc, name, event):
+    """(GameObject, FSM name, state) of every active FSM state that finds the object `name` by
+    `FindGameObject` and sends it `event` (SendEventByName to the stored variable)."""
+    found = []
+    for _, (kind, tree) in sorted(sc.objects.items()):
+        if kind != 'PlayMakerFSM':
+            continue
+        gid = tree['m_GameObject']['m_PathID']
+        if gid not in sc.gos or not sc.active(gid):
+            continue
+        fsm = tree['fsm']
+        for state in fsm['states']:
+            stored = {var for var, target in found_by_name(sc, fsm, state['name']).items()
+                      if sc.gos[target]['m_Name'] == name}
+            for action, fields in _object_actions(fsm, state['name']):
+                owner = fields.get('eventTarget', {}).get('gameObject', {}) if action == 'SendEventByName' else {}
+                owner = owner.get('gameObject', {}) if isinstance(owner, dict) else {}
+                if (isinstance(owner, dict) and owner.get('useVariable') and owner.get('name') in stored
+                        and _scalar(fields.get('sendEvent')) == event):
+                    found.append((gid, fsm['name'], state['name']))
+    return sorted(set(found))
+
+
+def scripted_gate_records(sc):
+    """One record per `Bone Gate` of the scene: a gate no switch opens, shaped like a toll's.
+
+    Crossroads_ShamanTemple's `Bone Gate` starts shut; its `Idle` answers `OPEN` with `Open Audio` (a 0.7 s
+    wait), `Open Anim` (its `Bone Gate Open` clip, waited out) and `Deactivate` (collider and mesh off); its own
+    `PersistentBoolItem` keeps `Activated`, which sends it straight to `Deactivate` on a reload. The `OPEN` comes
+    from the one FSM state that finds the gate by name (`openers`): `Shaman Killed Blocker`'s `Open gate`. So the
+    record is a bit the nail leaves alone (a toll's flag), set after the gate's own opening by the guest module that
+    plays that sender (game/src/shaman.rs); `opener` names it so that module's cook can check it is the one it plays.
+    A gate with no single sender is refused.
+    """
+    records = []
+    for index, (kind, tree) in sorted(sc.objects.items()):
+        if kind != 'PlayMakerFSM' or tree['fsm']['name'] != BONE_GATE_FSM:
+            continue
+        gid = tree['m_GameObject']['m_PathID']
+        if gid not in sc.gos or not sc.active(gid):
+            continue
+        name = sc.gos[gid]['m_Name']
+        if _named_object(sc, name) != gid:
+            raise Refused(f'scripted gate {name} is not the one active object of its name')
+        senders = openers(sc, name, OPEN_EVENT)
+        if len(senders) != 1:
+            raise Refused(f'scripted gate {name} has {len(senders)} senders of {OPEN_EVENT}')
+        if not _persistence(sc, gid):
+            raise Refused(f'scripted gate {name} keeps no PersistentBoolItem')
+        gate = gate_target(sc, gid, {OPEN_EVENT}, set(), None)
+        fsm = tree['fsm']
+        seconds = delay_to(fsm, {OPEN_EVENT}, lambda state: _removes_collider(fsm, state), _clip_wait(sc, gid, fsm))
+        gate['delay_ticks'] = round(seconds * TICKS_PER_SECOND)
+        solid = _colliders(sc, gid, solid=True)
+        polygons = [polygon for _, k, t in solid for polygon in collider_polygons(sc, gid, k, t)]
+        sender, sender_fsm, sender_state = senders[0]
+        records.append({
+            'source': f'{_file(sc)}:{index}', 'game_object': f'{_file(sc)}:{gid}', 'name': name,
+            'box': _box(polygons), 'hit_polygons': polygons, 'persistence': _persistence(sc, gid),
+            'sets_playerdata': None, 'hit_delay_ticks': 0, 'family': BONE_GATE_FSM,
+            'opener': {'game_object': f'{_file(sc)}:{sender}', 'name': sc.gos[sender]['m_Name'],
+                       'fsm': sender_fsm, 'state': sender_state},
+            'gates': [gate]})
+    return records
+
+
+def scripted_gate_gids(sc):
+    """GameObjects of the scene's scripted gates. A `Bone Gate` is on the Soft Terrain layer (25), which the cook
+    bakes only for the gates it is told about (host/cook.py `soft_gates`); its edges are then bound to its bit."""
+    if not SCRIPTED_GATES_ADMITTED:
+        return set()
+    try:
+        return {int(record['game_object'].split(':')[1]) for record in scripted_gate_records(sc)}
+    except Refused:
+        return set()
+
+
 def bit_enabled(sc):
     """(GameObject ids, renderer ids) the scene leaves inactive that a persistent bit turns on.
 
@@ -660,7 +836,7 @@ def postpack_links(report, source, scenes=None):
             scenes[sid] = Scene(source, info['file'])
         sc = scenes[sid]
         for index, (kind, tree) in sorted(sc.objects.items()):
-            if kind != 'PlayMakerFSM' or tree['fsm']['name'] != SWITCH_FSM:
+            if kind != 'PlayMakerFSM' or tree['fsm']['name'] not in SWITCH_FSMS:
                 continue
             gid = tree['m_GameObject']['m_PathID']
             if gid not in sc.gos or not sc.active(gid):
@@ -696,6 +872,15 @@ def postpack_links(report, source, scenes=None):
             record.update(scene_id=sid, scene_name=info['scene_name'])
             record['gates'][0]['scene_id'] = sid
             pending.append(record)
+        try:
+            scripted = scripted_gate_records(sc) if SCRIPTED_GATES_ADMITTED else []
+        except Refused as error:
+            scripted = []
+            refusals.append({'switch': f'{_file(sc)}:scripted', 'scene': info['scene_name'], 'reason': str(error)})
+        for record in scripted:
+            record.update(scene_id=sid, scene_name=info['scene_name'])
+            record['gates'][0]['scene_id'] = sid
+            pending.append(record)
     by_scene = Counter()
     for record in pending:
         free = _free_states(report, record['scene_id'])
@@ -723,19 +908,22 @@ def postpack_links(report, source, scenes=None):
                 unbound[name] += 1
     report['links'] = links
     report['link_observers'] = observed
+    others = (VINE_PLATFORM, TOLL_MACHINE_FSM, BONE_GATE_FSM)
     report['link_policy'] = {
-        'switches': sum(1 for r in links if r.get('family') not in (VINE_PLATFORM, TOLL_MACHINE_FSM)),
+        'switches': sum(1 for r in links if r.get('family') not in others),
         'toll_machines': sum(len(r['toll']['machines']) for r in links if r.get('family') == TOLL_MACHINE_FSM),
         'vine_platforms': sum(1 for r in links if r.get('family') == VINE_PLATFORM),
-        'gates': sum(len(r['gates']) for r in links if r.get('family') not in (VINE_PLATFORM, TOLL_MACHINE_FSM)),
+        'gates': sum(len(r['gates']) for r in links if r.get('family') not in others),
         'toll_gates': sum(len(r['gates']) for r in links if r.get('family') == TOLL_MACHINE_FSM),
+        'scripted_gates': sum(1 for r in links if r.get('family') == BONE_GATE_FSM),
         'observers': len(observed),
         'refused_targets_by_family': dict(sorted(Counter(
             r['reason'] for r in refusals if 'target' in r).items())),
         'refused_switches': [r for r in refusals if 'target' not in r],
         'observers_without_a_cooked_setter': dict(sorted(unbound.items())),
-        'scope': 'Switch Control + collider gates (Pillar Control, Gate, Gate Control, Mantis Gate, '
-                 'Toll Gate) and DeactivateIfPlayerdataTrue colliders whose bool one switch sets',
+        'scope': 'Switch Control and toll switch + collider gates (Pillar Control, Gate, Gate Control, Mantis Gate, '
+                 'Toll Gate), Bone Gates opened by one named sender, and DeactivateIfPlayerdataTrue colliders whose '
+                 'bool one switch sets',
     }
 
 
@@ -770,7 +958,9 @@ def bindings_for(report, region, draw_sources, edge_sources):
                     'source', 'name', 'box', 'hit_polygons', 'persistence', 'state_index')},
                     # The source's `Hit` wait, then the longest of its gates' own opening.
                     open_ticks=link['hit_delay_ticks'] + max(g['delay_ticks'] for g in link['gates']),
-                    toll=link.get('family') == TOLL_MACHINE_FSM))
+                    # A bit the nail leaves alone (flag 32): a toll's, paid at its machine, and a scripted
+                    # gate's, set by the guest module that plays its sender.
+                    toll=link.get('family') in (TOLL_MACHINE_FSM, BONE_GATE_FSM)))
         for gate in link['gates']:
             if gate['scene_id'] == scene:
                 bind(link['source'], link['scene_id'], link['state_index'], gate)

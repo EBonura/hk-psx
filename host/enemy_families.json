@@ -43,7 +43,7 @@
       ],
       "limitations": [
         "Dropped as inert plumbing: damages_enemy (see host/enemy_families.json).",
-        "The Ready Grass particles and the ready growl are not presented."
+        "The Ready Grass particles are not presented. The ready bite (plant_trap_bite_new) plays where the scene's bank had room for its spare row."
       ],
       "runtime": 32
     },
@@ -103,7 +103,7 @@
       ],
       "limitations": [
         "Dropped as inert plumbing: the Spit Effect's deactivate_after_anim (see host/enemy_families.json).",
-        "Not presented: the Cover and Under sprites (the leaves in front and the dark hole behind, detached at Initialise), the Spit Effect flash, the Burst Grass particles, the wake and spit sounds.",
+        "Not presented: the Cover and Under sprites (the leaves in front and the dark hole behind, detached at Initialise), the Spit Effect flash, the Burst Grass particles. The wake and spit sounds play where the scene's bank had room for their spare rows.",
         "The corpse is the object's own Death clip played in place; the original flings a Corpse Plant Turret (EnemyDeathEffects).",
         "iTweenRotateTo starts on the state's entry frame; iTween's own Start may begin it a frame later."
       ],
@@ -217,7 +217,7 @@
         "The Shell blocks every nail hit (HealthManager invincible from every direction) and gives the hero an ordinary bounce from above; its Block Hit effect is not presented and its own evasion window is not kept.",
         "FSMActivator's staggered start is not kept: the trees start on the first step.",
         "The corpse (EnemyDeathEffects' corpse prefab) is not presented: the Acid Walker and its Shell are gone when it dies.",
-        "The walk loop sound is not presented."
+        "The walk loop (acid_walker_walk_loop) plays where the scene's bank had room for its spare row, on the scene's one loop voice, which the loudest looping source of a frame holds."
       ],
       "runtime": 48
     },

@@ -1,6 +1,6 @@
 # Egg Sac source contract
 
-Nothing implements this yet. `host/remaining_actors.py` extracted the contract
+Built (see "What was built" and "The Rancid Egg" at the end). `host/remaining_actors.py` extracted the contract
 below from `level81:4050`, the single placed Egg Sac in the packed catalog
 (Crossroads_50, world position 117.71, 43.31, inside four packed region
 envelopes). There is no second placement anywhere in the 45 packed scenes, so
@@ -34,7 +34,7 @@ every check `generated_actor_specs` already makes, so the existing
 `delayBeforeRandomizing` 0.5. `EnemyDreamnailReaction` pays the ordinary 33 SOUL
 (`noSoul` 0, `startSuppressed` 0, convoTitle MINDLESS, convoAmount 1).
 `PersistentBoolItem` is non-semi-persistent, so a killed sac stays dead across a
-scene reload in the original; the port has no save state for that yet.
+scene reload in the original, and in the port (data/actor_persistence.rs).
 
 ## Animation
 
@@ -99,11 +99,12 @@ corpse path cannot express today (it assumes fling speed, gravity and a landing)
 - The corpse is a timed two clip sequence, not a flung body; either `CorpseSpec`
   gains a zero gravity "hold then play" form or the guest plays the two clips in
   place and removes the actor.
-- The Shiny the corpse releases is not presented unless the item pass is wired
-  to the corpse; `Angle Min`/`Angle Max` (owner z rotation plus 80, plus a
-  further 20) are the fling arc the shiny would use.
-- `PersistentBoolItem` is recorded, not honoured: a killed Egg Sac reappears on
-  scene reload.
+- The Shiny the corpse releases is a pickup now (see "The Rancid Egg" below).
+  `Angle Min`/`Angle Max` (owner z rotation plus 80, plus a further 20) are
+  computed by `Init` but read by nothing: the shiny flings from its own
+  `Fling R`/`Fling L` states.
+- `PersistentBoolItem` is honoured (data/actor_persistence.rs): a killed Egg
+  Sac stays dead on a scene reload.
 - The actor's `AudioSource` is `playOnAwake` with `Loop` true at volume 0.75 and
   pitch 1.53 (the corpse carries its own at volume 1 and pitch 1); the idle loop
   is not presented, and `AudioStop` in the corpse's `Burst` has nothing to stop
@@ -122,7 +123,27 @@ table and HealthManager flags exactly, because the family has one placement.
 reads the hold out of the `Spit` state's `Wait` (1.4 s, 84 ticks) and the burst
 length out of the clip itself (four frames at 18 fps, 14 ticks) rather than
 restating them. The Shiny's `Trinket Num` is read from the `Init` state and
-carried as `shiny_trinket_num`; nothing spawns it yet.
+carried as `shiny_trinket_num`.
+
+## The Rancid Egg
+
+`host/pickups.py` `_corpse_shinies` places the shiny: for an enemy whose
+`EnemyDeathEffects` corpse carries a PreInstantiateGameObject `Shiny Item` and a
+`Control` FSM whose `Init` sets that shiny's `Shiny Control` `Trinket Num` and
+`Fling On Start` and whose `Burst` switches it on, it adds a pickup with the
+grant the overridden variables route to (Trinket Num 11, `Egg`, so
+`Grant::RancidEgg`), the glint of the prefab's own Animator and the `Inspect
+Region` of the prefab, keyed to the enemy's HealthManager (`released_by`, 4050
+for the Egg Sac). It rests on the terrain under the corpse.
+
+In the guest the held corpse's switch from its first clip to its second is
+`Burst`, and `game/src/enemies.rs` calls `pickups::release` with the enemy's
+source id there; the pickup is shown from then on, coming down from the corpse
+along the arc a chest's shiny takes (the original's `Fling R` 25 at 82 to 86
+degrees or `Fling L` 20 at 98 to 102, gravity 0.85, is not simulated). Once taken
+it is saved as its own `Kind::Pickup`. Released only on the visit that killed
+the sac: on a reload the sac stays dead and leaves no corpse, so an egg left
+lying is lost, as in the original.
 
 `CorpseSpec` gained one field, `hold_ticks`. Non-zero selects the non-physics
 form: `Corpse::spawn` never launches, `Corpse::tick` never touches terrain, the

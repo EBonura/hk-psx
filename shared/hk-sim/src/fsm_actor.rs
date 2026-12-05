@@ -78,6 +78,13 @@ pub struct Family {
     pub art: u8,
     /// The Rigidbody2D's authored gravity scale (Q16.16) of a family under gravity, until SetGravity2dScale writes one.
     pub gravity_scale: i32,
+    /// `(string id, AudioClip name)` of every AudioClip the trees name: the one-shots AudioPlaySimple, AudioPlay and
+    /// AudioPlayerOneShotSingle play (`Out::one_shot`). The guest maps the name to its scene sound.
+    pub sounds: &'static [(u32, &'static str)],
+    /// The AudioClip of the object's own AudioSource when that source loops ("" when it has none or does not loop): AudioPlay
+    /// with no clip starts it, AudioStop stops it. And whether it starts with the object (PlayOnAwake).
+    pub voice_loop: &'static str,
+    pub voice_awake: bool,
 }
 include!("../../../data/enemy_families.rs");
 
@@ -463,6 +470,19 @@ pub fn gravity_scale(id: u8) -> i32 {
 #[inline(never)]
 pub fn turns_art(id: u8) -> bool {
     family(id).art != 255
+}
+
+/// The name of the AudioClip string `string` of the family's trees names (`Family::sounds`), if it names one.
+#[inline(never)]
+pub fn sound_clip(id: u8, string: u32) -> Option<&'static str> {
+    family(id).sounds.iter().find(|s| s.0 == string).map(|s| s.1)
+}
+
+/// The looping clip of the object's own AudioSource and whether it plays on awake (`Family::voice_loop`), if it has one.
+#[inline(never)]
+pub fn voice_loop(id: u8) -> Option<(&'static str, bool)> {
+    let f = family(id);
+    (!f.voice_loop.is_empty()).then_some((f.voice_loop, f.voice_awake))
 }
 
 /// Whether the family's moving body falls under gravity.

@@ -27,6 +27,10 @@ pub const BOSS_BURST: usize = 0xD044;
 pub const BOSS_HIT: usize = 0xD045;
 /// King's Pass's opening crows (`Initial Fall Impact`'s `Flock`), cooked in place: raised at no offset.
 pub const OPENING_FLOCK: usize = 0xD050;
+/// A TinkEffect's `Block Hit v2` spark (frame.rs `tink_answer`), cooked in the scenes that hold a
+/// TinkEffect where their effect art has room: `TINK | turn`, turned 0, 90, 180 or 270 degrees
+/// (turn 0 to 3: a right, up, left or down slash), raised where the spark stands.
+pub const TINK: usize = 0xD060;
 /// The Knight's `Hard Land Effect`, its scene's surface variant (host/hk-cook break_effects.rs
 /// `HERO_HARD_LAND_OWNER`), raised at the Knight.
 pub const HARD_LAND: usize = 0xFFFA;

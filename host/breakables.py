@@ -1345,6 +1345,150 @@ def cracked_floors(sc, errors=None, contract=True):
     return result
 
 
+# ---------------------------------------------------------- collapsing floors
+#
+# `collapse small` is a floor that gives way under the Knight: 4 instances over
+# 3 scenes (Crossroads_21, Crossroads_36 twice, Fungus1_24), one digest, no
+# placement variable. Unlike a cracked floor its own BoxCollider2D is solid
+# terrain on layer 8, and that box is what it listens on:
+#
+#   `Idle`     `Collision2dEvent` tag Player sends BREAK. A collision, not a
+#              trigger, so any contact counts, from above or the side.
+#   `Split`    plays `Dust Collapse Small`, `AudioPlayRandom`
+#              breakable_wall_hit_1 / _2 at 1:1, rotates `floor1` -7 and
+#              `floor2` +4 degrees and translates them -0.25 and -0.2 in y, all
+#              once and in Self space, then `Wait 0.4`.
+#   `Break`    breakable_wall_death, `AverageShake`, 20 rocks flung from the
+#              global pool, `Activated` true, its own collider off, `Pt Rocks`
+#              played, `DestroyAllChildren` (the planks and the `Bottom Block`
+#              child's solid box with them) and `Strike Nail R` shown.
+#   `Activate` on a reload with `Activated` (its PersistentBoolItem): the
+#              collider off and the children gone at once.
+#
+# `Dust Break Floor` is found in `Idle` and moved out in `Break` but never
+# played (no playOnAwake, no PlayParticleEmitter).
+#
+# `collapse tute` is King's Pass's floor (Tutorial_01 `Collapser Tute 01`, one
+# instance, on the way to the Great Door). Same idea, different authoring: it
+# listens on its own two trigger boxes (`Trigger2dEvent` tag Player, so the
+# Knight's body entering either one), and its solids are the `Solid` child's
+# two slabs, the corridor floor and the one under it.
+#
+#   `Crumble`  breakable_wall_hit_2 at 1:1, `Dust Collapse Large` activated
+#              (already active, so nothing plays), `AverageShake`, `SetRotation`
+#              of `floor_1` -5.5, `floor_2` +4 and `floor_3` -5.6 degrees z
+#              (each from identity), then `Wait 0.4`.
+#   `Break`    plays `Dust Break Wall`, `Dust Collapse 1`, `Dust Collapse
+#              Large`, `Rubble Fall`, `Rubble Fall Over` and `Rubble Fall
+#              Solid`, unparents them, destroys `CameraLockArea Collapser`,
+#              creates one prefab, plays breakable_wall_death,
+#              break_wall_after_tutorial_area and false_knight_land_1st_time,
+#              `BigShake`, turns its big trigger off, sends HIT to `Tut_msk_02`,
+#              `Activated` true and `DestroyAllChildren`; the next frame
+#              `Force Hard Landing` sends the hero `ForceHardLanding`
+#              (`willHardLand` when he is off the floor).
+#   `Activate` on a reload: the lock and the children gone, HIT to the mask.
+COLLAPSE_FLOOR_SHAPES = {
+    '95e9468bc832ee47e2e6b8b6bad1f2291eeb13ce12260a4017e703c1c9c7fec4': {
+        'definition': 'collapse small', 'start': 'Pause', 'touch': 'collision',
+        'states': frozenset({'Pause', 'Idle', 'Split', 'Break', 'Activate'})},
+    '9d72c92ec46eed29d1b2bd7327e5483b8ee23e690f9051187f47d461ed0540ae': {
+        'definition': 'collapse tute', 'start': 'Pause', 'touch': 'trigger',
+        'states': frozenset({'Pause', 'Init', 'Idle', 'Crumble', 'Break', 'Activate', 'Force Hard Landing'})},
+}
+COLLAPSE_LIMITATIONS = {
+    'collapse small': [
+        'The 20 rocks `Break` flings from the global pool are not reproduced; `Pt Rocks` stands for them',
+        '`Split` plays breakable_wall_hit_1 / _2 at pitch 1; the port plays them at the hidden wall pitch spread'],
+    'collapse tute': [
+        '`Break`\'s HIT to `Tut_msk_02` is not sent: that mask fades on its own trigger, which the Knight '
+        'enters as he drops through, and on a reload it stays covered until he does',
+        'The Knight touching either trigger box is tested against each box grown by 1/16 unit, as `collapse small`'],
+}
+
+
+def collapse_floor_shape(fsm):
+    """The pinned collapsing-floor shape this FSM is, or None."""
+    from false_knight import fsm_digest
+    names = _state_names(fsm)
+    if not any(names == shape['states'] for shape in COLLAPSE_FLOOR_SHAPES.values()):
+        return None
+    digest = fsm_digest(fsm)
+    shape = COLLAPSE_FLOOR_SHAPES.get(digest)
+    if shape is None:
+        raise ValueError(f'unverified collapsing floor variant: {digest}')
+    if definition_name(fsm) != shape['definition']:
+        raise ValueError(f'collapsing floor digest {digest} under definition {definition_name(fsm)!r}')
+    if fsm['startState'] != shape['start']:
+        raise ValueError(f"collapsing floor starts in {fsm['startState']!r}")
+    return dict(shape, sha256=digest)
+
+
+def collapse_floor(sc, gid, index, fsm, shape):
+    """One collapsing floor: the boxes it listens on and everything its break removes.
+
+    `collapse small` listens on its own solid box (`Collision2dEvent`);
+    `collapse tute` on its own trigger boxes (`Trigger2dEvent`), any of them.
+    Either way the solids its break takes are every enabled solid under it.
+    """
+    if _fsm_variables(fsm).get('Activated') not in (0, False):
+        raise ValueError('collapsing floor is serialized already broken')
+    colliders = [(i, t, c) for i, t, c in _components(sc, gid) if t.endswith('Collider2D')]
+    if shape['touch'] == 'collision':
+        if len(colliders) != 1:
+            raise ValueError(f'collapsing floor carries {len(colliders)} colliders, not one')
+        if not colliders[0][2]['m_Enabled'] or colliders[0][2]['m_IsTrigger']:
+            raise ValueError('collapsing floor collider is not an enabled solid')
+    else:
+        if not colliders or not all(c['m_Enabled'] and c['m_IsTrigger'] for _, _, c in colliders):
+            raise ValueError('collapsing floor needs its own enabled trigger boxes and nothing else')
+    polygons = [p for _, t, c in colliders for p in collider_polygons(sc, gid, t, c)]
+    if not 1 <= len(polygons) <= 8:
+        raise ValueError(f'collapsing floor listens on {len(polygons)} boxes')
+    points = [p for polygon in polygons for p in polygon]
+    # Its own box (`SetCollider` off) and every solid under it that
+    # `DestroyAllChildren` takes, keyed the way world_geometry keys edges.
+    solids = [sc.sid(i) for child in sorted(_descendants(sc, gid)) if sc.active(child)
+              for i, t, c in _components(sc, child)
+              if t.endswith('Collider2D') and c['m_Enabled'] and not c['m_IsTrigger']]
+    if not solids:
+        raise ValueError('collapsing floor takes no solid away')
+    renderers = [sc.sid(i) for child in sorted(_descendants(sc, gid) - {gid})
+                 for i, t, d in _components(sc, child)
+                 if t == 'SpriteRenderer' and d['m_Enabled'] and sc.active(child)]
+    return {
+        'gid': gid, 'source': sc.sid(index), 'game_object': sc.sid(gid),
+        'name': sc.gos[gid]['m_Name'], 'definition': shape['definition'],
+        'fsm_sha256': shape['sha256'], 'position': sc.point(gid),
+        'hit_collider': sc.sid(colliders[0][0]), 'hit_polygons': polygons,
+        'box': [min(p[0] for p in points), min(p[1] for p in points),
+                max(p[0] for p in points), max(p[1] for p in points)],
+        'solid_collider_sources': solids, 'renderer_sources': renderers,
+        'limitations': list(COLLAPSE_LIMITATIONS[shape['definition']]),
+    }
+
+
+def collapse_floors(sc, errors=None):
+    """Every active collapsing floor in the scene."""
+    result = []
+    for index, (typ, tree) in sorted(sc.objects.items()):
+        if typ != 'PlayMakerFSM' or not tree['m_Enabled']:
+            continue
+        gid = _local_id(tree['m_GameObject'])
+        if gid not in sc.gos or not sc.active(gid):
+            continue
+        try:
+            shape = collapse_floor_shape(tree['fsm'])
+            if shape is None:
+                continue
+            result.append(collapse_floor(sc, gid, index, tree['fsm'], shape))
+        except Exception as error:
+            if errors is None:
+                raise
+            errors.append({'id': sc.sid(index), 'type': 'collapsing floor', 'error': str(error)})
+    return result
+
+
 # ------------------------------------------------------------ infected vines
 #
 # BreakableInfectedVine needs no FSM recognizer, but it is not a Breakable

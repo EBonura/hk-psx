@@ -1,0 +1,14 @@
+name walk-mound-gate-reload
+title the Ancestral Mound's Bone Gate stays open on a later visit, and the Snail Shaman is gone
+max_ticks 3000
+# Boots from tools/cards/mound-gate-opened.mcd, a SEEDED record (tools/seed_card.py from secret-c04.mcd, HKS6): the same spot as
+# mound-killed-blocker.mcd with shaman = 6 and the gate's persistent item set (1:44:119:1). Check Active hides him at 6, so UP does
+# nothing. Video frame: the tick x passes 44.
+card mound-gate-opened.mcd
+include continue-title.walk
+check start HK_SHAMAN_STATE == 6 ; HK_BONE_GATE_OPEN == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+press up
+wait 30
+check no-talk HK_SHAMAN_PHASE == 0
+hold right until x ge 44 timeout 300
+check through x ge 44 ; HK_BONE_GATE_OPENS == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0

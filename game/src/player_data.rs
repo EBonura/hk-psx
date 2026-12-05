@@ -38,7 +38,10 @@ pub type Field = usize;
 /// its siblings (checked against `NAMES` at the bottom of this file).
 pub const FALSE_KNIGHT_DEFEATED: Field = 0;
 pub const FALSE_KNIGHT_FIRST_PLOP: Field = 1;
-/// `shaman`, 0 to 3 (game/src/shaman.rs). HKS5 kept it in bits 24 and 25.
+/// `shaman`, 0 to 6 (game/src/shaman.rs): 4 and 5 are set by an Elder Baldur's death
+/// (game/src/blocker_terrain.rs), 6 once the Mound's Bone Gate is open. HKS5 kept it in bits
+/// 24 and 25, which hold 0 to 3 only; HKS6 keeps the whole value. `legacy_bits` still
+/// publishes the low two bits there for `HK_WORLD_PLAYER`.
 pub const SHAMAN: Field = 24;
 /// Ids below this were `persist`'s PlayerData bits.
 pub const LEGACY_BITS: usize = 32;

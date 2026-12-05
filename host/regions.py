@@ -967,7 +967,9 @@ def postpack_npc_bank(report, source, scenes):
         if len(npcs)>1:raise ValueError(f'view {row["chunk_id"]} holds {len(npcs)} cooked NPCs')
         # A view that also carries the scene's actor bank (Cornifer in Fungus1_06) gets its NPC art appended to the pack
         # postpack_actor_bank already wrote, after the actor clips, so no actor clip index moves.
-        composed=any(actor['movement_supported'] for actor in row['actors'])
+        # A view whose scene bank carries no actor but other art (pickups, drips, gates, the grub homes) is composed too:
+        # reading the base there dropped that art, and its bindings then pointed at the NPC's frames.
+        composed=any(actor['movement_supported'] for actor in row['actors']) or row.get('actor_bank_bytes') is not None
         for npc in npcs:npc['scene_id']=row['scene_id']
         atlas=Atlas();frames=[];clips=[]
         append_npc_art(source,sc,npcs,atlas,frames,clips)
@@ -1075,7 +1077,10 @@ def _actor_bank_scenes(report, source, scenes, infos, provenance_update):
         from battle_gates import append_art as append_gate_art,bind_art as bind_gate_art
         # Water drips too (host/props.py drip_art).
         from props import drip_sources,drip_art,bind_drip_art
-        if not actors and not bank_actors and not pickups.present(sc) and not gate_sources(sc) and not drip_sources(sc):continue
+        # The Grubfather's freed grubs too (host/grubfather.py home_art).
+        from grubfather import home_sources,home_art,bind_home_art
+        if not actors and not bank_actors and not pickups.present(sc) and not gate_sources(sc) and not drip_sources(sc) \
+                and not home_sources(sc)[0]:continue
         scene_rows=[row for row in report['regions'] if row['scene_id']==info['scene_id']]
         # The False Knight's art is its own bank (host/false_knight_art.py):
         # the generic path cooks only its barrel and a Blank for every body
@@ -1135,6 +1140,7 @@ def _actor_bank_scenes(report, source, scenes, infos, provenance_update):
               pickup_base=len(frames);pickup_record=pickups.append_art(source,sc,atlas,frames,level) if level else None
               gate_record=append_gate_art(source,sc,atlas,frames)
               drip_record=drip_art(source,sc,atlas,frames)
+              home_record=home_art(source,sc,atlas,frames,clips)
               atlas.pack()
               if atlas.pages and boss is None and mawlek is None and gruz is None and not knights and king is None and mega is None:raise ValueError('Scene actor bank unexpectedly requires resident pages')
               # Actor clips start at one scene-wide clip index so every region of the
@@ -1166,6 +1172,7 @@ def _actor_bank_scenes(report, source, scenes, infos, provenance_update):
                   row['pickups']=pickups.bind(pickup_record,row,nf+pickup_base)
                   row['battle_gate_art']=bind_gate_art(gate_record,row,nf)
                   row['drip_art']=bind_drip_art(drip_record,row,nf)
+                  if home_record is not None:row['grub_homes']=bind_home_art(home_record,clip_base)
                   if row['chunk_id']==1:
                       (ROOT/'data/room.hk').write_bytes(pack)
                       stream_textures=sum(struct.unpack_from('<H',pack,40+i*16)[0]==65535 for i in range(row['textures']))

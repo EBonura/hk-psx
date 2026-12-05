@@ -1,0 +1,25 @@
+name walk-mound-bone-gate
+title the Ancestral Mound's Bone Gate after the Baldur dies: shut until the Snail Shaman has spoken, then he opens it, says one more line, and the Knight walks out
+max_ticks 9000
+# Boots from tools/cards/mound-killed-blocker.mcd, a SEEDED record (tools/seed_card.py from secret-c04.mcd, HKS6): the Mound floor (y 7,
+# x 32 .. 51) at x 38, Vengeful Spirit earned, shaman = 4 (the Mound's Baldur dead after he was heard, set by blocker_terrain::shaman_update
+# in play) and the Baldur's item set. The Bone Gate (level76:9288) is a slab at x 41.97 .. 42.8. Original: `Shaman Killed Blocker` talks
+# KILLED_BLOCKER_1, `Open gate` sends OPEN to Bone Gate, waits 1 s, sets shaman 6 and talks SHAMAN_OPEN_GATE.
+# Phases (game/src/shaman.rs): 0 idle, 1 talk, 9 the gate's wait. Video frame: the tick HK_BONE_GATE_OPEN turns 1.
+card mound-killed-blocker.mcd
+include continue-title.walk
+check start HK_SHAMAN_STATE == 4 ; HK_BONE_GATE_OPEN == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold right for 150
+check shut x lt 42 ; HK_BONE_GATE_OPEN == 0
+hold left until x le 38 timeout 300           # back into his box (x 32.66 .. 45.88)
+press up
+wait until HK_SHAMAN_PHASE == 1 timeout 120
+press circle                                   # KILLED_BLOCKER_1 closes into the gate
+wait until HK_SHAMAN_PHASE == 9 timeout 120
+wait until HK_BONE_GATE_OPEN == 1 timeout 120
+wait until HK_SHAMAN_PHASE == 1 timeout 120    # SHAMAN_OPEN_GATE
+check opened HK_SHAMAN_STATE == 6 ; HK_BONE_GATE_OPENS == 1 ; HK_BONE_GATE_OPEN == 1
+press circle
+wait until HK_SHAMAN_PHASE == 0 timeout 120
+hold right until x ge 44 timeout 300
+check through x ge 44 ; HK_SHAMAN_STATE == 6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
