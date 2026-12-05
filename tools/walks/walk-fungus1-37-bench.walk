@@ -55,9 +55,13 @@ wait until HK_WALK_READY == 1 timeout 300
 walk 23.4
 press up                                       # sit on the bench
 wait until HK_BENCH_RESTS ge 1 timeout 600
-check rested HK_BENCH_RESTS ge 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
-wait 120
-press cross                                    # get up
+wait until HK_SAVE_UI == 1 timeout 600         # the seated question is up (game/src/save_ui.rs Ui::code)
+press cross                                    # save
+wait until HK_SAVE_WRITES ge 1 timeout 900
+wait until HK_SAVE_UI == 0 timeout 900         # the write and its confirmation are done
+check rested HK_SAVE_ERRORS == 0 ; HK_BENCH_RESTS ge 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+# 12-05: the cross here answers the bench's save question (as fungus1-31-toll-chain.walk); walking on while the card
+# write ran left the input pending and the Knight on the bench.
 wait until HK_WALK_READY == 1 timeout 600
 # Back to left1: `hk-walkplan Fungus1_37 23.4 6.40 0.8 6.40 --tol 0.6`, then into the gate.
 walk 20.91
@@ -101,5 +105,5 @@ wait until HK_WALK_READY == 1 timeout 300
 walk 1.27
 hold left until HK_AMBIENCE_SCENE == 69 timeout 1800
 wait until HK_WALK_READY == 1 timeout 900
-check back-in-11 x between 53 55 ; y between 61.2 61.6 ; HK_DEATHS == 0
+check back-in-11 x between 50.0 51.3 ; y between 61.2 61.6 ; HK_DEATHS == 0   # right2 arrival 54.5 less the 3.87 walk-in
 show gate-37-11 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
