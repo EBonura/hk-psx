@@ -35,6 +35,27 @@ mod tile_events;
 mod tile_frame_cache;
 use draw_visibility::DRAW_ENABLED;
 pub use draw_visibility::{reset_visibility, set_gain, set_opacity, set_visible};
+/// A zero-initialised CPU-only buffer that a dev 8 MiB build (host/dev_ram.py high_buffers) links at an absolute
+/// address above 2 MiB instead of `.bss`: the static, or in that build an `extern` of the same type, and an accessor.
+/// The accessor is a resident call in a dev build for the reason `templates` gives. Only buffers whose all-zero
+/// power-on state is their initial value, which the CPU fills before reading and no DMA channel touches.
+macro_rules! dev_high {
+    ($name:ident, $sym:literal, $ty:ty, $init:expr, $get:ident) => {
+        #[cfg(not(feature = "dev-ram-8m"))]
+        static mut $name: $ty = $init;
+        #[cfg(feature = "dev-ram-8m")]
+        unsafe extern "C" {
+            #[link_name = $sym]
+            static mut $name: $ty;
+        }
+        #[cfg_attr(feature = "dev-ram-8m", inline(never))]
+        #[cfg_attr(not(feature = "dev-ram-8m"), inline(always))]
+        fn $get() -> &'static mut $ty {
+            // SAFETY: single-threaded guest; in a dev build the linker gives the symbol its own range.
+            unsafe { &mut *(&raw mut $name) }
+        }
+    };
+}
 static mut CORE_MAP_CACHE: core_map_cache::Cache = core_map_cache::Cache::new();
 // Maximum scenery records plus the Knight and the active nail effect.
 const CAP: usize = 1032;
@@ -55,7 +76,7 @@ static mut TILE_GROUPS: [opaque_groups::Group; MAX_TILE_GROUPS] = [opaque_groups
 }; MAX_TILE_GROUPS];
 static mut TILE_GROUP_COUNT: usize = 0;
 static mut TILE_MAX_RANK: u16 = 0;
-static mut TILE_EVENTS: tile_events::Events<MAX_DRAWS> = tile_events::Events::new();
+dev_high!(TILE_EVENTS, "HK_TILE_EVENTS", tile_events::Events<MAX_DRAWS>, tile_events::Events::new(), tile_events_buf);
 static mut TILE_CERTIFIED: [u32; MAX_DRAWS / 32] = [0; MAX_DRAWS / 32];
 static mut TILE_GENERATION: u32 = 0;
 static mut TILE_ELIGIBILITY_DIRTY: bool = false;
@@ -177,6 +198,10 @@ fn templates() -> &'static mut [QuadTextured; MAX_TEXTURES] {
 }
 // host/dev_ram.py sizes the dev-high templates as SCENE_TEXTURE_CAPACITY x 40.
 const _: () = assert!(core::mem::size_of::<QuadTextured>() == 40);
+// And the other dev-high buffers: covers SCENE_TEXTURE_CAPACITY x 20, the pool info GROUP_POOL_CAPACITY x 2, the
+// tile events and the secondary scissor cache at their fixed sizes.
+const _: () = assert!(core::mem::size_of::<tile_events::Events<MAX_DRAWS>>() == 5896);
+const _: () = assert!(core::mem::size_of::<alpha_scissor_cache::Secondary>() == 5184);
 static mut PACKETS: [Packet; CAP] = [const { Packet::ZERO }; CAP];
 static mut OT: OrderingTable<1> = OrderingTable::new();
 /// Packets are kicked progressively as their own DMA lists whenever the
@@ -310,7 +335,7 @@ pub static mut HK_FLASH_SKIPPED: u32 = 0;
 // A count of255 means the legacy pack has no precomputed alpha cover.
 // init fills every active entry before drawing; zero initialization keeps this
 // working storage out of the EXE's on-disc data payload.
-static mut COVERS: [[u8; 20]; MAX_TEXTURES] = [[0; 20]; MAX_TEXTURES];
+dev_high!(COVERS, "HK_RENDER_COVERS", [[u8; 20]; MAX_TEXTURES], [[0; 20]; MAX_TEXTURES], covers);
 // One entry per admitted draw. Geometry spans may change by one pixel with camera
 // rounding; the entry key captures both signed spans and the texture identity.
 #[cfg(not(feature = "dev-ram-8m"))]
@@ -337,8 +362,13 @@ fn scissor_cache() -> &'static mut [alpha_scissor_cache::Entry; MAX_DRAWS] {
     // SAFETY: single-threaded guest.
     unsafe { &mut *(&raw mut SCISSOR_CACHE) }
 }
-static mut SCISSOR_SECONDARY: alpha_scissor_cache::Secondary =
-    alpha_scissor_cache::Secondary::EMPTY;
+dev_high!(
+    SCISSOR_SECONDARY,
+    "HK_SCISSOR_SECONDARY",
+    alpha_scissor_cache::Secondary,
+    alpha_scissor_cache::Secondary::EMPTY,
+    scissor_secondary
+);
 static mut EXTRA_ALLOWANCE: usize = 0;
 /// What the scenery's optional trimming may spend of `EXTRA_ALLOWANCE`. The
 /// hero light's fan is optional too and comes after the back pass, so
@@ -442,7 +472,7 @@ pub fn init(
             for entry in scissor_cache().iter_mut() {
                 entry.invalidate();
             }
-            (&mut *(&raw mut SCISSOR_SECONDARY)).invalidate();
+            scissor_secondary().invalidate();
             STREAMED = [0; MAX_TEXTURES / 32];
             BLACK_MASKS = [0; MAX_TEXTURES / 32];
             SOLID_TEXTURES = [0; MAX_TEXTURES / 32];
@@ -495,9 +525,9 @@ pub fn init(
                     SOLID_TEXTURES[i / 32] |= 1 << (i % 32);
                 }
                 if let Some(cover) = room.alpha_cover(t) {
-                    COVERS[i].copy_from_slice(cover);
+                    covers()[i].copy_from_slice(cover);
                 } else {
-                    COVERS[i] = [255; 20];
+                    covers()[i] = [255; 20];
                 }
                 if t.is_streamed() {
                     STREAMED[i / 32] |= 1 << (i % 32);
@@ -550,10 +580,10 @@ pub fn init(
             let info = match pool {
                 Some(p) if p < POOL_INFO_CAPACITY => {
                     if POOL_INFO_VALID[p / 32] & (1 << (p % 32)) == 0 {
-                        POOL_INFO[p] = derive_draw(d);
+                        pool_info()[p] = derive_draw(d);
                         POOL_INFO_VALID[p / 32] |= 1 << (p % 32);
                     }
-                    POOL_INFO[p]
+                    pool_info()[p]
                 }
                 _ => derive_draw(d),
             };
@@ -620,7 +650,7 @@ const SOLID_CORE_CANDIDATE: u16 = 1 << 15;
 /// derives only draws no earlier view of the scene had. Cleared on a scene
 /// change. Most of a bind's time was this derivation.
 const POOL_INFO_CAPACITY: usize = opaque_groups::GROUP_POOL_CAPACITY;
-static mut POOL_INFO: [u16; POOL_INFO_CAPACITY] = [0; POOL_INFO_CAPACITY];
+dev_high!(POOL_INFO, "HK_POOL_INFO", [u16; POOL_INFO_CAPACITY], [0; POOL_INFO_CAPACITY], pool_info);
 static mut POOL_INFO_VALID: [u32; POOL_INFO_CAPACITY.div_ceil(32)] =
     [0; POOL_INFO_CAPACITY.div_ceil(32)];
 /// The bound scene's draw pool, which `warm_step` derives ahead of the views
@@ -646,7 +676,7 @@ pub fn warm_step(count: usize) {
             if d.texture() >= TEXTURE_COUNT {
                 continue;
             }
-            POOL_INFO[p] = derive_draw(d);
+            pool_info()[p] = derive_draw(d);
             POOL_INFO_VALID[p / 32] |= 1 << (p % 32);
         }
     }
@@ -662,7 +692,7 @@ fn derive_draw(d: &Draw) -> u16 {
         let mut flags = u8::from(d.front != 0) * FRONT
             | u8::from(scenery_geometry::legal_extent_q8(&d.xy)) * LEGAL_EXTENT
             | u8::from(d.black == 1) * BLACK_AVERAGE;
-        let cover = &COVERS[texture];
+        let cover = &covers()[texture];
         if cover[0] == 0 {
             return bounds | ((flags | EMPTY_TEXTURE) as u16) << 8;
         }
@@ -1021,7 +1051,7 @@ fn collect_tile_coverage(camera: (i32, i32), coverage: CoverageView<'_>) {
                 lookups += reads;
             }
         }
-        (&mut *(&raw mut TILE_EVENTS))
+        tile_events_buf()
             .build(grid, &mut *Scratch::tile_rows(occlusion_scratch::base()));
         HK_TILE_COVERAGE_CANDIDATES = HK_TILE_COVERAGE_CANDIDATES.wrapping_add(candidates);
         HK_TILE_COVERAGE_LOOKUPS = HK_TILE_COVERAGE_LOOKUPS.wrapping_add(lookups);
@@ -2179,7 +2209,7 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
             // own source order. Invisible sources are still retired when they
             // belong to the active pass, preserving the event protocol.
             if TILE_MAX_RANK != 0 && (flags & FRONT != 0) == front {
-                (&*(&raw const TILE_EVENTS)).reach(i, front, &mut *Scratch::tile_rows(scratch));
+                tile_events_buf().reach(i, front, &mut *Scratch::tile_rows(scratch));
             }
             if flags & DRAW_ENABLED == 0 {
                 continue;
@@ -2254,8 +2284,8 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
                         d.texture() as u16,
                         uv.w,
                         uv.h,
-                        &COVERS[d.texture()],
-                        &mut *(&raw mut SCISSOR_SECONDARY),
+                        &covers()[d.texture()],
+                        scissor_secondary(),
                         out,
                     ) {
                         Some(&*out)

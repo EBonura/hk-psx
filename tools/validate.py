@@ -234,12 +234,13 @@ def main():
     # this disc whose EXE holds the route-input twin's value has the twin's rows and this disc's code and chunks: the presses
     # below (recorded on that layout) confirm the reset, and the module is read from this disc.
     pause_rs=ROOT/'game/src/pause.rs'
-    ship_rows,twin_rows=rustsrc.const_int(pause_rs,'QUIT'),rustsrc.const_int(pause_rs,'RESET')
+    ship_rows,twin_rows,dev_rows=(rustsrc.const_int(pause_rs,n) for n in ('SHIP','TWIN','DEV'))
     rows_symbol=re.search(r'^([0-9a-f]+)\s+.*\sHK_PAUSE_ROWS$',link_map,re.MULTILINE)
     if not rows_symbol:raise ValueError('Missing validation symbol: HK_PAUSE_ROWS')
     exe_bytes=paths['exe'].read_bytes()
     rows_at=2048+int(rows_symbol[1],16)-struct.unpack_from('<I',exe_bytes,0x18)[0]
-    if exe_bytes[rows_at]!=ship_rows:raise ValueError(f'HK_PAUSE_ROWS is {exe_bytes[rows_at]} in the shipping EXE, not {ship_rows}')
+    # A development (8 MiB) disc also lists Cheats; a shipping one does not.
+    if exe_bytes[rows_at] not in (ship_rows,dev_rows):raise ValueError(f'HK_PAUSE_ROWS is {exe_bytes[rows_at]} in the shipping EXE, not {ship_rows}')
     with tempfile.TemporaryDirectory(prefix='.hk-psx-reset-',dir=DISC_LIBRARY) as temp:
         reset_bin=Path(temp)/'hk-psx-reset.bin'
         reset_cue=reset_bin.with_suffix('.cue')

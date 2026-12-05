@@ -240,6 +240,22 @@ fn publish_cursors() {
         HK_MET_ELDERBUG = MET_ELDERBUG_SLOT.map_or(0, |slot| u32::from(CURSORS.get(slot) > 0));
     }
 }
+/// A counter's `Intro Msg` played in place of its keeper's `Meet` (game/src/shop.rs): the keeper whose first
+/// conversation ends at that counter's shelf (`To Shop`) moves past it, as the source's `metIselda` test would, so
+/// talking to her afterwards is her next conversation rather than the meeting again.
+#[cfg(not(test))]
+pub fn met_at_counter(scene: usize) {
+    for npc in NPC_LINES.iter().filter(|n| n.scene == scene) {
+        if npc.conversations.first().is_some_and(|c| c.shop) {
+            unsafe {
+                if CURSORS.get(npc.slot) < 1 {
+                    CURSORS.set(npc.slot, 1);
+                }
+            }
+        }
+    }
+    publish_cursors();
+}
 /// The whole persistent word, for the bench save record.
 pub fn met_bits() -> u32 {
     unsafe { CURSORS.bits() }
@@ -259,6 +275,7 @@ pub fn open() -> bool {
         return true;
     }
     (unsafe { STATE.open() || CONVO.open() })
+        || card_modal()
         || crate::mapper::open()
         || crate::sly::open()
         || crate::salubra::open()
@@ -270,6 +287,7 @@ pub fn open() -> bool {
 }
 pub fn consumes_actions() -> bool {
     (unsafe { STATE.consumes_actions() || CONVO.consumes_actions() })
+        || card_modal()
         || crate::mapper::consumes_actions()
         || crate::sly::consumes_actions()
         || crate::salubra::consumes_actions()
@@ -628,13 +646,14 @@ pub fn prepare(
         BOX_COUNT = 0;
         BACKBOARD_COUNT = 0;
         FADE = 128;
-        let board = pause.is_some_and(|(p, _)| (p.charms.open || p.journal.open || p.cheats) && !p.confirm_reset);
-        crate::hud::hide(board);
-        if pause.is_some_and(|(p, _)| p.charms.open || p.journal.open) {
+        let board = pause.is_some_and(|(p, _)| (p.pane_open() || p.cheats) && !p.confirm_reset);
+        // `GAME_HUD_VISIBILITY` off hides the HUD as a board does.
+        crate::hud::hide(board || !crate::hud::shown());
+        if pause.is_some_and(|(p, _)| p.pane_open()) {
             // The inventory is open: the area title ends (`INVENTORY OPENED`).
             crate::title_card::dismiss();
         }
-        if !board {
+        if !board && crate::hud::shown() {
             let geo_y = crate::hud::geo_y(total_masks);
             let (shown, waiting) = crate::hud::geo_counter(geo);
             number(GEO_NUMBER_X, geo_y, shown);
@@ -660,10 +679,52 @@ pub fn prepare(
                     130,
                     "Back to the new game spawn.",
                 );
+            } else if p.confirm_quit {
+                // `MODAL_QUIT_TO_MENU` over Yes and No, the bench question's rows.
+                pause_backdrop(1, fleurs, LIST_Y + 7 * LIST_PITCH + 3);
+                let ask = crate::menu_text::OPTION_LABELS[7];
+                text(160 - width(ask) / 2, 108, ask);
+                for (i, label) in ["Yes", "No"].iter().enumerate() {
+                    let y = 132 + i as i16 * ORNATE_PITCH;
+                    text(146, y, label);
+                    if (i == 0) == p.quit_yes {
+                        text(130, y, ">");
+                    }
+                }
             } else if p.charms.open {
                 crate::charms::panel(&p.charms);
             } else if p.journal.open {
                 crate::journal::panel(&p.journal);
+            } else if p.inventory.open {
+                crate::inventory::panel(&p.inventory);
+            } else if p.map.open {
+                // The area itself is game_map.rs's (composed after this), over its own dimmed backdrop.
+                caps_text(24, 8, crate::menu_text::PANE_NAMES[3], 0x80);
+                text(4, 112, "<");
+                text(308, 112, ">");
+            } else if p.options {
+                pause_backdrop(3, false, LIST_Y + crate::pause::OPTION_ROWS as i16 * LIST_PITCH + 3);
+                let labels = crate::menu_text::OPTION_LABELS;
+                caps_text(160 - caps_width(labels[6]) / 2, LIST_Y - 24, labels[6], 0x80);
+                row_glow(LIST_Y + p.option as i16 * LIST_PITCH - 1, LIST_PITCH);
+                const VALUE_X: i16 = 240;
+                let mut sign = [0u8; 3];
+                for (i, line) in [labels[0], labels[1], "Ambience", labels[2], labels[3], labels[4], labels[5], "Back"]
+                    .iter()
+                    .enumerate()
+                {
+                    let y = LIST_Y + i as i16 * LIST_PITCH;
+                    caps_text(LIST_X - 24, y + 1, line, row_gain(p.option == i));
+                    match i {
+                        0..=3 => {
+                            let level = [settings.master, settings.sfx, settings.ambience, settings.music][i];
+                            number(VALUE_X, y, u32::from(level) * 10);
+                        }
+                        4 | 5 => text(VALUE_X, y, if [settings.shake, settings.hud][i - 4] { "On" } else { "Off" }),
+                        6 => text(VALUE_X, y, crate::menu::state::signed(settings.brightness, &mut sign)),
+                        _ => {}
+                    }
+                }
             } else if p.cheats {
                 // The rows do not leave room for the crest: the dim and the glow only.
                 pause_backdrop(4, false, 0);
@@ -726,7 +787,7 @@ pub fn prepare(
                     "R2: Dash    Hold L2: Crystal Heart",
                     "Hold Triangle: Dream Nail",
                     "L1: Quick Map (needs a map)",
-                    "Select: Charms    Start: Pause",
+                    "Select: Inventory    L1/R1: Panes",
                 ]
                 .iter()
                 .enumerate()
@@ -736,30 +797,18 @@ pub fn prepare(
             } else {
                 pause_backdrop(3, fleurs, LIST_Y + crate::pause::rows() as i16 * LIST_PITCH + 3);
                 row_glow(LIST_Y + p.row as i16 * LIST_PITCH - 1, LIST_PITCH);
-                for (i, line) in [
-                    "Resume",
-                    "Sound effects",
-                    "Ambience",
-                    "Music",
-                    "Controls",
-                    "Cheats",
-                    "Charms",
-                    "Quit to Menu",
-                ]
-                .iter()
-                .take(crate::pause::rows())
-                .enumerate()
-                {
+                for i in 0..crate::pause::rows() {
+                    use crate::pause::Row;
+                    let line = match crate::pause::row_at(i) {
+                        Row::Resume => "Resume",
+                        Row::Options => crate::menu_text::OPTION_LABELS[6],
+                        Row::Controls => "Controls",
+                        Row::Cheats => "Cheats",
+                        Row::Charms => "Charms",
+                        Row::Quit => "Quit to Menu",
+                    };
                     let y = LIST_Y + i as i16 * LIST_PITCH;
                     caps_text(LIST_X, y + 1, line, row_gain(p.row == i));
-                }
-                for (i, volume) in [settings.sfx, settings.ambience, settings.music]
-                    .iter()
-                    .enumerate()
-                {
-                    let y = LIST_Y + (i as i16 + 1) * LIST_PITCH;
-                    // The source's volume rows read the bare number, 0 to 100.
-                    number(VOLUME_X, y, u32::from(*volume) * 10);
                 }
             }
         } else if save_ui != crate::save_ui::Ui::Idle {
@@ -876,6 +925,7 @@ pub(crate) fn panel_up(save_ui: crate::save_ui::Ui) -> bool {
         || crate::toll::open()
         || crate::stag::open()
         || crate::shaman::open()
+        || crate::shop::talking()
 }
 /// The one text panel, shared by a tablet and an NPC conversation (and, through `panel_box`, by
 /// Cornifer, the Snail Shaman and the bench's notices). A frame
@@ -1113,7 +1163,6 @@ const FLEUR_Y: i16 = 44;
 const LIST_Y: i16 = 92;
 const LIST_PITCH: i16 = 14;
 const LIST_X: i16 = 64;
-const VOLUME_X: i16 = 204;
 /// How much the game behind a pause screen is darkened, and how bright the light behind the
 /// chosen row is (the source's `menu_backboard_*` and `List_Selection_Glow` sprites).
 const PAUSE_DIM: u8 = 150;
@@ -1158,21 +1207,61 @@ pub(crate) fn item_card(bottom: i16) {
 }
 /// A big item's card that a room module announced (`card_open`), kept here, resident, so it holds while that room's modules
 /// are evicted or moved (the Cloak's card is up as Hornet's fight code is given back and the Knight's art read in).
+static mut CARD_NAME: &str = "";
 static mut CARD_LINES: &[&str] = &[];
 static mut CARD_TICKS: u16 = 0;
 static mut CARD_PREV: u16 = 0;
+/// A held card (`card_hold`): ticks before a press counts, and its piece row (lit, of).
+static mut CARD_MODAL: bool = false;
+static mut CARD_MIN: u16 = 0;
+static mut CARD_PIECES: (u8, u8) = (0, 0);
+#[no_mangle]
+pub static mut HK_CARD_HELD: u32 = 0;
 /// Show `lines` (the name, then its lines) as a big item card for `ticks`, or until Cross or Circle.
 pub fn card_open(lines: &'static [&'static str], ticks: u16) {
     unsafe {
-        CARD_LINES = lines;
+        CARD_NAME = lines.first().copied().unwrap_or("");
+        CARD_LINES = lines.get(1..).unwrap_or(&[]);
         CARD_TICKS = ticks;
+        CARD_MODAL = false;
+        CARD_PIECES = (0, 0);
     }
 }
-/// One simulation tick of the card: its countdown and its Cross and Circle.
+/// A card that holds the Knight until it is answered: the mask shard and vessel fragment screens
+/// (`Heart Container UI`, with `pieces` as its row of pieces, lit of total) and the first charm's
+/// `Charm Tutorial Msg`. A press counts only after `min_ticks`, and only once released and pressed again.
+pub fn card_hold(name: &'static str, lines: &'static [&'static str], min_ticks: u16, pieces: (u8, u8)) {
+    unsafe {
+        CARD_NAME = name;
+        CARD_LINES = lines;
+        CARD_TICKS = u16::MAX;
+        CARD_MODAL = true;
+        CARD_MIN = min_ticks;
+        CARD_PIECES = pieces;
+        CARD_PREV = u16::MAX;
+        HK_CARD_HELD = 1;
+    }
+}
+/// Square, the nail: a held card also answers it (`Wait for Input`: inventory, cast, attack or jump).
+const CARD_SQUARE: u16 = 0x8000;
+/// A held card is up: it owns the Knight and the pad, as a conversation does.
+pub fn card_modal() -> bool {
+    unsafe { CARD_MODAL && CARD_TICKS > 0 }
+}
+/// One simulation tick of the card: its countdown and its Cross and Circle (a held card: also Square).
 pub fn card_tick(bits: u16) {
     unsafe {
         let pressed = bits & !CARD_PREV;
         CARD_PREV = bits;
+        if CARD_MODAL {
+            CARD_MIN = CARD_MIN.saturating_sub(1);
+            if CARD_MIN == 0 && pressed & (npc_state::CROSS | npc_state::CIRCLE | CARD_SQUARE) != 0 {
+                CARD_TICKS = 0;
+                CARD_MODAL = false;
+                HK_CARD_HELD = 0;
+            }
+            return;
+        }
         CARD_TICKS = CARD_TICKS.saturating_sub(1);
         if pressed & (npc_state::CROSS | npc_state::CIRCLE) != 0 {
             CARD_TICKS = 0;
@@ -1183,14 +1272,26 @@ pub fn card_tick(bits: u16) {
 #[inline(never)]
 pub fn card_prepare() -> bool {
     const ROW: i16 = 16;
-    let lines = unsafe { CARD_LINES };
-    if unsafe { CARD_TICKS } == 0 || lines.is_empty() {
+    let (name, lines) = unsafe { (CARD_NAME, CARD_LINES) };
+    if unsafe { CARD_TICKS } == 0 || name.is_empty() {
         return false;
     }
     item_card(CARD_LINE_Y + lines.len() as i16 * ROW);
-    caps_text(160 - caps_width(lines[0]) / 2, CARD_NAME_Y, lines[0], 0x80);
-    for (i, line) in lines[1..].iter().enumerate() {
+    caps_text(160 - caps_width(name) / 2, CARD_NAME_Y, name, 0x80);
+    for (i, line) in lines.iter().enumerate() {
         text(160 - width(line) / 2, CARD_LINE_Y + i as i16 * ROW, line);
+    }
+    // The pieces: a row of squares above the name, the held ones lit.
+    let (lit, of) = unsafe { CARD_PIECES };
+    const SIDE: i16 = 14;
+    const GAP: i16 = 4;
+    let left = 160 - (i16::from(of) * (SIDE + GAP) - GAP) / 2;
+    for i in 0..of.min(4) {
+        let v = if i < lit { 230 } else { 60 };
+        unsafe {
+            BOXES[usize::from(i)] = RectFlat::new(left + i16::from(i) * (SIDE + GAP), CARD_NAME_Y - 24, SIDE as u16, SIDE as u16, v, v, v);
+            BOX_COUNT = usize::from(i) + 1;
+        }
     }
     true
 }

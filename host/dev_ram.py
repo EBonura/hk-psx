@@ -51,6 +51,11 @@ HIGH_END = 0x80800000
 #   power-on zeros are its ZERO; SCENE_TEXTURE_CAPACITY (data/scene_manifest.rs) quads of 40 bytes.
 # * the alpha scissor cache (render.rs SCISSOR_CACHE): a CPU table whose power-on zeros are Entry::EMPTY (count
 #   UNPREPARED), invalidated at every scene change including the first; SCENE_DRAW_CAPACITY entries of 40 bytes.
+# * four more render tables (render.rs `dev_high!`), each all zero at power-on as its initial value is: the alpha covers
+#   (COVERS, filled per texture at each scene load), the draw pool info (POOL_INFO, read only under its own valid
+#   bits, which stay in .bss), the tile events (TILE_EVENTS, rebuilt before each read) and the secondary scissor cache
+#   (SCISSOR_SECONDARY, invalidated at every scene change). They joined when the menus' Inventory and Map panes, the
+#   shop's talk and the screens they raise outgrew the four above (fit ledger, 2026-12-05).
 # Another buffer joins the list only when the overrun outgrows these.
 FIXED_BUFFERS = (('HK_MUSIC_FIFO', 90_112),)
 COVERAGE_SYMBOL = 'HK_COVERAGE_BUFFER'
@@ -105,10 +110,35 @@ def scissor_bytes(root=None):
     return int(m[1]) * SCISSOR_ENTRY_BYTES
 
 
+COVER_BYTES = 20
+TILE_EVENTS_BYTES = 5896
+SCISSOR_SECONDARY_BYTES = 5184
+
+
+def _manifest_const(root, file, name):
+    import re
+    from pathlib import Path
+    path = Path(root or Path(__file__).resolve().parents[1]) / 'data' / file
+    if not path.exists():
+        return 0
+    m = re.search(rf'pub const {name}:\s*usize\s*=\s*(\d+);', path.read_text())
+    if not m:
+        raise ValueError(f'{path}: no {name}')
+    return int(m[1])
+
+
+def render_buffers(root=None):
+    """render.rs `dev_high!` tables: (symbol, bytes)."""
+    textures = _manifest_const(root, 'scene_manifest.rs', 'SCENE_TEXTURE_CAPACITY')
+    pool = _manifest_const(root, 'scene_coverage_manifest.rs', 'COVERAGE_GROUP_POOL_CAPACITY')
+    return (('HK_RENDER_COVERS', textures * COVER_BYTES), ('HK_POOL_INFO', pool * 2),
+            ('HK_TILE_EVENTS', TILE_EVENTS_BYTES), ('HK_SCISSOR_SECONDARY', SCISSOR_SECONDARY_BYTES))
+
+
 def high_buffers(root=None):
     """(symbol, bytes) of every buffer linked above 2 MiB, in address order."""
     return FIXED_BUFFERS + ((COVERAGE_SYMBOL, coverage_bytes(root)), (TEMPLATES_SYMBOL, template_bytes(root)),
-                            (SCISSOR_SYMBOL, scissor_bytes(root)))
+                            (SCISSOR_SYMBOL, scissor_bytes(root))) + render_buffers(root)
 
 
 def high_bytes(root=None):

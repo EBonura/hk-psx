@@ -57,9 +57,16 @@ mapped, and with the quill every mapped room. Both lists are a bit per catalogue
 
 Pins: each pin child's `FSM` (`Check`) shows it while its `Pin Type Bool` is set, its `Specific Bool` is empty or set
 and its `Completed Bool` (if any) is not; the room must be shown. Cooked: the bench pins, the Hot Spring pin
-(Crossroads_30), the Grubfather's vendor pin (Crossroads_38) and Iselda's (Town, needs `metIselda`). The others read a
-field the port does not keep (`jijiMet`, `metSlyShop`, `metCharmSlug`, `hasPinStag`, `hasPinTram`, ...) and are listed
-in `.hkpsx/game-map.json` `pins_refused`.
+(Crossroads_30), the Grubfather's vendor pin (Crossroads_38), Iselda's (Town, `metIselda`, set by her shop's
+`Intro Msg`) and Sly's (Town, `metSlyShop`, set by his). The others read a field the port does not keep (`jijiMet`,
+`hasPinStag`, `hasPinTram`, ...) and are listed in `.hkpsx/game-map.json` `pins_refused`.
+
+## The Map pane
+
+The pause inventory's fourth pane (`pause.rs`, L1/R1 or the pane arrows) shows one owned area at a time, with the
+pins and the compass marker (Wayward Compass, only in the Knight's own area), and Left/Right step through the owned
+areas. It needs `hasMap` (`game_map::pane_owned`). The source's whole-world view and zoom are not reproduced: the
+port draws each area's rooms at the scale the map screen already uses.
 
 ## The pages
 
@@ -74,4 +81,3 @@ ledger: 8,096 B of resident data, no VRAM beyond page 17's sharing.
 ## Open
 
 - Markers (bought, not placeable); the cocoon pin (needs `scenesEncounteredCocoon`); the map's `Map Walk`.
-- The NPC chain does not write `metIselda`, so her vendor pin never shows.

@@ -29,6 +29,9 @@
 //! uncharted room only once it does, a bench pin while `hasPinBench` is set
 //! and the Knight marker while Wayward Compass is worn.
 //!
+//! The pause inventory's Map pane (`Pane`) draws the same art for one owned
+//! area at a time, Left and Right stepping through the owned areas.
+//!
 //! The PlayerData lives in `player_data`: the bools as fields, and
 //! `scenesVisited` / `scenesMapped` as a bit per catalogue scene id in
 //! `PORT_SCENES_VISITED` and `PORT_SCENES_MAPPED`. `SceneManager.Start` adds
@@ -295,6 +298,52 @@ pub fn visit(scene: usize) {
 }
 /// `MapArea::owner` of an area whose map a new save already holds.
 pub const OWNED_ALWAYS: u8 = 255;
+/// The inventory's Map pane: one owned area at a time, Left and Right moving between them (the source's pane
+/// shows the whole world map and zooms to an area; the port draws the area view the quick map draws).
+pub struct Pane {
+    pub open: bool,
+    pub area: u8,
+    /// The map has no pane arrows of its own: L1 and R1 move pane.
+    pub arrow: i8,
+}
+impl Pane {
+    pub const fn new() -> Self {
+        Self { open: false, area: 0, arrow: 0 }
+    }
+    /// Open on the Knight's own area when its map is owned, else the first owned one.
+    pub fn enter(&mut self) {
+        self.open = true;
+        self.arrow = 0;
+        let here = scene_area(unsafe { SCENE }).filter(|&a| area_owned(a));
+        self.area = here.or_else(|| (0..MAP_AREAS.len()).find(|&a| area_owned(a))).unwrap_or(0) as u8;
+    }
+    pub fn step(&mut self, press: u16) -> crate::journal::Step {
+        use crate::journal::{Step, CIRCLE, LEFT, RIGHT};
+        if press & CIRCLE != 0 {
+            self.open = false;
+            return Step::Close;
+        }
+        let dir = i8::from(press & RIGHT != 0) - i8::from(press & LEFT != 0);
+        if dir != 0 {
+            let n = MAP_AREAS.len() as i8;
+            let mut a = self.area as i8;
+            for _ in 0..n {
+                a = (a + dir).rem_euclid(n);
+                if area_owned(a as usize) {
+                    break;
+                }
+            }
+            self.area = a as u8;
+        }
+        Step::Stay
+    }
+}
+/// The scene `prepare` last drew for, which the pane opens on.
+static mut SCENE: usize = 0;
+/// The inventory offers the Map pane once the Knight has a map.
+pub fn pane_owned() -> bool {
+    persist::player(persist::HAS_MAP)
+}
 /// The area map a room belongs to is owned (`PlayerData.HasMapForScene`).
 fn area_owned(area: usize) -> bool {
     MAP_AREAS
@@ -428,12 +477,13 @@ fn sprite(x: i16, y: i16, t: &MapTex, clut: usize, page: u8) {
 /// text goes through the dialogue panel's glyphs, so call after
 /// `dialogue::prepare`.
 #[inline(never)]
-pub fn prepare(scene: usize, hero: [i32; 2]) {
+pub fn prepare(scene: usize, hero: [i32; 2], pane: Option<u8>) {
     unsafe {
         USED = 0;
         SHOW_BACKDROP = false;
+        SCENE = scene;
     }
-    if !open() {
+    if !open() && pane.is_none() {
         return;
     }
     unsafe {
@@ -444,7 +494,8 @@ pub fn prepare(scene: usize, hero: [i32; 2]) {
             BlendMode::Subtract,
         );
     }
-    let Some(area) = scene_area(scene).filter(|&a| area_owned(a)) else {
+    let here = scene_area(scene);
+    let Some(area) = pane.map(usize::from).or(here).filter(|&a| area_owned(a)) else {
         let text = NO_MAP;
         crate::dialogue::panel_text(160 - crate::dialogue::panel_width(text) / 2, 112, text);
         unsafe {
@@ -516,7 +567,8 @@ pub fn prepare(scene: usize, hero: [i32; 2]) {
         pins_drawn += 1;
     }
     let mut marker = false;
-    if crate::charms::state().equipped(2) {
+    // Wayward Compass: the Knight's own room only, so not on another area's page.
+    if crate::charms::state().equipped(2) && here == Some(area) {
         if let Some(s) = SCENE_MAP.get(scene).filter(|s| s.room != 255) {
             let room = &MAP_ROOMS[s.room as usize];
             let at = s.door.unwrap_or(hero);

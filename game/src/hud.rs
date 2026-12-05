@@ -199,6 +199,14 @@ static mut HIDDEN: bool = false;
 pub fn hide(hidden: bool) {
     unsafe { HIDDEN = hidden };
 }
+/// The pause Options page's `GAME_HUD_VISIBILITY` (frame.rs sets it from the settings every tick).
+static mut SHOWN: bool = true;
+pub fn set_shown(shown: bool) {
+    unsafe { SHOWN = shown };
+}
+pub fn shown() -> bool {
+    unsafe { SHOWN }
+}
 /// Prepend before scenery, leaving the HUD last in GPU order. Caller owns
 /// every static packet until both DMA and rasterization finish.
 #[inline(never)]

@@ -403,6 +403,23 @@ def fragile_heart_bonus(bodies):
     return bonus
 
 
+def blue_health(bodies):
+    """Lifeblood Heart's and Lifeblood Core's masks: `PlayerData.UpdateBlueHealth` zeroes `healthBlue`, then adds a
+    literal for each worn (`equippedCharm_8`, `equippedCharm_9`). The hero calls it from `CharmUpdate` and
+    `MaxHealth` (a bench rest, a respawn)."""
+    body = bodies[('PlayerData', 'UpdateBlueHealth')]
+    adds = {}
+    for i, (op, operand) in enumerate(body):
+        if op == 'ldfld' and operand in ('equippedCharm_8', 'equippedCharm_9'):
+            window = body[i:i + 8]
+            value = next(_literal(w) for w in window if _literal(w) is not None)
+            assert any(op == 'stfld' and operand == 'healthBlue' for op, operand in window), \
+                f'UpdateBlueHealth no longer adds to healthBlue for {operand}'
+            adds[int(operand.rsplit('_', 1)[1])] = value
+    assert sorted(adds) == [8, 9], f'UpdateBlueHealth no longer reads charms 8 and 9 ({adds})'
+    return adds
+
+
 def _multiplier(state, name):
     """The one distinct damage multiplier a state applies, however it writes it."""
     values = [_plain(a['multiplyBy']) for a in _actions(state, 'FloatMultiply')] \
@@ -781,10 +798,7 @@ def glowing_womb(source):
 # the port system that is missing, not the charm's flavour.
 UNIMPLEMENTED = {
     1: 'no loose-Geo attractor: geo.rs collects on hero overlap only',
-    2: 'no map or compass system in the port',
     5: 'no Baldur Shell actor, and Focus has no absorbing shell state',
-    8: 'Lifeblood masks are granted by lifeblood.rs cocoons, not by a bench charm hook',
-    9: 'Lifeblood masks are granted by lifeblood.rs cocoons, not by a bench charm hook',
     10: 'no spore cloud actor and no Defender’s Crest trail',
     11: 'no Fluke spell variant; Vengeful Spirit is the only cast the port has',
     15: 'enemy knockback is per-actor recoil in hk-sim, with no hero modifier',
@@ -854,6 +868,12 @@ def _effect(charm_id, shell, bonuses, heart, nails, grub, numeric):
         # `Thorn Counter`: as a hit's recoil ends, `Thorn Hit` strikes around the Knight for PlayerData `nailDamage`
         # (`set_thorn_damage`), the nail before Fragile Strength. No freeze, art or sound here (frame.rs `thorns_due`).
         return 'Effect::Thorns'
+    if charm_id == 2:
+        # Wayward Compass: no stat; the map draws the Knight's marker while it is worn (game_map.rs).
+        return 'Effect::Compass'
+    if charm_id in (8, 9):
+        # Lifeblood Heart and Core: `UpdateBlueHealth`'s masks, at a bench rest and a respawn.
+        return 'Effect::BlueHealth(%d)' % numeric['blue_health'][charm_id]
     if charm_id == 22:
         w = numeric['glowing_womb']
         return 'Effect::Womb{hatch_ticks:%d,soul_cost:%d,max:%d,damage:%d}' % (
@@ -1282,7 +1302,7 @@ def source_charm_values(source, assembly, scenes):
         ('GameManager', 'RefreshOvercharm'), ('HeroController', 'Move'),
         ('HeroController', 'HeroDash'), ('HeroController', 'Attack'), ('HeroController', 'DoAttack'),
         ('HeroController', 'RecoilLeft'), ('HeroController', 'RecoilRight'), ('HealthManager', 'Die'),
-        ('NailSlash', 'StartSlash')})
+        ('NailSlash', 'StartSlash'), ('PlayerData', 'UpdateBlueHealth')})
     hero, constants = hero_constants(source)
     base_soul, bonuses, reserve_soul, reserve_bonuses = soul_per_hit_charms(bodies)
     heart = fragile_heart_bonus(bodies)
@@ -1301,6 +1321,7 @@ def source_charm_values(source, assembly, scenes):
         'slash_size': slash_size(source, bodies),
         'nail_pivots': nail_pivots(source, hero),
         'glowing_womb': glowing_womb(source),
+        'blue_health': blue_health(bodies),
     }
     # CalculateNotchesUsed is the source's own notch sum, and RefreshOvercharm
     # its own overcharm predicate; both must agree with the FSM contract above.

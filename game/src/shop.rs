@@ -31,9 +31,12 @@
 //! same way it answers an NPC: the prompt goes up inside the trigger, UP opens
 //! the shelf and the shelf owns the pad until CIRCLE closes it.
 //!
-//! What this module still does not own: `Shop Region` also walks the Knight to
-//! the counter, turns him, plays Sly's intro conversation and raises the shop
-//! window art. None of that is reproduced; the trigger opens the shelf directly.
+//! The counter's own talk is here: `Intro Msg` once per keeper (Sly's
+//! `metSlyShop`, Iselda's `metIselda`) before the shelf, `Stock?`'s `NO STOCK`
+//! conversation in place of an empty shelf, and `Confirm Control`'s
+//! purchase question before a sale. What this module still does not own:
+//! `Shop Region` also walks the Knight to the counter, turns him and raises
+//! the shop window art; the trigger opens the panel directly.
 //!
 //! The two fuse branches now land on the hero. `Heart Container Control` calls
 //! `AddToMaxHealth(1)` and `Vessel Fragment Control` calls
@@ -139,15 +142,19 @@ mod fields {
 #[cfg(test)]
 pub mod fields {
     use std::cell::Cell;
-    std::thread_local!(static FIELDS: Cell<u128> = const { Cell::new(0) });
+    std::thread_local!(static FIELDS: Cell<[u64; 4]> = const { Cell::new([0; 4]) });
     pub fn get(field: u8) -> bool {
-        FIELDS.with(|f| f.get() >> field & 1 != 0)
+        FIELDS.with(|f| f.get()[usize::from(field >> 6)] >> (field & 63) & 1 != 0)
     }
     pub fn set(field: u8) {
-        FIELDS.with(|f| f.set(f.get() | 1 << field));
+        FIELDS.with(|f| {
+            let mut v = f.get();
+            v[usize::from(field >> 6)] |= 1 << (field & 63);
+            f.set(v)
+        });
     }
     pub fn clear() {
-        FIELDS.with(|f| f.set(0));
+        FIELDS.with(|f| f.set([0; 4]));
     }
 }
 /// The counter in this scene, if it has one.
@@ -582,6 +589,34 @@ pub fn tick(
         // Room_Charm_Shop's bank holds it.
         crate::scene_sfx::voice(&[crate::scene_sfx::SALUBRA_SHOP_GREET]);
     }
+    // `Item List Control`'s one-shots: a move is a select, the question going up or down a submit, a refusal
+    // `Can't Buy`'s reject and a purchase `Thankyou`'s (both only in the shops' banks). Sly speaks as his shelf
+    // opens (`Shop Open Voice`); only Room_shop's bank holds it.
+    #[cfg(not(test))]
+    {
+        use crate::scene_sfx as sfx;
+        if event.moved {
+            crate::audio::ui_select();
+        }
+        if event.confirm || event.talk.is_some() {
+            crate::audio::ui_confirm();
+        }
+        if event.refused {
+            sfx::voice(&[sfx::SHOP_REJECT]);
+        }
+        if event.bought.is_some() {
+            sfx::voice(&[sfx::SHOP_THANKYOU]);
+        }
+        if event.opened && screen.talk.is_none() {
+            sfx::voice(&[sfx::SLY_SHOP_OPEN]);
+        }
+        match event.card {
+            Some(Card::Shard(n, fused)) => crate::menu_text::shard_screen(n, fused),
+            Some(Card::Vessel(n, fused)) => crate::menu_text::vessel_screen(n, fused),
+            Some(Card::CharmTute) => crate::menu_text::charm_tute(),
+            None => {}
+        }
+    }
     #[cfg(not(test))]
     if let Some(receipt) = event.bought {
         // `Update Map`: UpdateGameMap; `Get F Map` changed what is owned. `Pin Update` and a charm need
@@ -602,6 +637,10 @@ pub fn tick(
 /// `DO SHOP OPEN`: the counter's NPC asks for the shelf as its conversation ends (Salubra's `To Shop`). The next
 /// `tick` in the same scene opens it without an UP, wherever the Knight stands in front of her.
 static mut REQUEST: bool = false;
+/// A counter's own conversation is up (the text panel needs its ornaments).
+pub fn talking() -> bool {
+    unsafe { HK_SHOP_TALK != 0 }
+}
 pub fn request_shelf() {
     unsafe {
         REQUEST = true;
@@ -621,7 +660,43 @@ pub struct Event {
     pub bought: Option<Receipt>,
     /// `Regain Control`.
     pub closed: bool,
+    /// `Move Up` / `Move Down`, or the confirm's cursor.
+    pub moved: bool,
+    /// `Can't Buy`: the press was refused (the two reject one-shots).
+    pub refused: bool,
+    /// `Menu Down` -> `Activate confirm`: the confirm went up, or back down to the list.
+    pub confirm: bool,
+    /// A conversation opened over the counter: the counter's intro or its sold-out lines (`TALKS` index).
+    pub talk: Option<u8>,
+    /// The screen the purchase raises after the shelf closes for it (`Close Shop Window`).
+    pub card: Option<Card>,
 }
+/// What a purchase shows once the shelf has closed for it: the shard screen (shards held after it, or fused), the
+/// fragment screen, or the first charm's tutorial.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Card {
+    Shard(u8, bool),
+    Vessel(u8, bool),
+    CharmTute,
+}
+/// The conversations a counter speaks itself: Sly's, Iselda's and Salubra's sold-out lines, Sly's second one
+/// (`gaveSlykey`), then Sly's and Iselda's introductions (`Intro Msg`).
+pub const TALK_NOSTOCK: [u8; 3] = [0, 1, 2];
+pub const TALK_SLY_NOSTOCK_2: u8 = 3;
+pub const TALK_INTRO: [Option<u8>; 3] = [Some(4), Some(5), None];
+fn talk_pages(talk: u8) -> &'static [&'static [&'static str]] {
+    match talk {
+        0..=3 => crate::menu_text::NOSTOCK[usize::from(talk)],
+        _ => crate::menu_text::INTROS[usize::from(talk - 4)],
+    }
+}
+/// The bool each counter's `Intro Msg` waits on: `metSlyShop` and `metIselda`.
+const INTRO_FIELD: [u8; 3] = [crate::player_data::MET_SLY_SHOP as u8, crate::player_data::find("metIselda") as u8, 0];
+const GAVE_SLYKEY: u8 = crate::player_data::find("gaveSlykey") as u8;
+const _: () = assert!(
+    (crate::player_data::find("metIselda") as usize) < crate::player_data::COUNT
+        && (crate::player_data::find("gaveSlykey") as usize) < crate::player_data::COUNT
+);
 
 /// The shelf as the player moves over it: a cursor, the last refusal and the
 /// prompt marker that stands over the counter before any of it opens.
@@ -654,6 +729,17 @@ pub static mut HK_SHOP_COUNTER: u32 = 0;
 /// `Get F Map`'s prompt is over the shelf.
 #[no_mangle]
 pub static mut HK_SHOP_FIRST_MAP: u32 = 0;
+/// The purchase question is up (`Confirm Control`).
+#[no_mangle]
+pub static mut HK_SHOP_CONFIRM: u32 = 0;
+/// A counter conversation is up: its `TALKS` index plus one, and its page.
+#[no_mangle]
+pub static mut HK_SHOP_TALK: u32 = 0;
+#[no_mangle]
+pub static mut HK_SHOP_TALK_PAGE: u32 = 0;
+/// The `ITEMS` row under the shelf's cursor, plus one; 0 when no shelf is up.
+#[no_mangle]
+pub static mut HK_SHOP_ITEM: u32 = 0;
 
 pub struct Screen {
     pub open: bool,
@@ -671,6 +757,12 @@ pub struct Screen {
     /// Opened by `DO SHOP OPEN` rather than from the trigger: the source's `Re Init` walks the Knight to the
     /// counter, which the port does not, so this shelf does not close for the Knight standing outside the strip.
     anchored: bool,
+    /// `Confirm Control`: the item waiting on Confirm (`confirm_yes`) or Cancel.
+    pub confirm: Option<usize>,
+    pub confirm_yes: bool,
+    /// A conversation over the counter and its page; `talk_shelf` opens the shelf when it ends.
+    pub talk: Option<(u8, u8)>,
+    talk_shelf: bool,
     previous: u16,
     release: bool,
 }
@@ -695,6 +787,10 @@ impl Screen {
             prompt: false,
             request: false,
             anchored: false,
+            confirm: None,
+            confirm_yes: true,
+            talk: None,
+            talk_shelf: false,
             previous: 0,
             release: false,
         }
@@ -709,6 +805,8 @@ impl Screen {
         self.open = false;
         self.anchored = false;
         self.first_map = false;
+        self.confirm = None;
+        self.talk = None;
         self.prompt = false;
         self.message = None;
         self.release = self.previous & ACTIONS != 0;
@@ -739,6 +837,14 @@ impl Screen {
                 0
             };
             HK_SHOP_FIRST_MAP = u32::from(self.first_map);
+            HK_SHOP_CONFIRM = u32::from(self.confirm.is_some());
+            HK_SHOP_TALK = self.talk.map_or(0, |(t, _)| u32::from(t) + 1);
+            HK_SHOP_TALK_PAGE = self.talk.map_or(0, |(_, p)| u32::from(p) + 1);
+            HK_SHOP_ITEM = if self.open && self.talk.is_none() {
+                state.shelf(&COUNTERS[self.counter], charms).nth(self.row).map_or(0, |i| i as u32 + 1)
+            } else {
+                0
+            };
         }
         // A purchase is the only thing that moves the PlayerData above, so the
         // counters are republished here rather than every frame the counter is
@@ -777,11 +883,46 @@ impl Screen {
                 self.message = None;
                 self.last = None;
                 self.prompt = false;
+                self.confirm = None;
                 event.opened = true;
+                // `Intro Msg`: the counter introduces its keeper once (`metSlyShop`, `metIselda`); `Stock?`'s
+                // `NO STOCK`: an empty shelf is a conversation instead (`Choose Convo`).
+                let intro = TALK_INTRO[self.counter].filter(|_| !fields::get(INTRO_FIELD[self.counter]));
+                if let Some(talk) = intro {
+                    fields::set(INTRO_FIELD[self.counter]);
+                    #[cfg(not(test))]
+                    crate::dialogue::met_at_counter(COUNTERS[self.counter].scene);
+                    self.talk = Some((talk, 0));
+                    self.talk_shelf = true;
+                } else if state.shelf(&COUNTERS[self.counter], charms).count() == 0 {
+                    let talk = if self.counter == 0 && fields::get(GAVE_SLYKEY) {
+                        TALK_SLY_NOSTOCK_2
+                    } else {
+                        TALK_NOSTOCK[self.counter]
+                    };
+                    self.talk = Some((talk, 0));
+                    self.talk_shelf = false;
+                }
+                event.talk = self.talk.map(|(t, _)| t);
             }
             return event;
         }
         let counter = &COUNTERS[self.counter];
+        // A conversation over the counter: Cross turns the page, Circle ends it.
+        if let Some((talk, page)) = self.talk {
+            let last = page as usize + 1 >= talk_pages(talk).len();
+            if (!in_region && !self.anchored) || pressed & BACK != 0 || (pressed & CONFIRM != 0 && last && !self.talk_shelf) {
+                self.cancel();
+                event.closed = true;
+                unsafe {
+                    HK_SHOP_CLOSED += 1;
+                }
+            } else if pressed & CONFIRM != 0 {
+                self.talk = if last { None } else { Some((talk, page + 1)) };
+                event.moved = true;
+            }
+            return event;
+        }
         // `Map Input`: ListenForMenuActions, submit or cancel, then `Prompt Down` and back to the shelf.
         if self.first_map {
             if !in_region && !self.anchored {
@@ -802,11 +943,61 @@ impl Screen {
         // owns him, so the only way out of it is a death, a hazard respawn or a
         // scene change, and each of those should take the shelf with it the way
         // `dialogue::cancel` takes a conversation.
-        if rows == 0 || (!in_region && !self.anchored) || pressed & BACK != 0 {
+        if rows == 0 || (!in_region && !self.anchored) || (pressed & BACK != 0 && self.confirm.is_none()) {
             self.cancel();
             event.closed = true;
             unsafe {
                 HK_SHOP_CLOSED += 1;
+            }
+            return event;
+        }
+        // `Confirm Control`: Up and Down move between Confirm and Cancel, Circle is Cancel.
+        if let Some(index) = self.confirm {
+            if pressed & (UP | DOWN) != 0 {
+                self.confirm_yes = !self.confirm_yes;
+                event.moved = true;
+            } else if pressed & BACK != 0 || (pressed & CONFIRM != 0 && !self.confirm_yes) {
+                self.confirm = None;
+                event.confirm = true;
+            } else if pressed & CONFIRM != 0 {
+                self.confirm = None;
+                let first_charm = charms_owned(charms) == 0;
+                match state.buy(index, geo, charms) {
+                    Ok(receipt) => {
+                        self.last = Some(receipt);
+                        self.message = None;
+                        event.bought = Some(receipt);
+                        self.first_map = receipt.delivered.first_map;
+                        unsafe {
+                            HK_SHOP_PURCHASES += 1;
+                            HK_SHOP_GEO_SPENT += u32::from(receipt.paid);
+                        }
+                        // The bought row left the shelf, so keeping the cursor
+                        // where it was would move it onto whatever slid up.
+                        self.row = self.row.saturating_sub(1);
+                        // `Heart Piece`, `Vessel Fragment` and the first `Charm`: `Close Shop Window`, then the
+                        // piece's screen or the charm tutorial.
+                        event.card = match State::item(index).delivery {
+                            Delivery::MaskShard => Some(Card::Shard(state.mask_shards, receipt.delivered.masks > 0)),
+                            Delivery::VesselFragment => {
+                                Some(Card::Vessel(state.vessel_fragments, receipt.delivered.soul_reserve > 0))
+                            }
+                            Delivery::Charm(_) if first_charm => Some(Card::CharmTute),
+                            _ => None,
+                        };
+                        if event.card.is_some() {
+                            self.cancel();
+                            event.closed = true;
+                            unsafe {
+                                HK_SHOP_CLOSED += 1;
+                            }
+                        }
+                    }
+                    Err(refusal) => {
+                        self.message = Some(refusal);
+                        event.refused = true;
+                    }
+                }
             }
             return event;
         }
@@ -816,30 +1007,29 @@ impl Screen {
         if pressed & DOWN != 0 {
             self.row = (self.row + 1) % rows;
             self.message = None;
+            event.moved = rows > 1;
         } else if pressed & UP != 0 {
             self.row = (self.row + rows - 1) % rows;
             self.message = None;
+            event.moved = rows > 1;
         }
+        // `Check Can Buy`: a row the wallet or the charm count cannot meet is refused before the question.
         if pressed & CONFIRM != 0 {
             let index = state
                 .shelf(counter, charms)
                 .nth(self.row)
                 .expect("cursor is inside the shelf");
-            match state.buy(index, geo, charms) {
-                Ok(receipt) => {
-                    self.last = Some(receipt);
+            match state.can_buy(index, *geo, charms) {
+                Ok(_) => {
+                    self.confirm = Some(index);
+                    self.confirm_yes = true;
                     self.message = None;
-                    event.bought = Some(receipt);
-                    self.first_map = receipt.delivered.first_map;
-                    unsafe {
-                        HK_SHOP_PURCHASES += 1;
-                        HK_SHOP_GEO_SPENT += u32::from(receipt.paid);
-                    }
-                    // The bought row left the shelf, so keeping the cursor
-                    // where it was would move it onto whatever slid up.
-                    self.row = self.row.saturating_sub(1);
+                    event.confirm = true;
                 }
-                Err(refusal) => self.message = Some(refusal),
+                Err(refusal) => {
+                    self.message = Some(refusal);
+                    event.refused = true;
+                }
             }
         }
         event
@@ -944,9 +1134,33 @@ const fn widest_price() -> usize {
 /// An upper bound on one frame of the panel: the widest description, plus
 /// `VISIBLE` rows holding the widest names with a cursor and the dearest
 /// price, plus the heading and the footer.
-const PANEL_GLYPHS: usize = widest_description()
+const fn widest_ne() -> usize {
+    let (mut i, mut most) = (0, 0);
+    while i < crate::menu_text::NOTCH_NE.len() {
+        let (mut line, mut total) = (0, 0);
+        while line < crate::menu_text::NOTCH_NE[i].len() {
+            total += glyphs(crate::menu_text::NOTCH_NE[i][line]);
+            line += 1;
+        }
+        if total > most {
+            most = total;
+        }
+        i += 1;
+    }
+    most + 2 + glyphs(crate::menu_text::CHARMS_REMAINING)
+}
+const fn max(a: usize, b: usize) -> usize {
+    if a > b {
+        a
+    } else {
+        b
+    }
+}
+/// The most notches a charm on a shelf costs, drawn as a peg each after its name.
+const NOTCH_PEGS: usize = 6;
+const PANEL_GLYPHS: usize = max(widest_description(), widest_ne())
     + widest_names(VISIBLE)
-    + VISIBLE * (1 + widest_price())
+    + VISIBLE * (1 + widest_price() + NOTCH_PEGS)
     + widest_prompt()
     + widest_footer();
 /// `dialogue::prepare` has already drawn the HUD wallet by the time the panel
@@ -987,33 +1201,48 @@ mod presentation {
             crate::mapper::first_map_prompt();
             return;
         }
+        // The counter's own conversation (its intro, or sold out) in the conversation panel.
+        if let Some((talk, page)) = screen.talk {
+            let pages = talk_pages(talk);
+            crate::dialogue::panel_lines(pages[usize::from(page)], usize::from(page) + 1 < pages.len());
+            return;
+        }
         let state = state();
         let charms = crate::charms::state();
+        // `Activate confirm`: the item, its price, `SHOP_PURCHASE_CONFIRM` over Confirm and Cancel.
+        if let Some(index) = screen.confirm {
+            let [ask, yes, no] = crate::menu_text::PURCHASE_CONFIRM;
+            let name = State::item(index).name;
+            panel_frame(40, 70, 240, 120);
+            crate::dialogue::caps_text(160 - crate::dialogue::caps_width(name) / 2, 82, name, 0x80);
+            crate::dialogue::panel_price(102, u32::from(state.price(index, charms)));
+            panel_text(160 - panel_width(ask) / 2, 124, ask);
+            for (i, label) in [yes, no].iter().enumerate() {
+                let y = 148 + i as i16 * 16;
+                panel_text(160 - panel_width(label) / 2, y, label);
+                if (i == 0) == screen.confirm_yes {
+                    panel_text(160 - panel_width(label) / 2 - 16, y, ">");
+                }
+            }
+            return;
+        }
         // The charm board's box, because the shelf is the same shape of list
         // and the HUD it has to share the screen with has not moved.
         panel_frame(14, 28, 292, 204);
         panel_text(160 - panel_width(counter.prompt) / 2, 36, counter.prompt);
-        let top = screen.row / VISIBLE * VISIBLE;
-        let mut selected = None;
-        for (offset, index) in state
-            .shelf(counter, charms)
-            .skip(top)
-            .take(VISIBLE)
-            .enumerate()
-        {
-            let y = 56 + offset as i16 * 15;
-            if top + offset == screen.row {
-                panel_text(26, y, ">");
-                selected = Some(index);
-            }
-            panel_text(38, y, State::item(index).name);
-            // The listed price, so Defender's Crest would show its discount
-            // rather than the sheet value the row was cooked with.
-            panel_number(268, y, u32::from(state.price(index, charms)));
-        }
+        let selected = rows(state, charms, counter, screen.row);
         if let Some(index) = selected {
-            for (i, line) in State::item(index).lines.iter().enumerate() {
-                panel_text(28, 150 + i as i16 * 13, line);
+            let item = State::item(index);
+            let owned = charms_owned(charms);
+            let short = u32::from(item.charms_required).saturating_sub(owned);
+            // `Charms Required?`: below the count, the `_NE` description and how many more (`CHARMS_REMAINING`).
+            let ne = [5u8, 10, 18, 25].iter().position(|&n| n == item.charms_required).filter(|_| short > 0);
+            if let Some(k) = ne {
+                not_enough(k, short);
+            } else {
+                for (i, line) in item.lines.iter().enumerate() {
+                    panel_text(28, 150 + i as i16 * 13, line);
+                }
             }
         }
         let footer = match screen.message {
@@ -1021,6 +1250,54 @@ mod presentation {
             None => FOOTER,
         };
         panel_text(160 - panel_width(footer) / 2, 216, footer);
+    }
+    /// The page of the shelf under the cursor, and the item the cursor is on. Its own call, given the state rather
+    /// than reading the static, for the reason `row` gives.
+    #[inline(never)]
+    fn rows(state: &State, charms: &crate::charms::State, counter: &Counter, cursor: usize) -> Option<usize> {
+        let top = cursor / VISIBLE * VISIBLE;
+        let mut selected = None;
+        for (offset, index) in state.shelf(counter, charms).skip(top).take(VISIBLE).enumerate() {
+            let y = 56 + offset as i16 * 15;
+            if top + offset == cursor {
+                panel_text(26, y, ">");
+                selected = Some(index);
+            }
+            row(y, index, state.price(index, charms));
+        }
+        selected
+    }
+    /// One shelf row: the name, a charm's notch cost (`Notch Display?`, a peg a notch) and the listed price, so
+    /// Defender's Crest would show its discount rather than the sheet value the row was cooked with. Kept out of
+    /// `prepare`'s row loop: inlined there, the loop's codegen hoists a `.data` HI16 into a branch delay slot that the
+    /// shared module publisher pairs with the wrong LO16 ("HI16 target bounds").
+    #[inline(never)]
+    fn row(y: i16, index: usize, price: u16) {
+        let item = State::item(index);
+        panel_text(38, y, item.name);
+        if let Delivery::Charm(c) = item.delivery {
+            let x = 38 + panel_width(item.name) + 6;
+            for k in 0..usize::from(crate::charms::State::charm(c).cost).min(NOTCH_PEGS) {
+                crate::dialogue::panel_text_gain(x + k as i16 * 8, y, "o", 0x60);
+            }
+        }
+        panel_number(268, y, u32::from(price));
+    }
+    /// `Charms Required?`'s `_NE` description, then how many more charms (`CHARMS_REMAINING`) on its last line.
+    #[inline(never)]
+    fn not_enough(k: usize, short: u32) {
+        let mut y = 150;
+        let mut end = 28;
+        for line in crate::menu_text::NOTCH_NE[k].iter().filter(|l| !l.is_empty()) {
+            panel_text(28, y, line);
+            end = 28 + panel_width(line);
+            y += 13;
+        }
+        let x = end + panel_width(" ");
+        panel_number(x, y - 13, short);
+        let mut digits = [0u8; psx_math::fmt::U32_DEC_MAX];
+        let n = psx_math::fmt::u32_dec(&mut digits, short);
+        panel_text(x + panel_width(n) + panel_width(" "), y - 13, crate::menu_text::CHARMS_REMAINING);
     }
 }
 #[cfg(not(test))]
@@ -1043,7 +1320,10 @@ mod tests {
             .find(|&i| ITEMS[i].sets == Flag::Slot(slot))
             .unwrap_or_else(|| panic!("no shop row sets {field}"))
     }
+    /// A rich Knight who has met both keepers, so a counter opens on its shelf rather than its `Intro Msg`.
     fn rich() -> (u32, State, Charms) {
+        fields::set(INTRO_FIELD[SLY]);
+        fields::set(INTRO_FIELD[ISELDA]);
         (100_000, State::new(), Charms::new())
     }
 
@@ -1228,6 +1508,16 @@ mod tests {
     ) -> Event {
         screen.step(true, true, bits, geo, state, charms)
     }
+    /// CONFIRM on the row, then CONFIRM on `Confirm` in the question it raises.
+    fn buy(screen: &mut Screen, geo: &mut u32, state: &mut State, charms: &mut Charms) -> Event {
+        tick(screen, 0, geo, state, charms);
+        let asked = tick(screen, CONFIRM, geo, state, charms);
+        if screen.confirm.is_none() {
+            return asked;
+        }
+        tick(screen, 0, geo, state, charms);
+        tick(screen, CONFIRM, geo, state, charms)
+    }
     /// Standing in the trigger and pressing UP, which is the whole way in.
     fn open(screen: &mut Screen, geo: &mut u32, state: &mut State, charms: &mut Charms) -> Event {
         tick(screen, 0, geo, state, charms);
@@ -1307,9 +1597,17 @@ mod tests {
             .shelf(&COUNTERS[SLY], &charms)
             .next()
             .expect("a first row");
+        // The question first: Circle takes it back to the shelf and buys nothing.
         tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
-        let sale = tick(&mut screen, CONFIRM, &mut geo, &mut state, &mut charms);
-        assert!(sale.bought.is_some() && screen.last.is_some() && screen.message.is_none());
+        tick(&mut screen, CONFIRM, &mut geo, &mut state, &mut charms);
+        assert!(screen.confirm.is_some() && screen.open);
+        tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
+        tick(&mut screen, BACK, &mut geo, &mut state, &mut charms);
+        assert!(screen.confirm.is_none() && screen.open && screen.last.is_none());
+        let sale = buy(&mut screen, &mut geo, &mut state, &mut charms);
+        assert!(sale.bought.is_some() && screen.message.is_none());
+        // A mask shard closes the shelf for its screen (`Close Shop Window`).
+        assert!(sale.closed && matches!(sale.card, Some(Card::Shard(1, false))) && !screen.open);
         assert!(!state.listed(bought, &charms));
         // The first row is the first mask shard, and buying it sets the bool
         // the second shard requires, so one row leaves the shelf and the next
@@ -1323,9 +1621,10 @@ mod tests {
             .shelf(&COUNTERS[SLY], &charms)
             .position(|i| i == find("slyRancidEgg"))
             .expect("on sale");
-        screen.row = egg;
         tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
-        tick(&mut screen, CONFIRM, &mut geo, &mut state, &mut charms);
+        open(&mut screen, &mut geo, &mut state, &mut charms);
+        screen.row = egg;
+        buy(&mut screen, &mut geo, &mut state, &mut charms);
         assert_eq!(state.shelf(&COUNTERS[SLY], &charms).count(), rows - 1);
         tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
         assert!(tick(&mut screen, BACK, &mut geo, &mut state, &mut charms).closed);
@@ -1357,15 +1656,49 @@ mod tests {
         // Buy the base list out. Each purchase can add the row behind it, so
         // this keeps going until BuildItemList would spawn nothing.
         for _ in 0..BASE_STOCK.len() * 2 {
-            if !screen.open {
+            if state.shelf(&COUNTERS[SLY], &charms).count() == 0 {
                 break;
             }
+            if !screen.open {
+                tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
+                open(&mut screen, &mut geo, &mut state, &mut charms);
+            }
             screen.row = 0;
+            buy(&mut screen, &mut geo, &mut state, &mut charms);
+        }
+        assert_eq!(state.shelf(&COUNTERS[SLY], &charms).count(), 0);
+        tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
+        assert!(!screen.open, "an empty shelf is a closed shop");
+        // `Stock?`'s `NO STOCK`: coming back to it is Sly's sold-out conversation, which Cross pages through
+        // and closes on its last page.
+        let event = open(&mut screen, &mut geo, &mut state, &mut charms);
+        assert_eq!(event.talk, Some(TALK_NOSTOCK[SLY]));
+        for _ in 0..talk_pages(TALK_NOSTOCK[SLY]).len() {
             tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
             tick(&mut screen, CONFIRM, &mut geo, &mut state, &mut charms);
         }
-        assert_eq!(state.shelf(&COUNTERS[SLY], &charms).count(), 0);
-        assert!(!screen.open, "an empty shelf is a closed shop");
+        assert!(!screen.open && screen.talk.is_none());
+    }
+
+    #[test]
+    fn a_keeper_introduces_herself_once_and_the_shelf_follows() {
+        fields::clear();
+        let (mut geo, mut state, mut charms) = (100_000, State::new(), Charms::new());
+        let mut screen = Screen::new();
+        screen.counter = ISELDA;
+        let event = open(&mut screen, &mut geo, &mut state, &mut charms);
+        assert_eq!(event.talk, TALK_INTRO[ISELDA]);
+        assert!(fields::get(INTRO_FIELD[ISELDA]), "the intro marks metIselda as it starts");
+        for _ in 0..talk_pages(TALK_INTRO[ISELDA].unwrap()).len() {
+            assert!(screen.talk.is_some());
+            tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
+            tick(&mut screen, CONFIRM, &mut geo, &mut state, &mut charms);
+        }
+        assert!(screen.open && screen.talk.is_none(), "the last page opens the shelf");
+        tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
+        tick(&mut screen, BACK, &mut geo, &mut state, &mut charms);
+        tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
+        assert_eq!(open(&mut screen, &mut geo, &mut state, &mut charms).talk, None);
     }
 
     #[test]
@@ -1584,7 +1917,7 @@ mod tests {
             tick(&mut screen, DOWN, &mut geo, &mut state, &mut charms);
             tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
         }
-        let event = tick(&mut screen, CONFIRM, &mut geo, &mut state, &mut charms);
+        let event = buy(&mut screen, &mut geo, &mut state, &mut charms);
         assert!(event.bought.is_some() && screen.first_map);
         tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
         // Down does nothing while the prompt is up.

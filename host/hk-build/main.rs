@@ -117,6 +117,10 @@ const ASSET_SCRIPTS: &[&str] = &[
     // entries the region report's enemies name, their text wrapped against read_points.py's advances, the portraits,
     // and the Hunter's placement out of data/regions.json.
     "journal.py",
+    // The menus' own lines (data/menus_text.rs for game/src/menu_text.rs): the Inventory pane, the panes' names,
+    // the purchase and quit questions, the shard screen, the charm tutorial, the NPC titles and the shops' sold-out
+    // lines, from the language sheets, wrapped against read_points.py's advances; the gates are player_data ids.
+    "menus_text.py",
     // The Grubfather's rewards (data/grubfather.rs for game/src/grubfather.rs): reads the item names
     // the way pickups.py does, from the UI sheet.
     "grubfather.py",

@@ -1,5 +1,5 @@
 name walk-sly-shop
-title Dirtmouth after Sly's rescue: from the bench to door_sly, UP opens it into Room_shop, the shelf, one purchase, out again by the shop's left1 to the door
+title Dirtmouth after Sly's rescue: from the bench to door_sly, UP opens it into Room_shop, Sly's intro at the counter (metSlyShop), the shelf, a Mask Shard after the purchase question, its shard screen, out again by the shop's left1 to the door
 max_ticks 9000
 sync poll
 # A seeded card (tools/seed_card.py hks6 from town-shop.mcd: the Dirtmouth bench and its 1,000 Geo, new-game PlayerData plus
@@ -19,11 +19,22 @@ check in-the-shop HK_SHOP_OPENED == 0 ; HK_GEO_WALLET == 1000
 walk 15.6
 wait 10
 press up rest 20
-check shelf HK_SHOP_OPEN == 1 ; HK_SHOP_OPENED == 1
+# `Shop Region`'s `Intro Msg`: metSlyShop is unset on this card, so the counter speaks SLY_SHOP_INTRO under his NPC title first.
+check intro HK_SHOP_OPEN == 1 ; HK_SHOP_OPENED == 1 ; HK_SHOP_TALK == 5 ; HK_SHOP_TALK_PAGE == 1 ; HK_NPC_TITLE == 46
+loop intro-pages until HK_SHOP_TALK == 0 max 4 timeout 800
 press cross rest 30
-check bought HK_SHOP_PURCHASES == 1 ; expr u32(HK_SHOP_GEO_SPENT) > 0 && u32(HK_GEO_WALLET) + u32(HK_SHOP_GEO_SPENT) == 1000
-press circle rest 30
-check closed HK_SHOP_OPEN == 0 ; HK_SHOP_CLOSED == 1 ; HK_SHOP_PURCHASES == 1
+end
+check shelf HK_SHOP_OPEN == 1 ; HK_SHOP_TALK == 0 ; HK_NPC_TITLE == 0 ; HK_SHOP_PURCHASES == 0
+# The first row is a Mask Shard: X asks (`Confirm Control`), X on Confirm buys.
+press cross rest 30
+check asked HK_SHOP_CONFIRM == 1 ; HK_SHOP_PURCHASES == 0 ; HK_GEO_WALLET == 1000
+press cross rest 30
+check bought HK_SHOP_PURCHASES == 1 ; HK_SHOP_CONFIRM == 0 ; expr u32(HK_SHOP_GEO_SPENT) > 0 && u32(HK_GEO_WALLET) + u32(HK_SHOP_GEO_SPENT) == 1000
+# `Close Shop Window`, then the shard screen, which holds the Knight until a press.
+check shard-screen HK_SHOP_OPEN == 0 ; HK_SHOP_CLOSED == 1 ; HK_CARD_HELD == 1 ; HK_SHOP_SHARDS == 1
+wait 40
+press cross rest 30
+check closed HK_SHOP_OPEN == 0 ; HK_SHOP_CLOSED == 1 ; HK_SHOP_PURCHASES == 1 ; HK_CARD_HELD == 0
 hold left until HK_REGION_ID == 100 timeout 900
 wait until HK_GAME_MODE == 1 timeout 1800
 wait until HK_WALK_READY == 1 timeout 300

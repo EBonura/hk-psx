@@ -166,7 +166,12 @@ pub const MEGA_MOSS_CHARGER_DEFEATED: Field = 138;
 pub const JOURNAL_NAMES: usize = 48;
 pub const JOURNAL_KILL_WORDS: usize = JOURNAL_NAMES / 4;
 
-pub const COUNT: usize = 139;
+/// `currentInvPane`: the inventory pane Select opens on (pause.rs `Pane`), 0 Inventory, 1 Charms, 2 Journal, 3 Map.
+pub const CURRENT_INV_PANE: Field = 139;
+/// `metSlyShop`: Room_shop's counter introduced Sly (`Shop Region` `Intro Msg`, shop.rs).
+pub const MET_SLY_SHOP: Field = 140;
+
+pub const COUNT: usize = 141;
 pub const NAMES: [&str; COUNT] = [
     "falseKnightDefeated",
     "falseKnightFirstPlop",
@@ -307,6 +312,8 @@ pub const NAMES: [&str; COUNT] = [
     "port.journalKillsTaken_44to47",
     "megaMossChargerEncountered",
     "megaMossChargerDefeated",
+    "currentInvPane",
+    "metSlyShop",
 ];
 /// A new game's value. Matches what the owners start on: `shop::State::new`'s
 /// five masks and `charms::State::new`'s three notches (checked where both are
@@ -591,7 +598,7 @@ const _: () = {
     assert!(PORT_JOURNAL_KILLS + JOURNAL_KILL_WORDS == MEGA_MOSS_CHARGER_ENCOUNTERED && JOURNAL_NAMES <= 64);
     assert!(same(NAMES[MEGA_MOSS_CHARGER_ENCOUNTERED], "megaMossChargerEncountered"));
     assert!(same(NAMES[MEGA_MOSS_CHARGER_DEFEATED], "megaMossChargerDefeated"));
-    assert!(MEGA_MOSS_CHARGER_DEFEATED + 1 == COUNT);
+    assert!(MET_SLY_SHOP + 1 == COUNT);
     assert!(same(NAMES[MINER_EARLY], "minerEarly"));
     assert!(same(NAMES[MAP_GREENPATH], "mapGreenpath"));
     assert!(same(NAMES[CORN_CROSSROADS_ENCOUNTERED], "corn_crossroadsEncountered"));
@@ -608,7 +615,8 @@ const _: () = {
     assert!(same(NAMES[OPENED_CROSSROADS], "openedCrossroads") && same(NAMES[OPENED_GREENPATH], "openedGreenpath"));
     assert!(same(NAMES[OPENED_TOWN_BUILDING], "openedTownBuilding") && same(NAMES[OPENED_TOWN], "openedTown"));
     assert!(same(NAMES[STATIONS_OPENED], "stationsOpened") && same(NAMES[STAG_POSITION], "stagPosition"));
-    assert!(same(NAMES[MET_STAG], "metStag"));
+    assert!(same(NAMES[MET_STAG], "metStag") && same(NAMES[CURRENT_INV_PANE], "currentInvPane"));
+    assert!(same(NAMES[MET_SLY_SHOP], "metSlyShop"));
     assert!(same(NAMES[SHADE_MP], "shadeMP") && same(NAMES[SHADE_FIREBALL_LEVEL], "shadeFireballLevel"));
 };
 #[cfg(not(test))]

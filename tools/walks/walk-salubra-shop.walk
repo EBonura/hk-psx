@@ -31,13 +31,17 @@ check meet-3a HK_SALUBRA_TALK == 3 ; HK_SALUBRA_PAGE == 3
 press cross rest 30
 check to-shop HK_SALUBRA_PAGE == 0 ; HK_SHOP_OPEN == 1 ; HK_SHOP_COUNTER == 3 ; HK_SHOP_OPENED == 1
 press cross rest 30
+check asked HK_SHOP_CONFIRM == 1 ; HK_SHOP_PURCHASES == 0
+press cross rest 30
 check lifeblood-heart HK_SHOP_PURCHASES == 1 ; HK_GEO_WALLET == 1750 ; HK_CHARMS_OWNED == 6
 repeat 4 press down rest 20
+press cross rest 30
 press cross rest 30
 check notch HK_SHOP_PURCHASES == 2 ; HK_GEO_WALLET == 1630 ; expr (u32(HK_CHARM_NOTCHES) >> 8) == 4
 press down rest 20
 press cross rest 30
-check second-notch-refused HK_SHOP_PURCHASES == 2 ; HK_GEO_WALLET == 1630
+# `Check Can Buy` refuses before the question: 6 charms of the 10 it needs.
+check second-notch-refused HK_SHOP_PURCHASES == 2 ; HK_GEO_WALLET == 1630 ; HK_SHOP_CONFIRM == 0
 press circle rest 30
 check closed HK_SHOP_OPEN == 0 ; HK_SHOP_CLOSED == 1
 # Met, her talk box is her own again (x 20.3 to 22.7) and the `Shop Region` (x 15.1 to 19.2) is on.

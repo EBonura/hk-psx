@@ -140,6 +140,8 @@ mod sly;
 mod salubra;
 mod hunter;
 mod journal;
+mod menu_text;
+mod inventory;
 mod stag;
 mod soul_totems;
 mod spstack;
@@ -612,6 +614,12 @@ pub static mut HK_SIM_PAD: u32 = 0;
 pub static mut HK_PAUSED: u32 = 0;
 #[no_mangle]
 pub static mut HK_PAUSE_CONTROLS: u32 = 0;
+/// The pause Options page is up, and its settings: master volume, camera shake (bit 8), HUD (bit 9), brightness
+/// as a byte at bit 16.
+#[no_mangle]
+pub static mut HK_PAUSE_OPTIONS: u32 = 0;
+#[no_mangle]
+pub static mut HK_OPTIONS: u32 = 0x30a;
 #[no_mangle]
 pub static mut HK_SFX_LEVEL: u32 = 10;
 #[no_mangle]
@@ -714,8 +722,17 @@ fn take_pickup(scene: usize, p: &pickups::Pickup) {
 /// Grubfather hands over (game/src/grubfather.rs).
 #[inline(never)]
 pub(crate) fn grant_item(grant: pickups::Grant, name: &'static str, touch: bool) {
+    // A shard, a fragment or the first charm raises its own held screen (menu_text.rs) instead of the banner.
+    let mut screen = false;
     match grant {
-        pickups::Grant::Charm(n) => charms::pick_up(n as usize),
+        pickups::Grant::Charm(n) => {
+            let first = shop::charms_owned(charms::state()) == 0;
+            charms::pick_up(n as usize);
+            if first {
+                menu_text::charm_tute();
+                screen = true;
+            }
+        }
         // `Trink N` and `Ore` (trinket 14): a count each, which nothing in the slice spends yet.
         pickups::Grant::Trinket(n) => {
             if let Some(f) = player_data::trinket(n) {
@@ -725,12 +742,20 @@ pub(crate) fn grant_item(grant: pickups::Grant, name: &'static str, touch: bool)
         }
         pickups::Grant::CityKey => persist::set_player(persist::HAS_CITY_KEY),
         pickups::Grant::Ability(bit) => persist::set_player(bit as u32),
-        pickups::Grant::MaskShard => shop::pick_up(|s| {
-            s.add_mask_shard();
-        }),
-        pickups::Grant::VesselFragment => shop::pick_up(|s| {
-            s.add_vessel_fragment();
-        }),
+        pickups::Grant::MaskShard => {
+            shop::pick_up(|s| {
+                let fused = s.add_mask_shard() > 0;
+                menu_text::shard_screen(s.mask_shards, fused);
+            });
+            screen = true;
+        }
+        pickups::Grant::VesselFragment => {
+            shop::pick_up(|s| {
+                let fused = s.add_vessel_fragment() > 0;
+                menu_text::vessel_screen(s.vessel_fragments, fused);
+            });
+            screen = true;
+        }
         pickups::Grant::RancidEgg => {
             shop::pick_up(|s| s.rancid_eggs = s.rancid_eggs.saturating_add(1))
         }
@@ -738,7 +763,7 @@ pub(crate) fn grant_item(grant: pickups::Grant, name: &'static str, touch: bool)
     }
     // An ability is `Shiny Control`'s big item: its own item-get panel names it (the Cloak's is
     // enemies/hornet.rs), so the corner banner of the charm and relic route must not name it too.
-    if !matches!(grant, pickups::Grant::Ability(_)) {
+    if !matches!(grant, pickups::Grant::Ability(_)) && !screen {
         title_card::show_item(name);
     }
     scene_sfx::play(if touch {

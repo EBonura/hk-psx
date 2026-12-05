@@ -11,6 +11,13 @@ pub mod dialogue {
 pub mod charms;
 #[path = "../game/src/shop.rs"]
 pub mod shop;
+// The shops' talk and the notch lines (menu_text.rs), and the PlayerData ids the intros mark.
+#[allow(dead_code)]
+#[path = "../game/src/menu_text.rs"]
+pub mod menu_text;
+#[allow(dead_code)]
+#[path = "../game/src/player_data.rs"]
+pub mod player_data;
 // A purchase invalidates the cached live parameters, which the cheats read.
 include!("../data/params.rs");
 #[allow(dead_code, clippy::all, unexpected_cfgs)]

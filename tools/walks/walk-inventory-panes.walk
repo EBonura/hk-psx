@@ -1,0 +1,40 @@
+name walk-inventory-panes
+title The inventory and the pause Options on the Dirtmouth card: Select opens the Inventory pane (the nail, Focus and the Geo at least), its cursor moves, R1 moves pane, Circle goes back to the pause list; Select again opens the remembered pane; the Options page sets Master volume, Camera Shake, HUD and Brightness
+max_ticks 6000
+sync poll
+card town-continue.mcd
+include title-continue.walk
+check start HK_PAUSED == 0 ; HK_INV_PANE == 0 ; HK_PAUSE_OPTIONS == 0 ; HK_OPTIONS == 778
+hold select until HK_PAUSED == 1 timeout 60       # `currentInvPane` is 0 on this card: the Inventory pane
+check inventory HK_INV_PANE == 1 ; HK_INV_LISTED >= 3 ; HK_INV_CURSOR == 0
+press down rest 5
+check moved HK_INV_PANE == 1 ; HK_INV_CURSOR == 1
+press r1 rest 5                                    # the next owned pane (back to the Inventory when it is the only one)
+check pane-moved HK_PAUSED == 1 ; HK_INV_PANE >= 1
+press circle rest 5
+check list HK_INV_PANE == 0 ; HK_PAUSED == 1
+press circle rest 5
+wait until HK_PAUSED == 0 timeout 60
+wait 10
+hold select until HK_PAUSED == 1 timeout 60
+check remembered HK_INV_PANE >= 1
+repeat 2 press circle rest 5
+wait until HK_PAUSED == 0 timeout 60
+wait 10
+hold start until HK_PAUSED == 1 timeout 60       # Resume, Options, Controls, Cheats, Charms, Quit to Menu
+press down rest 3
+press cross rest 3
+check options HK_PAUSE_OPTIONS == 1
+press left rest 3                                  # Master Volume 100 to 90
+repeat 4 press down rest 3                         # Sound, Ambience, Music, Camera Shake
+press cross rest 3                                 # Camera Shake off
+press down rest 3
+press right rest 3                                 # HUD off
+press down rest 3
+press right rest 3                                 # Brightness +1
+check set HK_OPTIONS == 65545 ; HK_SFX_LEVEL == 10 ; HK_PAUSE_OPTIONS == 1
+press circle rest 3
+check back HK_PAUSE_OPTIONS == 0 ; HK_PAUSED == 1
+press circle rest 3
+wait until HK_PAUSED == 0 timeout 60
+check resumed HK_PAUSED == 0 ; HK_OPTIONS == 65545 ; HK_DEATHS == 0 ; HK_CHEATS == 0
