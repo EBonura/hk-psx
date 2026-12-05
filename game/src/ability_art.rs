@@ -165,9 +165,10 @@ pub fn crack_parts(frame: usize) -> core::ops::Range<usize> {
     HIT_CRACK_FRAMES[frame] as usize..HIT_CRACK_FRAMES[frame + 1] as usize
 }
 /// Ask for every part of a frame cut to parts, or for none of them: false, and nothing asked for, when the cache's
-/// slots are not left for all.
+/// slots are not left for all. `needed` is the frame's request list, `hk_cache::MAX_REQUESTS` long, which is the
+/// cache's slot count (this file is also compiled alone by tests/look_pose_runtime.rs, without hk_cache).
 pub fn request_parts(parts: core::ops::Range<usize>, needed: &mut [u16], needed_len: &mut usize) -> bool {
-    if *needed_len + parts.len() > hk_cache::SLOTS.min(needed.len()) {
+    if *needed_len + parts.len() > needed.len() {
         return false;
     }
     for i in parts {
