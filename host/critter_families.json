@@ -207,6 +207,39 @@
       ],
       "trigger_on": null,
       "interpreter": true
+    },
+    {
+      "name": "moss_walker",
+      "kind": "MossWalker",
+      "table": "moss_walker",
+      "fsms": [
+        {
+          "on": "",
+          "name": "Moss Walker"
+        },
+        {
+          "on": "Wake Range",
+          "name": "FSM"
+        }
+      ],
+      "clips": [
+        "Walk",
+        "Turn",
+        "Shake",
+        "Appear",
+        "Bury"
+      ],
+      "events": [],
+      "states": [
+        "Rest",
+        "Walking",
+        "Turn Check",
+        "Cancel Frame",
+        "Walk Start",
+        "Turn"
+      ],
+      "trigger_on": "Wake Range",
+      "interpreter": true
     }
   ]
 }

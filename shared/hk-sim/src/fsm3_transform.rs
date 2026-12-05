@@ -98,10 +98,10 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         }
         r_stateless(c.flags)
     } else if op == transform::GET_SCALE {
-        // GetScale [gameObject, vector, x, y, z, space]: the tier keeps the actor's x scale; y and z read 1.
+        // GetScale [gameObject, vector, x, y, z, space]: the tier keeps the actor's x and y scales; z reads 1.
         let b = c.skip();
-        let x = if c.target() == ENT_SELF { c.env().scale_x } else { crate::ONE };
-        let v = [x, crate::ONE, crate::ONE];
+        let (x, y) = if c.target() == ENT_SELF { (c.env().scale_x, c.env().scale_y) } else { (crate::ONE, crate::ONE) };
+        let v = [x, y, crate::ONE];
         for k in 0..3u8 {
             c.set_comp(b, k, v[k as usize]);
             c.set(b + 1 + k, v[k as usize]);
@@ -180,6 +180,10 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             let e = c.env();
             e.scale_x = -e.scale_x;
             e.dirty |= crate::fsm3::DIRTY_SCALE;
+        }
+        if c.target() == ENT_SELF && c.bit(b + 1) {
+            let e = c.env();
+            e.scale_y = -e.scale_y;
         }
         r_stateless(c.flags)
     } else if op == transform::GET_ROTATION {

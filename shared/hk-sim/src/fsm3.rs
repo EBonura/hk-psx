@@ -172,6 +172,9 @@ pub struct Env {
     pub walker_senses: u8,
     /// The actor's transform x scale (Q16.16): SetScale, FlipScale, GetScale and the Walker read and write it.
     pub scale_x: i32,
+    /// The actor's transform y scale (Q16.16): GetScale reads it and FlipScale flips it; only its sign is kept elsewhere
+    /// (`position_of` mirrors the children by it, as the x scale's sign).
+    pub scale_y: i32,
     /// The clip AudioPlayRandom picked this step (an index into its list).
     pub sound_pick: u8,
     /// Writes to the actor's HealthManager this step (`HEALTH_*`) and the hp SetHP set.
@@ -225,7 +228,7 @@ pub struct Env {
     /// iTweenRotateTo, LookAt2dGameObjectSmooth and RotateTo turn it.
     pub rotation: i32,
     /// The actor's children the tree names, as `(entity handle, local x, local y)` in the actor's unturned frame (Q16.16),
-    /// `point_count` of them; null when the tree names none. `position_of` turns them by `rotation`.
+    /// `point_count` of them; null when the tree names none. `position_of` mirrors them by the scales and turns them by `rotation`.
     pub points: *const (u8, [i32; 2]),
     pub point_count: u8,
     /// What became of those children (`points` order, `point_count` of them), kept by the adapter across steps: whether each
@@ -456,6 +459,7 @@ impl Env {
             walker: core::ptr::null_mut(),
             walker_senses: 0,
             scale_x: crate::ONE,
+            scale_y: crate::ONE,
             sound_pick: 0,
             health: 0,
             recoil: 0,
@@ -503,14 +507,16 @@ impl Env {
     }
 }
 impl Env {
-    /// Where entity `handle` is: the actor, the hero, the camera, one of the actor's `points` (its local offset turned by
-    /// the actor's rotation); anything else is the origin.
+    /// Where entity `handle` is: the actor, the hero, the camera, one of the actor's `points` (its local offset mirrored
+    /// by the signs of the actor's scales, then turned by its rotation: `Transform.TransformPoint`, whose magnitudes the
+    /// cook already took); anything else is the origin.
     pub fn position_of(&self, handle: u8) -> [i32; 3] {
         match handle {
             f3::ENT_SELF => self.pos,
             f3::ENT_HERO => self.hero,
             f3::ENT_CAMERA => self.camera,
             _ => self.point(handle).map_or([0; 3], |o| {
+                let o = [if self.scale_x < 0 { -o[0] } else { o[0] }, if self.scale_y < 0 { -o[1] } else { o[1] }];
                 let t = turn(o, self.rotation);
                 [self.pos[0] + t[0], self.pos[1] + t[1], self.pos[2]]
             }),

@@ -1136,8 +1136,45 @@ impl MosquitoRuntime {
 struct MossWalkerRuntime {
     controller: hk_sim::moss_walker::MossWalker,
     animation_tick: u32,
+    /// The placement's original trees (hk_sim::moss_walker_fsm), which drive it instead of `controller` when
+    /// host/critter_families.json switches the `moss_walker` row on (dev builds only): a handle on `walker_trees`.
+    #[cfg(feature = "dev-ram-8m")]
+    tree: Option<walker_trees::Handle>,
 }
 impl MossWalkerRuntime {
+    /// Its trees when they drive it (dev builds), else None.
+    // One copy for its many callers: the resident image is short.
+    #[inline(never)]
+    fn tree(&self) -> Option<&'static mut hk_sim::moss_walker_fsm::MossWalkerFsm> {
+        #[cfg(feature = "dev-ram-8m")]
+        if let Some(h) = self.tree.filter(|_| hk_sim::moss_walker_fsm::switched_on()) {
+            return walker_trees::get_moss_walker(h);
+        }
+        None
+    }
+    fn facing(&self) -> i32 {
+        self.tree().map_or_else(|| self.controller.facing(), |t| t.facing())
+    }
+    /// Buried (`SetInvincible`), as `MossWalker::hidden`.
+    fn hidden(&self) -> bool {
+        self.tree().map_or_else(|| self.controller.hidden(), |t| t.hidden())
+    }
+    fn recoils(&self) -> bool {
+        self.tree().map_or_else(|| self.controller.recoils(), |t| t.recoils())
+    }
+    /// `Recoil::Freeze` zeroed the velocity along the walk.
+    fn stopped(&mut self) {
+        if let Some(t) = self.tree() {
+            t.blocked(true, true);
+        }
+        self.controller.stopped();
+    }
+    fn die(&mut self) {
+        if let Some(t) = self.tree() {
+            t.die();
+        }
+        self.controller.die();
+    }
     /// Whether the placement's y scale is -1 (`ActorController::MossWalker::flip_y`).
     fn flip_y(spec: &ActorSpec) -> bool {
         matches!(spec.controller, ActorController::MossWalker { flip_y: true, .. })
@@ -1147,7 +1184,7 @@ impl MossWalkerRuntime {
     /// R(quarter) * diag(sx, sy) with the facing -sx; a y scale of -1 is the
     /// same matrix as R(quarter + 180) * diag(-sx, 1).
     fn draw_pose(&self, spec: &ActorSpec, quarter: i8) -> (i32, i32) {
-        let facing = self.controller.facing();
+        let facing = self.facing();
         if Self::flip_y(spec) {
             (-facing, -(quarter as i32 * 90 + 180) * ONE)
         } else {
@@ -1159,7 +1196,7 @@ impl MossWalkerRuntime {
         let ActorController::MossWalker { clips, .. } = spec.controller else {
             panic!("Moss Walker runtime with other metadata")
         };
-        match self.controller.clip() {
+        match self.tree().map_or_else(|| self.controller.clip(), |t| t.clip()) {
             Clip::Walk => spec.walk_clip,
             Clip::Turn => spec.turn_clip,
             Clip::Rest => clips[0],
@@ -2308,6 +2345,54 @@ fn mosquito_tree_tick(m: &MosquitoRuntime, senses: hk_sim::mosquito::Senses, in_
 fn mosquito_tree_tick(_: &MosquitoRuntime, _: hk_sim::mosquito::Senses, _: bool) -> Option<hk_sim::mosquito::Step> {
     None
 }
+/// A Moss Walker's original trees, when host/critter_families.json switches the `moss_walker` row on (dev builds); None
+/// leaves the controller in charge, as does a room without the trees' action modules.
+#[cfg(feature = "dev-ram-8m")]
+fn moss_walker_tree(scene: usize, source: u32, facing: i8, rotation: i32, flip_y: bool, seed: u32) -> Option<walker_trees::Handle> {
+    if !hk_sim::moss_walker_fsm::switched_on() || !crate::modules::require(crate::modules::MOSS_WALKER) {
+        return None;
+    }
+    moss_walker_tree_new(scene, source, facing, rotation, flip_y, seed)
+}
+/// The rest of `moss_walker_tree`, in the `moss_walker` module as `mosquito_tree_new` is in its own.
+#[cfg(feature = "dev-ram-8m")]
+#[inline(never)]
+fn moss_walker_tree_new(scene: usize, source: u32, facing: i8, rotation: i32, flip_y: bool, seed: u32) -> Option<walker_trees::Handle> {
+    if hk_sim::moss_walker_fsm::family_of(scene, source) != Some(true)
+        || !crate::modules::require_all(crate::modules::FSM3_MOSS_WALKERS)
+    {
+        return None;
+    }
+    hk_sim::moss_walker_fsm::MossWalkerFsm::new(scene, source, facing, rotation, flip_y, seed).map(walker_trees::put_moss_walker)
+}
+/// One tick of a Moss Walker's original trees in place of its controller (dev builds): the step and where ConstrainMovement
+/// left it, or None when the controller drives it. Counted in HK_WALKER_TREE_TICKS.
+#[cfg(feature = "dev-ram-8m")]
+fn moss_walker_tree_tick(
+    m: &MossWalkerRuntime,
+    pos: [i32; 2],
+    hero: [i32; 2],
+    hero_in_range: bool,
+) -> Option<(hk_sim::moss_walker::Step, Option<[i32; 2]>)> {
+    let t = m.tree()?;
+    if !crate::modules::require_all(crate::modules::FSM3_MOSS_WALKERS) {
+        return None;
+    }
+    // SAFETY: the simulation is single-threaded; nothing else writes the counter.
+    unsafe {
+        HK_WALKER_TREE_TICKS = HK_WALKER_TREE_TICKS.wrapping_add(1);
+    }
+    Some(t.tick(hk_sim::moss_walker_fsm::Senses { position: pos, hero, hero_in_range, terrain: walker_trees::terrain() }))
+}
+#[cfg(not(feature = "dev-ram-8m"))]
+fn moss_walker_tree_tick(
+    _: &MossWalkerRuntime,
+    _: [i32; 2],
+    _: [i32; 2],
+    _: bool,
+) -> Option<(hk_sim::moss_walker::Step, Option<[i32; 2]>)> {
+    None
+}
 /// The dev build's Walker and critter family trees (hk_sim::walker_fsm::WalkerFsm, about 150 bytes each; hk_sim::pigeon_fsm::
 /// PigeonFsm, about 280), outside the actors: a runtime slot is held to the widest controller's size (the assertion on
 /// `Runtime`), so a Runner or a Pigeon keeps a handle. One entry per live tree;
@@ -2328,6 +2413,7 @@ mod walker_trees {
     use hk_sim::fat_fly_fsm::FatFlyFsm;
     use hk_sim::hatcher_fsm::{BabyFsm, HatcherFsm};
     use hk_sim::mosquito_fsm::MosquitoFsm;
+    use hk_sim::moss_walker_fsm::MossWalkerFsm;
     use hk_sim::pigeon_fsm::PigeonFsm;
     use hk_sim::walker_fsm::WalkerFsm;
     /// An entry and the generation it had when the tree was put there.
@@ -2368,13 +2454,14 @@ mod walker_trees {
         }
     }
     /// The light critter families' trees share one table: a scene holds at most five Spitters, four Fat Flies, five
-    /// Mosquitoes, and eighteen Acid Flyers (Fungus1_09, data/acid_flyer_fsm3.rs, with no other of these). An actor whose
-    /// entry is taken goes back to its controller.
+    /// Mosquitoes, four Moss Walkers, and eighteen Acid Flyers (Fungus1_09, data/acid_flyer_fsm3.rs, with no other of
+    /// these). An actor whose entry is taken goes back to its controller.
     enum Critter {
         Aspid(AspidFsm),
         FatFly(FatFlyFsm),
         AcidFlyer(AcidFlyerFsm),
         Mosquito(MosquitoFsm),
+        MossWalker(MossWalkerFsm),
     }
     /// Every tree table. It is linked above the retail 2 MiB (host/dev_ram.py `HK_DEV_TREES`, at most `TREES_BYTES`), out
     /// of the resident image, and cleared once at boot (`clear`), since nothing else clears that RAM.
@@ -2514,6 +2601,15 @@ mod walker_trees {
     pub fn get_mosquito(h: Handle) -> Option<&'static mut MosquitoFsm> {
         match get_critter(h) {
             Some(Critter::Mosquito(t)) => Some(t),
+            _ => None,
+        }
+    }
+    pub fn put_moss_walker(tree: MossWalkerFsm) -> Handle {
+        put_critter(Critter::MossWalker(tree))
+    }
+    pub fn get_moss_walker(h: Handle) -> Option<&'static mut MossWalkerFsm> {
+        match get_critter(h) {
+            Some(Critter::MossWalker(t)) => Some(t),
             _ => None,
         }
     }
@@ -2723,7 +2819,7 @@ impl Actor {
     /// A buried Moss Walker: `SetInvincible` with preventInvincibleEffect (no
     /// recoil, no effect), NonBouncer active and DamageHero 0.
     fn buried(&self) -> bool {
-        matches!(self.runtime, Runtime::MossWalker(m) if m.controller.hidden())
+        matches!(self.runtime, Runtime::MossWalker(m) if m.hidden())
     }
     /// `HealthManager.IsBlockingByDirection` for a hit from `cardinal` (0 right, 1 up, 2 left, 3 down) that no
     /// `Spell Vulnerable` tag lets through: the nail's, and Thorns of Agony's (attack type Generic). The live
@@ -3207,6 +3303,15 @@ impl Actor {
                         ),
                     ),
                     animation_tick: 0,
+                    #[cfg(feature = "dev-ram-8m")]
+                    tree: moss_walker_tree(
+                        scene,
+                        placement.source_id,
+                        if placement.initial_direction > 0 { 1 } else { -1 },
+                        placement.rotation_q16,
+                        flip_y,
+                        seed,
+                    ),
                 }),
                 ActorController::FatFly { .. } => Runtime::FatFly(FatFlyRuntime {
                     controller: hk_sim::fat_fly::FatFly::new(placement.start_right, seed),
@@ -4566,62 +4671,78 @@ impl Actor {
     ) {
         use hk_sim::moss_walker as mw;
         use hk_sim::runner_senses as q;
-        let need = m.controller.needs();
-        let mut senses = mw::Senses::default();
         let pos = [self.x, self.y];
-        if need.wake_range {
-            let hb = context.hero_body;
-            let dx = pos[0].clamp(hb[0], hb[2]) - pos[0];
-            let dy = pos[1].clamp(hb[1], hb[3]) - pos[1];
-            let in_circle = hk_sim::fixed::within(dx, dy, mw::WAKE_RADIUS as i32);
-            senses.wake_range = match q::line_of_sight(pos, context.hero, in_circle, count, edge) {
-                Ok(value) => value,
-                Err(q::QueryError::ZeroLengthSight) => in_circle,
-                Err(_) => panic!("Moss Walker sight outside validated coordinates"),
+        let hb = context.hero_body;
+        let dx = pos[0].clamp(hb[0], hb[2]) - pos[0];
+        let dy = pos[1].clamp(hb[1], hb[3]) - pos[1];
+        let in_circle = hk_sim::fixed::within(dx, dy, mw::WAKE_RADIUS as i32);
+        // The original trees (dev builds, the row switched on): the `Wake Range` child casts its own line to the hero and
+        // the three child rays, so only the circle is sampled here.
+        let step = if let Some((step, at)) = moss_walker_tree_tick(m, pos, context.hero, in_circle) {
+            if let Some(at) = at {
+                self.x = at[0];
+                self.y = at[1];
+            }
+            step
+        } else {
+            let need = m.controller.needs();
+            let mut senses = mw::Senses::default();
+            if need.wake_range {
+                senses.wake_range = match q::line_of_sight(pos, context.hero, in_circle, count, edge) {
+                    Ok(value) => value,
+                    Err(q::QueryError::ZeroLengthSight) => in_circle,
+                    Err(_) => panic!("Moss Walker sight outside validated coordinates"),
+                };
+            }
+            // The art faces left at scale +1, so the scale sign is minus the facing. A wall or roof
+            // placement's rays are the floor ones under its transform: the origin takes the rotation
+            // and both scales, the direction the rotation alone (`RayCast2dV2` `TransformDirection`).
+            let ActorController::MossWalker { flip_y, .. } = spec.controller else {
+                return;
             };
-        }
-        // The art faces left at scale +1, so the scale sign is minus the facing. A wall or roof
-        // placement's rays are the floor ones under its transform: the origin takes the rotation
-        // and both scales, the direction the rotation alone (`RayCast2dV2` `TransformDirection`).
-        let ActorController::MossWalker { flip_y, .. } = spec.controller else {
-            return;
+            let rotation_degrees_q16 = self.spawn_quarter as i32 * 90 * ONE;
+            let ray = |origin: [i32; 2], direction: [i32; 2], length: i32| {
+                climber_ray_hit(
+                    hk_sim::climber::Ray {
+                        position: pos,
+                        rotation_degrees_q16,
+                        scale_x_sign: -m.controller.facing() as i8,
+                        local_origin: [origin[0], if flip_y { -origin[1] } else { origin[1] }],
+                        local_direction: direction,
+                        length,
+                        layer_mask: 256,
+                    },
+                    count,
+                    edge,
+                )
+                .is_some()
+            };
+            if need.walk_rays {
+                senses.edge = ray(mw::EDGE_ORIGIN, [0, -ONE], mw::EDGE_LENGTH);
+                senses.wall = ray(mw::WALL_ORIGIN, [-ONE, 0], mw::WALL_LENGTH);
+            }
+            if need.ground_ray {
+                senses.ground = ray(mw::GROUND_ORIGIN, [0, -ONE], mw::GROUND_LENGTH);
+            }
+            m.controller.tick(senses)
         };
-        let rotation_degrees_q16 = self.spawn_quarter as i32 * 90 * ONE;
-        let ray = |origin: [i32; 2], direction: [i32; 2], length: i32| {
-            climber_ray_hit(
-                hk_sim::climber::Ray {
-                    position: pos,
-                    rotation_degrees_q16,
-                    scale_x_sign: -m.controller.facing() as i8,
-                    local_origin: [origin[0], if flip_y { -origin[1] } else { origin[1] }],
-                    local_direction: direction,
-                    length,
-                    layer_mask: 256,
-                },
-                count,
-                edge,
-            )
-            .is_some()
-        };
-        if need.walk_rays {
-            senses.edge = ray(mw::EDGE_ORIGIN, [0, -ONE], mw::EDGE_LENGTH);
-            senses.wall = ray(mw::WALL_ORIGIN, [-ONE, 0], mw::WALL_LENGTH);
-        }
-        if need.ground_ray {
-            senses.ground = ray(mw::GROUND_ORIGIN, [0, -ONE], mw::GROUND_LENGTH);
-        }
-        let step = m.controller.tick(senses);
+        let tree = m.tree();
         {
             use crate::scene_sfx as sfx;
+            let pos = [self.x, self.y];
             // `Shake`: its emerge and one of three looks; `Walk Start` keys the footstep loop until `Hide`.
             if step.sound == Some(mw::Sound::Emerge) {
-                if m.controller.surface() != mw::Surface::Floor {
+                if self.spawn_quarter != 0 || matches!(spec.controller, ActorController::MossWalker { flip_y: true, .. }) {
                     unsafe { HK_MW_SURFACE_WAKES = HK_MW_SURFACE_WAKES.wrapping_add(1) }
                 }
                 sfx::play_at(sfx::MOSS_FLYER_WALKER_EMERGE, pos);
                 sfx::play_any_at(&[sfx::CEILING_DROPPER_LOOK_2, sfx::CEILING_DROPPER_LOOK_4, sfx::CEILING_DROPPER_LOOK_5], pos);
             }
-            if matches!(m.controller.phase(), mw::Phase::WalkStart | mw::Phase::Walking | mw::Phase::TurnCheck | mw::Phase::CancelFrame | mw::Phase::Turn) {
+            let footsteps = tree.as_ref().map_or_else(
+                || matches!(m.controller.phase(), mw::Phase::WalkStart | mw::Phase::Walking | mw::Phase::TurnCheck | mw::Phase::CancelFrame | mw::Phase::Turn),
+                |t| t.footsteps(),
+            );
+            if footsteps {
                 sfx::loop_near(sfx::MOSS_WALKER_FOOTSTEP_LOOP, pos, 4096, 4096);
             }
         }
@@ -4630,13 +4751,13 @@ impl Actor {
         } else {
             m.animation_tick.saturating_add(1)
         };
-        self.walk.direction = m.controller.facing();
+        self.walk.direction = m.facing();
         let b = self.local_bounds(spec);
         let offset = b[0] + (b[2] - b[0]) / 2;
-        let [vx, vy] = m.controller.velocity();
+        let [vx, vy] = tree.as_ref().map_or_else(|| m.controller.velocity(), |t| t.velocity());
         // `SetGravity2dScale` 1 on a floor, 0 on a wall or roof, which then keep
         // whatever velocity was last set until terrain stops it.
-        let gravity = m.controller.gravity();
+        let gravity = tree.as_ref().map_or_else(|| m.controller.gravity(), |t| t.gravity());
         let mut p = Params {
             speed: vx.abs(),
             gravity: if gravity { 60 * ONE } else { 0 },
@@ -4659,11 +4780,14 @@ impl Actor {
         let before = [body.x, body.y];
         body.step(p, vx.signum(), false, count, edge);
         // A frictionless body against terrain: Box2D zeroes the normal velocity.
-        if (vx != 0 && body.x - before[0] != vx / 60) || (vy != 0 && body.y - before[1] != vy / 60) {
+        let blocked = [vx != 0 && body.x - before[0] != vx / 60, vy != 0 && body.y - before[1] != vy / 60];
+        if let Some(t) = tree {
+            t.blocked(blocked[0], blocked[1] && !gravity);
+        } else if blocked[0] || blocked[1] {
             m.controller.stopped();
         }
         // A wall or roof walker's `Recoil` is frozen at speed 0 (`stopped` on the hit).
-        if m.controller.recoils() {
+        if m.recoils() {
             recoil_step!(self, body, p, count, edge, horizontal);
         }
         self.x = body.x - offset;
@@ -8756,7 +8880,7 @@ impl EnemyWorld {
                                 Runtime::Gruzzer(f) => f.controller.die(),
                                 Runtime::AcidFlyer(f) => f.die(),
                                 Runtime::Mosquito(m) => m.die(),
-                                Runtime::MossWalker(m) => m.controller.die(),
+                                Runtime::MossWalker(m) => m.die(),
                                 Runtime::MossCharger(m) => m.controller.die(),
                                 Runtime::FatFly(f) => f.die(),
                                 Runtime::Baldur(r) => r.controller.die(),
@@ -9002,8 +9126,8 @@ impl EnemyWorld {
                             // A wall or roof Moss Walker's `Recoil` is frozen (`Wall`/`Roof`
                             // SetRecoilFreeze): `Recoil::Freeze` zeroes its velocity instead.
                             if let Runtime::MossWalker(ref mut m) = actor.runtime {
-                                if !m.controller.recoils() {
-                                    m.controller.stopped();
+                                if !m.recoils() {
+                                    m.stopped();
                                     actor.recoil_left = 0;
                                 }
                             }

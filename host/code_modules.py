@@ -136,7 +136,8 @@ MODULES = {
     # The Moss Walker's module also holds the Moss Knight (game/src/enemies/moss_knight.rs, its controller and its
     # bank's tables): Fungus1_21 and Fungus1_32 carry it for their knights, and the resident set has no code id to
     # spare for a module of its own (31 of 31).
-    'moss_walker': _sim('moss_walker', 'moss_knight') + _actor('advance_moss_walker') + ('*7enemies11moss_knight*',),
+    'moss_walker': _sim('moss_walker', 'moss_knight', 'moss_walker_fsm') + _actor('advance_moss_walker') + ('*7enemies11moss_knight*',)
+                   + ('*7enemies21moss_walker_tree_tick*', '*7enemies20moss_walker_tree_new*'),
     'fat_fly': _sim('fat_fly', 'fat_fly_fsm') + _actor('advance_fat_fly') + ('*7enemies17fat_fly_tree_tick*',),
     # The Moss Charger's module also holds the Massive Moss Charger (game/src/enemies/mega_moss_charger.rs, its
     # controller and its bank's tables): Fungus1_29 carries it for the boss, and the code-id space is full (32).
