@@ -616,7 +616,7 @@ mod tests {
         };
         // persist::HAS_DASH, the bit `Shiny Control`'s Dash state's hasDash write is kept in.
         // `Dash` also writes `corn_greenpathLeft`.
-        assert_eq!(spec.grant, Grant::Ability(2, crate::player_data::CORN_GREENPATH_LEFT as u8));
+        assert_eq!(spec.grant, Grant::Ability(2, 82)); // 82: player_data.rs CORN_GREENPATH_LEFT
         let mut w = World::new();
         w.enter_scene(spec.scene as usize, &|_| false);
         for _ in 0..3 {
