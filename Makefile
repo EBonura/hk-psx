@@ -22,7 +22,10 @@ test:
 	.hkpsx/hud-tests/scenery-geometry-tests
 	rustc --edition=2021 --test tests/scenery_bounds_runtime.rs -o .hkpsx/hud-tests/scenery-bounds-tests
 	.hkpsx/hud-tests/scenery-bounds-tests
-	rustc --edition=2021 --test game/src/draw_packet.rs -o .hkpsx/hud-tests/draw-packet-tests
+	# draw_packet.rs names psx_hw (and through it bitflags): a host build of the SDK crate from the hydrated .psoxide.
+	cargo build --quiet --manifest-path .psoxide/Cargo.toml -p psx-hw --target-dir .hkpsx/hud-tests/sdk
+	rustc --edition=2021 --test game/src/draw_packet.rs -o .hkpsx/hud-tests/draw-packet-tests \
+		--extern psx_hw=.hkpsx/hud-tests/sdk/debug/libpsx_hw.rlib -L dependency=.hkpsx/hud-tests/sdk/debug/deps
 	.hkpsx/hud-tests/draw-packet-tests
 	rustc --edition=2021 --test game/src/volume.rs -o .hkpsx/hud-tests/volume-tests
 	.hkpsx/hud-tests/volume-tests

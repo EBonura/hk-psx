@@ -86,11 +86,21 @@ hold right for 36
 wait until y between 44.24 44.54 timeout 240   # land at x 22.19 jump 1 20 56 from 14.442 47.391 tight -
 wait until HK_WALK_READY == 1 timeout 300
 check under-turret x between 21.6 23.0 ; y between 44.2 44.6 ; HK_DEATHS == 0
-loop turret-round until HK_ENEMY_KILLS ge 1 max 8 timeout 4000
-  wait until HK_FSM_ACTOR_PLAY == 258 timeout 600
-  wait until HK_FSM_ACTOR_PLAY == 259 timeout 600
-  snipe
+# The tree tests Hide Distance only in Check and the pauses: Wake (20 ticks) and the Idle Anim after it (Wait 0.55 s, 33
+# ticks) never do, and so do Shoot and the Idle Anim after it (hk-sim on the cooked bank). The Shoot window is no use: its
+# Spike Ball leaves 16 ticks in and meets a jump started on Shoot, knocking him out from under it (m8, 12-05: three rounds,
+# three masks, no hit). The Wake window has no ball out. A full jump started 11 ticks into Wake swings at its top (y 50.0,
+# about 36 ticks after the take-off: inside the 53) and is still within 5 units when Check runs, so the turret hides
+# (invincible, `Hide`, clip 4) and, once he is back on the floor 8.8 below, wakes again: the next round's window. A jump
+# from 5 to 17 ticks into Wake does both; 11 is the middle (m8: Wake at 1304, take-off 1318, hit 1354, Hide 1357, Wake 1389).
+loop turret-round until HK_ENEMY_KILLS ge 1 max 6 timeout 3000
+  wait until HK_FSM_ACTOR_PLAY == 257 timeout 400
+  wait 11
+  hold cross for 6
+  hold cross until expr i32(HK_PLAYER_VY) <= 0 timeout 40
+  hold up+square for 4
+  wait until HK_WALK_READY == 1 timeout 300
 end
 wait 60
-check turret-dead HK_ENEMY_KILLS ge 1 ; HK_ENEMY_HITS ge 2 ; HK_FSM_ACTOR_SHOTS ge 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HEALTH >= 1
+check turret-dead HK_ENEMY_KILLS ge 1 ; HK_ENEMY_HITS ge 2 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HEALTH >= 1
 show turret HK_FSM_ACTOR_PLAY HK_FSM_ACTOR_SHOTS HK_ENEMY_HITS HK_HEALTH
