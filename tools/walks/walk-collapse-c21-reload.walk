@@ -3,7 +3,7 @@ title Crossroads_21's collapsing floor after Continue from a save that holds it 
 max_ticks 6000
 sync poll
 # Seeded, not earned: tools/cards/collapse-c21-reload.mcd is collapse-c21.mcd (see walk-collapse-c21.walk) plus the SceneData
-# item 1:18:126:1 (Kind::Breakable, scene 18, state 126: the collapser's secret state, numbered after the room's wall at 127),
+# item 1:18:126:1 (and 1:18:127:1, the wall that drives `Mask 1`, as there) (Kind::Breakable, scene 18, state 126: the collapser's secret state, numbered after the room's wall at 127),
 # seeded at x 22.5 inside `Secret Mask (1)`'s trigger like it.
 card collapse-c21-reload.mcd
 include title-continue.walk
