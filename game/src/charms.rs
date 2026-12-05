@@ -11,9 +11,11 @@
 //! `End Overcharm?`, which clears the flag only once the notches fit again,
 //! the same predicate `GameManager::RefreshOvercharm` uses.
 //!
-//! A charm whose effect the port has no system for is refused rather than
-//! equipped for nothing: `host/charms.py` cooks `Effect::None` for it and
-//! records the missing system in .hkpsx/charm-catalog.json. The ones that are
+//! A charm whose effect the port has no system for still equips and spends its
+//! notches, as `UI Charms` refuses only on notches, bench, broken or bound, so
+//! a charm bought in a shop is never dead weight: `host/charms.py` cooks
+//! `Effect::None` for it and records the missing system in
+//! .hkpsx/charm-catalog.json. The ones that are
 //! implemented compose onto the cooked no-charm `HeroParams` through `hero`,
 //! which `hero_params` calls once per change, so every consumer of the live
 //! parameters sees them without each one applying the bonus itself.
@@ -36,7 +38,7 @@ pub struct Charm {
 #[cfg_attr(test, derive(Debug))]
 pub enum Effect {
     /// Catalogued but not expressible here; the cooked report says which system
-    /// is missing. Equipping is refused so nothing silently does nothing.
+    /// is missing. It equips and costs notches like any charm; only its effect is pending.
     None,
     /// Stalwart Shell: `INVUL_TIME_STAL` and `RECOIL_DURATION_STAL`.
     Shell {
@@ -129,8 +131,7 @@ pub enum Effect {
 }
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/charms.rs"));
 
-/// Why the inventory refused, in the terms the source FSM refuses in. The port
-/// adds only `NoEffect`, for a charm it has no system to honour.
+/// Why the inventory refused, in the terms the source FSM refuses in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     NotOwned,
@@ -140,7 +141,6 @@ pub enum Refusal {
     Overcharm(u8),
     Broken,
     Bound,
-    NoEffect,
     /// `Deactivate UI` and `Set Current Item Num` test `atBench` first: away from a bench the
     /// board can be read but nothing goes on or comes off, and `Bench Reminder` raises `Charm
     /// Equip Msg`. Its line is `BENCH_REMINDER`, drawn over the description column while it stands.
@@ -155,7 +155,6 @@ impl Refusal {
             Refusal::Broken => "This charm is broken",
             // Short enough for the board's description column (`COL_W`).
             Refusal::Bound => "Cannot be removed",
-            Refusal::NoEffect => "No effect in this port yet",
             Refusal::NotAtBench => BENCH_REMINDER,
         }
     }
@@ -251,9 +250,6 @@ impl State {
     }
     fn equip(&mut self, charm: usize) -> Result<(), Refusal> {
         let c = Self::charm(charm);
-        if c.effect == Effect::None {
-            return Err(Refusal::NoEffect);
-        }
         if self.filled() >= self.notches {
             return Err(Refusal::NoOpenNotch);
         }
@@ -1108,7 +1104,7 @@ mod tests {
         assert!(s.overcharmed());
     }
     #[test]
-    fn unowned_broken_bound_and_effectless_charms_are_refused() {
+    fn unowned_broken_and_bound_charms_are_refused_and_effectless_ones_equip() {
         let mut s = State::new();
         assert_eq!(s.toggle(GRUBSONG), Err(Refusal::NotOwned));
         s.give(FRAGILE_HEART);
@@ -1120,8 +1116,9 @@ mod tests {
             .find(|&n| State::charm(n).effect == Effect::None && !State::charm(n).bound)
             .expect("the cooked table leaves some charm unimplemented");
         s.give(effectless);
-        assert_eq!(s.toggle(effectless), Err(Refusal::NoEffect));
-        assert_eq!(s.filled(), 0);
+        // `UI Charms` has no effect test: the charm goes on and spends its notches.
+        assert_eq!(s.toggle(effectless), Ok(true));
+        assert_eq!(s.filled(), State::charm(effectless).cost);
     }
     #[test]
     fn effects_compose_onto_the_cooked_no_charm_parameters() {
@@ -1298,7 +1295,7 @@ mod tests {
         assert_eq!(s.toggle(GRUBSONG), Ok(true));
         charge_on_damage(&s, &mut v, BASE, SoulReserve::NONE);
         assert_eq!(v.soul, 15);
-        // The 25 SOUL combo needs Grubberfly's Elegy, which stays unequippable.
+        // The 25 SOUL combo needs Grubberfly's Elegy, whose own effect is still pending.
         assert_eq!(State::charm(35).effect, Effect::None);
     }
     #[test]

@@ -30,9 +30,9 @@ HeroController constants (`INVUL_TIME_STAL`, `RECOIL_DURATION_STAL`,
 HeroController's `Move`, `HeroDash`, `Attack`, `DoAttack` and `RecoilLeft`/
 `RecoilRight`, `Spell Control`'s focus states, `Set Spell Cost` and Vengeful
 Spirit's `Fireball Control`. A charm whose effect none of these
-express is cooked as `Effect::None`, and the guest refuses to equip it rather
-than pretending it does something; `unimplemented` in the report says why for
-each one.
+express is cooked as `Effect::None`; the guest still equips it and spends its
+notches, as `UI Charms` refuses only on notches, bench, broken or bound, and
+`unimplemented` in the report says which system is missing for each one.
 
 Nothing here embeds retail payload: the generated table carries the localized
 strings the same way `data/read_points.rs` and `data/npc_lines.rs` already do,
@@ -820,8 +820,8 @@ def glowing_womb(source):
             'prefab': source.sid(source.ref(file, spawned))}
 
 
-# Why each charm the cook cannot express is left unequippable. Every entry names
-# the port system that is missing, not the charm's flavour.
+# Why each charm the cook cannot express has no effect yet (it still equips). Every
+# entry names the port system that is missing, not the charm's flavour.
 UNIMPLEMENTED = {
     1: 'no loose-Geo attractor: geo.rs collects on hero overlap only',
     5: 'no Baldur Shell actor, and Focus has no absorbing shell state',
