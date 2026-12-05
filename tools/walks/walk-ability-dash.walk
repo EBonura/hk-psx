@@ -5,11 +5,7 @@ sync poll
 # Replaces the open-loop tape ability-dash (its 40 hand-inserted neutral polls were a race with the pack read, docs/REPIN-LOG.md).
 # This walk judges the same: HK_CHEATS 16 (the Cloak), HK_FX_RAISED >= 2 with HK_FX_LATE 0, HK_PARTICLES_SPAWNED >= 32.
 card town-continue.mcd
-wait 300                                       # the title opens its input at about 245 ticks
-press cross                                    # Start Game
-wait 40
-press cross                                    # profile 1
-wait until HK_GAME_MODE == 1 timeout 1500
+include title-continue.walk
 wait until HK_WALK_READY == 1 timeout 900
 check dirtmouth HK_CHEATS == 0 ; HK_FX_RAISED == 0 ; HK_FX_LATE == 0
 press start rest 3                             # the pause menu
