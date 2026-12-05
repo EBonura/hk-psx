@@ -1249,10 +1249,11 @@ pub fn debug_reset(game: &mut Game, target: &mut Option<usize>) {
 /// Knight is in, whose broken walls the SceneData list takes.
 /// A talking NPC's slot and age outside its conversation: the clip its `Turn Range` last played
 /// (scene_triggers.rs `turn_pose`), or `Idle` on the frame clock. A pose held from the clip's loop
-/// section ages from where that section's first frame starts.
+/// section ages from where that section's first frame starts. A view cooked before its NPC bank
+/// carried the turn clips has none past the talk slots, and he idles there.
 fn standing_pose(room: &Room, npc: &world::Npc, sim_clock: u32) -> (usize, u32) {
     match crate::scene_triggers::turn_pose(npc.source_id) {
-        Some((slot, age, held)) => {
+        Some((slot, age, held)) if (npc.clip_base as usize + slot) < room.counts[4] => {
             let skip = if held {
                 let c = room.clip(npc.clip_base as usize + slot);
                 ((c[3] >> 16) * 60 * 65536).div_ceil(c[2])
@@ -1261,7 +1262,7 @@ fn standing_pose(room: &Room, npc: &world::Npc, sim_clock: u32) -> (usize, u32) 
             };
             (slot, age + skip)
         }
-        None => (0, sim_clock),
+        _ => (0, sim_clock),
     }
 }
 fn quit_record(game: &Game, here: usize) -> save::Save {
