@@ -5,8 +5,9 @@ sync poll
 # The original: `Encounter`'s `Point` writes hornetGreenpath 4 as the greeting ends; on the next visit `Encounter`'s `Init` destroys the
 # encounter and `Control`'s `Inert` goes to `Refight Ready`, then `Refight Wake` (BG CLOSE) and `Music`: the gates shut, her card shows
 # again, and no conversation runs (review 12-04, GHK-1 and GHK-2). The death is in-session, so hornetGreenpath is the one the fight wrote.
-# The refight itself is shared/hk-sim tests/hornet_fight.rs `a_retry_skips_the_greeting`: the way back from the bench starts at
-# SOUL 0 and lost Fungus1_32's Moss Knight fight (12-05), and a walk names each hop block once, so the route cannot simply run twice.
+# The refight itself is walk-hornet-refight (her card with hornetGreenpath 4) and shared/hk-sim tests/hornet_fight.rs
+# `a_retry_skips_the_greeting`: the way back from the bench starts at SOUL 0 and lost Fungus1_32's Moss Knight fight (12-05), and a walk
+# names each hop block once, so the route cannot simply run twice.
 card fungus1-31-bench.mcd
 include continue-title.walk
 check bench-loaded HK_SAVE_LOADED == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; x between 26.5 28.2 ; y between 50.5 52.5

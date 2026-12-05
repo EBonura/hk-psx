@@ -120,10 +120,58 @@ def player_data_ids():
     return {name: i for i, name in enumerate(re.findall(r'"([^"]*)"', body))}
 
 
-def to_hks6(image, fields):
+def player_data_consts():
+    """`pub const NAME: Field = N;` of game/src/player_data.rs: the ids of the fields HKS5 kept at fixed offsets."""
+    import re
+    text = (ROOT / 'game/src/player_data.rs').read_text()
+    return {m[1]: int(m[2]) for m in re.finditer(r'pub const ([A-Z0-9_]+): Field = (\d+);', text)}
+
+
+# The HKS5 PlayerData `carry` translates, as `save::migrate` reads it: (offset, bytes, field, index), with the field a
+# player_data constant. The charm board's words and notches, and the spell levels after the bool word. Anything else
+# that is not zero is refused, except script slots whose bank checksum is not this build's (the guest ignores those too).
+CARRIED = [(52, 4, 'PORT_CHARMS_OWNED', 0), (56, 4, 'PORT_CHARMS_OWNED', 1), (60, 4, 'PORT_CHARMS_EQUIPPED', 0),
+           (64, 4, 'PORT_CHARMS_EQUIPPED', 1), (68, 1, 'CHARM_SLOTS', 0), (69, 1, 'CAN_OVERCHARM', 0)] + \
+          [(156 + i, 1, 'FIREBALL_LEVEL', i) for i in range(4)]
+# player_data::default: the fields whose new-game value is not zero.
+DEFAULTS = {'CHARM_SLOTS': 3}
+SCRIPT_SLOTS_AT, SCRIPT_SLOTS, SCRIPT_FNV_AT = 74, 16, 138
+
+
+def script_fnv():
+    """This build's script bank checksum (data/scripts.rs, written by the cook), or None before a cook."""
+    import re
+    path = ROOT / 'data/scripts.rs'
+    if not path.is_file():
+        return None
+    m = re.search(r'SCRIPT_FIELD_FNV:u32=(\d+);', path.read_text())
+    return int(m[1]) if m else None
+
+
+def carried_player_data(record, magic):
+    """{player_data id: value} for the PlayerData an HKS5 record holds, where it differs from a new game's."""
+    if magic != b'HKS5':
+        raise SystemExit('carry reads HKS5 records only')
+    consts = player_data_consts()
+    out, covered = {}, set()
+    for at, size, name, index in CARRIED:
+        value = int.from_bytes(record[at:at + size], 'little', signed=size == 4)
+        covered.update(range(at, at + size))
+        if value != DEFAULTS.get(name, 0):
+            out[consts[name] + index] = value
+    if struct.unpack_from('<I', record, SCRIPT_FNV_AT)[0] != script_fnv():
+        covered.update(range(SCRIPT_SLOTS_AT, SCRIPT_FNV_AT + 4))
+    left = [at for at in range(HKS6_HEADER, ITEMS_AT - 2) if record[at] and at not in covered]
+    if left:
+        raise SystemExit(f'the record holds PlayerData carry does not translate, at offsets {left}')
+    return out
+
+
+def to_hks6(image, fields, carry=False):
     """Rewrite every HKS4 or HKS5 record in a card as an HKS6 one: the header and the SceneData items as they were,
-    PlayerData a new game's plus `fields` ({id: value}). The old record's own PlayerData is not carried: use this
-    only on a record whose PlayerData is a new game's (every offset `save::migrate` reads is zero), which it checks."""
+    PlayerData a new game's plus `fields` ({id: value}). Without `carry` the old record's own PlayerData is not carried:
+    use that only on a record whose PlayerData is a new game's (every offset `save::migrate` reads is zero), which it
+    checks. With `carry` an HKS5 record's charm board and spell levels come across (`carried_player_data`)."""
     out = bytearray(image)
     written = 0
     for block in range(1, 16):
@@ -142,11 +190,14 @@ def to_hks6(image, fields):
             raise SystemExit(f'block {block}: the record fails its checksum')
         items_at = ITEMS_AT if magic == b'HKS5' else None
         player_end = items_at - 2 if items_at else length - 4
-        if any(record[HKS6_HEADER:player_end]):
-            raise SystemExit(f'block {block}: the record carries PlayerData; to_hks6 would drop it')
+        own = {}
+        if carry:
+            own = carried_player_data(record, magic)
+        elif any(record[HKS6_HEADER:player_end]):
+            raise SystemExit(f'block {block}: the record carries PlayerData; to_hks6 would drop it (--carry translates it)')
         count = struct.unpack_from('<H', record, items_at - 2)[0] if items_at else 0
         items = record[items_at:items_at + 4 * count] if items_at else b''
-        entries = sorted(fields.items())
+        entries = sorted({**own, **fields}.items())
         rec = bytearray(b'HKS6' + record[4:HKS6_HEADER])
         rec += struct.pack('<H', len(entries)) + b''.join(struct.pack('<Hi', i, v) for i, v in entries)
         rec += struct.pack('<H', count) + items
@@ -206,7 +257,13 @@ def main_hks6(argv):
     p.add_argument('--from-card', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--player-field', action='append', default=[], metavar='NAME=VALUE')
+    p.add_argument('--carry', action='store_true',
+                   help="keep an HKS5 record's own charm board and spell levels (carried_player_data)")
+    p.add_argument('--hornet-greenpath', type=int, metavar='N',
+                   help="PlayerData hornetGreenpath: 4 once her greeting has run, so Fungus1_04 is her refight")
     a = p.parse_args(argv)
+    if a.hornet_greenpath is not None:
+        a.player_field.append(f'hornetGreenpath={a.hornet_greenpath}')
     ids = player_data_ids()
     fields = {}
     for text in a.player_field:
@@ -214,7 +271,7 @@ def main_hks6(argv):
         if name not in ids:
             raise SystemExit(f'{name} is not a player_data field')
         fields[ids[name]] = int(value)
-    out, written = to_hks6(a.from_card.read_bytes(), fields)
+    out, written = to_hks6(a.from_card.read_bytes(), fields, a.carry)
     if not written:
         raise SystemExit(f'{a.from_card} holds no HKS4 or HKS5 record')
     a.output.write_bytes(out)

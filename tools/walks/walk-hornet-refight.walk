@@ -1,0 +1,23 @@
+name walk-hornet-refight
+title the refight: from the seeded card at the Fungus1_04 entrance with hornetGreenpath 4 (hornet-04-refight.mcd, no cheat), Hornet's gates shut and her card shows with no greeting and no hold on the Knight
+max_ticks 12000
+sync poll
+# hornet-04-refight.mcd is hornet-04-entry.mcd with hornetGreenpath 4, the value her greeting's `Point` writes (tools/seed_card.py hks6
+# --carry --hornet-greenpath 4). The original then skips `Encounter` and goes `Refight Ready`, `Refight Wake` (BG CLOSE), `Music`
+# (review 12-04, GHK-1 and GHK-2): the retry after a death, as walk-hornet-retry reaches it, proven on disc.
+card hornet-04-refight.mcd
+wait 300
+press cross
+wait 53
+press cross
+wait until HK_GAME_MODE == 1 timeout 1200
+check refight-card HK_SAVE_LOADED == 1 ; HK_HORNET_ENCOUNTERS == 0 ; HK_CHEATS == 0
+include fungus1-04.walk
+# Her `Refight Ready` waits for the Knight in her `Refight Range` trigger, inside the arena (x 17 to 36), where the greeting's trigger
+# had met him at its edge.
+walk 27
+wait until expr u32(HK_ARENA_GATE_CLOSES) >= 1 timeout 900
+check refight-sealed HK_ARENA_GATE_CLOSES >= 1 ; HK_HORNET_ENCOUNTERS == 0 ; HK_HERO_LOCK == 0 ; HK_DEATHS == 0
+wait until expr u32(HK_TITLE_CARD) == 9 timeout 900
+wait 120
+check refight-card-no-greeting HK_TITLE_CARD == 9 ; HK_HORNET_ENCOUNTERS == 0 ; HK_HERO_LOCK == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
