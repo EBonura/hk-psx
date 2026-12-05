@@ -587,6 +587,11 @@
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
     "moss_charger",
+    "hk_psx::enemies::moss_charger_tree_tick"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "moss_charger",
     "hk_sim::moss_charger::MossCharger::blocked_hit"
   ],
   [
