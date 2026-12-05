@@ -2419,6 +2419,14 @@ walk 24.74   # take-off
 hold right+cross for 12
 hold right for 18
 wait until HK_WALK_READY == 1 timeout 300
+if expr i32(HK_PLAYER_X) >= 1638400 && i32(HK_PLAYER_X) <= 1821901 && abs(i32(HK_PLAYER_Y) - 8020992) <= 19661   # d31b-h027: short of the floor from the take-off floor's end (y 122.39, x 25.0 to 27.8; x 27.34 on the gfix disc)
+walk 27.06
+walk 26.63   # run-up
+walk 27.06   # take-off
+hold right+cross for 8
+hold right for 8
+wait until HK_WALK_READY == 1 timeout 300
+end
 end
 fight 4 28.28 33.23
 snipe
