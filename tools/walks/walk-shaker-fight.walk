@@ -5,7 +5,8 @@ max_ticks 6000
 # units left of the Shaker's post at (56.5, 15.6), full health, nothing hit). It proves the Shaker's Gas attack and its death, not the journey to it.
 card shaker-01.mcd
 include title-continue.walk
-wait 60
+# Checked as soon as he stands in the room: the Shaker runs its own tree (12-05) and its gas can reach the ledge within the
+# first second, so a wait first made the full-health check race the attack (title-continue ends on HK_WALK_READY).
 check start HK_HEALTH == 5 ; HK_DEATHS == 0 ; HK_ENEMY_KILLS == 0 ; HK_CHEATS == 0 ; x between 52.5 53.5
 wait until HK_HEALTH < 5 timeout 900
 check gassed HK_HEALTH < 5 ; HK_DEATHS == 0 ; HK_ENEMY_KILLS == 0

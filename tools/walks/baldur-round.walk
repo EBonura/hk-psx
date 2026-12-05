@@ -2,6 +2,13 @@
 # there is nothing to do). Rollers are struck the moment they are in reach (a swing from further out only spends the cooldown they arrive in),
 # SOUL comes from roller hits (3 hits = one cast), a cast needs no roller near, Focus when masks are low and nothing is close.
 strike
+# No SOUL for a cast and no roller out: he spits only at a Knight out in his range, never at one beside the shell, so back off to
+# x 89 (where the rollers reach him) and give him time to open. Without it a fight that ran out of rollers at the shell stood
+# there until the loop's 400 rounds were spent (walk-baldur-spell on disc 51da5fa53cb8).
+if expr u32(HK_SOUL) < 66 && !$roller && !$dead
+hold right until expr $dead || $roller || i32(HK_PLAYER_X) >= 5832704 || (u32(HK_INPUT_POLLS) & 127) == 0 timeout 200   # x 89
+wait until expr $dead || $roller || (u32(HK_INPUT_POLLS) & 255) == 0 timeout 300
+end
 hold right until expr !($rfar && u32(HK_SOUL) < 66 && !$dead) timeout 400   # no SOUL: go to the roller
 hold right until expr $dead || $rnear || i32(HK_PLAYER_X) >= 5373952 timeout 300   # keep outside his shell (x 81.9 .. 82.5)
 hold left until expr $dead || $rnear || i32(HK_PLAYER_X) <= 5406720 timeout 300

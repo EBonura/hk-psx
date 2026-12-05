@@ -44,7 +44,8 @@ wait until HK_WALK_READY == 1 timeout 900
 check dirtmouth-respawn HK_RESPAWN_TRIGGERS == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 hold start until HK_PAUSED == 1 timeout 60     # the pause menu
 press up rest 3                                # Resume wraps to Quit to Menu
-press cross rest 3                             # Quit to Menu: the save, then the program again
+press cross rest 3                             # Quit to Menu: `MODAL_QUIT_TO_MENU` asks first
+press cross rest 3                             # Yes: the save, then the program again
 wait until HK_GAME_MODE == 0 timeout 900
 include title-continue.walk
 check continued-at-gate HK_SAVE_LOADED == 1 ; HK_REGION_ID == 93 ; HK_DEATHS == 0
