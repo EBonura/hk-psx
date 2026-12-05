@@ -913,6 +913,7 @@ const SPEC: ActorSpec = ActorSpec {
     recoil_speed: 15 * ONE,
     recoil_ticks: 10,
     dream_soul: 0,
+    infected: true,
 };
 fn region() -> world::Region {
     world::Region {
@@ -1250,6 +1251,7 @@ fn actor_outside_activation_grid_still_moves_and_contacts_in_collision_apron() {
 fn spawn_overlap_waits_for_resident_terrain_and_never_repeats_on_grid_swap() {
     const OVERLAPPING_SPEC: ActorSpec = ActorSpec {
         dream_soul: 0,
+        infected: true,
         ..SPEC
     };
     const OVERLAPPING: hk_sim::ActorPlacement = hk_sim::ActorPlacement {
@@ -2655,6 +2657,7 @@ const PIGEON: ActorSpec = ActorSpec {
     recoil_speed: 0,
     recoil_ticks: 0,
     dream_soul: 0,
+    infected: true,
 };
 const PIGEON_AT: hk_sim::ActorPlacement = hk_sim::ActorPlacement {
     source_id: 1287965,
@@ -2832,6 +2835,7 @@ const HORNET_GP2: ActorSpec = ActorSpec {
     recoil_speed: 0,
     recoil_ticks: 0,
     dream_soul: 0,
+    infected: true,
 };
 /// Authored at scale -1, which the placement writes as +1.
 const HORNET_GP2_AT: hk_sim::ActorPlacement = hk_sim::ActorPlacement {
@@ -3012,6 +3016,7 @@ const GRUZ: ActorSpec = ActorSpec {
     recoil_speed: 0,
     recoil_ticks: 0,
     dream_soul: 0,
+    infected: true,
 };
 const GRUZ_AT: hk_sim::ActorPlacement = hk_sim::ActorPlacement {
     source_id: 4991,
@@ -3044,6 +3049,7 @@ const RESERVE: ActorSpec = ActorSpec {
     recoil_speed: 15 * ONE,
     recoil_ticks: 9,
     dream_soul: 0,
+    infected: true,
 };
 const fn reserve(source_id: u32, dx: i32, dy: i32) -> (hk_sim::ActorPlacement, &'static ActorSpec) {
     (
@@ -3309,6 +3315,7 @@ const ACID: ActorSpec = ActorSpec {
     recoil_speed: 0,
     recoil_ticks: 9,
     dream_soul: 0,
+    infected: true,
 };
 const ACID_AT: hk_sim::ActorPlacement = hk_sim::ActorPlacement {
     source_id: 1811,
@@ -3694,6 +3701,7 @@ const MOSS_CHARGER: ActorSpec = ActorSpec {
     recoil_speed: 15 * ONE,
     recoil_ticks: 9,
     dream_soul: 33,
+    infected: true,
 };
 /// The tuft stands 1.92 units above the floor, where the bottom of its frame box rests.
 const CHARGER_AT: hk_sim::ActorPlacement = hk_sim::ActorPlacement {
@@ -3837,6 +3845,7 @@ const FAT_FLY: ActorSpec = ActorSpec {
     recoil_speed: 15 * ONE,
     recoil_ticks: 9,
     dream_soul: 33,
+    infected: true,
 };
 const FAT_FLY_AT: hk_sim::ActorPlacement = hk_sim::ActorPlacement {
     source_id: 400,

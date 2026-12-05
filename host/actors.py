@@ -1196,6 +1196,8 @@ def generated_actor_records(region):
             'recoil_speed': round(recoil.get('recoilSpeedBase', 0) * 65536),
             'recoil_ticks': ticks(recoil.get('recoilDuration', 0)),
             'dream_soul': dream_soul,
+            # InfectedEnemyEffects.RecieveHitEffect: the orange hit (game/src/hit_fx.rs `infected`).
+            'infected': str('InfectedEnemyEffects' in actor['components'].values()).lower(),
         }
         if rotation_q16 % (90 * 65536):
             raise ValueError('Climber rotation is not a quarter turn: ' + actor['source'])

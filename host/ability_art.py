@@ -177,16 +177,20 @@ CORPSE_CLIPS = (('Corpse Nail', 6648, 2420), ('Corpse Head', 6436, (20598, 111))
 # sparks at the Knight, while it grows and fades (game/src/hit_fx.rs `CRACK_KEYS`). They are linked after the corpse parts,
 # cut to parts of one animation slot like the ability effects (`fx_parts`) at HIT_CRACK_DENSITY screen pixels a texel of
 # their unit size, and each texel takes the nearest entry of the bright palette, as the effect parts do, without fitting it.
+# The clip draws them at 2.1 to 2.75 times that size, so half a pixel a texel keeps a texel near a pixel where it shows,
+# and HIT_CRACK_THRESHOLD, below the effects' own, keeps the soft halo's faint texels: at a coarser cut or a higher
+# threshold the halo goes and the streaks show as hard blocks.
 HIT_CRACK = 'Hit Crack'
 HIT_CRACK_SPRITES = (3504, 2812, 3031)
-HIT_CRACK_DENSITY = 1
+HIT_CRACK_DENSITY = 0.5
+HIT_CRACK_THRESHOLD = 6
 # Two lights for the hit bursts (game/src/hit_fx.rs), linked after the crack, white light cut from the original's alpha:
 # `particle_01` (resources.assets 420, the black dot `Hit Pt 1/2` throw on a hit, `Particle_Shade`), one unit across as
 # the systems' start size, and `hit_orange` (sprite 3613, the `Hit Flash Orange` an infected enemy shows when it is
 # hit), at its own 128 pixels at 12.15 a unit. The guest tints them: the dot subtracted for the Knight's black dots
 # and added orange for an enemy's puffs and spatter, the glow added orange.
 HIT_GLOW = 'Hit Glow'
-HIT_GLOW_TEXELS = (16, 32)
+HIT_GLOW_TEXELS = (16, 64)
 # The respawn at the new-game spawn (`HeroController.Respawn`, respawn type 0) plays `Wake Up Ground`:
 # 25 frames of one lying pose, 20 more getting up, and a one-pixel closing sprite. The lying pose is
 # cooked once and held (`Wake Up Ground Lie`), the rest as `Wake Up Ground Rise`.
@@ -398,7 +402,7 @@ def quantize_additive_shared(image, threshold, extra, weight):
     indices = [0 if c is None else nearest_entry(c, entries, cache) for c in lit]
     return w, h, palette_words(entries), pack_indices(indices, w, h)
 
-def fx_parts(image, box, scale, density, premultiplied=False, tone=None):
+def fx_parts(image, box, scale, density, premultiplied=False, tone=None, threshold=FX_THRESHOLD):
     """One effect frame as light on black: its colour premultiplied by its alpha, cut to `density`
     screen pixels a texel at the size `box` (world units, corners as the draw takes them) shows it
     at, faded to nothing over `FX_EDGE_FADE` texels at the frame's edge, then split into parts of
@@ -428,7 +432,7 @@ def fx_parts(image, box, scale, density, premultiplied=False, tone=None):
             part = lit.crop((tx, ty, x1, y1))
             # Only the texels that carry light are kept: the part is cut to their box, so the upload and the
             # GPU's texel fetches skip the clear margins.
-            lit_box = part.convert('L').point(lambda v: 255 if v >= FX_THRESHOLD else 0).getbbox()
+            lit_box = part.convert('L').point(lambda v: 255 if v >= threshold else 0).getbbox()
             if lit_box is None:
                 continue
             # The part's own corners: `tx` and `ty` stay the loop's, so the next part of the row starts where it should.
@@ -623,7 +627,7 @@ def cook():
         y0 = (at['y'] - pivot['y'] * rect['height']) / ppu
         box = [x0, y0, x0 + trim['width'] / ppu, y0 + trim['height'] / ppu]
         crack_frame_first.append(len(images))
-        for part, part_box in fx_parts(data.image, box, scale, HIT_CRACK_DENSITY):
+        for part, part_box in fx_parts(data.image, box, scale, HIT_CRACK_DENSITY, threshold=HIT_CRACK_THRESHOLD):
             images.append(part)
             boxes.append(part_box)
             art_sources.append(source.sid(obj))
@@ -894,6 +898,7 @@ def cook():
     for i in range(crack['start'], glow['start'] + glow['count']):
         assert i < resident_frames, 'the crack is not linked'
         image = images[i]
+        threshold = HIT_CRACK_THRESHOLD if i < glow['start'] else FX_THRESHOLD
         w, h = image.size
         data = list(image.getdata())
         stride = (w + 3) // 4 * 2
@@ -901,7 +906,7 @@ def cook():
         for y in range(h):
             for x in range(w):
                 colour = data[y * w + x]
-                if light(colour) >= FX_THRESHOLD:
+                if light(colour) >= threshold:
                     texels[y * stride + x // 2] |= nearest_entry(colour, entries, nearest_cache) << ((x & 1) * 4)
         coded = packbits(bytes(texels))
         assert unpackbits(coded) == bytes(texels)

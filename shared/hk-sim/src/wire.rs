@@ -518,7 +518,8 @@ pub fn encode_spec(spec: &ActorSpec, corpse: u8, w: &mut Writer) {
     w.u8(corpse);
     w.i32(spec.recoil_speed);
     w.u16(spec.recoil_ticks);
-    w.u16(spec.dream_soul);
+    w.u8(spec.dream_soul);
+    w.bool(spec.infected);
 }
 
 /// Read one spec; its corpse reference is resolved against `corpses` (`None` when the index is
@@ -551,7 +552,8 @@ pub fn decode_spec(r: &mut Reader, corpses: &'static [CorpseSpec]) -> Option<Act
         corpse,
         recoil_speed: r.i32(),
         recoil_ticks: r.u16(),
-        dream_soul: r.u16(),
+        dream_soul: r.u8(),
+        infected: r.bool(),
     };
     r.ok().then_some(spec)
 }
@@ -668,6 +670,7 @@ pub const EMPTY_SPEC: ActorSpec = ActorSpec {
     recoil_speed: 0,
     recoil_ticks: 0,
     dream_soul: 0,
+    infected: false,
 };
 /// A corpse with nothing in it, the pool's filler.
 pub const EMPTY_CORPSE: CorpseSpec = CorpseSpec {

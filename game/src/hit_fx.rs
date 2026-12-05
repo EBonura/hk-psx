@@ -77,10 +77,10 @@ static mut SEED: u32 = 0x2545_f491;
 /// clip's own are cubic); the last key holds.
 const CRACK_TICKS: u8 = 9;
 const CRACK_KEYS: [(u8, i32); 3] = [(0, 34), (3, 39), (6, 44)];
-/// The crack's light level (128 the texel's own): the GPU's modulation doubles a texel at 255. The original draws the
-/// sprite at full opacity over the scene, so its soft halo reads as solid white where the cooked light, mapped to the
-/// bright palette and dithered, is only grey; doubled, the halo and the sparks come back to white.
-const CRACK_LEVEL: i32 = 255;
+/// The crack's light level, the texel's own (128): the original draws the sprite at full opacity over the scene, and
+/// its light added at 1.0 matches that over the dark (host/ability_art.py cooks it at the size it is drawn, so the
+/// cores stay white and the halo soft without doubling).
+const CRACK_LEVEL: i32 = 128;
 /// `Damage Effect/Hit Crack`'s local position under the Knight, Q16 units.
 const CRACK_Y: i32 = -32768;
 struct Crack {
