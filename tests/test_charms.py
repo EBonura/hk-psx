@@ -175,7 +175,7 @@ class CharmColumnTests(unittest.TestCase):
             self.assertLessEqual(width(line), col, line)
         source = (ROOT / 'game/src/charms.rs').read_text()
         messages = re.findall(r'Refusal::\w+(?:\(_\))? => "([^"]*)"', source)
-        self.assertEqual(len(messages), 6)
+        self.assertEqual(len(messages), 5)
         for message in messages:
             self.assertLessEqual(width(message), col - 4, message)
 

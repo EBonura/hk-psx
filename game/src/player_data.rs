@@ -184,8 +184,11 @@ pub const ELDERBUG_FIRST_CALL: Field = 142;
 pub const OPENING_CREDITS_PLAYED: Field = 143;
 pub const PROMPT_FOCUS: Field = 144;
 pub const PORT_RESPAWN_ON_GROUND: Field = 145;
+/// `slyConvoMapper`: Sly in Room_shop has told of the map shop (his `Conversation Control` `Mapper`), written by his
+/// cooked choice rows (host/npc_dialogue.py), which name it.
+pub const SLY_CONVO_MAPPER: Field = 146;
 
-pub const COUNT: usize = 146;
+pub const COUNT: usize = 147;
 pub const NAMES: [&str; COUNT] = [
     "falseKnightDefeated",
     "falseKnightFirstPlop",
@@ -333,6 +336,7 @@ pub const NAMES: [&str; COUNT] = [
     "openingCreditsPlayed",
     "promptFocus",
     "port.respawnOnGround",
+    "slyConvoMapper",
 ];
 /// A new game's value. Matches what the owners start on: `shop::State::new`'s
 /// five masks and `charms::State::new`'s three notches (checked where both are
@@ -620,7 +624,8 @@ const _: () = {
     assert!(same(NAMES[CURRENT_INV_PANE], "currentInvPane") && MET_SLY_SHOP + 1 == ELDERBUG);
     assert!(same(NAMES[ELDERBUG], "elderbug") && same(NAMES[ELDERBUG_FIRST_CALL], "elderbugFirstCall"));
     assert!(same(NAMES[OPENING_CREDITS_PLAYED], "openingCreditsPlayed") && same(NAMES[PROMPT_FOCUS], "promptFocus"));
-    assert!(same(NAMES[PORT_RESPAWN_ON_GROUND], "port.respawnOnGround") && PORT_RESPAWN_ON_GROUND + 1 == COUNT);
+    assert!(same(NAMES[PORT_RESPAWN_ON_GROUND], "port.respawnOnGround") && PORT_RESPAWN_ON_GROUND + 1 == SLY_CONVO_MAPPER);
+    assert!(same(NAMES[SLY_CONVO_MAPPER], "slyConvoMapper") && SLY_CONVO_MAPPER + 1 == COUNT);
     assert!(same(NAMES[MINER_EARLY], "minerEarly"));
     assert!(same(NAMES[MAP_GREENPATH], "mapGreenpath"));
     assert!(same(NAMES[CORN_CROSSROADS_ENCOUNTERED], "corn_crossroadsEncountered"));

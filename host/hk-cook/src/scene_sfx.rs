@@ -1893,13 +1893,15 @@ pub const EVENTS: &[Event] = &[
         100,
         None,
     ),
+    // Sly in Room_shop: every `Conversation Control` state (`Meet`, `Generic`, `Mapper`, `Store Key`) plays one of
+    // `Sly_talk` to `Sly_talk_05`; only `_03`, the one his rescue already cooks, rides Room_shop's bank too.
     ev(
         "sly_talk_03",
         "sharedassets10.assets",
         38,
         "Sly_talk_03",
         5512,
-        &["scene", "Room_ruinhouse"],
+        &["scene", "Room_ruinhouse", "Room_shop"],
         101,
         None,
     ),
