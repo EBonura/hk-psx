@@ -2141,6 +2141,14 @@ fn fsm3_ready(family: usize, tree: psx_math::Mask64) -> bool {
 #[cfg(feature = "dev-ram-8m")]
 #[no_mangle]
 pub static mut HK_WALKER_TREE_TICKS: u32 = 0;
+/// Rolls a Baldur's tree started (dev builds; tools/walks/walk-roller-tree.walk).
+#[cfg(feature = "dev-ram-8m")]
+#[no_mangle]
+pub static mut HK_ROLLER_TREE_ROLLS: u32 = 0;
+/// Times a Moss Charger's tree came up out of its tuft (dev builds; tools/walks/walk-moss-charger-tree.walk).
+#[cfg(feature = "dev-ram-8m")]
+#[no_mangle]
+pub static mut HK_MC_TREE_EMERGES: u32 = 0;
 /// Birds a critter family's tree sent flying (dev builds; tools/walks/walk-pigeon-tree.walk).
 #[cfg(feature = "dev-ram-8m")]
 #[no_mangle]
@@ -2494,7 +2502,14 @@ fn moss_charger_tree_tick(
     }
     let s = m.controller.start();
     let in_range = overlap(hero_body, [s[0] + range[0], s[1] + range[1], s[0] + range[2], s[1] + range[3]]);
-    Some(t.tick(hk_sim::moss_charger_fsm::Senses { position: pos, hero, in_range, floor, terrain: walker_trees::terrain() }))
+    let step = t.tick(hk_sim::moss_charger_fsm::Senses { position: pos, hero, in_range, floor, terrain: walker_trees::terrain() });
+    if step.play == Some(hk_sim::moss_charger::Clip::Appear) {
+        // SAFETY: as above.
+        unsafe {
+            HK_MC_TREE_EMERGES = HK_MC_TREE_EMERGES.wrapping_add(1);
+        }
+    }
+    Some(step)
 }
 /// `BLOCKED HIT` into a Moss Charger's tree (dev builds), or None when the controller drives it.
 #[cfg(feature = "dev-ram-8m")]
@@ -2574,7 +2589,15 @@ fn baldur_tree_tick(
     let mut senses = baldur_tree_senses(roller, pos, hero, vy, grounded);
     senses.in_alert_range = in_alert_range;
     senses.can_see_hero = can_see_hero;
-    Some(t.tick(senses))
+    let was = t.rolling();
+    let actions = t.tick(senses);
+    if t.rolling() && !was {
+        // SAFETY: as above.
+        unsafe {
+            HK_ROLLER_TREE_ROLLS = HK_ROLLER_TREE_ROLLS.wrapping_add(1);
+        }
+    }
+    Some(actions)
 }
 /// The Recoil component's RECOIL HORIZONTAL into a Baldur's tree (dev builds), or None when the controller drives it.
 #[cfg(feature = "dev-ram-8m")]

@@ -1,0 +1,27 @@
+name walk-moss-walker-tree
+title Fungus1_01's Moss Walkers on their original Moss Walker tree (dev build, host/critter_families.json moss_walker switched on): seated between two buried walkers, they shake out of their tufts and walk, and the Knight fights them, closed loop, no cheat
+max_ticks 12000
+sync poll
+# Needs a dev build (HK_DEV_RAM=8) with the row's "interpreter" set true; on any other build the family runs its controller.
+# f01-moss.mcd is a seeded record (scene 46, region 704, (112, 9.5)) between Moss Walker (117.35, 7.82) and Moss Walker (1)
+# (104.94, 10.58). HK_WALKER_TREE_TICKS counts every tree family's ticks, so the hit is the proof that a walker surfaced.
+card f01-moss.mcd
+wait 300
+press cross
+wait 40
+press cross
+wait until HK_GAME_MODE == 1 timeout 1200
+wait until HK_WALK_READY == 1 timeout 600
+check seated HK_DEATHS == 0 ; HK_CHEATS == 0
+wait 240
+show idle HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS
+loop mw-round until expr u32(HK_ENEMY_KILLS) >= 1 || u32(HK_HEALTH) <= 2 || u32(HK_INPUT_POLLS) >= 2000 max 600 timeout 6000
+  fight 4
+  guard 2
+  wait until HK_WALK_READY == 1 timeout 300
+  wait 4
+end
+wait 60
+show fought HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_ENEMY_KILLS HK_INPUT_POLLS
+# A buried walker is invincible and has no box to strike: a hit means a tree woke one.
+check mw-tree HK_WALKER_TREE_TICKS ge 300 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ENEMY_HITS ge 1

@@ -1,0 +1,28 @@
+name walk-roller-tree
+title Crossroads_ShamanTemple's Roller 6 (14807) on its original Roller tree (dev build, host/critter_families.json baldur switched on): the Knight lands in its Alert Range New, it curls, rolls at him and he fights it, closed loop, no cheat
+max_ticks 12000
+sync poll
+# Needs a dev build (HK_DEV_RAM=8) with the row's "interpreter" set true; on any other build the family runs its controller and
+# HK_ROLLER_TREE_ROLLS stays 0, so the check refuses the walk. roller-mound.mcd is a seeded record (tools/seed_card.py --scene 44
+# --region 656 --x 112 --y 5.39, from mound-spell.mcd): it proves the room's fight, not the way to it. The floor at x 112 (y 4, hk-walkplan)
+# is 6.6 units west of Roller 6 (118.64, 4.69), inside its 21-wide alert box; the Buzzer at (102.87, 10.48) may join in.
+card roller-mound.mcd
+wait 300
+press cross
+wait 40
+press cross
+wait until HK_GAME_MODE == 1 timeout 1200
+wait until HK_WALK_READY == 1 timeout 600
+check seated HK_DEATHS == 0 ; HK_CHEATS == 0
+wait 240
+show idle HK_ROLLER_TREE_ROLLS HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS
+loop roller-round until expr u32(HK_ENEMY_KILLS) >= 1 || u32(HK_HEALTH) <= 2 || u32(HK_INPUT_POLLS) >= 2000 max 600 timeout 6000
+  fight 4
+  guard 2
+  wait until HK_WALK_READY == 1 timeout 300
+  wait 4
+end
+wait 60
+show fought HK_ROLLER_TREE_ROLLS HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_ENEMY_KILLS HK_INPUT_POLLS
+# A roll is the tree's: Idle saw the Knight (CheckAlertRangeByName and CheckCanSeeHero), Start played and Roll R/L began.
+check roller-tree HK_ROLLER_TREE_ROLLS ge 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ENEMY_HITS ge 1
