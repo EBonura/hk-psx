@@ -74,6 +74,12 @@ SWITCH_FSMS = (SWITCH_FSM, 'toll switch')
 TOLL_MACHINE_FSM = 'Toll Machine'
 TOLL_GATE_FSM = 'Toll Gate'
 BONE_GATE_FSM = 'Bone Gate'
+# Scripted gates are read and checked (`scripted_gate_records`) but not admitted to the world yet. The Mound's Bone
+# Gate shuts the floor the Knight wakes on after the spell (x 46) off from the exit; the original's way out runs east
+# through the plank barricade, up the east side and back past the Elder Baldur, and hk-walkplan finds no such path on
+# the port's collision (12-05: from (46.28, 8.39) nothing above y 27, even with every plank and the Baldur's box open),
+# so admitting the gate would trap the Knight. Admit it once that climb is walkable.
+SCRIPTED_GATES_ADMITTED = False
 GATE_FAMILIES = ('Pillar Control', 'Gate', 'Gate Control', 'Mantis Gate', 'Toll Gate', BONE_GATE_FSM)
 # A switch whose reload state destroys its gates sends them no event: this stands in the reload
 # events for that destroy, which is proof enough that the gate is gone on load.
@@ -419,7 +425,7 @@ def tk2d_art(sc):
             found.extend(sc.sid(i) for i, k, t in _components(sc, under) if k == 'tk2dSprite')
     found.extend(toll_art(sc))
     try:
-        scripted = scripted_gate_records(sc)
+        scripted = scripted_gate_records(sc) if SCRIPTED_GATES_ADMITTED else []
     except Refused:
         scripted = []
     for record in scripted:
@@ -764,6 +770,8 @@ def scripted_gate_records(sc):
 def scripted_gate_gids(sc):
     """GameObjects of the scene's scripted gates. A `Bone Gate` is on the Soft Terrain layer (25), which the cook
     bakes only for the gates it is told about (host/cook.py `soft_gates`); its edges are then bound to its bit."""
+    if not SCRIPTED_GATES_ADMITTED:
+        return set()
     try:
         return {int(record['game_object'].split(':')[1]) for record in scripted_gate_records(sc)}
     except Refused:
@@ -865,7 +873,7 @@ def postpack_links(report, source, scenes=None):
             record['gates'][0]['scene_id'] = sid
             pending.append(record)
         try:
-            scripted = scripted_gate_records(sc)
+            scripted = scripted_gate_records(sc) if SCRIPTED_GATES_ADMITTED else []
         except Refused as error:
             scripted = []
             refusals.append({'switch': f'{_file(sc)}:scripted', 'scene': info['scene_name'], 'reason': str(error)})

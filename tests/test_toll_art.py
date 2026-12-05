@@ -80,8 +80,10 @@ class GateRecordTests(unittest.TestCase):
         # `Open Audio` waits 0.7 s and `Open Anim` waits out `Bone Gate Open` (4 frames at 12 fps).
         self.assertEqual(gate['delay_ticks'], 62)
         self.assertEqual(record['hit_delay_ticks'], 0)
-        self.assertEqual(W.scripted_gate_gids(self.mound), {2144})
-        self.assertIn('level76:13919', W.tk2d_art(self.mound))
+        # Read but not admitted until the Mound's way out past the Elder Baldur is walkable (SCRIPTED_GATES_ADMITTED).
+        admitted = W.SCRIPTED_GATES_ADMITTED
+        self.assertEqual(W.scripted_gate_gids(self.mound), {2144} if admitted else set())
+        self.assertEqual('level76:13919' in W.tk2d_art(self.mound), admitted)
         # A bit the nail leaves alone, waiting the gate's own opening.
         report = {'links': [dict(record, scene_id=44, state_index=119)], 'link_observers': []}
         record['gates'][0]['scene_id'] = 44

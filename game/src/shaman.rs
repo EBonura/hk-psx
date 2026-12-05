@@ -487,7 +487,7 @@ mod live {
         let event = me().step(&mut Store, scene, body, eligible, bits);
         // `Open gate`'s OPEN: the Bone Gate plays its opening and its bit is set after it (BONE_GATE_WAIT), the
         // terrain and the drawn gate bound to the bit going with it.
-        if event.open_gate && world.open_scripted_gate(BONE_GATE_ID, BONE_GATE_WAIT) {
+        if event.open_gate && BONE_GATE_ID != usize::MAX && world.open_scripted_gate(BONE_GATE_ID, BONE_GATE_WAIT) {
             unsafe {
                 HK_BONE_GATE_OPENS += 1;
             }
@@ -516,7 +516,7 @@ mod live {
             }
         }
         unsafe {
-            HK_BONE_GATE_OPEN = u32::from(world.broken(BONE_GATE_ID));
+            HK_BONE_GATE_OPEN = u32::from(BONE_GATE_ID != usize::MAX && world.broken(BONE_GATE_ID));
             HK_SHAMAN_STATE = u32::from(state(&Store));
             HK_SHAMAN_TALKS += u32::from(event.opened);
             HK_SPELL_EARNED += u32::from(event.wake);

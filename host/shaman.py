@@ -223,6 +223,10 @@ def _check_corpse(source, sc):
 def bone_gate(regions, scene_id):
     """(state id, ticks) of the Mound's Bone Gate link: the bit shaman.rs sets and the gate's own opening before it."""
     links = [l for l in regions['links'] if l['scene_id'] == scene_id and l.get('family') == GATE]
+    from world_links import SCRIPTED_GATES_ADMITTED
+    if not SCRIPTED_GATES_ADMITTED and not links:
+        # Not admitted yet (host/world_links.py SCRIPTED_GATES_ADMITTED): no bit, and the talk opens nothing.
+        return None, 0
     if len(links) != 1:
         raise ValueError(f'{SCENE} holds {len(links)} {GATE} links (host/world_links.py scripted_gate_records)')
     link = links[0]
@@ -338,7 +342,7 @@ def cook():
              '/// `Open gate`: OPEN to the Bone Gate, then this wait before `Open Gate Dial`.',
              f'pub const GATE_TICKS:u16={round(gate_wait * 60)};',
              '/// The Bone Gate\'s bit (`scene * 128 + state`, host/world_links.py) and the gate\'s own opening before it.',
-             f'pub const BONE_GATE_ID:usize={gate_id};',
+             f'pub const BONE_GATE_ID:usize={"usize::MAX" if gate_id is None else gate_id};',
              f'pub const BONE_GATE_WAIT:u16={gate_ticks};',
              ]
     for name in KEYS:
