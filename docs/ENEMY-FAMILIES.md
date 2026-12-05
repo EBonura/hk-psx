@@ -240,3 +240,21 @@ a volley every few seconds on Attack's trigger frame, TAKE DAMAGE winds it up), 
 
 Not carried: the pitch and one-shots, `Fire Dribble`'s spatter, the Fat Fly's shot speed variable (the volley is the controller's,
 the same 12 on the diagonals).
+
+## Grass Hopper (12-05): a sprite on a child the tree turns
+
+Row `grass_hopper` (Fungus1_23, seven placements; `Grass Hopper (3)` carries a second FSM and is left out) runs `Crazy Hopper`.
+Three pieces are general and any later family can use them:
+
+* `sprite_child`: the tk2dSprite and its animator sit on a child seated on the object (no offset, turn or scale). The recognizer
+  (host/enemy_family.py and its Rust twin) and the bank cook (host/hk-fsm `enemy_family.rs`) read the art from that child, and the
+  family table names the child's entity handle (`Family::art`).
+* Art rotation: SetRotation and Rotate on that child turn the drawn sprite (`Env::art_rotation`), not the body. The caller keeps it
+  (`Senses::art_rotation`, `Out::art_rotation`) and the draw adds it to the object's own turn.
+* The body under gravity reports all four sides (up 1, right 2, down 4, left 8) and the sides it newly touches
+  (`Senses::contacts_enter`), which step `PH_COLLISION_ENTER` before `PH_COLLISION_STAY` (CheckCollisionSideEnter). The authored
+  Rigidbody2D gravity scale is in the family table (`Family::gravity_scale`).
+
+A finite clip that ends between two ticks is now rounded up to the next tick (`Land` is 2 frames at 14 fps), as the critter cook does.
+`walk-grass-hopper-tree` (card grass-hopper.mcd, seeded) counts the landings (`HK_FSM_ACTOR_CONTACTS`). Not presented: the corpse
+(the Death Air and Death Land clips are not bound), the Grass Trail particles and the jump sound; the Damage Flash FSM is inert.
