@@ -13,7 +13,7 @@ press cross
 wait until HK_GAME_MODE == 1 timeout 1200
 wait until HK_WALK_READY == 1 timeout 600
 check seated HK_DEATHS == 0 ; HK_CHEATS == 0
-wait 240
+wait 600
 show idle HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS
 loop mw-round until expr u32(HK_ENEMY_KILLS) >= 1 || u32(HK_HEALTH) <= 2 || u32(HK_INPUT_POLLS) >= 2000 max 600 timeout 6000
   fight 4
