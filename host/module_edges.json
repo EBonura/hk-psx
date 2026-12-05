@@ -560,6 +560,16 @@
     "hk_sim::fat_fly_fsm::FatFlyFsm::die"
   ],
   [
+    "hk_psx::enemies::FsmRuntime::sound",
+    "actor_fsm",
+    "hk_sim::fsm_actor::sound_clip"
+  ],
+  [
+    "hk_psx::enemies::FsmRuntime::sound",
+    "actor_fsm",
+    "hk_sim::fsm_actor::voice_loop"
+  ],
+  [
     "hk_psx::enemies::HatcherRuntime::die",
     "hatcher",
     "hk_sim::hatcher_fsm::HatcherFsm::die"
@@ -653,6 +663,16 @@
     "hk_psx::frame::render",
     "debris",
     "hk_psx::world::fragment_look"
+  ],
+  [
+    "hk_psx::frame::render",
+    "grubfather",
+    "hk_psx::grubfather::live::HomeDraws::draw"
+  ],
+  [
+    "hk_psx::frame::render",
+    "grubfather",
+    "hk_psx::grubfather::live::homes_prepare"
   ],
   [
     "hk_psx::frame::render",

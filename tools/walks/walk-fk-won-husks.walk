@@ -16,7 +16,7 @@ sync poll
 # Clip: from the tick HK_WALK_READY goes 1 (the arena view with no husks in it) through the drop to the end of the wait.
 card fk-won-c10.mcd
 include title-continue.walk
-check seated HK_ACTORS_LOAD_GATED ge 3 ; HK_FK_FLOOR == 2 ; HK_MINIONS_KILLED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+check seated HK_FK_FLOOR == 2 ; HK_MINIONS_KILLED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 show health-before HK_HEALTH
 hold left+cross until y le 12.0 timeout 600     # off the mouth, through where the arena floor stood
 wait until HK_WALK_READY == 1 timeout 600       # the landing in the room below

@@ -1,6 +1,7 @@
 name walk-c03-toll-switch
 title Crossroads_03's toll switch: one nail swing on the switch under the tollbooth, and a second later both Toll Gates are gone
 max_ticks 4000
+sync poll
 # Boots from tools/cards/c03-toll-switch.mcd, a SEEDED record (tools/seed_card.py from secret-c04.mcd): Crossroads_03 on plat_float_07
 # (x 12.04 .. 15.89, top 60.83) at x 15.3 facing left. It proves the switch and the gates, not the journey to them. The switch's trigger
 # box is x 12.45 .. 14.49, y 62.15 .. 63.86 (level39:3180). Its FSM waits 1 s after Hit before it opens Toll Gate and Toll Gate 1, so the

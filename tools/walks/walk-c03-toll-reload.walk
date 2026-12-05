@@ -1,6 +1,7 @@
 name walk-c03-toll-reload
 title Crossroads_03's opened Toll Gates stay gone on a later visit: the switch's PersistentBoolItem is set, so the Knight walks out of the pocket
 max_ticks 3000
+sync poll
 # Boots from tools/cards/c03-toll-opened.mcd, a SEEDED record (tools/seed_card.py from secret-c04.mcd): the same spot as c03-toll-shut.mcd
 # with the switch's persistent item set (1:5:119:1, scene 5, state 119 the link's bit). The gates are destroyed on load (their FSMs'
 # reload state is DestroyObject), so no lever opens this visit. The video frame is the tick x passes 18.6.

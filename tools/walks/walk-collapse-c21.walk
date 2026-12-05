@@ -3,15 +3,15 @@ title Crossroads_21's collapsing floor (collapse small): the Knight walks into i
 max_ticks 6000
 sync poll
 # Seeded, not earned: tools/cards/collapse-c21.mcd (tools/seed_card.py --from-card tools/cards/secret-c21.mcd --scene 18
-# --region 321 --x 24.5 --y 21.99 --facing 1): the Knight on the ledge (`Roof Collider`, top y 20.6, ends x 26.96) left of
+# --region 321 --x 24.5 --y 22.39 --facing 1): the Knight on the ledge (the tilemap's top, y 21, ends x 27; the `Roof Collider` under it tops at 20.6) left of
 # the floor, whose solid box is x 27.0 to 31.15, y 20.49 to 20.92, nothing broken. It proves the floor, not the way to it.
-# The box stands 0.3 proud of the ledge, so he meets its side: `Collision2dEvent` counts any contact.
+# The box tops 0.08 below the ledge, so he walks onto it: `Collision2dEvent` counts any contact.
 # Clip: from the tick HK_COLLAPSE_TOUCHES goes 1 (`Split`: the two planks tilt and drop, `Dust Collapse Small`) to the tick
 # HK_COLLAPSES goes 1, 24 ticks later (`Break`: planks gone, `Pt Rocks`, the shake), then the drop.
 card collapse-c21.mcd
 include title-continue.walk
-check standing HK_COLLAPSE_TOUCHES == 0 ; HK_COLLAPSES == 0 ; x between 24.0 25.0 ; y between 21.7 22.3 ; HK_DEATHS == 0 ; HK_CHEATS == 0
-hold right until HK_COLLAPSE_TOUCHES == 1 timeout 300   # into the floor's side
+check standing HK_COLLAPSE_TOUCHES == 0 ; HK_COLLAPSES == 0 ; x between 24.0 25.0 ; y between 22.1 22.7 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold right until HK_COLLAPSE_TOUCHES == 1 timeout 300   # onto the floor
 check touched HK_COLLAPSES == 0 ; x le 27.5 ; y ge 21.7
 wait until HK_COLLAPSES == 1 timeout 60                 # `Split`'s Wait 0.4
 check broken HK_COLLAPSES == 1 ; HK_COLLAPSE_TOUCHES == 1

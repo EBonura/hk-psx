@@ -5,21 +5,25 @@ sync poll
 # Crossroads_50 `Egg Sac` (level81:4050, docs/EGG_SAC.md): killed, its corpse holds `Death` for 84 ticks (`Spit`) and then
 # plays `Burst`, which frees the shiny host/pickups.py placed on the floor under it (117.71, Rancid Egg, released_by 4050).
 # HK_EGG_RELEASED counts the releases this visit, HK_PICKUPS_TAKEN the pickups taken. A seeded card (tools/seed_card.py
-# from secret-c04.mcd: scene 42, view 608, x 114, facing right): it proves the room, not the journey to it.
+# from secret-c04.mcd: scene 42, view 619, x 114, y 43.39, facing right: on the
+# slab the sac stands on, top y 42): it proves the room, not the journey to it.
 # Still points for frames: the tick HK_EGG_RELEASED turns 1 plus 15 (the egg coming down from the burst), and the tick
 # HK_PICKUPS_TAKEN turns 1 (the item card).
 card egg-sac-c50.mcd
 include title-continue.walk
 wait until HK_WALK_READY == 1 timeout 300
 check start HK_EGG_RELEASED == 0 ; HK_PICKUPS_TAKEN == 0
-loop sac until HK_ENEMY_KILLS ge 1 max 20 timeout 2400
-fight 1 113 121 noheal
+walk 116.0
+hold right until expr i32(HK_PLAYER_FACING) > 0 timeout 20
+loop sac until HK_ENEMY_KILLS ge 1 max 12 timeout 1200
+press square for 2 rest 25
 end
 check no-egg-before-burst HK_EGG_RELEASED == 0
 wait until HK_EGG_RELEASED == 1 timeout 200
 wait 40                                        # the egg comes down along its arc
+loop take until HK_PICKUPS_TAKEN ge 1 max 6 timeout 1800   # the room's Vengefly can knock him off the egg
 walk 117.71
 wait until HK_WALK_READY == 1 timeout 300
-press up rest 20
-wait until HK_PICKUPS_TAKEN == 1 timeout 300
+press up rest 30
+end
 check taken HK_EGG_RELEASED == 1 ; HK_PICKUPS_TAKEN == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
