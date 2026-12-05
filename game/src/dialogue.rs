@@ -161,15 +161,19 @@ static mut NO_ICON: bool = false;
 /// panel closed, the vblanks it has been going plus one.
 static mut LAST_ROWS: u8 = 0;
 static mut CLOSE: u8 = 0;
+/// Frames `prepare` has composed, and the one that last drew a panel.
+static mut FRAME: u32 = 0;
+static mut SEEN_FRAME: u32 = 0;
 /// Vblanks the panel on screen has been up, saturating. A frame draws a new panel's first when the
-/// last frame that drew one is more than four vblanks old (a gameplay frame is two).
+/// frame before it drew none. Counted in frames, not vblanks: a heavy room's frame takes five vblanks
+/// (Fungus1_08), and a vblank limit restarted every pause page there each frame, so its text never faded in.
 fn up_age(kind: u8) -> u8 {
     let now = psx_rt::interrupts::vblank_count();
     unsafe {
-        if now.wrapping_sub(SEEN) > 4 || KIND != kind {
+        if FRAME.wrapping_sub(SEEN_FRAME) > 1 || KIND != kind {
             (OPENED, PAGE.0, KIND) = (now, 0, kind);
         }
-        SEEN = now;
+        (SEEN, SEEN_FRAME) = (now, FRAME);
         AGE = now.wrapping_sub(OPENED).min(255) as u8;
         AGE
     }
@@ -642,6 +646,7 @@ pub fn prepare(
     save_ui: crate::save_ui::Ui,
 ) {
     unsafe {
+        FRAME = FRAME.wrapping_add(1);
         USED = 0;
         BOX_COUNT = 0;
         BACKBOARD_COUNT = 0;

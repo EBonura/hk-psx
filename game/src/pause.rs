@@ -187,6 +187,10 @@ pub struct State {
     pub reset_requested: bool,
     /// Set for the step that confirmed Quit to Menu; the caller takes it.
     pub quit_requested: bool,
+    /// The panes were opened by the inventory button, not the list's Charms row: closing them closes the
+    /// inventory and resumes, as the source's `Inventory Control` does (`Opened` CLOSE, `Can Close?`, `Close`,
+    /// `Regain Control`, `Closed`). Opened from the Charms row, they go back to the list on that row.
+    from_button: bool,
     previous: u16,
 }
 impl State {
@@ -207,6 +211,7 @@ impl State {
             quit_yes: true,
             reset_requested: false,
             quit_requested: false,
+            from_button: false,
             previous: 0,
         }
     }
@@ -273,6 +278,7 @@ impl State {
     pub fn enter_inventory(&mut self, bits: u16, at_bench: bool) {
         self.enter(bits);
         self.row = index_of(Row::Charms);
+        self.from_button = true;
         let pane = if at_bench && pane_owned(PANE_CHARMS) {
             PANE_CHARMS
         } else if pane_owned(remembered()) {
@@ -313,8 +319,8 @@ impl State {
             }
             return false;
         }
-        // Every pane owns every button while it is up, including Circle, so closing it cannot also resume the
-        // game. Circle goes back to the pause list.
+        // Every pane owns every button while it is up, including Circle. Circle closes the inventory: back to the
+        // game when the inventory button opened it, back to the pause list's Charms row when that row did.
         if let Some(pane) = self.pane() {
             let bumper = press & PANE_BUTTONS;
             if bumper != 0 {
@@ -337,6 +343,7 @@ impl State {
                 crate::journal::Step::Close => {
                     self.close_panes();
                     self.row = index_of(Row::Charms);
+                    return self.from_button;
                 }
                 crate::journal::Step::Pane => {
                     let dir = match pane {
@@ -616,8 +623,8 @@ mod tests {
         p.step(0, &mut s);
         p.step(PANE_LEFT, &mut s);
         assert_eq!(p.pane(), Some(PANE_JOURNAL));
-        // Circle goes back to the list, and does not resume.
-        assert!(!tap(&mut p, &mut s, CIRCLE));
+        // Circle closes the inventory the button opened, and resumes.
+        assert!(tap(&mut p, &mut s, CIRCLE));
         assert_eq!(p.pane(), None);
         // At a bench with a charm: the Charms pane.
         unsafe { TEST_OWNED = 0b1111 };

@@ -17,8 +17,7 @@ repeat 2 press down rest 30
 press r1 rest 90
 press r1 rest 90
 press r1 rest 90
-press circle rest 30
-press circle rest 20
+press circle rest 30                             # the inventory closes, the game resumes
 wait until HK_PAUSED == 0 timeout 60
 wait 20
 hold start until HK_PAUSED == 1 timeout 60       # Resume, Options, Controls, Cheats, Charms, Quit to Menu

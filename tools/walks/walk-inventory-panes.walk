@@ -1,5 +1,5 @@
 name walk-inventory-panes
-title The inventory and the pause Options on the Dirtmouth card: Select opens the Inventory pane (the nail, Focus and the Geo at least), its cursor moves, R1 moves pane, Circle goes back to the pause list; Select again opens the remembered pane; the Options page sets Master volume, Camera Shake, HUD and Brightness
+title The inventory and the pause Options on the Dirtmouth card: Select opens the Inventory pane (the nail, Focus and the Geo at least), its cursor moves, R1 moves pane, Circle closes the inventory and resumes (`Inventory Control` CLOSE); Select again opens the remembered pane; the Options page sets Master volume, Camera Shake, HUD and Brightness
 max_ticks 6000
 sync poll
 card town-continue.mcd
@@ -12,13 +12,12 @@ check moved HK_INV_PANE == 1 ; HK_INV_CURSOR == 1
 press r1 rest 5                                    # the next owned pane (back to the Inventory when it is the only one)
 check pane-moved HK_PAUSED == 1 ; HK_INV_PANE >= 1
 press circle rest 5
-check list HK_INV_PANE == 0 ; HK_PAUSED == 1
-press circle rest 5
+check closed HK_INV_PANE == 0
 wait until HK_PAUSED == 0 timeout 60
 wait 10
 hold select until HK_PAUSED == 1 timeout 60
 check remembered HK_INV_PANE >= 1
-repeat 2 press circle rest 5
+press circle rest 5
 wait until HK_PAUSED == 0 timeout 60
 wait 10
 hold start until HK_PAUSED == 1 timeout 60       # Resume, Options, Controls, Cheats, Charms, Quit to Menu

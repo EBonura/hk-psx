@@ -1,5 +1,5 @@
 name walk-clip-map
-title Clip (feat-video.sh, not a gate): the inventory's Map pane: Greenpath's map bought from Cornifer in Fungus1_06, Select opens the Inventory pane, L1 moves back round to the Map pane on Greenpath's rooms, Left shows the other owned area (Dirtmouth's), Circle goes back to the pause list
+title Clip (feat-video.sh, not a gate): the inventory's Map pane: Greenpath's map bought from Cornifer in Fungus1_06, Select opens the Inventory pane, L1 moves back round to the Map pane on Greenpath's rooms, Left shows the other owned area (Dirtmouth's), Circle closes the inventory and resumes
 max_ticks 9000
 sync poll
 # The card and the purchase are walk-greenpath-map's: hasMap, the quill and the bench pin, Greenpath's 12 charted rooms.
@@ -17,9 +17,8 @@ press left rest 100                                # the previous owned area
 check other-area HK_INV_PANE == 4 ; expr u32(HK_MAP_ROOMS_DRAWN) != 12
 press right rest 100
 check greenpath-again HK_MAP_ROOMS_DRAWN == 12
-press circle rest 30
-check list HK_INV_PANE == 0 ; HK_PAUSED == 1
-press circle rest 5
+press circle rest 30                                 # `Inventory Control` CLOSE: the inventory closes, the game resumes
+check inventory-closed HK_INV_PANE == 0
 wait until HK_PAUSED == 0 timeout 60
 wait 30
 check end HK_PAUSED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0

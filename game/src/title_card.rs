@@ -121,10 +121,15 @@ fn show(title: u8, style: Style, delay: u16) {
         HK_TITLE_CARD = title as u32 + 1;
     }
 }
-/// A scene became current (gate, respawn or load).
+/// A scene became current (gate, respawn or load). `Area Title Control`'s global `LEVEL LOADED` goes to
+/// `Destroy`, so an area card still up from the last scene is gone, in a shop or any other room; a boss's or
+/// an item's card is not that FSM's and goes its own way.
 pub fn enter_scene(scene: usize) {
     let s = state();
     s.armed = None;
+    if matches!(s.style, Style::Area | Style::Seen) {
+        s.showing = NONE;
+    }
     if let Some(i) = AREAS.iter().position(|a| a.scene as usize == scene) {
         if AREAS[i].sub_area || area_id(AREAS[i].title) != current_area() {
             s.armed = Some(i);

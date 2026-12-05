@@ -37,6 +37,6 @@ check journal-pane HK_JOURNAL_OPEN == 1 ; HK_JOURNAL_LISTED == 2 ; HK_JOURNAL_PA
 wait 20
 press r1 rest 10
 check charm-board-again HK_JOURNAL_OPEN == 0 ; HK_PAUSED == 1
-repeat 2 press circle rest 5                   # the board, then the pause list
+press circle rest 5                            # the board closes the inventory: back to the game
 wait until HK_PAUSED == 0 timeout 60
 check end HK_HUNTER_TALKS == 2 ; HK_DEATHS == 0 ; HK_CHEATS == 0
