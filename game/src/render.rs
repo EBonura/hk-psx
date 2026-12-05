@@ -310,7 +310,28 @@ pub static mut HK_FLASH_SKIPPED: u32 = 0;
 // A count of255 means the legacy pack has no precomputed alpha cover.
 // init fills every active entry before drawing; zero initialization keeps this
 // working storage out of the EXE's on-disc data payload.
+#[cfg(not(feature = "dev-ram-8m"))]
 static mut COVERS: [[u8; 20]; MAX_TEXTURES] = [[0; 20]; MAX_TEXTURES];
+// A dev 8 MiB build (host/dev_ram.py high_buffers) links the alpha covers at an absolute address above 2 MiB: a
+// CPU-only table whose every active entry a scene load writes before any draw reads it.
+#[cfg(feature = "dev-ram-8m")]
+unsafe extern "C" {
+    #[link_name = "HK_RENDER_COVERS"]
+    static mut COVERS: [[u8; 20]; MAX_TEXTURES];
+}
+/// The alpha covers; a resident call in a dev 8 MiB build for the reason `templates` gives.
+#[cfg(feature = "dev-ram-8m")]
+#[inline(never)]
+fn covers() -> &'static mut [[u8; 20]; MAX_TEXTURES] {
+    // SAFETY: single-threaded guest; the linker gives HK_RENDER_COVERS its own range (host/dev_ram.py).
+    unsafe { &mut *(&raw mut COVERS) }
+}
+#[cfg(not(feature = "dev-ram-8m"))]
+#[inline(always)]
+fn covers() -> &'static mut [[u8; 20]; MAX_TEXTURES] {
+    // SAFETY: single-threaded guest.
+    unsafe { &mut *(&raw mut COVERS) }
+}
 // One entry per admitted draw. Geometry spans may change by one pixel with camera
 // rounding; the entry key captures both signed spans and the texture identity.
 #[cfg(not(feature = "dev-ram-8m"))]
@@ -495,9 +516,9 @@ pub fn init(
                     SOLID_TEXTURES[i / 32] |= 1 << (i % 32);
                 }
                 if let Some(cover) = room.alpha_cover(t) {
-                    COVERS[i].copy_from_slice(cover);
+                    covers()[i].copy_from_slice(cover);
                 } else {
-                    COVERS[i] = [255; 20];
+                    covers()[i] = [255; 20];
                 }
                 if t.is_streamed() {
                     STREAMED[i / 32] |= 1 << (i % 32);
@@ -662,7 +683,7 @@ fn derive_draw(d: &Draw) -> u16 {
         let mut flags = u8::from(d.front != 0) * FRONT
             | u8::from(scenery_geometry::legal_extent_q8(&d.xy)) * LEGAL_EXTENT
             | u8::from(d.black == 1) * BLACK_AVERAGE;
-        let cover = &COVERS[texture];
+        let cover = &covers()[texture];
         if cover[0] == 0 {
             return bounds | ((flags | EMPTY_TEXTURE) as u16) << 8;
         }
@@ -2254,7 +2275,7 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
                         d.texture() as u16,
                         uv.w,
                         uv.h,
-                        &COVERS[d.texture()],
+                        &covers()[d.texture()],
                         &mut *(&raw mut SCISSOR_SECONDARY),
                         out,
                     ) {
