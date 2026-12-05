@@ -6,7 +6,8 @@
 //! floor is hit in turn, and he ends two or three floors lower, on a floor no block of the loop names (2026-12-01: after
 //! d31a-h009 he fell from y 34.39 to 23.31 and, in that floor's recovery, on to 11.39, where the loop walked into a wall).
 //! Every floor the chain has stood on before the hop is a floor such a fall can end on, and the room's own search finds
-//! the way up from it. The blocks are ordered from the highest floor down, so a fall in the middle of one recovery is met
+//! the way up from it. So is every floor a fall from near the take-off reaches (`fall_floors`), whether or not the chain
+//! stood on it. The blocks are ordered from the highest floor down, so a fall in the middle of one recovery is met
 //! by the block of the floor it ends on in the same pass. A loop whose new recoveries are long gets their ticks added to
 //! its time limit.
 
@@ -60,6 +61,34 @@ fn closing(lines: &[String], open: usize) -> Result<usize, String> {
         }
     }
     Err(format!("line {}: block never closed", open + 1))
+}
+
+/// How far either side of a take-off a knock-off is looked for (a hit's recoil and the drift of the fall), and the step
+/// of the samples across it, world units.
+const FALL_REACH: f64 = 6.0;
+const FALL_STEP: f64 = 0.5;
+const FALL_WIDTH: f64 = 0.8;
+
+/// Every floor a fall from near a take-off can end on: the first floor under each sample across FALL_REACH either side
+/// of `x` at the take-off's height, then, again and again, the first floor under each end of a floor found. A knock-off
+/// in Fungus1_31's 31b dropped the Knight from d31b-h010 to the floor at y 58.39, which neither the chain nor
+/// `hop::misses` names (kdfix disc 7e9c1c65a85e, 12-05), and its loop had no way back.
+fn fall_floors(edges: &[Edge], home: &Floor, x: f64) -> Vec<Floor> {
+    let mut found: Vec<Floor> = Vec::new();
+    let samples = (2.0 * FALL_REACH / FALL_STEP) as i32;
+    let mut queue: Vec<(f64, f64)> = (0..=samples).map(|i| (x - FALL_REACH + f64::from(i) * FALL_STEP, home.y)).collect();
+    while let Some((sx, sy)) = queue.pop() {
+        let Ok(on) = standing(edges, sx, sy) else { continue };
+        let floor = Floor::of(edges, on);
+        // A sliver narrower than FALL_WIDTH is a wall's corner or a slope's step the fall brushed, not a floor he stays on.
+        if floor.y > home.y - 0.3 || floor.hi - floor.lo < FALL_WIDTH || found.iter().any(|f| same(f, (floor.y, floor.lo, floor.hi))) {
+            continue;
+        }
+        queue.push((floor.lo - 0.6, floor.y));
+        queue.push((floor.hi + 0.6, floor.y));
+        found.push(floor);
+    }
+    found
 }
 
 /// The recovery blocks a fragment's loop gains: (block lines, its floor's y, ticks of the way back).
@@ -165,7 +194,15 @@ fn rewrite(edges: &[Edge], name: &str, block: &[String], home: Option<Floor>, la
     let Ok(stand) = standing(edges, x, home.y) else { return Ok(block.to_vec()) };
     let home = Floor::of(edges, stand);
     let known: Vec<(f64, f64, f64)> = body.iter().filter_map(|l| if l.starts_with("if ") { block_floor(l) } else { None }).collect();
-    for floor in chain {
+    let falls = fall_floors(edges, &home, x);
+    let mut floors: Vec<(Floor, &str)> = chain.iter().map(|f| (*f, "a chain floor")).collect();
+    for f in falls {
+        if !floors.iter().any(|(g, _)| same(g, (f.y, f.lo, f.hi))) {
+            floors.push((f, "a fall floor"));
+        }
+    }
+    for (floor, kind) in &floors {
+        let floor = &*floor;
         let covered = same(floor, (home.y, home.lo, home.hi))
             || landing.is_some_and(|t| same(floor, (t.y, t.lo, t.hi)))
             || known.iter().any(|k| same(floor, *k));
@@ -181,12 +218,12 @@ fn rewrite(edges: &[Edge], name: &str, block: &[String], home: Option<Floor>, la
             plan
         });
         let Some(plan) = found else {
-            eprintln!("{name}: no way back from the chain floor at y {:.2} (x {:.1} to {:.1})", floor.y, floor.lo, floor.hi);
+            eprintln!("{name}: no way back from {kind} at y {:.2} (x {:.1} to {:.1})", floor.y, floor.lo, floor.hi);
             continue;
         };
         let q = |v: f64| (v * 65536.0).round() as i64;
         let mut lines = vec![format!(
-            "if expr {}   # {name}: back from the floor at y {:.2} (x {:.1} to {:.1}), a chain floor",
+            "if expr {}   # {name}: back from the floor at y {:.2} (x {:.1} to {:.1}), {kind}",
             floor.expr(&q),
             floor.y,
             floor.lo,
