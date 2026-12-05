@@ -253,7 +253,7 @@ const AUDIO_CLIP: i32 = 83;
 
 /// The AudioClips the trees of `fsms` name in their actions' object parameters (the unity and fsm object lists the v3 cook
 /// turns into `obj:file:path` strings), with their names, sorted and without repeats.
-fn named_clips(sc: &Scene, fsms: &[(i64, Value)]) -> Result<Vec<(String, String)>> {
+pub(crate) fn named_clips(sc: &Scene, fsms: &[(i64, Value)]) -> Result<Vec<(String, String)>> {
     let mut out = Vec::new();
     for (_, fsm) in fsms {
         for state in fsm.get("states").and_then(Value::list).unwrap_or_default() {

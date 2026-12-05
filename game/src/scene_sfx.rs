@@ -342,8 +342,9 @@ const WATER_DRIP: [u8; 4] = [WATER_DRIP_1, WATER_DRIP_2, WATER_DRIP_3, WATER_DRI
 static mut TABLE_RANDOM: u32 = 0x5446_424c;
 /// One clip of `table` the resident bank holds, at random, at its gain scaled by what `rolloff`
 /// leaves of a source at `at` (Q16 world) from the camera. Silent beyond the rolloff, and when the
-/// bank holds none of them (the scene had no room: refused at cook time).
-fn play_one_of(table: &[u8], at: [i32; 2], rolloff: hk_sim::fixed::Rolloff) {
+/// bank holds none of them (the scene had no room: refused at cook time). The clip's pitch is
+/// scaled by `scale` / 4096.
+fn play_one_of(table: &[u8], at: [i32; 2], rolloff: hk_sim::fixed::Rolloff, scale: u32) {
     let current = unsafe { CURRENT };
     if current == NONE {
         return;
@@ -370,6 +371,7 @@ fn play_one_of(table: &[u8], at: [i32; 2], rolloff: hk_sim::fixed::Rolloff) {
     };
     if let Some((address, rate, gain, pitch, bytes)) = lookup(event) {
         let gain = (i32::from(gain) * level / 4096) as i16;
+        let pitch = (pitch as u32 * scale / 4096).min(0x3fff) as u16;
         if let Some(claim) = audio::pool_play(weight(event), (address, rate, gain), Some(pitch), bytes) {
             remember(claim);
         }
@@ -377,15 +379,15 @@ fn play_one_of(table: &[u8], at: [i32; 2], rolloff: hk_sim::fixed::Rolloff) {
 }
 /// A grass patch at `at` was cut (`GrassBehaviour.CutReact`).
 pub fn grass_cut(at: [i32; 2]) {
-    play_one_of(&GRASS_CUT, at, hk_sim::fixed::GRASS_ROLLOFF);
+    play_one_of(&GRASS_CUT, at, hk_sim::fixed::GRASS_ROLLOFF, 4096);
 }
 /// A breaker corpse at `at` smashed on landing (`Corpse.Smash`).
 pub fn corpse_smash(at: [i32; 2]) {
-    play_one_of(&SPLAT, at, hk_sim::fixed::ACTOR_ROLLOFF);
+    play_one_of(&SPLAT, at, hk_sim::fixed::ACTOR_ROLLOFF, 4096);
 }
 /// A water drip at `at` hit the ground (`WaterDrip`'s impact).
 pub fn drip(at: [i32; 2]) {
-    play_one_of(&WATER_DRIP, at, hk_sim::fixed::ACTOR_ROLLOFF);
+    play_one_of(&WATER_DRIP, at, hk_sim::fixed::ACTOR_ROLLOFF, 4096);
 }
 /// The nail struck terrain (`HeroController.CheckForTerrainThunk`): the impact effect's
 /// AudioSource is 2D (no rolloff) and `AudioSourcePitchRandomizer` picks its pitch in 0.75 to 1.25.
@@ -406,7 +408,7 @@ fn play_random_pitch(event: u8, low: u32, span: u32) {
 /// the audio actor at the switch). The gate it opens plays its own sounds on its way open
 /// (`SWITCH_SOUNDS`), timed from now.
 pub fn gate_switch(at: [i32; 2]) {
-    play_one_of(&[SWITCH_GATE_SWITCH], at, hk_sim::fixed::ACTOR_ROLLOFF);
+    play_one_of(&[SWITCH_GATE_SWITCH], at, hk_sim::fixed::ACTOR_ROLLOFF, 4096);
     unsafe {
         SWITCH_CLOCK = 0;
     }
@@ -414,7 +416,7 @@ pub fn gate_switch(at: [i32; 2]) {
 /// A vine platform's `Vine` at `at` was cut (`VinePlatformCut.Cut`: PlayOneShot of `cutSound` on
 /// the platform's AudioSource, whose rolloff is the actor curve).
 pub fn vine_cut(at: [i32; 2]) {
-    play_one_of(&[VINE_PLAT_CUT], at, hk_sim::fixed::ACTOR_ROLLOFF);
+    play_one_of(&[VINE_PLAT_CUT], at, hk_sim::fixed::ACTOR_ROLLOFF, 4096);
 }
 /// Ticks left before a TinkEffect answers again (`repeatDelay`, 0.25 s), one for the port's
 /// TinkEffect surfaces together rather than one per object.
@@ -431,7 +433,7 @@ pub fn tick() {
             SWITCH_CLOCK += 1;
             for &(scene, event, tick, at) in SWITCH_SOUNDS {
                 if tick == SWITCH_CLOCK && scene as usize == CURRENT {
-                    play_one_of(&[event], at, hk_sim::fixed::ACTOR_ROLLOFF);
+                    play_one_of(&[event], at, hk_sim::fixed::ACTOR_ROLLOFF, 4096);
                 }
             }
         }
@@ -440,7 +442,7 @@ pub fn tick() {
 /// Armour turned the nail at `at`: the `Block Hit` prefab's AudioSource (`sword_hit_reject`,
 /// the actor curve). `HealthManager.Invincible` spawns it on every blocked hit.
 pub fn nail_reject(at: [i32; 2]) {
-    play_one_of(&[NAIL_REJECT], at, hk_sim::fixed::ACTOR_ROLLOFF);
+    play_one_of(&[NAIL_REJECT], at, hk_sim::fixed::ACTOR_ROLLOFF, 4096);
 }
 /// A TinkEffect answered the nail (`Block Hit v2`, the same clip), at most once per 15 ticks.
 /// `TinkEffect.OnTriggerEnter2D` sets the spawned effect's pitch in 0.85 to 1.15. It spawns the
@@ -644,11 +646,25 @@ pub fn frame_loops(camera: (i32, i32), myla: Option<[i32; 2]>) {
 /// One of `table`'s clips the bank holds, at random, from a source at `at` (the actor rolloff).
 #[inline(never)]
 pub fn play_any_at(table: &[u8], at: [i32; 2]) {
-    play_one_of(table, at, hk_sim::fixed::ACTOR_ROLLOFF);
+    play_one_of(table, at, hk_sim::fixed::ACTOR_ROLLOFF, 4096);
 }
 /// One clip from a source at `at`.
 pub fn play_at(event: u8, at: [i32; 2]) {
     play_any_at(core::slice::from_ref(&event), at);
+}
+/// One clip from a source at `at` (the actor rolloff), its pitch scaled by a draw in [`low`, `high`]
+/// (/ 4096; equal for a fixed pitch): an FSM one-shot whose player draws its pitch in a range
+/// (AudioPlayerOneShot's Random.Range(pitchMin, pitchMax)), or one on a source whose pitch was set.
+#[inline(never)]
+pub fn play_at_pitch(event: u8, at: [i32; 2], low: u32, high: u32) {
+    let mut scale = low;
+    if high > low {
+        unsafe {
+            TABLE_RANDOM = NrLcg::step(TABLE_RANDOM);
+            scale += psx_math::WideU::mul(TABLE_RANDOM, high - low + 1).high();
+        }
+    }
+    play_one_of(core::slice::from_ref(&event), at, hk_sim::fixed::ACTOR_ROLLOFF, scale);
 }
 /// A clip of `table` the bank holds, at random, at full level (a voice in the conversation box); nothing, and no
 /// miss counted, where the bank holds none of them.
@@ -656,7 +672,7 @@ pub fn play_at(event: u8, at: [i32; 2]) {
 pub fn voice(table: &[u8]) {
     if table.iter().any(|&e| resident(e)) {
         let (cx, cy) = unsafe { (crate::camera::HK_CAMERA_X, crate::camera::HK_CAMERA_Y) };
-        play_one_of(table, [cx, cy], hk_sim::fixed::ACTOR_ROLLOFF);
+        play_one_of(table, [cx, cy], hk_sim::fixed::ACTOR_ROLLOFF, 4096);
     }
 }
 /// `voice` with a single clip. Module code calls this rather than `voice(&[clip])`: a one-entry

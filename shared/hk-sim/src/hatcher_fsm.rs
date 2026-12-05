@@ -23,10 +23,13 @@
 //! transform's, which a returning child joins at the end); a `Fire` that finds the cage empty after another Hatcher took the
 //! last baby re-sends the child it drew last time in the original, and here asks for a release the caller cannot answer;
 //! SPAWN reaches the baby a tick after the Hatcher's `Fire` (its entry ChaseObject step reads the hero then); the flings of
-//! `Fire` and `Death`, the one-shot and the pitch, `flyer_receive_direction_msg` (not part of either tree, as for the
-//! controller).
-use crate::critter_family::{fixed_steps, CritterFamily};
-use crate::fsm3::{Block, Env, Tree, DIRTY_FACING, DIRTY_VEL, ORDER_POS_X, ORDER_POS_Y, ORDER_VEL_X, ORDER_VEL_Y, PH_ENTER, PH_FIXED, PH_UPDATE};
+//! `Fire` and `Death`, the pitch `Distance Fly` sets on the Hatcher's own (looping) source, `flyer_receive_direction_msg`
+//! (not part of either tree, as for the controller).
+//!
+//! `Fire`'s AudioPlayerOneShot comes back as `Action::Sound`: the clip's name (`CritterFamily::sounds`) and the player's
+//! pitch range (0.85 to 1.15), which the caller draws in.
+use crate::critter_family::{fixed_steps, pitch_q12, CritterFamily};
+use crate::fsm3::{Block, Env, Tree, DIRTY_FACING, DIRTY_VEL, ORDER_POS_X, ORDER_POS_Y, ORDER_VEL_X, ORDER_VEL_Y, PH_ENTER, PH_FIXED, PH_UPDATE, SOUND_STARTLE};
 use crate::hatcher::{Action, Actions, BabyAction, BabyActions, BabyPhase, Clip, Phase};
 use hk_format::fsm3::{Bank, NONE8};
 
@@ -229,6 +232,11 @@ impl HatcherFsm {
             ];
             out.push(Action::Release { position, velocity });
         }
+        if env.sound & SOUND_STARTLE != 0 {
+            if let Some(clip) = family.sound(env.player_clip) {
+                out.push(Action::Sound(clip, [pitch_q12(env.player_pitch[0]), pitch_q12(env.player_pitch[1])]));
+            }
+        }
         out
     }
 }
@@ -417,6 +425,30 @@ mod tests {
             // Spawn Y is the Hatcher's y less one unit (its position as Fire was entered).
             assert!(position[1] < pos[1] + 20 * ONE);
         }
+    }
+
+    #[test]
+    fn each_release_plays_the_give_birth_one_shot_at_a_drawn_pitch() {
+        let mut h = hatcher();
+        let mut pos = [30 * ONE, 30 * ONE];
+        let (mut releases, mut sounds) = (0, 0);
+        for _ in 0..1200 {
+            let acts = h.tick(senses(pos, true, 5));
+            let released = acts.iter().any(|a| matches!(a, Action::Release { .. }));
+            for a in acts.iter() {
+                if let Action::Sound(clip, pitch) = a {
+                    // `Fire`'s AudioPlayerOneShot: hatcher_give_birth, pitchMin 0.85, pitchMax 1.15.
+                    assert_eq!((clip, pitch), ("hatcher_give_birth", [3481, 4710]));
+                    assert!(released, "the one-shot comes with the release, in Fire's entry");
+                    sounds += 1;
+                }
+            }
+            releases += u32::from(released);
+            let v = h.velocity();
+            pos = [pos[0] + v[0] / 60, pos[1] + v[1] / 60];
+        }
+        assert!(releases > 0);
+        assert_eq!(sounds, releases);
     }
 
     #[test]
