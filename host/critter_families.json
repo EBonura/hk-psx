@@ -239,7 +239,7 @@
         "Turn"
       ],
       "trigger_on": "Wake Range",
-      "interpreter": false
+      "interpreter": true
     },
     {
       "name": "baldur",
@@ -265,6 +265,6 @@
       "trigger_on": null,
       "interpreter": true
     },
-    {"name": "moss_charger", "kind": "MossCharger", "table": "moss_charger", "fsms": [{"on": "", "name": "Mossy Control"}], "clips": ["Appear", "Charge", "Disappear", "Stun", "Get Up", "TurnRun", "Escape"], "events": ["TAKE DAMAGE", "BLOCKED HIT"], "states": ["Hidden", "Charge", "Run L", "Run R", "In Air"], "trigger_on": null, "interpreter": false}
+    {"name": "moss_charger", "kind": "MossCharger", "table": "moss_charger", "fsms": [{"on": "", "name": "Mossy Control"}], "clips": ["Appear", "Charge", "Disappear", "Stun", "Get Up", "TurnRun", "Escape"], "events": ["TAKE DAMAGE", "BLOCKED HIT"], "states": ["Hidden", "Charge", "Run L", "Run R", "In Air"], "trigger_on": null, "interpreter": true}
   ]
 }
