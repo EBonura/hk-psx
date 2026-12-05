@@ -605,15 +605,19 @@ fn spawn_low(command: &mut Command) -> std::io::Result<Child> {
 /// is empty: the interpreter may exit first and leave cargo and rustc behind.
 fn stop_group(mut child: Child) {
     let group = child.id() as i32;
-    drain(group);
+    let reaped = drain(group, true);
     // Untracked at once: the group is empty, so its id may be reused, and a signal handler must
     // never send it anything now.
     untrack(group);
-    // `drain` has reaped it already; this only settles `child`.
-    let _ = child.wait();
+    // A reaped leader's pid may already be another child's, so it is never waited on again. One
+    // `drain` could not stop is left running rather than waited on for good.
+    if !reaped {
+        let _ = child.try_wait();
+    }
 }
 
-/// The process group of the prelink running now, 0 for none: what a signal that ends the driver
+/// The process group of the prelink running now, 0 for none, negated once its leader is reaped
+/// (its pid is then no longer this process's child to wait on): what a signal that ends the driver
 /// stops first. Its own group never sees the terminal's SIGINT, and a driver ended by a signal runs
 /// no `Drop`.
 static RUNNING: AtomicI32 = AtomicI32::new(0);
@@ -624,7 +628,9 @@ fn track(group: i32) {
 
 /// Forget `group`, and only `group`: a later prelink's stays tracked.
 fn untrack(group: i32) {
-    let _ = RUNNING.compare_exchange(group, 0, Ordering::SeqCst, Ordering::SeqCst);
+    for tracked in [group, -group] {
+        let _ = RUNNING.compare_exchange(tracked, 0, Ordering::SeqCst, Ordering::SeqCst);
+    }
 }
 
 /// On SIGINT, SIGTERM or SIGHUP, stop the running prelink's group before the driver ends as the
@@ -661,45 +667,58 @@ extern "C" fn on_signal(signal: libc::c_int) {
 /// Stop the tracked group, if any (async-signal-safe: an atomic, kill, waitpid and nanosleep).
 fn stop_tracked() {
     let group = RUNNING.swap(0, Ordering::SeqCst);
-    if group > 0 {
-        drain(group);
+    if group != 0 {
+        drain(group.abs(), group > 0);
     }
 }
 
 /// Signal process group `group` until it is empty: SIGTERM, up to five seconds, SIGKILL, up to two
 /// more. The group is checked right before each signal and the loop ends the first time it is
-/// empty, so nothing is ever sent to the id once the system may hand it to another group.
-/// Async-signal-safe.
-fn drain(group: i32) {
+/// empty, so nothing is ever sent to the id once the system may hand it to another group. `own` is
+/// whether the leader is this process's unreaped child; a group of another run's is never waited
+/// on. Returns whether the leader is no longer to be waited on (reaped here, by another thread, or
+/// never this process's). Async-signal-safe.
+fn drain(group: i32, own: bool) -> bool {
+    let mut leader = own;
     let pause = || {
         let tenth = libc::timespec { tv_sec: 0, tv_nsec: 100_000_000 };
         // SAFETY: nanosleep(2) reads a valid timespec.
         unsafe { libc::nanosleep(&tenth, std::ptr::null_mut()) };
     };
     for (signal, tenths) in [(libc::SIGTERM, 50), (libc::SIGKILL, 20)] {
-        if gone(group) {
-            return;
+        if gone(group, &mut leader) {
+            return true;
         }
         // SAFETY: kill(2) on a process group the caller has checked is the prelink's, and that
         // still has a process.
         unsafe { libc::kill(-group, signal) };
         for _ in 0..tenths {
             pause();
-            if gone(group) {
-                return;
+            if gone(group, &mut leader) {
+                return true;
             }
         }
     }
+    !leader
 }
 
-/// Whether process group `group` has no process left. The leader is reaped first if it is this
-/// process's exited child, so a zombie never keeps the group alive. Only ESRCH counts as empty: a
-/// group that refuses the probe (EPERM) still exists. Async-signal-safe.
-fn gone(group: i32) -> bool {
-    // SAFETY: waitpid(2) with WNOHANG reaps the leader only if it is this process's exited child;
-    // kill(2) with signal 0 only asks whether the group still has a process.
+/// Whether process group `group` has no process left. While `leader` is set, the leader is this
+/// process's unreaped child and is reaped first if it has exited, so a zombie never keeps the group
+/// alive; once waitpid returns it or ECHILD, `leader` is cleared and the pid, which the system may
+/// hand to another of this process's children, is never waited on again (the tracked group is
+/// marked reaped for a signal handler). Only ESRCH counts as empty: a group that refuses the probe
+/// (EPERM) still exists. Async-signal-safe.
+fn gone(group: i32, leader: &mut bool) -> bool {
+    // SAFETY: waitpid(2) with WNOHANG on a pid this process has not yet reaped; kill(2) with
+    // signal 0 only asks whether the group still has a process.
     unsafe {
-        libc::waitpid(group, std::ptr::null_mut(), libc::WNOHANG);
+        if *leader {
+            let status = libc::waitpid(group, std::ptr::null_mut(), libc::WNOHANG);
+            if status == group || (status == -1 && *libc::__error() == libc::ECHILD) {
+                *leader = false;
+                let _ = RUNNING.compare_exchange(group, -group, Ordering::SeqCst, Ordering::SeqCst);
+            }
+        }
         libc::kill(-group, 0) != 0 && *libc::__error() == libc::ESRCH
     }
 }
@@ -720,7 +739,8 @@ fn stop_leftover(dir: &Path) {
         return;
     }
     note(&format!("stopping a leftover prelink (process group {group})"));
-    drain(group);
+    // Another run's group: its leader is not this process's child and is never waited on.
+    drain(group, false);
 }
 
 /// Whether a `ps -o pgid=,command=` listing has a process in `group` whose command names `needle`.
@@ -862,11 +882,18 @@ fn sync(src: &Path, dst: &Path, rel: &str) -> Result<usize> {
     // `skip_reason` has checked that the volume clones; a file that still cannot be cloned (one on
     // another volume mounted inside the checkout) is copied on its own.
     crate::cook_store::clone_file(src, dst)?;
-    // clonefile keeps the source's times; a fallback copy does not.
-    if std::fs::metadata(dst)?.modified()? != meta.modified()? {
-        std::fs::File::options().write(true).open(dst)?.set_modified(meta.modified()?)?;
-    }
+    keep_time(dst, meta.modified()?)?;
     Ok(1)
+}
+
+/// Give `dst` the modification time `when`: clonefile keeps the source's times, a fallback copy
+/// does not. The copy keeps the source's mode, which may be read-only (the cook store's 0444), so
+/// the time is set through a read-only handle, which futimens(2) allows the file's owner.
+fn keep_time(dst: &Path, when: std::time::SystemTime) -> Result<()> {
+    if std::fs::metadata(dst)?.modified()? != when {
+        std::fs::File::open(dst)?.set_modified(when)?;
+    }
+    Ok(())
 }
 
 fn remove(path: &Path) -> Result<()> {
@@ -1109,10 +1136,14 @@ mod tests {
         let mut leftover = spawn_low(Command::new("python3").arg(&script)).unwrap();
         let mut unrelated = spawn_low(Command::new("python3").arg(&other)).unwrap();
         assert!(shows(leftover.id(), &script) && shows(unrelated.id(), &other));
-        std::fs::write(root.join("run.pid"), leftover.id().to_string()).unwrap();
+        let group = leftover.id() as i32;
+        std::fs::write(root.join("run.pid"), group.to_string()).unwrap();
+        // A real leftover is another run's, reaped by its own parent: stop_leftover never waits
+        // on it, so a thread stands in for that parent.
+        let parent = std::thread::spawn(move || leftover.wait());
         stop_leftover(&root);
-        let _ = leftover.wait();
-        assert!(group_gone(leftover.id() as i32));
+        let _ = parent.join();
+        assert!(group_gone(group));
         assert!(!root.join("run.pid").exists());
         // A pid that is not this tree's prelink is left alone, and a corrupt pidfile is dropped.
         std::fs::write(root.join("run.pid"), unrelated.id().to_string()).unwrap();
@@ -1177,17 +1208,46 @@ mod tests {
         let mut child = spawn_low(Command::new("sh").args(["-c", "sleep 60 & exit 0"])).unwrap();
         let group = child.id() as i32;
         std::thread::sleep(std::time::Duration::from_millis(200));
-        assert!(!gone(group), "the sleep keeps the group alive after its leader exits");
+        assert!(!gone(group, &mut true), "the sleep keeps the group alive after its leader exits");
         stop_group(child);
-        assert!(gone(group));
+        assert!(gone(group, &mut false));
         // An exited leader left unreaped (a zombie) does not keep its empty group alive.
         let child = spawn_low(&mut Command::new("true")).unwrap();
         let group = child.id() as i32;
         std::thread::sleep(std::time::Duration::from_millis(200));
-        assert!(gone(group), "the zombie leader is reaped and the group is empty");
+        let mut leader = true;
+        assert!(gone(group, &mut leader), "the zombie leader is reaped and the group is empty");
+        assert!(!leader, "a reaped leader is not waited on again");
         let started = Instant::now();
         stop_group(child);
         assert!(started.elapsed().as_millis() < 100, "an empty group is not waited on");
+    }
+
+    #[test]
+    fn a_group_not_our_own_is_never_reaped() {
+        let mut child = spawn_low(&mut Command::new("true")).unwrap();
+        let group = child.id() as i32;
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!gone(group, &mut false), "the unreaped zombie still holds the group");
+        assert!(child.try_wait().unwrap().is_some(), "the exit status is still this process's to collect");
+    }
+
+    #[test]
+    fn a_fallback_copy_of_a_read_only_file_keeps_its_time() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp("keep-time");
+        let src = dir.join("src.bin");
+        write(&src, "cooked");
+        let when = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        std::fs::File::options().write(true).open(&src).unwrap().set_modified(when).unwrap();
+        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o444)).unwrap();
+        // What the fallback does: a plain copy, which keeps the mode and not the time.
+        let dst = dir.join("dst.bin");
+        std::fs::copy(&src, &dst).unwrap();
+        assert_eq!(std::fs::metadata(&dst).unwrap().permissions().mode() & 0o777, 0o444);
+        keep_time(&dst, when).unwrap();
+        assert_eq!(std::fs::metadata(&dst).unwrap().modified().unwrap(), when);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
