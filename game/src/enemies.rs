@@ -8361,6 +8361,14 @@ impl EnemyWorld {
             let available = near
                 && terrain_region.scene == region.scene
                 && crate::world::contains(terrain_region.collision_bounds, x, y);
+            // A flash still at its full length was set by a hit last tick: `InfectedEnemyEffects.RecieveHitEffect`'s
+            // glow, puff and spatter, at the body, along the blow (from the Knight's side). The False Knight's flash is
+            // the white one (`white`); his own hit is `boss_fx::HIT`.
+            if actor.health.flash == FLASH_TICKS && actor.false_knight().is_none() {
+                let b = actor.bounds(spec);
+                let at = [b[0] / 2 + b[2] / 2, b[1] / 2 + b[3] / 2];
+                crate::hit_fx::infected(at, if at[0] < player.x { -1 } else { 1 });
+            }
             if !actor.health.dead {
                 actor.health.tick();
             }

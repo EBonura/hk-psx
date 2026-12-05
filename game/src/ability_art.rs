@@ -86,40 +86,43 @@ pub const CORPSE_HEAD: usize = 31;
 /// The white streaks of the hit (`Damage Effect/Hit Crack`'s `hit_crack_simple`, `host/ability_art.py` HIT_CRACK):
 /// linked, each frame cut to parts of one slot (`crack_parts`).
 pub const HIT_CRACK: usize = 32;
-pub const DEATH: usize = 33;
-pub const SIT_FALL_ASLEEP: usize = 34;
-pub const WAKE_TO_SIT: usize = 35;
+/// The hit bursts' two lights (`host/ability_art.py` HIT_GLOW), linked, one part each: `HIT_GLOW_DOT`, the dot
+/// `Hit Pt` throws (one unit across), and `HIT_GLOW_FLASH`, `Hit Flash Orange`'s glow at its own size (game/src/hit_fx.rs).
+pub const HIT_GLOW: usize = 33;
+pub const DEATH: usize = 34;
+pub const SIT_FALL_ASLEEP: usize = 35;
+pub const WAKE_TO_SIT: usize = 36;
 /// The respawn at the new-game spawn: the lying pose, then getting up (`Wake Up Ground`).
-pub const WAKE_GROUND_LIE: usize = 36;
-pub const WAKE_GROUND_RISE: usize = 37;
+pub const WAKE_GROUND_LIE: usize = 37;
+pub const WAKE_GROUND_RISE: usize = 38;
 /// The ability effects, the last streamed packs (`host/ability_art.py` FX_CLIPS): in `art_fx` the Dash
 /// Burst, the double jump's wings and flash and the wall jump's puff, each drawn at the Knight (`ability_fx.rs`);
 /// in `art_fx_spell` Vengeful Spirit's cast (`Fireball Top`'s blast) and the ball's wall impact. A
 /// frame of one of these clips is cut to parts of one animation slot each (`fx_parts`), and a clip's
 /// `start` and `count` are in whole frames of the clip, not parts.
-pub const DASH_EFFECT: usize = 38;
-pub const WINGS_EFFECT: usize = 39;
-pub const WALL_PUFF: usize = 40;
+pub const DASH_EFFECT: usize = 39;
+pub const WINGS_EFFECT: usize = 40;
+pub const WALL_PUFF: usize = 41;
 /// The double jump's `White Flash DJ`: a small round glow of blue light.
-pub const FLASH_EFFECT: usize = 41;
-pub const FIREBALL_BLAST: usize = 42;
-pub const WALL_IMPACT: usize = 43;
+pub const FLASH_EFFECT: usize = 42;
+pub const FIREBALL_BLAST: usize = 43;
+pub const WALL_IMPACT: usize = 44;
 /// The `art_spell` pack: Desolate Dive's slam (`Q Slam`'s `Quake Blast`) and Howling Wraiths' heads
 /// (`Scr Heads`' `Scream1`), effects cut to parts like the ones above, then the Knight's own poses for
 /// both spells (`host/ability_art.py` SPELL_CLIPS), whole frames like his other clips.
-pub const QUAKE_SLAM: usize = 44;
-pub const SCREAM_HEADS: usize = 45;
-pub const QUAKE_ANTIC: usize = 46;
-pub const QUAKE_FALL: usize = 47;
-pub const QUAKE_LAND: usize = 48;
-pub const SCREAM_START: usize = 49;
-pub const SCREAM: usize = 50;
-pub const SCREAM_END: usize = 51;
+pub const QUAKE_SLAM: usize = 45;
+pub const SCREAM_HEADS: usize = 46;
+pub const QUAKE_ANTIC: usize = 47;
+pub const QUAKE_FALL: usize = 48;
+pub const QUAKE_LAND: usize = 49;
+pub const SCREAM_START: usize = 50;
+pub const SCREAM: usize = 51;
+pub const SCREAM_END: usize = 52;
 /// Thorns of Agony's counter (`Thorn Counter`'s `Counter Start`), the `art_thorns` pack.
-pub const THORN_ATTACK: usize = 52;
+pub const THORN_ATTACK: usize = 53;
 /// Glowing Womb's hatchling (the `art_womb` pack): every distinct sprite of its clips once, which `WOMB_CLIPS` and
 /// `WOMB_SEQUENCE` play (game/src/womb.rs).
-pub const KNIGHT_HATCHLING: usize = 53;
+pub const KNIGHT_HATCHLING: usize = 54;
 const _: () = assert!(ABILITY_CLIPS.len() == KNIGHT_HATCHLING + 1 && STREAM_PACKS.len() == 7);
 
 /// Above every Shade key, which are themselves above every room texture table.
@@ -167,6 +170,12 @@ pub fn crack_parts(frame: usize) -> core::ops::Range<usize> {
 /// Ask for every part of a frame cut to parts, or for none of them: false, and nothing asked for, when the cache's
 /// slots are not left for all. `needed` is the frame's request list, `hk_cache::MAX_REQUESTS` long, which is the
 /// cache's slot count (this file is also compiled alone by tests/look_pose_runtime.rs, without hk_cache).
+/// The ability frame of a hit light: `HIT_GLOW_DOT` or `HIT_GLOW_FLASH`.
+pub const HIT_GLOW_DOT: usize = 0;
+pub const HIT_GLOW_FLASH: usize = 1;
+pub fn glow_frame(light: usize) -> usize {
+    ABILITY_CLIPS[HIT_GLOW].start as usize + light
+}
 pub fn request_parts(parts: core::ops::Range<usize>, needed: &mut [u16], needed_len: &mut usize) -> bool {
     if *needed_len + parts.len() > needed.len() {
         return false;
@@ -323,8 +332,26 @@ mod presentation {
     }
     /// An effect frame (the hit's crack) added at a world point, grown by `scale` sixteenths about it and
     /// mirrored by `facing` as the Knight's children are, at the light level `tint` (128 its own).
-    #[inline(never)]
+    #[inline]
     pub fn draw_scaled_light(index: usize, at: [i32; 2], facing: i32, scale: i32, camera: (i32, i32), tint: u8) -> u32 {
+        scaled(index, at, facing, scale, camera, (tint, tint, tint), BlendMode::Add)
+    }
+    /// A hit light (`glow_frame`) centred on a world point, grown by `scale` sixteenths: added in the colour `rgb` (128 a
+    /// channel being the texel's own), or subtracted (`dark`) to draw it black.
+    #[inline]
+    pub fn draw_glow(index: usize, at: [i32; 2], scale: i32, camera: (i32, i32), rgb: (u8, u8, u8), dark: bool) -> u32 {
+        scaled(index, at, 1, scale, camera, rgb, if dark { BlendMode::Subtract } else { BlendMode::Add })
+    }
+    #[inline(never)]
+    fn scaled(
+        index: usize,
+        at: [i32; 2],
+        facing: i32,
+        scale: i32,
+        camera: (i32, i32),
+        rgb: (u8, u8, u8),
+        blend: BlendMode,
+    ) -> u32 {
         let Some(frame) = frame_record(index) else {
             return 0;
         };
@@ -338,7 +365,7 @@ mod presentation {
                 120 - hk_sim::fixed::project(at[1] + wy, camera.1, crate::KNIGHT_SCALE as i32, 28),
             )
         });
-        submit(index, frame, vertices, BlendMode::Add, (tint, tint, tint))
+        submit(index, frame, vertices, blend, rgb)
     }
     /// One slash frame at a world point, turned `sin`/`cos` (Q12) about its own origin and grown by
     /// `scale` sixteenths. The frame's bounds are in the sprite's own orientation, so this is not
@@ -470,5 +497,5 @@ mod presentation {
     }
 }
 #[cfg(not(test))]
-pub use presentation::{draw, draw_additive, draw_light, draw_scaled_light, draw_slash, draw_turned, upload, upload_frame};
+pub use presentation::{draw, draw_additive, draw_glow, draw_light, draw_scaled_light, draw_slash, draw_turned, upload, upload_frame};
 

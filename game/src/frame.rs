@@ -548,6 +548,7 @@ pub fn render(
     let hatchlings = womb::request(&mut needed, &mut needed_len);
     let crack = hit_fx::request_crack(&mut needed, &mut needed_len);
     let slashes = hit_fx::request(&mut needed, &mut needed_len);
+    let motes = hit_fx::request_motes(&mut needed, &mut needed_len);
     let corpse_parts = crate::hurt_fx::request(&mut needed, &mut needed_len);
     if early {
         render::bind_animation(room, &needed[..needed_len], true);
@@ -642,11 +643,16 @@ pub fn render(
             }
         };
     }
+    // The crack over the dark slashes, as the original's white runs unbroken across them; the burst's dots and an
+    // infected enemy's glow and puffs over both.
+    if slashes {
+        prims += hit_fx::draw(camera);
+    }
     if crack {
         prims += hit_fx::draw_crack(camera);
     }
-    if slashes {
-        prims += hit_fx::draw(camera);
+    if motes {
+        prims += hit_fx::draw_motes(camera);
     }
     // The thrown nail and head, the last-mask steam and burst and the death's flare.
     prims += crate::hurt_fx::draw(camera, corpse_parts);
@@ -1124,6 +1130,7 @@ pub fn debug_reset(game: &mut Game, target: &mut Option<usize>) {
         HK_DEATH_HOLD_TICKS = 0;
         HK_STREAM_ART_LATE = 0;
         hit_fx::HK_HIT_FX_BURSTS = 0;
+        hit_fx::HK_HIT_FX_INFECTED = 0;
         bench::HK_BENCH_WAKES = 0;
         bench::HK_GROUND_WAKES = 0;
         HK_ENEMY_HITS = 0;

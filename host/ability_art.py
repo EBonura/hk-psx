@@ -180,6 +180,13 @@ CORPSE_CLIPS = (('Corpse Nail', 6648, 2420), ('Corpse Head', 6436, (20598, 111))
 HIT_CRACK = 'Hit Crack'
 HIT_CRACK_SPRITES = (3504, 2812, 3031)
 HIT_CRACK_DENSITY = 1
+# Two lights for the hit bursts (game/src/hit_fx.rs), linked after the crack, white light cut from the original's alpha:
+# `particle_01` (resources.assets 420, the black dot `Hit Pt 1/2` throw on a hit, `Particle_Shade`), one unit across as
+# the systems' start size, and `hit_orange` (sprite 3613, the `Hit Flash Orange` an infected enemy shows when it is
+# hit), at its own 128 pixels at 12.15 a unit. The guest tints them: the dot subtracted for the Knight's black dots
+# and added orange for an enemy's puffs and spatter, the glow added orange.
+HIT_GLOW = 'Hit Glow'
+HIT_GLOW_TEXELS = (16, 32)
 # The respawn at the new-game spawn (`HeroController.Respawn`, respawn type 0) plays `Wake Up Ground`:
 # 25 frames of one lying pose, 20 more getting up, and a one-pixel closing sprite. The lying pose is
 # cooked once and held (`Wake Up Ground Lie`), the rest as `Wake Up Ground Rise`.
@@ -623,6 +630,24 @@ def cook():
     crack_frame_first.append(len(images))
     clips.append(dict(name=HIT_CRACK, start=start, count=len(HIT_CRACK_SPRITES), parts=len(images) - start, fps=20, wrap=2, loop=0))
 
+    # The hit bursts' two lights (HIT_GLOW), one part each, right after the crack.
+    start = len(images)
+    dot = resources.objects[420].read().image.convert('RGBA')
+    glow_obj = resources.objects[3613]
+    glow_tree = glow_obj.read_typetree()
+    glow_side = glow_tree['m_Rect']['width'] / glow_tree['m_PixelsToUnits']
+    for image, side, texels, art in ((dot, 1.0, HIT_GLOW_TEXELS[0], resources.objects[420]),
+                                     (glow_obj.read().image.convert('RGBA'), glow_side, HIT_GLOW_TEXELS[1], glow_obj)):
+        alpha = image.getchannel('A')
+        white = Image.merge('RGBA', (alpha, alpha, alpha, Image.new('L', image.size, 255)))
+        box = [-side / 2, -side / 2, side / 2, side / 2]
+        parts = fx_parts(white, box, scale, side * scale / texels, premultiplied=True)
+        assert len(parts) == 1, f'{HIT_GLOW}: one part a light'
+        images.append(parts[0][0])
+        boxes.append(parts[0][1])
+        art_sources.append(source.sid(art))
+    clips.append(dict(name=HIT_GLOW, start=start, count=2, fps=1, wrap=2, loop=0))
+
     for name in DEATH_CLIPS:
         clip = by_name[name]
         start = len(images)
@@ -749,7 +774,7 @@ def cook():
     groups, current = [], []
     corpse_names = {name for name, _, _ in CORPSE_CLIPS}
     for clip in clips:
-        if clip['name'] in effect_names or clip['name'] in fx_names or clip['name'] in SPELL_CLIPS + THORN_CLIPS + (WOMB_CLIP, HIT_CRACK) or clip['name'] in corpse_names:
+        if clip['name'] in effect_names or clip['name'] in fx_names or clip['name'] in SPELL_CLIPS + THORN_CLIPS + (WOMB_CLIP, HIT_CRACK, HIT_GLOW) or clip['name'] in corpse_names:
             continue
         indices = list(range(clip['start'], clip['start'] + clip['count']))
         if shelf([images[i].size for i in current + indices]) is None:
@@ -864,8 +889,9 @@ def cook():
             raw_bytes += len(texels)
 
     # The crack's parts the same way, into the linked blob.
-    crack = by_clip[HIT_CRACK]
-    for i in range(crack['start'], crack['start'] + crack['parts']):
+    crack, glow = by_clip[HIT_CRACK], by_clip[HIT_GLOW]
+    assert crack['start'] + crack['parts'] == glow['start'], 'the hit lights follow the crack'
+    for i in range(crack['start'], glow['start'] + glow['count']):
         assert i < resident_frames, 'the crack is not linked'
         image = images[i]
         w, h = image.size
