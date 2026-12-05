@@ -1,0 +1,40 @@
+name walk-clip-panes
+title Clip: the pause inventory's panes on the Salubra card (five charms owned): Inventory, then R1 through every owned pane, then the Options page, slowly enough to watch
+max_ticks 9000
+sync poll
+# A recording walk (feat-video.sh), not a gate: it holds on each pane. HK_INV_PANE is the pane plus one
+# (1 Inventory, 2 Charms, 3 Journal, 4 Map).
+card salubra-c04.mcd
+include title-continue.walk
+wait 30
+hold select until HK_PAUSED == 1 timeout 60
+check inventory HK_INV_PANE == 1
+wait 60
+repeat 3 press down rest 30
+press r1 rest 90
+check next-pane HK_PAUSED == 1 ; HK_INV_PANE >= 1
+repeat 2 press down rest 30
+press r1 rest 90
+press r1 rest 90
+press r1 rest 90
+press circle rest 30
+press circle rest 20
+wait until HK_PAUSED == 0 timeout 60
+wait 20
+hold start until HK_PAUSED == 1 timeout 60       # Resume, Options, Controls, Cheats, Charms, Quit to Menu
+press down rest 40
+press cross rest 60
+check options HK_PAUSE_OPTIONS == 1
+press left rest 40                                 # Master Volume 100 to 90
+repeat 4 press down rest 25                        # Sound, Ambience, Music, Camera Shake
+press cross rest 40                                # Camera Shake off
+press down rest 25
+press right rest 40                                # HUD off
+press down rest 25
+press right rest 60                                # Brightness +1
+check set HK_PAUSE_OPTIONS == 1
+press circle rest 40
+press circle rest 20
+wait until HK_PAUSED == 0 timeout 60
+wait 30
+check end HK_PAUSED == 0 ; HK_DEATHS == 0
