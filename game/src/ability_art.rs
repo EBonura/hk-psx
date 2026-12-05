@@ -83,40 +83,46 @@ pub const SLASH_GHOST_2: usize = 29;
 /// Hero`'s `sword` sprite and `Corpse Head`'s tk2d sprite (hurt_fx.rs).
 pub const CORPSE_NAIL: usize = 30;
 pub const CORPSE_HEAD: usize = 31;
-pub const DEATH: usize = 32;
-pub const SIT_FALL_ASLEEP: usize = 33;
-pub const WAKE_TO_SIT: usize = 34;
+/// The white streaks of the hit (`Damage Effect/Hit Crack`'s `hit_crack_simple`, `host/ability_art.py` HIT_CRACK):
+/// linked, each frame cut to parts of one slot (`crack_parts`).
+pub const HIT_CRACK: usize = 32;
+/// The hit bursts' two lights (`host/ability_art.py` HIT_GLOW), linked, one part each: `HIT_GLOW_DOT`, the dot
+/// `Hit Pt` throws (one unit across), and `HIT_GLOW_FLASH`, `Hit Flash Orange`'s glow at its own size (game/src/hit_fx.rs).
+pub const HIT_GLOW: usize = 33;
+pub const DEATH: usize = 34;
+pub const SIT_FALL_ASLEEP: usize = 35;
+pub const WAKE_TO_SIT: usize = 36;
 /// The respawn at the new-game spawn: the lying pose, then getting up (`Wake Up Ground`).
-pub const WAKE_GROUND_LIE: usize = 35;
-pub const WAKE_GROUND_RISE: usize = 36;
+pub const WAKE_GROUND_LIE: usize = 37;
+pub const WAKE_GROUND_RISE: usize = 38;
 /// The ability effects, the last streamed packs (`host/ability_art.py` FX_CLIPS): in `art_fx` the Dash
 /// Burst, the double jump's wings and flash and the wall jump's puff, each drawn at the Knight (`ability_fx.rs`);
 /// in `art_fx_spell` Vengeful Spirit's cast (`Fireball Top`'s blast) and the ball's wall impact. A
 /// frame of one of these clips is cut to parts of one animation slot each (`fx_parts`), and a clip's
 /// `start` and `count` are in whole frames of the clip, not parts.
-pub const DASH_EFFECT: usize = 37;
-pub const WINGS_EFFECT: usize = 38;
-pub const WALL_PUFF: usize = 39;
+pub const DASH_EFFECT: usize = 39;
+pub const WINGS_EFFECT: usize = 40;
+pub const WALL_PUFF: usize = 41;
 /// The double jump's `White Flash DJ`: a small round glow of blue light.
-pub const FLASH_EFFECT: usize = 40;
-pub const FIREBALL_BLAST: usize = 41;
-pub const WALL_IMPACT: usize = 42;
+pub const FLASH_EFFECT: usize = 42;
+pub const FIREBALL_BLAST: usize = 43;
+pub const WALL_IMPACT: usize = 44;
 /// The `art_spell` pack: Desolate Dive's slam (`Q Slam`'s `Quake Blast`) and Howling Wraiths' heads
 /// (`Scr Heads`' `Scream1`), effects cut to parts like the ones above, then the Knight's own poses for
 /// both spells (`host/ability_art.py` SPELL_CLIPS), whole frames like his other clips.
-pub const QUAKE_SLAM: usize = 43;
-pub const SCREAM_HEADS: usize = 44;
-pub const QUAKE_ANTIC: usize = 45;
-pub const QUAKE_FALL: usize = 46;
-pub const QUAKE_LAND: usize = 47;
-pub const SCREAM_START: usize = 48;
-pub const SCREAM: usize = 49;
-pub const SCREAM_END: usize = 50;
+pub const QUAKE_SLAM: usize = 45;
+pub const SCREAM_HEADS: usize = 46;
+pub const QUAKE_ANTIC: usize = 47;
+pub const QUAKE_FALL: usize = 48;
+pub const QUAKE_LAND: usize = 49;
+pub const SCREAM_START: usize = 50;
+pub const SCREAM: usize = 51;
+pub const SCREAM_END: usize = 52;
 /// Thorns of Agony's counter (`Thorn Counter`'s `Counter Start`), the `art_thorns` pack.
-pub const THORN_ATTACK: usize = 51;
+pub const THORN_ATTACK: usize = 53;
 /// Glowing Womb's hatchling (the `art_womb` pack): every distinct sprite of its clips once, which `WOMB_CLIPS` and
 /// `WOMB_SEQUENCE` play (game/src/womb.rs).
-pub const KNIGHT_HATCHLING: usize = 52;
+pub const KNIGHT_HATCHLING: usize = 54;
 const _: () = assert!(ABILITY_CLIPS.len() == KNIGHT_HATCHLING + 1 && STREAM_PACKS.len() == 7);
 
 /// Above every Shade key, which are themselves above every room texture table.
@@ -150,6 +156,35 @@ pub fn clip_ticks(clip: usize) -> u32 {
 pub fn fx_parts(clip: usize, frame: usize) -> core::ops::Range<usize> {
     let first = FX_CLIP_FRAMES[clip - FX_FIRST_CLIP] as usize + frame;
     FX_FRAMES[first] as usize..FX_FRAMES[first + 1] as usize
+}
+/// The parts (indices of `size`, `draw`) of Thorns of Agony's frame at a 60 Hz age: the clip plays once, and each frame
+/// is cut to parts of one animation slot (host/ability_art.py `body_parts`).
+pub fn thorn_parts(age: u32) -> core::ops::Range<usize> {
+    let frame = frame_index(THORN_ATTACK, age) - ABILITY_CLIPS[THORN_ATTACK].start;
+    THORN_FRAMES[frame] as usize..THORN_FRAMES[frame + 1] as usize
+}
+/// The parts (indices of `size`, `draw`) of frame `frame` of the hit's crack.
+pub fn crack_parts(frame: usize) -> core::ops::Range<usize> {
+    HIT_CRACK_FRAMES[frame] as usize..HIT_CRACK_FRAMES[frame + 1] as usize
+}
+/// Ask for every part of a frame cut to parts, or for none of them: false, and nothing asked for, when the cache's
+/// slots are not left for all. `needed` is the frame's request list, `hk_cache::MAX_REQUESTS` long, which is the
+/// cache's slot count (this file is also compiled alone by tests/look_pose_runtime.rs, without hk_cache).
+/// The ability frame of a hit light: `HIT_GLOW_DOT` or `HIT_GLOW_FLASH`.
+pub const HIT_GLOW_DOT: usize = 0;
+pub const HIT_GLOW_FLASH: usize = 1;
+pub fn glow_frame(light: usize) -> usize {
+    ABILITY_CLIPS[HIT_GLOW].start as usize + light
+}
+pub fn request_parts(parts: core::ops::Range<usize>, needed: &mut [u16], needed_len: &mut usize) -> bool {
+    if *needed_len + parts.len() > needed.len() {
+        return false;
+    }
+    for i in parts {
+        needed[*needed_len] = KEY_BASE + i as u16;
+        *needed_len += 1;
+    }
+    true
 }
 /// The bytes of streamed pack `k`, when it is resident (the pool holds it), without counting a miss.
 fn pack(k: usize) -> Option<&'static [u8]> {
@@ -295,9 +330,47 @@ mod presentation {
     ) -> u32 {
         draw_with(index, x, y, facing, camera, rgb, BlendMode::Add)
     }
+    /// An effect frame (the hit's crack) added at a world point, grown by `scale` sixteenths about it and
+    /// mirrored by `facing` as the Knight's children are, at the light level `tint` (128 its own).
+    #[inline]
+    pub fn draw_scaled_light(index: usize, at: [i32; 2], facing: i32, scale: i32, camera: (i32, i32), tint: u8) -> u32 {
+        scaled(index, at, facing, scale, camera, (tint, tint, tint), BlendMode::Add)
+    }
+    /// A hit light (`glow_frame`) centred on a world point, grown by `scale` sixteenths: added in the colour `rgb` (128 a
+    /// channel being the texel's own), or subtracted (`dark`) to draw it black.
+    #[inline]
+    pub fn draw_glow(index: usize, at: [i32; 2], scale: i32, camera: (i32, i32), rgb: (u8, u8, u8), dark: bool) -> u32 {
+        scaled(index, at, 1, scale, camera, rgb, if dark { BlendMode::Subtract } else { BlendMode::Add })
+    }
+    #[inline(never)]
+    fn scaled(
+        index: usize,
+        at: [i32; 2],
+        facing: i32,
+        scale: i32,
+        camera: (i32, i32),
+        rgb: (u8, u8, u8),
+        blend: BlendMode,
+    ) -> u32 {
+        let Some(frame) = frame_record(index) else {
+            return 0;
+        };
+        let b = frame.bounds;
+        let world = [[b[0], b[3]], [b[2], b[3]], [b[0], b[1]], [b[2], b[1]]];
+        let vertices = world.map(|[wx, wy]| {
+            // Bounds are at most a few units (Q16): grown by under three, they stay well inside i32.
+            let (wx, wy) = ((wx * scale) >> 4, (wy * scale) >> 4);
+            (
+                160 + hk_sim::fixed::project(at[0] - wx * facing, camera.0, crate::KNIGHT_SCALE as i32, 28),
+                120 - hk_sim::fixed::project(at[1] + wy, camera.1, crate::KNIGHT_SCALE as i32, 28),
+            )
+        });
+        submit(index, frame, vertices, blend, rgb)
+    }
     /// One slash frame at a world point, turned `sin`/`cos` (Q12) about its own origin and grown by
     /// `scale` sixteenths. The frame's bounds are in the sprite's own orientation, so this is not
-    /// mirrored by a facing.
+    /// mirrored by a facing. The `Slash Effect GhostDark` prefabs tint the white wisp black
+    /// (tk2dSprite colour 0, 0, 0 under `Sprites/Default-ColorFlash`), so the cooked light is subtracted.
     #[inline]
     pub fn draw_slash(
         index: usize,
@@ -307,10 +380,10 @@ mod presentation {
         camera: (i32, i32),
         tint: u8,
     ) -> u32 {
-        draw_turned(index, at, turn, scale, camera, tint, true)
+        turned(index, at, turn, scale, camera, tint, BlendMode::Subtract)
     }
     /// `draw_slash` for any frame: added (`additive`) or blended as the body frames are.
-    #[inline(never)]
+    #[inline]
     pub fn draw_turned(
         index: usize,
         at: [i32; 2],
@@ -319,6 +392,19 @@ mod presentation {
         camera: (i32, i32),
         tint: u8,
         additive: bool,
+    ) -> u32 {
+        let blend = if additive { BlendMode::Add } else { BlendMode::Average };
+        turned(index, at, turn, scale, camera, tint, blend)
+    }
+    #[inline(never)]
+    fn turned(
+        index: usize,
+        at: [i32; 2],
+        turn: (i32, i32),
+        scale: i32,
+        camera: (i32, i32),
+        tint: u8,
+        blend: BlendMode,
     ) -> u32 {
         let Some(frame) = frame_record(index) else {
             return 0;
@@ -336,7 +422,6 @@ mod presentation {
                 120 - hk_sim::fixed::project(at[1] + ry, camera.1, crate::KNIGHT_SCALE as i32, 28),
             )
         });
-        let blend = if additive { BlendMode::Add } else { BlendMode::Average };
         submit(index, frame, vertices, blend, (tint, tint, tint))
     }
     #[inline(never)]
@@ -394,11 +479,11 @@ mod presentation {
             TextureMaterial::blended(clut, tpage, tint, blend),
         );
         // `resident_quad` draws at the texel's own level whatever the template's tint: only the
-        // additive (Focus, slash) draws pass theirs on, since the flash fades through it.
-        let level = if matches!(blend, BlendMode::Add) {
-            tint
-        } else {
+        // added and subtracted (Focus, slash, crack) draws pass theirs on, since the flash fades through it.
+        let level = if matches!(blend, BlendMode::Average) {
             (128, 128, 128)
+        } else {
+            tint
         };
         crate::render::resident_quad_tinted(
             &template,
@@ -412,5 +497,5 @@ mod presentation {
     }
 }
 #[cfg(not(test))]
-pub use presentation::{draw, draw_additive, draw_light, draw_slash, draw_turned, upload, upload_frame};
+pub use presentation::{draw, draw_additive, draw_glow, draw_light, draw_scaled_light, draw_slash, draw_turned, upload, upload_frame};
 

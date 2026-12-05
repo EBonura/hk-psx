@@ -58,7 +58,10 @@ HIGH_END = 0x80800000
 #   (COVERS, filled per texture at each scene load), the draw pool info (POOL_INFO, read only under its own valid
 #   bits, which stay in .bss), the tile events (TILE_EVENTS, rebuilt before each read) and the secondary scissor cache
 #   (SCISSOR_SECONDARY, invalidated at every scene change). They joined when the menus' Inventory and Map panes, the
-#   shop's talk and the screens they raise outgrew the ones above (fit ledger, 2026-12-05).
+#   shop's talk and the screens they raise outgrew the ones above (fit ledger, 2026-12-05). The draw records and the
+#   tile draws (DRAW_RECORDS, TILE_DRAWS: `init` fills them for the bound view before anything reads them;
+#   SCENE_DRAW_CAPACITY words each) joined the same day when the hit's crack, cooked at the size it is drawn,
+#   outgrew the dev link by 4,376 B.
 # Another buffer joins the list only when the overrun outgrows these.
 TREES_SYMBOL = 'HK_DEV_TREES'
 TREES_BYTES = 32_768
@@ -118,6 +121,8 @@ def scissor_bytes(root=None):
 COVER_BYTES = 20
 TILE_EVENTS_BYTES = 5896
 SCISSOR_SECONDARY_BYTES = 5184
+# render.rs DRAW_RECORDS (a 32-bit pointer) and TILE_DRAWS ((u16, u16)): 4 bytes a draw each.
+DRAW_WORD_BYTES = 4
 
 
 def _manifest_const(root, file, name):
@@ -136,8 +141,10 @@ def render_buffers(root=None):
     """render.rs `dev_high!` tables: (symbol, bytes)."""
     textures = _manifest_const(root, 'scene_manifest.rs', 'SCENE_TEXTURE_CAPACITY')
     pool = _manifest_const(root, 'scene_coverage_manifest.rs', 'COVERAGE_GROUP_POOL_CAPACITY')
+    draws = _manifest_const(root, 'scene_manifest.rs', 'SCENE_DRAW_CAPACITY')
     return (('HK_RENDER_COVERS', textures * COVER_BYTES), ('HK_POOL_INFO', pool * 2),
-            ('HK_TILE_EVENTS', TILE_EVENTS_BYTES), ('HK_SCISSOR_SECONDARY', SCISSOR_SECONDARY_BYTES))
+            ('HK_TILE_EVENTS', TILE_EVENTS_BYTES), ('HK_SCISSOR_SECONDARY', SCISSOR_SECONDARY_BYTES),
+            ('HK_RENDER_DRAW_RECORDS', draws * DRAW_WORD_BYTES), ('HK_RENDER_TILE_DRAWS', draws * DRAW_WORD_BYTES))
 
 
 def high_buffers(root=None):

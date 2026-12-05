@@ -799,6 +799,8 @@ pub(crate) fn generated_actor_records_with_bounds(
             ("recoil_speed", py_round(recoil_f("recoilSpeedBase") * 65536.0).to_string()),
             ("recoil_ticks", ticks(recoil_f("recoilDuration")).to_string()),
             ("dream_soul", dream_soul.to_string()),
+            // InfectedEnemyEffects.RecieveHitEffect: the orange hit (game/src/hit_fx.rs `infected`).
+            ("infected", lower(row.components.iter().any(|c| c.1 == "InfectedEnemyEffects")).to_string()),
         ];
         output.push((
             format!(

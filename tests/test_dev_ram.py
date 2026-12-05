@@ -86,7 +86,8 @@ class DevRam(unittest.TestCase):
     def test_the_render_tables_match_the_guest(self):
         dev_ram = load('8')
         render = (ROOT / 'game/src/render.rs').read_text()
-        for sym in ('HK_RENDER_COVERS', 'HK_POOL_INFO', 'HK_TILE_EVENTS', 'HK_SCISSOR_SECONDARY'):
+        for sym in ('HK_RENDER_COVERS', 'HK_POOL_INFO', 'HK_TILE_EVENTS', 'HK_SCISSOR_SECONDARY', 'HK_RENDER_DRAW_RECORDS',
+                    'HK_RENDER_TILE_DRAWS'):
             self.assertIn(f'"{sym}"', render)
         self.assertIn(f'size_of::<tile_events::Events<MAX_DRAWS>>() == {dev_ram.TILE_EVENTS_BYTES}', render)
         self.assertIn(f'size_of::<alpha_scissor_cache::Secondary>() == {dev_ram.SCISSOR_SECONDARY_BYTES}', render)
@@ -96,6 +97,9 @@ class DevRam(unittest.TestCase):
         manifest = (ROOT / 'data/scene_manifest.rs').read_text()
         textures = int(re.search(r'pub const SCENE_TEXTURE_CAPACITY:\s*usize\s*=\s*(\d+);', manifest)[1])
         self.assertEqual(sizes['HK_RENDER_COVERS'], textures * 20)
+        draws = int(re.search(r'pub const SCENE_DRAW_CAPACITY:\s*usize\s*=\s*(\d+);', manifest)[1])
+        self.assertEqual(sizes['HK_RENDER_DRAW_RECORDS'], draws * 4)
+        self.assertEqual(sizes['HK_RENDER_TILE_DRAWS'], draws * 4)
 
     def test_other_values_are_refused(self):
         with self.assertRaises(ValueError):

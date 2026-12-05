@@ -331,14 +331,19 @@ pub fn render(
     let veiled = shaman::shade() == 255;
     // The bench owns the body first, then an ability, then the room clip.
     let kneel = pickups::kneel_frame(game.pickups, game.region_id);
-    let pose = if game.bench.animation().is_some() || kneel.is_some() {
-        None
+    // Thorns of Agony's counter takes the body after the death and the bench, as its pose did; its parts are asked
+    // for below, and the Knight's own frame stays the fallback when the cache has no room for them.
+    let (pose, thorns) = if game.bench.animation().is_some() || kneel.is_some() {
+        (None, None)
+    } else if let Some(p) = game.death_pose().or_else(|| game.bench.ability_animation()) {
+        (Some(p), None)
+    } else if let Some(parts) = thorns_parts() {
+        (None, Some(parts))
     } else {
-        game.death_pose()
-            .or_else(|| game.bench.ability_animation())
-            .or_else(thorns_pose)
-            .or_else(|| ability_pose(&game.player, &game.dream, &game.cast))
-            .or_else(|| game.look.pose())
+        (
+            ability_pose(&game.player, &game.dream, &game.cast).or_else(|| game.look.pose()),
+            None,
+        )
     };
     let body_frame = if let Some(f) = kneel {
         f
@@ -541,9 +546,13 @@ pub fn render(
         .then(|| grubfather::homes_prepare(room, camera, &mut needed, &mut needed_len));
     // The ability effects and then the slashes are the things that may go undrawn when the cache is
     // spoken for.
+    // Thorns' vines before the ability effects: they are the Knight's own pose while the counter runs.
+    let thorns = thorns.filter(|parts| ability_art::request_parts(parts.clone(), &mut needed, &mut needed_len));
     let fx = !game.vitals.dead && !game.door.hidden() && ability_fx::request(&mut needed, &mut needed_len);
     let hatchlings = womb::request(&mut needed, &mut needed_len);
+    let crack = hit_fx::request_crack(&mut needed, &mut needed_len);
     let slashes = hit_fx::request(&mut needed, &mut needed_len);
+    let motes = hit_fx::request_motes(&mut needed, &mut needed_len);
     let corpse_parts = crate::hurt_fx::request(&mut needed, &mut needed_len);
     if early {
         render::bind_animation(room, &needed[..needed_len], true);
@@ -624,8 +633,11 @@ pub fn render(
         prims += ability_fx::draw(&game.player, camera);
     }
     if (!game.vitals.dead || ability_frame.is_some()) && !game.door.hidden() {
-        prims += match ability_frame {
-            Some(i) => ability_art::draw(
+        prims += match (thorns, ability_frame) {
+            (Some(parts), _) => parts
+                .map(|i| ability_art::draw(i, game.player.x, game.player.y, game.player.facing, camera, tint))
+                .sum(),
+            (None, Some(i)) => ability_art::draw(
                 i,
                 game.player.x,
                 game.player.y,
@@ -633,14 +645,22 @@ pub fn render(
                 camera,
                 tint,
             ),
-            None => {
+            (None, None) => {
                 draw_frame(room, body_frame, &game.player, camera, tint);
                 1
             }
         };
     }
+    // The crack over the dark slashes, as the original's white runs unbroken across them; the burst's dots and an
+    // infected enemy's glow and puffs over both.
     if slashes {
         prims += hit_fx::draw(camera);
+    }
+    if crack {
+        prims += hit_fx::draw_crack(camera);
+    }
+    if motes {
+        prims += hit_fx::draw_motes(camera);
     }
     // The thrown nail and head, the last-mask steam and burst and the death's flare.
     prims += crate::hurt_fx::draw(camera, corpse_parts);
@@ -1188,6 +1208,7 @@ pub fn debug_reset(game: &mut Game, target: &mut Option<usize>) {
         HK_DEATH_HOLD_TICKS = 0;
         HK_STREAM_ART_LATE = 0;
         hit_fx::HK_HIT_FX_BURSTS = 0;
+        hit_fx::HK_HIT_FX_INFECTED = 0;
         bench::HK_BENCH_WAKES = 0;
         bench::HK_GROUND_WAKES = 0;
         HK_ENEMY_HITS = 0;
@@ -1347,12 +1368,12 @@ fn womb_tick(game: &mut Game, r: &world::Region, room: &Room, paused: bool) -> O
     };
     womb::tick(hero.womb, &mut game.vitals, &world)
 }
-/// `Counter Start` plays `Thorn Attack` on the Knight (`StopAnimationControl` until `Counter End`): the clip and its age
-/// while the counter runs and its `art_thorns` pack is resident; elsewhere his own pose stays.
-fn thorns_pose() -> Option<(usize, u32)> {
+/// `Counter Start` plays `Thorn Attack` on the Knight (`StopAnimationControl` until `Counter End`): the parts of the
+/// clip's frame at its age while the counter runs and its `art_thorns` pack is resident; elsewhere his own pose stays.
+fn thorns_parts() -> Option<core::ops::Range<usize>> {
     // SAFETY: as `thorns_due`.
     let elapsed = unsafe { (*core::ptr::addr_of!(THORNS)).elapsed() }?;
-    ability_art::ready(ability_art::THORN_ATTACK).then_some((ability_art::THORN_ATTACK, u32::from(elapsed)))
+    ability_art::ready(ability_art::THORN_ATTACK).then(|| ability_art::thorn_parts(u32::from(elapsed)))
 }
 /// Ticks the Knight was held by Thorns of Agony's counter, for the walks.
 #[no_mangle]

@@ -43,6 +43,7 @@ fn spec(controller: C, corpse: Option<&'static CorpseSpec>) -> ActorSpec {
         recoil_speed: 983040,
         recoil_ticks: 9,
         dream_soul: 33,
+        infected: true,
     }
 }
 

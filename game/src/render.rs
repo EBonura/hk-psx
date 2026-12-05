@@ -67,7 +67,8 @@ static mut TRANSITION: gpu::prim::QuadGouraudBlended = gpu::prim::QuadGouraudBle
 );
 const MAX_DRAWS: usize = crate::disc::SCENE_DRAW_CAPACITY;
 const _: () = assert!(MAX_DRAWS <= 1024);
-static mut TILE_DRAWS: [(u16, u16); MAX_DRAWS] = [(0, 0); MAX_DRAWS];
+// The tile draws: `init` fills them for the bound view before the tile pass reads its first TILE_DRAW_COUNT entries.
+dev_high!(TILE_DRAWS, "HK_RENDER_TILE_DRAWS", [(u16, u16); MAX_DRAWS], [(0, 0); MAX_DRAWS], tile_draws);
 static mut TILE_DRAW_COUNT: usize = 0;
 const MAX_TILE_GROUPS: usize = 32;
 static mut TILE_GROUPS: [opaque_groups::Group; MAX_TILE_GROUPS] = [opaque_groups::Group {
@@ -152,13 +153,14 @@ struct Draw {
     black: u8,
 }
 const _: () = assert!(core::mem::size_of::<Draw>() == 44);
-static mut DRAW_RECORDS: [*const Draw; MAX_DRAWS] = [core::ptr::null(); MAX_DRAWS];
+// The draw records: `init` fills them for every draw of the bound view before any `draw_record` reads them.
+dev_high!(DRAW_RECORDS, "HK_RENDER_DRAW_RECORDS", [*const Draw; MAX_DRAWS], [core::ptr::null(); MAX_DRAWS], draw_records);
 static mut DRAW_FLAGS: [u8; MAX_DRAWS] = [0; MAX_DRAWS];
 static mut DRAW_COLORS: [u32; MAX_DRAWS] = [0; MAX_DRAWS];
 /// The bound view's record of draw `i` (`i < DRAW_COUNT`).
 #[inline(always)]
 unsafe fn draw_record(i: usize) -> &'static Draw {
-    unsafe { &*DRAW_RECORDS[i] }
+    unsafe { &*draw_records()[i] }
 }
 impl Draw {
     #[inline(always)]
@@ -571,7 +573,7 @@ pub fn init(
             let record = room.draw(i).as_ptr().cast::<Draw>();
             // Scene banks and their draw sections are word aligned.
             assert!(record as usize & 3 == 0);
-            DRAW_RECORDS[i] = record;
+            draw_records()[i] = record;
             let d = &*record;
             let texture = d.texture();
             DRAW_COLORS[i] =
@@ -604,9 +606,9 @@ pub fn init(
                         if cert != tile_coverage::NO_CERT {
                             if front {
                                 tile_fronts += 1;
-                                TILE_DRAWS[MAX_DRAWS - tile_fronts] = (i as u16, cert);
+                                tile_draws()[MAX_DRAWS - tile_fronts] = (i as u16, cert);
                             } else {
-                                TILE_DRAWS[TILE_DRAW_COUNT] = (i as u16, cert);
+                                tile_draws()[TILE_DRAW_COUNT] = (i as u16, cert);
                                 TILE_DRAW_COUNT += 1;
                             }
                             TILE_CERTIFIED[i / 32] |= 1 << (i % 32);
@@ -630,7 +632,7 @@ pub fn init(
             }
         }
         // The front entries, in draw order, after the back ones.
-        let tiles = &mut *(&raw mut TILE_DRAWS);
+        let tiles = tile_draws();
         tiles[MAX_DRAWS - tile_fronts..].reverse();
         tiles.copy_within(MAX_DRAWS - tile_fronts.., TILE_DRAW_COUNT);
         TILE_DRAW_COUNT += tile_fronts;
@@ -965,7 +967,7 @@ fn collect_tile_coverage(camera: (i32, i32), coverage: CoverageView<'_>) {
             if candidate & 31 == 0 {
                 crate::input::checkpoint_scratch();
             }
-            let (draw, cert) = TILE_DRAWS[candidate];
+            let (draw, cert) = tile_draws()[candidate];
             let i = draw as usize;
             let d = draw_record(i);
             // A draw the pass skips (no visible texel, or a cover not read yet) must

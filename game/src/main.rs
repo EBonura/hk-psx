@@ -915,8 +915,8 @@ fn respond_to_hurt(
     dialogue::cancel();
     audio::hurt();
     // `Knight Damage`'s `Gen` state, on the DAMAGE event TakeDamage sends:
-    // AverageShake to the camera on every hit, and the dark slashes it flings
-    // (hit_fx.rs). Its Hit Crack and Hit Pt particles and the vignette flash are not
+    // AverageShake to the camera on every hit, the dark slashes it flings and
+    // its Hit Crack (hit_fx.rs). Its Hit Pt particles and the vignette flash are not
     // reproduced; the last-mask burst and steam are hurt_fx.rs.
     camera::request(camera::Shake::Average);
     // The death FSM starts hero_damage and hero_death_v2 together; the hurt
@@ -936,7 +936,7 @@ fn respond_to_hurt(
         hit_fx::death(at);
         hurt_fx::death(at, player.y + PARAMS.bottom, player.facing);
     } else {
-        hit_fx::hit(at);
+        hit_fx::hit(at, player.facing);
     }
     *nail = Nail::new();
     *response = hk_sim::NailResponse::new();

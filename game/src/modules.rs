@@ -229,8 +229,11 @@ static mut CARRIED: [(u8, u16); CARRY_SLOTS] = [(u8::MAX, u16::MAX); CARRY_SLOTS
 /// (host/hk-build/module_publish.rs); until then every pack fits.
 #[no_mangle]
 pub static mut HK_FX_FIT: [u32; SCENE_MODULES.len()] = [0x00ff_ffff; SCENE_MODULES.len()];
-/// The pool sectors each optional pack reserves, in the order above (written by the build like `HK_FX_FIT`).
+/// The pool sectors each optional pack reserves, in the order above (written by the build like `HK_FX_FIT`). Kept in
+/// `.data`: zero-initialised it would sit in `.bss`, which has no bytes in the image (the build's write landed on the
+/// boot code linked over `.bss`'s load range, and `_start` clears `.bss` anyway).
 #[no_mangle]
+#[cfg_attr(target_arch = "mips", link_section = ".data.HK_FX_PACK_SECTORS")]
 pub static mut HK_FX_PACK_SECTORS: [u8; 5] = [0; 5];
 /// Of the optional packs `wants` asks for (bit k for pack k), the ones granted in `scene` now: taken in pack order while
 /// they fit `HK_FX_FIT`'s light row, or its full row while the Shade's art is wanted there (`shade`), so a pack that

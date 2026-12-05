@@ -282,7 +282,10 @@ pub struct ActorSpec {
     pub recoil_ticks: u16,
     /// SOUL a Dream Nail slash takes from this actor, once. Zero where the
     /// source carries no `EnemyDreamnailReaction`, or one that pays nothing.
-    pub dream_soul: u16,
+    pub dream_soul: u8,
+    /// The source carries `InfectedEnemyEffects`: a nail hit shows the orange glow, puffs and spatter
+    /// (game/src/hit_fx.rs `infected`). False for the uninfected and the armoured hit effects.
+    pub infected: bool,
 }
 // One of these is linked per distinct enemy type per scene, not per placement,
 // so a controller variant wider than the widest one already here grows every

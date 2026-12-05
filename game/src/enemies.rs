@@ -7637,11 +7637,11 @@ impl Events {
         }
     }
     /// `EnemyDreamnailReaction`: a live Dream Nail slash over `hurt_box` pays the actor's SOUL once.
-    fn dream_reaction(&mut self, taken: &mut bool, soul: u16, attacks: &HeroAttacks, hurt_box: [i32; 4]) {
+    fn dream_reaction(&mut self, taken: &mut bool, soul: u8, attacks: &HeroAttacks, hurt_box: [i32; 4]) {
         for slash in attacks.of(Class::Dream) {
             if soul != 0 && !*taken && slash.hits(hurt_box) {
                 *taken = true;
-                self.dream_soul = self.dream_soul.saturating_add(soul);
+                self.dream_soul = self.dream_soul.saturating_add(soul.into());
             }
         }
     }
@@ -8978,6 +8978,14 @@ impl EnemyWorld {
             let available = near
                 && terrain_region.scene == region.scene
                 && crate::world::contains(terrain_region.collision_bounds, x, y);
+            // A flash still at its full length was set by a hit last tick: `InfectedEnemyEffects.RecieveHitEffect`'s
+            // glow, puff and spatter, at the body, along the blow (from the Knight's side). The False Knight's flash is
+            // the white one (`white`); his own hit is `boss_fx::HIT`.
+            if actor.health.flash == FLASH_TICKS && spec.infected && actor.false_knight().is_none() {
+                let b = actor.bounds(spec);
+                let at = [b[0] / 2 + b[2] / 2, b[1] / 2 + b[3] / 2];
+                crate::hit_fx::infected(at, if at[0] < player.x { -1 } else { 1 });
+            }
             if !actor.health.dead {
                 actor.health.tick();
             }
@@ -10967,6 +10975,7 @@ mod hatcher_pool_tests {
         recoil_speed: 20 * ONE,
         recoil_ticks: 9,
         dream_soul: 33,
+        infected: true,
     };
     const BABY: ActorSpec = ActorSpec {
         controller: ActorController::HatcherBaby,
@@ -10989,6 +10998,7 @@ mod hatcher_pool_tests {
         recoil_speed: 0,
         recoil_ticks: 0,
         dream_soul: 33,
+        infected: true,
     };
     // Three cage members of one type: one spec, three placements.
     static SPECS: [(hk_sim::ActorPlacement, &ActorSpec); 4] = [
@@ -11296,6 +11306,7 @@ mod runner_runtime_tests {
         recoil_speed: 10 * ONE,
         recoil_ticks: 9,
         dream_soul: 0,
+        infected: true,
     };
     pub(super) const AT: hk_sim::ActorPlacement = hk_sim::ActorPlacement {
         source_id: 5196,
