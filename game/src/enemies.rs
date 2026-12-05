@@ -1004,6 +1004,11 @@ pub static mut HK_FSM_ACTOR_SHOTS: u32 = 0;
 /// Moves after which a compact-tier body under gravity touched a side it was not touching (walk-grass-hopper-tree).
 #[no_mangle]
 pub static mut HK_FSM_ACTOR_CONTACTS: u32 = 0;
+/// The last actor whose contact took masks: its source id, and 1 when it is a Moss Walker (walk-moss-walker-tree).
+#[no_mangle]
+pub static mut HK_HURT_BY: u32 = 0;
+#[no_mangle]
+pub static mut HK_HURT_BY_WALKER: u32 = 0;
 /// The room edges of the actor being stepped (`advance_in_view`), which the compact tier's RayCast2d casts against.
 static mut FSM_TERRAIN: (*const [i32; 4], usize) = (core::ptr::null(), 0);
 fn fsm_terrain() -> &'static [[i32; 4]] {
@@ -9574,6 +9579,13 @@ impl EnemyWorld {
             if damage != 0 {
                 let health = vitals.health;
                 events.damage_hero(vitals, cheats, player, actor.x, damage);
+                // Journey telemetry: the last actor whose contact took masks (its source id, and 1 for a Moss Walker).
+                if vitals.health < health {
+                    unsafe {
+                        HK_HURT_BY = actor.source_id;
+                        HK_HURT_BY_WALKER = u32::from(actor.moss_walker().is_some());
+                    }
+                }
                 // Journey telemetry: a swipe that took masks, and its tick in the clip (1 based).
                 if swipe_tick != 0 && vitals.health < health {
                     unsafe {
