@@ -86,7 +86,9 @@ RETAIL_POOL_BYTES = 0x1B000
 # round 5 types and the new adapters put Fungus1_01's own modules (room 57) at 106,636 B against a gate limit of 106,496 B
 # (the pool less its 4 KiB fence), and room 61 at 108,032 B; the gate admission failed and the load trapped. 16 KiB holds
 # the worst room with about 14 KiB for the next FSM rounds. Retail is unchanged.
-DEV_POOL_EXTRA = 0x4000
+# 15 KiB since 2026-12-05: Hornet's world hit stop, effect curves, title cards and Heavy Blow put `.bss` 872 B past the
+# 16 KiB pool's base; the worst room is then room 18 at 119,064 B of the 121,856 B the gate allows.
+DEV_POOL_EXTRA = 0x3C00
 import dev_ram as _dev_ram
 POOL_BYTES = RETAIL_POOL_BYTES + (DEV_POOL_EXTRA if _dev_ram.ON else 0)
 # Where `main` starts in every build (game/src/main.rs `.psx_hot.00_main`, aligned to 64 after psx-rt's 1,040-byte
