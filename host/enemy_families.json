@@ -222,8 +222,59 @@
       "runtime": 48
     },
     {
-      "name": "prayer_slug",
+      "name": "grass_hopper",
       "id": 4,
+      "name_prefixes": [
+        "Grass Hopper"
+      ],
+      "exclude_prefixes": [
+        "Grass Hopper (3)"
+      ],
+      "components": [
+        "HealthManager",
+        "DamageHero",
+        "Rigidbody2D",
+        "BoxCollider2D",
+        "FSMActivator",
+        "Recoil"
+      ],
+      "fsms": [
+        {
+          "on": "",
+          "name": "Crazy Hopper",
+          "digest": "e5e21dcbf276c2ceb19d4884de63bd9a69cec08faa12807b41ddab7b934bba15"
+        },
+        {
+          "on": "Sprite",
+          "name": "Damage Flash",
+          "digest": "99e68963d8d90d1455de141264af8f45d4accdfaac707e99232a6277c3fecdd1",
+          "inert": "SpriteFlash's infected flash when hit (SendMessage flashInfected): the guest's own hit flash stands in"
+        }
+      ],
+      "trigger_child": null,
+      "sprite_child": "Sprite",
+      "activator": true,
+      "moves": true,
+      "gravity": true,
+      "scaled": true,
+      "body": "boxes",
+      "rest": "Land",
+      "clips": [
+        "Land",
+        "Jump Antic",
+        "Jump"
+      ],
+      "limitations": [
+        "Grass Hopper (3) in Fungus1_23 is not admitted: it carries a second FSM (FSM, which deactivates the object on an event) the row does not take.",
+        "No corpse: the Death Air and Death Land clips are not bound, so a killed hopper is gone at once.",
+        "The Grass Trail particles (SetParticleEmissionRate) and the jump sound (AudioPlayerOneShotSingle) are not presented.",
+        "The body is the terrain solver's box under the tree's velocity and gravity scale; a ceiling or floor contact is read from the solver's stop, not from Unity's contact normals."
+      ],
+      "runtime": 60
+    },
+    {
+      "name": "prayer_slug",
+      "id": 5,
       "name_prefixes": [
         "Prayer Slug"
       ],

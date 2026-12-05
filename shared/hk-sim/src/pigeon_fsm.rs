@@ -13,8 +13,11 @@
 //! plays `Fly` and turns away from the hero; `Right` / `Left` push it with AddForce2d every fixed step (50 a second, so
 //! five 60 Hz ticks hold four fixed steps) for five seconds, then `Destroy`.
 //!
-//! What this tier does not carry: the children are not separate objects, so the line-of-sight child casts from the bird's
-//! origin rather than from its own (0, 0.6) offset, and ActivateAllChildren does not switch the children off; the
+//! The child FSMs run as their own objects (`Env::points`): the line-of-sight child casts from where it stands, (0, 0.6) above
+//! the bird's origin (cast from the origin, a bird standing on a floor edge saw the floor between it and every hero, and
+//! never flew).
+//!
+//! What this tier does not carry: ActivateAllChildren does not switch the children off; the
 //! `Enemy Range` volume has no hero contact and nothing in the port is an enemy it would see; the Waker's circle collider
 //! (the flock cascade) is a request nothing reads; FaceAngle's rotation is not drawn; `Set Size`'s scale changes the mirror's
 //! magnitude only (the art is cooked at its authored size).
@@ -24,6 +27,11 @@ use hk_format::fsm3::Bank;
 
 use crate::critter_family::CritterFamily;
 include!("../../../data/critter_fsm3.rs");
+
+/// The children placement `graph`'s tree names (`Env::points`): where its child FSMs stand.
+fn points(graph: u8) -> &'static [(u8, [i32; 2])] {
+    POINT_SETS[GRAPH_POINTS[graph as usize] as usize]
+}
 
 fn bank(graph: u8) -> Bank<'static> {
     let (_, _, _, start, len) = GRAPHS[graph as usize];
@@ -86,6 +94,7 @@ impl PigeonFsm {
             phase: Phase::Spawn,
         };
         let mut env = Env::new();
+        env.set_points(points(graph));
         // SAFETY: `mem` is the bank's runtime size, 4-aligned.
         unsafe { Tree::init(bank(graph), me.mem.as_mut_ptr().cast(), &mut env, seed) };
         Some(me)
@@ -152,6 +161,7 @@ impl PigeonFsm {
         }
         let family = self.family();
         let mut env = Env::new();
+        env.set_points(points(self.graph));
         env.pos = [senses.pos[0], senses.pos[1], 0];
         env.hero = [senses.hero[0], senses.hero[1], 0];
         env.scale_x = self.scale_x;
@@ -261,6 +271,23 @@ mod tests {
         assert!(v[0] < 0 && v[1] > 0, "{v:?}");
         // Left's Tk2dSpriteSetScale(-1) on Right/Left's SetScale(1): the art flipped, facing +1.
         assert_eq!(b.facing(), 1);
+    }
+
+    #[test]
+    fn a_bird_standing_on_the_floor_sees_over_it() {
+        // The `Hero Range` child casts from where it stands, 0.6 above the bird's origin: a bird whose origin is on the floor
+        // edge still sees a hero standing on the same floor (cast from the origin, the floor would hide every hero).
+        let mut b = bird();
+        b.tick(quiet());
+        static FLOOR: [[i32; 4]; 1] = [[-10 * ONE, 0, 10 * ONE, 0]];
+        let floor: &'static [[i32; 4]] = &FLOOR;
+        let near = Senses { hero: [3 * ONE, ONE / 2], hero_in_range: true, terrain: floor, ..quiet() };
+        let mut flew = false;
+        for _ in 0..4 {
+            b.tick(near);
+            flew |= b.phase() == Phase::Flying;
+        }
+        assert!(flew);
     }
 
     #[test]

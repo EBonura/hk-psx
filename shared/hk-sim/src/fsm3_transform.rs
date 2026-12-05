@@ -98,10 +98,10 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         }
         r_stateless(c.flags)
     } else if op == transform::GET_SCALE {
-        // GetScale [gameObject, vector, x, y, z, space]: the tier keeps the actor's x scale; y and z read 1.
+        // GetScale [gameObject, vector, x, y, z, space]: the tier keeps the actor's x and y scales; z reads 1.
         let b = c.skip();
-        let x = if c.target() == ENT_SELF { c.env().scale_x } else { crate::ONE };
-        let v = [x, crate::ONE, crate::ONE];
+        let (x, y) = if c.target() == ENT_SELF { (c.env().scale_x, c.env().scale_y) } else { (crate::ONE, crate::ONE) };
+        let v = [x, y, crate::ONE];
         for k in 0..3u8 {
             c.set_comp(b, k, v[k as usize]);
             c.set(b + 1 + k, v[k as usize]);
@@ -149,9 +149,18 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         r_stateless(c.flags)
     } else if op == transform::SET_SCALE {
         // SetScale [gameObject, vector, x, y, z]: the vector (or the current scale), then each component that is set. The
-        // tier keeps the x scale of the actor (the facing); y and z are not drawn.
+        // tier keeps the x scale of the actor (the facing; y and z are not drawn), and x and y of a child the adapter keeps.
         let b = c.skip();
-        if c.target() == ENT_SELF {
+        let t = c.target();
+        if t != ENT_SELF {
+            let vector = (!c.is_none(b)).then(|| [c.comp(b, 0), c.comp(b, 1)]);
+            let each = [(!c.is_none(b + 1)).then(|| c.fixed(b + 1)), (!c.is_none(b + 2)).then(|| c.fixed(b + 2))];
+            if let Some(k) = c.env().kid(t) {
+                for i in 0..2 {
+                    k.scale[i] = each[i].or(vector.map(|v| v[i])).unwrap_or(k.scale[i]);
+                }
+            }
+        } else {
             let mut x = c.env().scale_x;
             if !c.is_none(b) {
                 x = c.comp(b, 0);
@@ -172,6 +181,10 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             e.scale_x = -e.scale_x;
             e.dirty |= crate::fsm3::DIRTY_SCALE;
         }
+        if c.target() == ENT_SELF && c.bit(b + 1) {
+            let e = c.env();
+            e.scale_y = -e.scale_y;
+        }
         r_stateless(c.flags)
     } else if op == transform::GET_ROTATION {
         // GetRotation [gameObject, quaternion, vector, xAngle, yAngle, zAngle, space]: the actor's euler angles (it turns about z
@@ -189,6 +202,8 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         r_stateless(c.flags)
     } else if op == transform::I_TWEEN_ROTATE_TO {
         i_tween_rotate_to(c)
+    } else if op == transform::I_TWEEN_SCALE_TO {
+        i_tween_scale_to(c)
     } else if op == transform::I_TWEEN_MOVE_BY {
         i_tween_move_by(c)
     } else if op == transform::LOOK_AT2D_GAME_OBJECT_SMOOTH {
@@ -198,9 +213,12 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     } else if op == transform::SET_ROTATION {
         // SetRotation [gameObject, quaternion, vector, xAngle, yAngle, zAngle, space]: the actor's z angle (`Env::rotation`)
         // from the vector, then zAngle, when set (DoSetRotation, IL: the quaternion and x, y are not kept; the actor turns
-        // about z only). Other objects are not turned on this tier.
+        // about z only). On the child that carries the sprite (`Env::art`) it turns the drawn art instead; other objects are
+        // not turned on this tier.
         let b = c.skip();
-        if c.target() == ENT_SELF {
+        let t = c.target();
+        let art = t != ENT_SELF && t == c.env().art;
+        if t == ENT_SELF || art {
             let mut z = None;
             if !c.is_none(b + 1) {
                 z = Some(c.comp(b + 1, 2));
@@ -209,7 +227,12 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
                 z = Some(c.fixed(b + 4));
             }
             if let Some(z) = z {
-                c.env().rotation = euler(z);
+                let e = c.env();
+                if art {
+                    e.art_rotation = euler(z);
+                } else {
+                    e.rotation = euler(z);
+                }
             }
         }
         r_stateless(c.flags)
@@ -475,6 +498,55 @@ fn i_tween_rotate_to(c: &mut Ctx<'_, '_>) -> u16 {
     R_CONT
 }
 
+/// iTweenScaleTo [gameObject, id, transformScale, vectorScale, time, delay, speed, easeType, loopType, startEvent, finishEvent,
+/// realTime, stopOnExit, loopDontFinish, scratch] on a child the adapter keeps (`Env::kids`; the light tier keeps no other
+/// object's scale): after `delay` the child's x and y scale ease from what they are then to `vectorScale`'s over `time`
+/// (iTween's GenerateScaleToTargets, ApplyScaleToTargets); when the time is up the child stands at the end and the action
+/// finishes with `finishEvent`. The cook admits only a vector target, no speed, no loop, and a tween that stops with the
+/// state. Scratch: the elapsed time (Q16.16 ticks, from entry), the start x and y (taken when the delay is over).
+#[inline(never)]
+fn i_tween_scale_to(c: &mut Ctx<'_, '_>) -> u16 {
+    let b = c.skip();
+    let t = c.target();
+    let slot = c.int(b + 13) as u8;
+    if c.phase == PH_ENTER {
+        c.set_scratch32(slot, 0);
+    }
+    if c.phase == crate::fsm3::PH_FIXED || c.env().kid(t).is_none() {
+        return R_CONT;
+    }
+    let delay = if c.is_none(b + 4) { 0 } else { c.fixed(b + 4).max(0) * 60 };
+    let total = (if c.is_none(b + 3) { 1 << 16 } else { c.fixed(b + 3).max(0) }) * 60;
+    let elapsed = c.scratch32(slot);
+    let end = [c.comp(b + 2, 0), c.comp(b + 2, 1)];
+    let dt = if c.bit(b + 10) { c.env().dt_real } else { c.env().dt_scaled };
+    c.set_scratch32(slot, elapsed.saturating_add(dt));
+    if elapsed < delay {
+        return R_CONT;
+    }
+    // The update on which the delay ran out starts the tween from the scale the child has then.
+    let start = if elapsed - delay < dt.max(1) {
+        let s = c.env().kid(t).map_or([crate::ONE; 2], |k| k.scale);
+        c.set_scratch32(slot + 4, s[0]);
+        c.set_scratch32(slot + 8, s[1]);
+        s
+    } else {
+        [c.scratch32(slot + 4), c.scratch32(slot + 8)]
+    };
+    let run = elapsed - delay;
+    let done = run >= total;
+    let p = if done { 1 << 16 } else { psx_math::int32::mul_div_i32(run, 1 << 16, total.max(1)) };
+    let kind = c.int(b + 6);
+    let now = [ease(kind, start[0], end[0], p), ease(kind, start[1], end[1], p)];
+    if let Some(k) = c.env().kid(t) {
+        k.scale = now;
+    }
+    if done {
+        return r_with(true, c.event(b + 9));
+    }
+    R_CONT
+}
+
 /// iTweenMoveBy of the owner [id, vector, time, delay, speed, easeType, loopType, space, orientToPath, lookAtObject,
 /// lookAtVector, lookTime, axis, startEvent, finishEvent, realTime, stopOnExit, loopDontFinish, scratch] (Assembly-CSharp.dll
 /// `iTweenMoveBy.DoiTween`, `iTween.GenerateMoveByTargets`, `ApplyMoveByTargets`): the tween lasts `time` (1 s when None), or
@@ -616,9 +688,9 @@ fn accelerate_velocity(c: &mut Ctx<'_, '_>) -> u16 {
 
 /// Rotate [gameObject, vector, xAngle, yAngle, zAngle, space, perSecond]: Transform.Rotate by the angles (the vector when it
 /// is set), times the frame time with perSecond (DoRotate, IL). Without everyFrame it rotates on entry and finishes; with it,
-/// it waits for the update and never finishes (OnEnter, OnUpdate). The light tier keeps the actor's z rotation alone, so only
-/// the z angle of a Rotate on the actor itself is applied; another object's turn is not modelled. The cook refuses a fixed or
-/// late Rotate.
+/// it waits for the update and never finishes (OnEnter, OnUpdate). The light tier keeps the actor's z rotation and its sprite
+/// child's (`Env::art`), so only the z angle of a Rotate on one of those is applied; another object's turn is not modelled.
+/// The cook refuses a fixed or late Rotate.
 #[inline(never)]
 fn rotate(c: &mut Ctx<'_, '_>) -> u16 {
     let every = c.flags & hk_format::fsm3::F_UPDATE != 0;
@@ -626,14 +698,20 @@ fn rotate(c: &mut Ctx<'_, '_>) -> u16 {
         return R_CONT;
     }
     let b = c.skip();
-    if c.target() == ENT_SELF {
+    let t = c.target();
+    let art = t != ENT_SELF && t == c.env().art;
+    if t == ENT_SELF || art {
         // The vector when it is set, then each angle that is set over it (a None angle reads 0).
         let mut z = if !c.is_none(b + 3) || c.is_none(b) { c.fixed(b + 3) } else { c.comp(b, 2) };
         if c.bit(b + 5) {
             z = psx_math::int32::mul_div_i32(z, c.env().dt_scaled, 60 << 16);
         }
         let e = c.env();
-        e.rotation = (e.rotation + z).rem_euclid(360 << 16);
+        if art {
+            e.art_rotation = (e.art_rotation + z).rem_euclid(360 << 16);
+        } else {
+            e.rotation = (e.rotation + z).rem_euclid(360 << 16);
+        }
     }
     if every {
         R_CONT

@@ -45,6 +45,11 @@ const S_CHASE: usize = 2;
 const E_SPAWN: usize = 0;
 const E_CENTIPEDE_DEATH: usize = 1;
 
+/// The children placement `graph`'s tree names (`Env::points`): where its child FSMs stand.
+fn points(graph: u8) -> &'static [(u8, [i32; 2])] {
+    POINT_SETS[GRAPH_POINTS[graph as usize] as usize]
+}
+
 fn bank(graph: u8) -> Bank<'static> {
     let (_, _, _, start, len) = GRAPHS[graph as usize];
     // SAFETY: the cooker parses every bank it emits and the module transport verifies its hash.
@@ -107,6 +112,7 @@ impl HatcherFsm {
             anim_left: 0xffff,
         };
         let mut env = Env::new();
+        env.set_points(points(graph));
         // SAFETY: `mem` is the bank's runtime size, 4-aligned.
         unsafe { Tree::init(bank(graph), me.mem.as_mut_ptr().cast(), &mut env, seed) };
         Some(me)
@@ -168,6 +174,7 @@ impl HatcherFsm {
             self.anim_left -= 1;
         }
         let mut env = Env::new();
+        env.set_points(points(self.graph));
         env.pos = [senses.position[0], senses.position[1], 0];
         env.hero = [senses.hero[0], senses.hero[1], 0];
         env.vel = self.velocity;
@@ -245,6 +252,7 @@ impl BabyFsm {
         let graph = graph_of(BABY, scene, source)?;
         let mut me = Self { mem: [0; RUNTIME_HATCHER_BABY.div_ceil(4)], velocity: [0; 2], release: None, facing: -1, fixed: 0, graph };
         let mut env = Env::new();
+        env.set_points(points(graph));
         // SAFETY: `mem` is the bank's runtime size, 4-aligned.
         let mut tree = unsafe { Tree::init(bank(graph), me.mem.as_mut_ptr().cast(), &mut env, seed) };
         // `Init`'s actions all finish on entry; its FINISHED is taken in the pass after.
@@ -287,6 +295,7 @@ impl BabyFsm {
         self.release = None;
         let ev = self.family().events[E_CENTIPEDE_DEATH];
         let mut env = Env::new();
+        env.set_points(points(self.graph));
         env.vel = self.velocity;
         env.facing = self.facing;
         {
@@ -308,6 +317,7 @@ impl BabyFsm {
         let mut out = BabyActions::new();
         let family = self.family();
         let mut env = Env::new();
+        env.set_points(points(self.graph));
         env.pos = [position[0], position[1], 0];
         env.hero = [hero[0], hero[1], 0];
         env.vel = self.velocity;

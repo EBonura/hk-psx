@@ -73,6 +73,11 @@ pub struct Family {
     /// The PlayerData bool (`player_data` field id) the placements wait for, 255: none. They come from the alternative
     /// scene a loader picks once the bool is set, so the guest spawns them only then.
     pub after_flag: u8,
+    /// The entity handle of the child that carries the sprite (host/enemy_families.json `sprite_child`; 255: the object
+    /// carries it): the tree's SetRotation and Rotate on that child turn the drawn art (`Out::art_rotation`), not the body.
+    pub art: u8,
+    /// The Rigidbody2D's authored gravity scale (Q16.16) of a family under gravity, until SetGravity2dScale writes one.
+    pub gravity_scale: i32,
 }
 include!("../../../data/enemy_families.rs");
 
@@ -111,6 +116,10 @@ pub struct Senses {
     pub contacts: u8,
     /// HealthManager.directionOfLastAttack (0 right, 1 up, 2 left, 3 down), which GetAttackDirection returns.
     pub attack_direction: u8,
+    /// Of `contacts`, the sides the body was not touching the move before (OnCollisionEnter2D's, CheckCollisionSideEnter).
+    pub contacts_enter: u8,
+    /// The art child's z rotation as the last step left it (`Family::art`), Q16.16 degrees.
+    pub art_rotation: i32,
 }
 impl Senses {
     /// A tree that only listens on its trigger box (the Plant Trap).
@@ -128,6 +137,8 @@ impl Senses {
             fixed_steps: 0,
             contacts: 0,
             attack_direction: 0,
+            contacts_enter: 0,
+            art_rotation: 0,
         }
     }
 }
@@ -156,6 +167,8 @@ pub struct Out {
     pub message: (u32, i32),
     /// CallMethodProper's request (`fsm3::CALL_*`, 0: none) and the object it names.
     pub call: (u8, u8),
+    /// The art child's z rotation (`Family::art`), Q16.16 degrees in [0, 360): the caller keeps it and draws by it.
+    pub art_rotation: i32,
 }
 
 /// `FsmActor::flags`.
@@ -239,6 +252,10 @@ impl FsmActor {
         env.vel = senses.vel;
         env.scale_x = senses.scale_x;
         env.rotation = self.rotation;
+        if f.art != 255 {
+            env.art = f.art;
+            env.art_rotation = senses.art_rotation;
+        }
         env.points = f.points.as_ptr();
         env.point_count = f.points.len() as u8;
         env.terrain_fsm = f.terrain_fsm;
@@ -274,6 +291,7 @@ impl FsmActor {
             recoil_speed,
             message: env.message,
             call: env.call,
+            art_rotation: env.art_rotation,
         }
     }
     /// One nominal 60 Hz frame.
@@ -300,7 +318,13 @@ impl FsmActor {
         if blocked && ev != 255 {
             tree.event(0, ev);
         }
-        // The last move's contact reaches OnCollisionStay2D first, then the frame's fixed steps and its update.
+        // The last move's contact reaches OnCollisionEnter2D (the sides it newly touches) and OnCollisionStay2D first, then the
+        // frame's fixed steps and its update.
+        if senses.contacts_enter != 0 {
+            tree.env.contacts = senses.contacts_enter;
+            tree.step(crate::fsm3::PH_COLLISION_ENTER);
+            tree.env.contacts = 0;
+        }
         if senses.contacts != 0 {
             tree.env.contacts = senses.contacts;
             tree.step(crate::fsm3::PH_COLLISION_STAY);
@@ -427,6 +451,18 @@ pub fn family_count() -> usize {
 #[inline(never)]
 pub fn after_flag(id: u8) -> Option<u32> {
     Some(u32::from(family(id).after_flag)).filter(|f| *f != 255)
+}
+
+/// The authored gravity scale of a family under gravity (`Family::gravity_scale`), Q16.16.
+#[inline(never)]
+pub fn gravity_scale(id: u8) -> i32 {
+    family(id).gravity_scale
+}
+
+/// Whether the family's sprite is on a child its tree turns (`Family::art`).
+#[inline(never)]
+pub fn turns_art(id: u8) -> bool {
+    family(id).art != 255
 }
 
 /// Whether the family's moving body falls under gravity.

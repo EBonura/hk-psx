@@ -290,6 +290,11 @@
     "hk_psx::enemies::mega_moss_charger::frame_box"
   ],
   [
+    "hk_psx::enemies::Actor::local_bounds",
+    "moss_charger",
+    "hk_sim::moss_charger_fsm::MossChargerFsm::collider"
+  ],
+  [
     "hk_psx::enemies::Actor::new",
     "actor_fsm",
     "hk_psx::enemies::Actor::spawn_fsm_actor"
@@ -313,6 +318,11 @@
     "hk_psx::enemies::Actor::new",
     "aspid",
     "hk_sim::aspid_fsm::family_of"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
+    "baldur",
+    "hk_psx::enemies::baldur_tree_new"
   ],
   [
     "hk_psx::enemies::Actor::new",
@@ -371,8 +381,18 @@
   ],
   [
     "hk_psx::enemies::Actor::new",
+    "moss_charger",
+    "hk_psx::enemies::moss_charger_tree_new"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
     "moss_walker",
     "hk_psx::enemies::moss_knight::seat"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
+    "moss_walker",
+    "hk_psx::enemies::moss_walker_tree_new"
   ],
   [
     "hk_psx::enemies::Actor::new",
@@ -410,6 +430,11 @@
     "hk_sim::aspid_fsm::AspidFsm::die"
   ],
   [
+    "hk_psx::enemies::BaldurRuntime::die",
+    "baldur",
+    "hk_sim::baldur_fsm::BaldurFsm::die"
+  ],
+  [
     "hk_psx::enemies::EnemyWorld::apply_arena",
     "hatcher",
     "hk_sim::hatcher_fsm::BabyFsm::park"
@@ -418,6 +443,41 @@
     "hk_psx::enemies::EnemyWorld::apply_arena",
     "hatcher",
     "hk_sim::hatcher_fsm::BabyFsm::phase"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::prepare_draws",
+    "actor_fsm",
+    "hk_psx::enemies::Actor::fsm_draw"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::prepare_draws",
+    "gruz_mother",
+    "hk_psx::enemies::vengefly_king::draw"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::prepare_draws",
+    "hornet_art",
+    "hk_psx::enemies::hornet::draw"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::prepare_draws",
+    "mosquito",
+    "hk_sim::mosquito_fsm::MosquitoFsm::rotation"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::prepare_draws",
+    "moss_charger",
+    "hk_psx::enemies::mega_moss_charger::draw"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::prepare_draws",
+    "moss_walker",
+    "hk_psx::enemies::moss_knight::draw"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::prepare_draws",
+    "moss_walker",
+    "hk_psx::enemies::moss_knight::draw_ball"
   ],
   [
     "hk_psx::enemies::EnemyWorld::sync_region",
@@ -438,6 +498,11 @@
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
     "actor_fsm",
     "hk_sim::fsm_actor::shell"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "baldur",
+    "hk_psx::enemies::baldur_tree_recoil"
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
@@ -517,6 +582,16 @@
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
     "moss_charger",
+    "hk_psx::enemies::moss_charger_tree_blocked"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "moss_charger",
+    "hk_psx::enemies::moss_charger_tree_tick"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "moss_charger",
     "hk_sim::moss_charger::MossCharger::blocked_hit"
   ],
   [
@@ -570,6 +645,21 @@
     "hk_sim::mosquito_fsm::MosquitoFsm::die"
   ],
   [
+    "hk_psx::enemies::MossChargerRuntime::die",
+    "moss_charger",
+    "hk_sim::moss_charger_fsm::MossChargerFsm::die"
+  ],
+  [
+    "hk_psx::enemies::MossWalkerRuntime::die",
+    "moss_walker",
+    "hk_sim::moss_walker_fsm::MossWalkerFsm::die"
+  ],
+  [
+    "hk_psx::enemies::MossWalkerRuntime::stopped",
+    "moss_walker",
+    "hk_sim::moss_walker_fsm::MossWalkerFsm::blocked"
+  ],
+  [
     "hk_psx::enemies::PigeonRuntime::die",
     "pigeon",
     "hk_sim::pigeon_fsm::PigeonFsm::die"
@@ -583,6 +673,16 @@
     "hk_psx::enemies::RunnerRuntime::took_damage",
     "fsm3_body",
     "hk_sim::walker_fsm::WalkerFsm::took_damage"
+  ],
+  [
+    "hk_psx::enemies::baldur_tree",
+    "baldur",
+    "hk_psx::enemies::baldur_tree_new"
+  ],
+  [
+    "hk_psx::enemies::moss_walker_tree",
+    "moss_walker",
+    "hk_psx::enemies::moss_walker_tree_new"
   ],
   [
     "hk_psx::enemies::walker_tree",

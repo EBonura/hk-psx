@@ -1,0 +1,32 @@
+name walk-mosquito-tree
+title a Fungus1_06 Mosquito on its original Mozzie tree (dev build, host/critter_families.json mosquito switched on): seeded on the floor before the first gap, it startles, winds up and lunges at the Knight, who fights it, closed loop, no cheat
+max_ticks 12000
+sync poll
+# Needs a dev build (HK_DEV_RAM=8) with the row's "interpreter" set true in host/critter_families.json; on any other build the
+# family runs its controller and the tree-ticks check refuses the walk. mosquito-f06.mcd is a seeded record (tools/seed_card.py
+# --scene 50 --region 776 --x 12.0 --y 12.39, from fungus1-06-entry.mcd): it proves the room's fight, not the way to it. Seated on
+# the floor at y 12.39 (x 6.2 to 14.2, d06a-h001's landing) with Mosquito (3) about eight units east over the gap (spawn 20.6, 13.0);
+# the chain fights it from the same floor (fungus1-06a-chain.walk).
+card mosquito-f06.mcd
+wait 300
+press cross
+wait 40
+press cross
+wait until HK_GAME_MODE == 1 timeout 1200
+wait until HK_WALK_READY == 1 timeout 600
+check seated HK_DEATHS == 0 ; HK_CHEATS == 0
+wait 240
+show idle HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_INPUT_POLLS
+# Rounds of the chain's bounded fight on this floor, for a fixed time: the loop ends on a kill, two masks or the time.
+loop mosquito-round until expr u32(HK_ENEMY_KILLS) >= 1 || u32(HK_HEALTH) <= 2 || u32(HK_INPUT_POLLS) >= 2000 max 600 timeout 6000
+  fight 4 6.75 13.70
+  snipe
+  guard 2
+  wait until HK_WALK_READY == 1 timeout 300
+  wait 4
+end
+wait 60
+show fought HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_ENEMY_KILLS HK_INPUT_POLLS
+# A Mosquito dies to two strikes, so its tree drives it a few seconds (274 ticks on d95888889293): the check asks for the
+# lunges to have been the tree's (200 ticks) and for the kill.
+check mosquito-tree HK_WALKER_TREE_TICKS ge 200 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ENEMY_HITS ge 1 ; HK_ENEMY_KILLS ge 1

@@ -114,6 +114,8 @@ fn turret(ticks: u32, hero: impl Fn(u32) -> [i32; 2], terrain: &[[i32; 4]]) -> R
         fixed_steps: 0,
         contacts: 0,
         attack_direction: 0,
+        contacts_enter: 0,
+        art_rotation: 0,
     };
     // SAFETY: the block is the family's runtime size and outlives the actor.
     let mut t = unsafe { FsmActor::seat(TURRET, block.as_mut_ptr(), 180 * ONE) };
@@ -215,6 +217,8 @@ fn an_aluba_patrols_ten_units_either_side_of_its_start_and_turns() {
             fixed_steps: steps,
             contacts: 0,
             attack_direction: 0,
+            contacts_enter: 0,
+            art_rotation: 0,
         };
         // SAFETY: seated above, started once.
         let out = if n == 0 { unsafe { a.start(3, 0, s, &[]) } } else { a.tick(s) };
@@ -279,6 +283,8 @@ fn acid_walker(ticks: u32, seed: u32, wall: impl Fn(u32) -> bool, block: impl Fn
             fixed_steps: steps,
             contacts: 0,
             attack_direction: 0,
+            contacts_enter: 0,
+            art_rotation: 0,
         };
         // SAFETY: seated above, started once.
         let out = if n == 0 { unsafe { a.start(seed, 0, s, &[]) } } else { a.tick(s) };
@@ -348,7 +354,7 @@ fn a_box_meets_terrain_when_an_edge_crosses_or_lies_inside_it() {
     assert!(fa::box_in_terrain(b, &[[-ONE, 3 * ONE, 3 * ONE, -ONE]]), "diagonal through");
 }
 
-const PRAYER_SLUG: u8 = 4;
+const PRAYER_SLUG: u8 = 5;
 const P_STARTLE: u8 = 1;
 const P_RUN: u8 = 2;
 const P_BOUNCE: u8 = 3;
@@ -379,6 +385,8 @@ fn prayer_slug(ticks: u32, hero_dx: i32, inside: impl Fn(u32) -> bool, wall: imp
             fixed_steps: steps,
             contacts: wall(n),
             attack_direction: 0,
+            contacts_enter: 0,
+            art_rotation: 0,
         };
         // SAFETY: seated above, started once.
         let out = if n == 0 { unsafe { a.start(7, 0, s, &[]) } } else { a.tick(s) };
@@ -411,4 +419,88 @@ fn a_prayer_slug_wakes_runs_from_the_hero_and_hops_off_a_wall() {
     assert_eq!(bounce, run + 40, "the contact reaches CheckCollisionSide the same tick");
     assert_eq!(hit[bounce].1[1], 10 * ONE, "the hop's vertical speed");
     assert!(hit[bounce].1[0] > 0, "it hops away from the wall: {:?}", hit[bounce]);
+}
+
+const HOPPER: u8 = 4;
+const H_LAND: u8 = 0;
+const H_ANTIC: u8 = 1;
+const H_JUMP: u8 = 2;
+
+/// One Grass Hopper on its cooked tree, on a floor, with a wall to its right that a jump meets at tick `wall_at` after its
+/// first take-off. Returns each tick's (play, velocity, art rotation, gravity written).
+fn hopper(ticks: u32, seed: u32, wall_at: u32) -> Vec<(Option<u8>, [i32; 2], i32, i32)> {
+    let mut mem = vec![0u32; fa::runtime_bytes(HOPPER) / 4];
+    let (mut vel, mut art, mut acc, mut contacts, mut enter) = ([0, 0], 0, 0u32, 4u8, 4u8);
+    let mut flying_since = None;
+    // SAFETY: the block is the family's runtime size and outlives the actor.
+    let mut a = unsafe { FsmActor::seat(HOPPER, mem.as_mut_ptr(), 0) };
+    let mut line = Vec::new();
+    for n in 0..ticks {
+        acc += 50;
+        let steps = (acc / 60) as u8;
+        acc %= 60;
+        let s = fa::Senses {
+            inside: false,
+            pos: [20 * ONE, 13 * ONE, 0],
+            hero: [0, 0, 0],
+            terrain: core::ptr::null(),
+            terrain_count: 0,
+            trigger_frame: false,
+            terrain_inside: false,
+            vel,
+            scale_x: ONE,
+            fixed_steps: steps,
+            contacts,
+            attack_direction: 0,
+            contacts_enter: enter,
+            art_rotation: art,
+        };
+        // SAFETY: seated above, started once.
+        let out = if n == 0 { unsafe { a.start(seed, 0, s, &[]) } } else { a.tick(s) };
+        (vel, art) = (out.vel, out.art_rotation);
+        line.push((out.play.map(|p| p.0), vel, art, out.gravity));
+        // The body: off the floor once it moves, on the wall `wall_at` ticks into its first flight.
+        enter = 0;
+        if vel != [0, 0] && flying_since.is_none() {
+            flying_since = Some(n);
+            contacts = 0;
+        }
+        if flying_since.is_some_and(|t| n == t + wall_at) {
+            contacts = 2;
+            enter = 2;
+        }
+    }
+    line
+}
+
+#[test]
+fn a_grass_hopper_jumps_turns_its_sprite_along_its_flight_and_sticks_to_a_wall() {
+    if fa::family_count() <= usize::from(HOPPER) || !fa::turns_art(HOPPER) {
+        println!("grass_hopper not cooked: skipped");
+        return;
+    }
+    assert_eq!(fa::gravity_scale(HOPPER), ONE / 2, "the Rigidbody2D's authored gravity scale");
+    for seed in [1, 2, 3] {
+        let line = hopper(240, seed, 20);
+        let clips: Vec<u8> = line.iter().filter_map(|l| l.0).collect();
+        assert_eq!(&clips[..3], &[H_LAND, H_ANTIC, H_JUMP], "Idle, then Jump Antic, then Jump ({clips:?})");
+        // Jump: a speed of 20 to 25 along 45 to 135 degrees (the floor's), gravity scale 0.5.
+        let take_off = line.iter().position(|l| l.1 != [0, 0]).expect("it jumps");
+        let v = line[take_off].1;
+        let speed = ((v[0] as f64).hypot(v[1] as f64)) / 65536.0;
+        let angle = (v[1] as f64).atan2(v[0] as f64).to_degrees();
+        assert!((19.9..=25.1).contains(&speed) && (44.9..=135.1).contains(&angle), "speed {speed:.2} angle {angle:.1}");
+        assert_eq!(line[take_off].3, ONE / 2);
+        // In Air: the sprite turns along the velocity, less 90 degrees (SetRotation to GetVelocityAsAngle, then Rotate -90).
+        let air = line[take_off + 3];
+        let want = (angle - 90.0).rem_euclid(360.0);
+        let got = air.2 as f64 / 65536.0;
+        assert!((got - want).abs() < 1.0 || (got - want).abs() > 359.0, "art turned {got:.1}, velocity angle less 90 is {want:.1}");
+        // The wall on the right: Land Right stops it, turns the sprite to 90 and takes gravity away.
+        let landed = &line[take_off + 21];
+        assert_eq!(landed.1, [0, 0], "it stops on the wall");
+        assert_eq!(landed.2, 90 * ONE, "the sprite stands on the wall");
+        assert!(line[take_off + 20..take_off + 22].iter().any(|l| l.3 == 0), "its gravity scale goes to 0");
+        println!("hopper seed {seed}: clips {clips:?}, take-off {take_off} speed {speed:.2} angle {angle:.1}");
+    }
 }

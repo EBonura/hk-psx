@@ -1,0 +1,22 @@
+name walk-shaker-tree
+title Fungus1_01's Mossman Shaker on its original Fungus Zombie Attack tree with the shared Walker (dev build, host/walker_families.json shaker switched on): its own Gas Hit Box, found by FindChild, grown by iTweenScaleTo, hurts a Knight who stands in it, then he kills it from the ground, closed loop, no cheat
+max_ticks 8000
+sync poll
+# Needs a dev build (HK_DEV_RAM=8) with the shaker row's "interpreter" set true; on any other build the Shaker runs its
+# hand-written controller and the tree-ticks check refuses the walk (run it with the switch off to compare: only that check
+# changes). Boots from tools/cards/shaker-01.mcd as walk-shaker-fight does (the ledge at (53.0, 15.5), three and a half units
+# left of the Shaker's post): the gas can hurt him only through the tree's hit box, which is on only while the tree's
+# ActivateGameObject has it on, at the scale SetScale and iTweenScaleTo leave.
+card shaker-01.mcd
+wait 300
+press cross
+wait 40
+press cross
+wait until HK_GAME_MODE == 1 timeout 1200
+wait until HK_WALK_READY == 1 timeout 600
+check start HK_HEALTH == 5 ; HK_DEATHS == 0 ; HK_ENEMY_KILLS == 0 ; HK_CHEATS == 0 ; x between 52.5 53.5
+wait until HK_HEALTH < 5 timeout 900
+check gassed HK_HEALTH < 5 ; HK_DEATHS == 0 ; HK_ENEMY_KILLS == 0 ; HK_WALKER_TREE_TICKS ge 60
+fight 8 44 70 noheal
+wait 60
+check killed HK_ENEMY_KILLS ge 1 ; HK_ENEMY_HITS ge 2 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_WALKER_TREE_TICKS ge 120

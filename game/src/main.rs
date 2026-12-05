@@ -1127,6 +1127,8 @@ fn boot_prefix<'a>(
 fn main() {
     #[cfg(feature = "dev-ram-8m")]
     require_dev_ram();
+    #[cfg(feature = "dev-ram-8m")]
+    enemies::clear_dev_trees();
     let mut fb = boot_display();
     presentation::start(&mut fb);
     // The renderer's working storage lives for the whole program in this

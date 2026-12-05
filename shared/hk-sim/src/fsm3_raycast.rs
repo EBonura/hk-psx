@@ -2,8 +2,9 @@
 //!
 //! RayCast2d as Assembly-CSharp.dll's IL has it (`OnEnter`, `OnUpdate`, `DoRaycast`; `ActionHelpers.LayerArrayToLayerMask`):
 //! the ray starts at `fromPosition`, plus the `fromGameObject`'s position when there is one; its direction is `direction`
-//! normalized (`Space.Self` turns it by the transform's rotation, and the objects this tier knows are not rotated); its
-//! length is `distance`, or unbounded when that is not positive; nothing is cast when |distance| is below `Mathf.Epsilon`.
+//! normalized (`Space.Self` turns it by the `fromGameObject`'s rotation, which on this tier is the actor's for the actor and
+//! its children, and ignores scale); its length is `distance`, or unbounded when that is not positive; nothing is cast when
+//! |distance| is below `Mathf.Epsilon`.
 //! The nearest hit sets `storeDidHit`, the point, normal, distance and fraction, and raises `hitEvent`; no hit clears
 //! `storeDidHit` alone. With `repeatInterval` 0 the action finishes on entry, otherwise it casts again every
 //! `repeatInterval` updates.
@@ -168,7 +169,12 @@ fn do_raycast(c: &mut Ctx<'_, '_>, b: u8, slot: u8, interval: i32, v2: bool) -> 
         from = [from[0] + p[0], from[1] + p[1]];
     }
     let length = if distance > 0 { distance } else { RAY_CAP };
-    let dir = normalized([c.comp(b + 1, 0), c.comp(b + 1, 1)]);
+    let mut dir = normalized([c.comp(b + 1, 0), c.comp(b + 1, 1)]);
+    // `Space.Self` with a `fromGameObject`: `TransformDirection`, which turns by the object's rotation and ignores its
+    // scale. The actor and its children turn with the actor (`Env::rotation`; a child's own local turn is not kept).
+    if t != NONE8 && c.int(b + 2) != 0 && (t == hk_format::fsm3::ENT_SELF || c.env().point(t).is_some()) {
+        dir = crate::fsm3::turn(dir, c.env().rotation);
+    }
     // The terrain lies at depth 0: a depth range that leaves 0 out casts at nothing.
     let (no_min, no_max) = (c.is_none(b + 4), c.is_none(b + 5));
     let depth_ok = (no_min || c.int(b + 4) <= 0) && (no_max || c.int(b + 5) >= 0);

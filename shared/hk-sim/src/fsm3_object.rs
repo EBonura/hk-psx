@@ -1,12 +1,14 @@
 //! HKFSM03 family 8: objects and spawning.
 use crate::fsm3::{r_stateless, Ctx, R_CONT};
+use crate::fsm3::{KID_GONE, KID_ON};
 use hk_format::fsm3::{ops::object, ENT_CAGE, ENT_CAMERA, ENT_SELF};
 
 #[inline(never)]
 pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     if op == object::GET_OWNER {
-        // GetOwner [store]: the actor itself.
-        c.set_obj(0, ENT_SELF);
+        // GetOwner [store]: the GameObject the FSM is attached to (the actor, or the child whose FSM it is).
+        let owner = c.t.bank.owner(c.f);
+        c.set_obj(0, owner);
         r_stateless(c.flags)
     } else if op == object::FLING_OBJECTS_FROM_GLOBAL_POOL {
         fling(c, false)
@@ -50,10 +52,18 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         }
         crate::fsm3::R_FIN
     } else if op == object::DESTROY_SELF {
-        // DestroySelf [detachChildren]: the actor is destroyed (and its children detached first when asked). A request.
+        // DestroySelf [detachChildren]: the FSM's GameObject is destroyed (and its children detached first when asked): the
+        // actor's is a request; a child's leaves it gone.
         let detach = c.bit(0);
-        let e = c.env();
-        e.dirty |= crate::fsm3::DIRTY_DESTROY | if detach { crate::fsm3::DIRTY_DETACH_CHILDREN } else { 0 };
+        let owner = c.t.bank.owner(c.f);
+        destroy(c, owner, detach);
+        crate::fsm3::R_FIN
+    } else if op == object::DESTROY_OBJECT {
+        // DestroyObject [gameObject, delay, detachChildren]: as DestroySelf, of the object named (the cook admits no delay). An
+        // unset object is nothing to destroy. It always finishes.
+        let t = c.obj(0);
+        let detach = c.bit(2);
+        destroy(c, t, detach);
         crate::fsm3::R_FIN
     } else if op == object::ACTIVATE_ALL_CHILDREN || op == object::SET_PARENT {
         // ActivateAllChildren [gameObject, activate] and SetParent [gameObject, parent, resetLocalPosition, resetLocalRotation]:
@@ -94,9 +104,16 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         // ActivateGameObject [gameObject, activate, recursive, resetOnExit]: switching one of the actor's children on is a
         // request (`FX_CHILD_ON`, an effect sprite the adapter presents); the tier keeps no other objects. Finished unless
         // every frame.
+        // A child the adapter keeps (`Env::kids`) stays switched as set, unless it was destroyed.
         let t = c.obj(0);
-        if t != ENT_SELF && c.env().point(t).is_some() && c.bit(1) {
+        let on = c.bit(1);
+        if t != ENT_SELF && c.env().point(t).is_some() && on {
             c.env().fx |= crate::fsm3::FX_CHILD_ON;
+        }
+        if let Some(k) = c.env().kid(t) {
+            if k.flags & KID_GONE == 0 {
+                k.flags = if on { k.flags | KID_ON } else { k.flags & !KID_ON };
+            }
         }
         r_stateless(c.flags)
     } else if op == object::GET_HERO {
@@ -121,11 +138,25 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         c.set_obj(c.skip(), ENT_SELF);
         r_stateless(c.flags)
     } else if op == object::FIND_CHILD {
-        // FindChild [gameObject, childName, store]: the tier keeps no child objects; what a child would do is a request on the actor.
-        c.set_obj(c.skip() + 1, ENT_SELF);
+        // FindChild [gameObject, childName, store]: the cook resolved the name to the child's entity handle (INLINE), or to None
+        // where the object has no such child (`Transform.Find` returns null).
+        let b = c.skip();
+        let kid = if c.is_none(b) { hk_format::fsm3::NONE8 } else { c.int(b) as u8 };
+        c.set_obj(b + 1, kid);
         r_stateless(c.flags)
     } else {
         R_CONT
+    }
+}
+
+/// Destroy object `t`: the actor (a request, `DIRTY_DESTROY`), or a child the adapter keeps (gone and off for good).
+#[inline(never)]
+fn destroy(c: &mut Ctx<'_, '_>, t: u8, detach: bool) {
+    let e = c.env();
+    if t == ENT_SELF {
+        e.dirty |= crate::fsm3::DIRTY_DESTROY | if detach { crate::fsm3::DIRTY_DETACH_CHILDREN } else { 0 };
+    } else if let Some(k) = e.kid(t) {
+        k.flags = KID_GONE;
     }
 }
 

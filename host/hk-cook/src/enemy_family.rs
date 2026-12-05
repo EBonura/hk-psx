@@ -55,6 +55,8 @@ struct Row {
     family_body: bool,
     /// The PlayerData bool the placements wait for: they come from a loader's alternative scene (host/enemy_family.py).
     after_flag: Option<String>,
+    /// The child that carries the tk2dSprite and its animator, seated on the object (host/enemy_family.py `sprite_child`).
+    sprite_child: Option<String>,
 }
 
 impl Row {
@@ -105,6 +107,7 @@ fn rows() -> Result<Vec<Row>> {
             blocks_from: row["blocks_from"].as_i64().unwrap_or(0),
             family_body: row["body"].as_str() == Some("boxes"),
             after_flag: row["after_flag"].as_str().map(str::to_owned),
+            sprite_child: row["sprite_child"].as_str().map(str::to_owned),
         });
     }
     Ok(out)
@@ -206,8 +209,23 @@ pub fn recognize(sc: &Scene, source: &Source, gid: i64, name: &str) -> Result<Js
     if s <= 0.0 || (0..2).any(|i| (0..2).any(|j| (m[i][j] / s - basis[i][j]).abs() > BASIS_TOLERANCE)) {
         return err("unsupported enemy family rotation or scale");
     }
-    let animator = records.iter().rev().find(|r| r.1 == "tk2dSpriteAnimator").map(|r| r.2);
-    let sprite = records.iter().rev().find(|r| r.1 == "tk2dSprite").map(|r| r.2);
+    // `sprite_child`: the sprite and its animator sit on a child seated on the object (host/enemy_family.py).
+    let art_records = match &row.sprite_child {
+        None => records.clone(),
+        Some(want) => {
+            let kid = children.iter().find(|k| k.0 == *want).ok_or_else(|| format!("{}: missing child {want}", row.name))?.1;
+            let t = sc.transform(*sc.go_transform.get(&kid).ok_or("sprite child transform")?).ok_or("sprite child transform")?;
+            let seated = t.get("m_LocalPosition").is_some_and(|v| zero(v, &["x", "y"], 0.0))
+                && t.get("m_LocalScale").is_some_and(|v| zero(v, &["x", "y", "z"], 1.0))
+                && t.get("m_LocalRotation").is_some_and(|v| zero(v, &["x", "y", "z"], 0.0) && zero(v, &["w"], 1.0));
+            if !sc.active(kid) || !seated {
+                return err(format!("{}: the {want} child is not seated on the actor", row.name));
+            }
+            component_records(sc, kid)
+        }
+    };
+    let animator = art_records.iter().rev().find(|r| r.1 == "tk2dSpriteAnimator").map(|r| r.2);
+    let sprite = art_records.iter().rev().find(|r| r.1 == "tk2dSprite").map(|r| r.2);
     let (Some(animator), Some(sprite)) = (animator, sprite) else {
         return err(format!("{}: unsupported sprite scale", row.name));
     };

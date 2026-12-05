@@ -85,8 +85,13 @@ RETAIL_POOL_BYTES = 0x1B000
 # before they fit, and the fit phase brings every room back under the retail pool (fit-ledger.tsv). 2026-12-04: the FSM
 # round 5 types and the new adapters put Fungus1_01's own modules (room 57) at 106,636 B against a gate limit of 106,496 B
 # (the pool less its 4 KiB fence), and room 61 at 108,032 B; the gate admission failed and the load trapped. 16 KiB holds
-# the worst room with about 14 KiB for the next FSM rounds. Retail is unchanged.
-DEV_POOL_EXTRA = 0x4000
+# the worst room with about 14 KiB for the next FSM rounds. Retail is unchanged. 2026-12-04: 20 KiB once the Acid Flyer and
+# the Mosquito run their trees: the `mosquito` module carries both adapters and banks, and Fungus1_09 (room 53) needs
+# 126,348 B; the dev link had room after the tree tables left it (enemies.rs walker_trees, HK_DEV_TREES). 12-05: 132,664 B
+# after the light tier's child identity (fsm3_body) and the features merge. 12-05: 0x9600 (37.5 KiB) when the Moss Walker and
+# the Moss Charger run their trees: room 54 carries both modules and needs 144,752 B, 9,584 over the 0x7000
+# pool's 135,168 B limit (fit-ledger.tsv); the low image's room came from the alpha covers (host/dev_ram.py).
+DEV_POOL_EXTRA = 0x9600
 import dev_ram as _dev_ram
 POOL_BYTES = RETAIL_POOL_BYTES + (DEV_POOL_EXTRA if _dev_ram.ON else 0)
 # Where `main` starts in every build (game/src/main.rs `.psx_hot.00_main`, aligned to 64 after psx-rt's 1,040-byte
@@ -133,15 +138,20 @@ MODULES = {
     # The Moss Walker's module also holds the Moss Knight (game/src/enemies/moss_knight.rs, its controller and its
     # bank's tables): Fungus1_21 and Fungus1_32 carry it for their knights, and the resident set has no code id to
     # spare for a module of its own (31 of 31).
-    'moss_walker': _sim('moss_walker', 'moss_knight') + _actor('advance_moss_walker') + ('*7enemies11moss_knight*',),
+    'moss_walker': _sim('moss_walker', 'moss_knight', 'moss_walker_fsm') + _actor('advance_moss_walker') + ('*7enemies11moss_knight*',)
+                   + ('*7enemies21moss_walker_tree_tick*', '*7enemies20moss_walker_tree_new*'),
     'fat_fly': _sim('fat_fly', 'fat_fly_fsm') + _actor('advance_fat_fly') + ('*7enemies17fat_fly_tree_tick*',),
     # The Moss Charger's module also holds the Massive Moss Charger (game/src/enemies/mega_moss_charger.rs, its
     # controller and its bank's tables): Fungus1_29 carries it for the boss, and the code-id space is full (32).
-    'moss_charger': _sim('moss_charger', 'mega_moss_charger') + _actor('advance_moss_charger', 'step_moss_charger')
-                    + ('*7enemies17mega_moss_charger*',),
+    'moss_charger': _sim('moss_charger', 'mega_moss_charger', 'moss_charger_fsm')
+                    + _actor('advance_moss_charger', 'step_moss_charger', 'finish_moss_charger')
+                    + ('*7enemies17mega_moss_charger*', '*7enemies22moss_charger_tree_tick*',
+                       '*7enemies21moss_charger_tree_new*', '*7enemies25moss_charger_tree_blocked*'),
     # The Baldur's module also holds the Elder Baldur's Blocker (its rooms carry both modules, so the merge costs no pool
     # bytes anywhere): a resident mask bit for the Knight's second optional effects pack.
-    'baldur': _sim('baldur', 'blocker') + _actor('advance_baldur', 'advance_blocker'),
+    'baldur': _sim('baldur', 'blocker', 'baldur_fsm') + _actor('advance_baldur', 'advance_blocker')
+              + ('*7enemies16baldur_tree_tick*', '*7enemies15baldur_tree_new*', '*7enemies18baldur_tree_recoil*',
+                 '*7enemies18baldur_tree_senses*'),
     'aspid': _sim('aspid', 'aspid_fsm') + _actor('advance_aspid') + ('*7enemies15aspid_tree_tick*',),
     'hatcher': _sim('hatcher', 'hatcher_fsm') + _actor('advance_hatcher', 'advance_baby')
                + ('*7enemies17hatcher_tree_tick*', '*7enemies14baby_tree_tick*'),

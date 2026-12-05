@@ -36,6 +36,11 @@ const S_FIRE_DRIBBLE: usize = 7;
 /// `clips` of the row, in `aspid::Clip`'s order.
 const CLIPS: [Clip; 3] = [Clip::Fly, Clip::TurnToFly, Clip::FireLong];
 
+/// The children placement `graph`'s tree names (`Env::points`): where its child FSMs stand.
+fn points(graph: u8) -> &'static [(u8, [i32; 2])] {
+    POINT_SETS[GRAPH_POINTS[graph as usize] as usize]
+}
+
 fn bank(graph: u8) -> Bank<'static> {
     let (_, _, _, start, len) = GRAPHS[graph as usize];
     // SAFETY: the cooker parses every bank it emits and the module transport verifies its hash.
@@ -97,6 +102,7 @@ impl AspidFsm {
             fire_long: 0xffff,
         };
         let mut env = Env::new();
+        env.set_points(points(graph));
         // SAFETY: `mem` is the bank's runtime size, 4-aligned.
         unsafe { Tree::init(bank(graph), me.mem.as_mut_ptr().cast(), &mut env, seed) };
         Some(me)
@@ -166,6 +172,7 @@ impl AspidFsm {
             self.fire_long += 1;
         }
         let mut env = Env::new();
+        env.set_points(points(self.graph));
         env.pos = [senses.position[0], senses.position[1], 0];
         env.hero = [senses.hero[0], senses.hero[1], 0];
         env.vel = self.velocity;

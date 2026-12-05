@@ -51,8 +51,16 @@ HIGH_END = 0x80800000
 #   power-on zeros are its ZERO; SCENE_TEXTURE_CAPACITY (data/scene_manifest.rs) quads of 40 bytes.
 # * the alpha scissor cache (render.rs SCISSOR_CACHE): a CPU table whose power-on zeros are Entry::EMPTY (count
 #   UNPREPARED), invalidated at every scene change including the first; SCENE_DRAW_CAPACITY entries of 40 bytes.
+# * the dev tree tables (enemies.rs walker_trees `TREES`, the Walker and critter family trees a dev build runs): every
+#   entry is valid as zeros (free), and main clears them once at boot (`enemies::clear_dev_trees`) since nothing else
+#   clears this RAM; `TREES_BYTES` there is this reservation, and a const assertion holds the tables to it.
+# * the alpha covers (render.rs COVERS): a CPU table `init` writes for every texture of a scene as the scene changes (the
+#   first load is a change) before a draw reads it; SCENE_TEXTURE_CAPACITY entries of 20 bytes. Moved 12-05, when the dev
+#   module pool grew by 9,472 bytes and the low image overflowed by 9,352.
 # Another buffer joins the list only when the overrun outgrows these.
-FIXED_BUFFERS = (('HK_MUSIC_FIFO', 90_112),)
+TREES_SYMBOL = 'HK_DEV_TREES'
+TREES_BYTES = 32_768
+FIXED_BUFFERS = (('HK_MUSIC_FIFO', 90_112), (TREES_SYMBOL, TREES_BYTES))
 COVERAGE_SYMBOL = 'HK_COVERAGE_BUFFER'
 
 
@@ -105,10 +113,20 @@ def scissor_bytes(root=None):
     return int(m[1]) * SCISSOR_ENTRY_BYTES
 
 
+COVERS_SYMBOL = 'HK_RENDER_COVERS'
+# render.rs COVERS: 20 bytes a texture.
+COVER_BYTES = 20
+
+
+def covers_bytes(root=None):
+    """render.rs COVERS: SCENE_TEXTURE_CAPACITY alpha covers (0 before the cook has written its manifest)."""
+    return template_bytes(root) // TEMPLATE_BYTES * COVER_BYTES
+
+
 def high_buffers(root=None):
     """(symbol, bytes) of every buffer linked above 2 MiB, in address order."""
     return FIXED_BUFFERS + ((COVERAGE_SYMBOL, coverage_bytes(root)), (TEMPLATES_SYMBOL, template_bytes(root)),
-                            (SCISSOR_SYMBOL, scissor_bytes(root)))
+                            (SCISSOR_SYMBOL, scissor_bytes(root)), (COVERS_SYMBOL, covers_bytes(root)))
 
 
 def high_bytes(root=None):

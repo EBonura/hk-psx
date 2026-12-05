@@ -1,0 +1,34 @@
+name walk-moss-charger-tree
+title Fungus1_17's Moss Charger (4328) on its original Mossy Control tree (dev build, host/critter_families.json moss_charger switched on): the Knight drops into its Attack Range, it comes up beside him and charges, he strikes it, closed loop, no cheat
+max_ticks 14000
+sync poll
+# Needs a dev build (HK_DEV_RAM=8) with the row's "interpreter" set true; on any other build the family runs its controller and
+# HK_MC_TREE_EMERGES stays 0, so the check refuses the walk. f17-charger.mcd is a seeded record (scene 57, region 910, (46.8, 12.2)).
+# The way down to the floor at y 8 (x 37.5) is hk-walkplan's; the tuft is at (26.5, 9.9) and its box reaches to about x 43.
+card f17-charger.mcd
+wait 300
+press cross
+wait 40
+press cross
+wait until HK_GAME_MODE == 1 timeout 1200
+check seated HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_MC_TREE_EMERGES == 0
+at 46.80 10.76
+walk 45.14
+drop 41.41 6.34
+walk 41.84   # run-up
+walk 41.41   # take-off
+hold left+cross for 16
+hold left for 12
+wait until y between 9.24 9.54 timeout 240   # land at x 37.53
+wait until HK_WALK_READY == 1 timeout 300
+show down HK_MC_TREE_EMERGES HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS
+loop charger-round until expr u32(HK_ENEMY_KILLS) >= 1 || u32(HK_HEALTH) <= 2 || u32(HK_INPUT_POLLS) >= 2400 max 600 timeout 8000
+  fight 4
+  guard 2
+  wait until HK_WALK_READY == 1 timeout 300
+  wait 4
+end
+wait 60
+show fought HK_MC_TREE_EMERGES HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_ENEMY_KILLS HK_INPUT_POLLS
+# An emerge is the tree's (Hidden, Emerge Pause, Emerge Left/Right, Emerge), and a hit lands only on a charger out of its tuft.
+check charger-tree HK_MC_TREE_EMERGES ge 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ENEMY_HITS ge 1

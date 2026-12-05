@@ -696,7 +696,7 @@ pub fn cook_boss_tree(source: &Source, level: &str, fsms: &[(i64, &Value)], root
     }
     let owners = irs.iter().map(|ir| ir.owner).collect();
     let names = irs.iter().map(|ir| ir.name.clone()).collect();
-    let cooked = Cooked { bank, events: ctx.events.clone(), strings, irs, names, entities: ctx.entities.clone() };
+    let cooked = Cooked { bank, events: ctx.events.clone(), strings, irs, names, entities: ctx.entities.clone(), points: vec![], points_on: 0 };
     Ok(BossCooked { cooked, ents, owners })
 }
 

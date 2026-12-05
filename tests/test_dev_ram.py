@@ -63,6 +63,13 @@ class DevRam(unittest.TestCase):
         sector = int(re.search(r'const SECTOR: usize = (\d+);', src)[1])
         self.assertEqual(dict(dev_ram.high_buffers())['HK_MUSIC_FIFO'], sectors * sector)
 
+    def test_the_tree_tables_reservation_matches_the_guest(self):
+        dev_ram = load('8')
+        src = (ROOT / 'game/src/enemies.rs').read_text()
+        self.assertIn('#[link_name = "HK_DEV_TREES"]', src)
+        self.assertEqual(int(re.search(r'const TREES_BYTES: usize = ([\d_]+);', src)[1].replace('_', '')), dev_ram.TREES_BYTES)
+        self.assertEqual(dict(dev_ram.high_buffers())['HK_DEV_TREES'], dev_ram.TREES_BYTES)
+
     def test_the_scissor_cache_size_matches_the_guest(self):
         dev_ram = load('8')
         render = (ROOT / 'game/src/render.rs').read_text()
@@ -76,6 +83,15 @@ class DevRam(unittest.TestCase):
         manifest = (ROOT / 'data/scene_manifest.rs').read_text()
         draws = int(re.search(r'pub const SCENE_DRAW_CAPACITY:\s*usize\s*=\s*(\d+);', manifest)[1])
         self.assertEqual(dict(dev_ram.high_buffers())['HK_SCISSOR_CACHE'], draws * entry)
+
+    def test_the_covers_size_matches_the_guest(self):
+        dev_ram = load('8')
+        render = (ROOT / 'game/src/render.rs').read_text()
+        self.assertIn('static mut COVERS: [[u8; 20]; MAX_TEXTURES];', render)
+        self.assertIn('#[link_name = "HK_RENDER_COVERS"]', render)
+        manifest = (ROOT / 'data/scene_manifest.rs').read_text()
+        textures = int(re.search(r'pub const SCENE_TEXTURE_CAPACITY:\s*usize\s*=\s*(\d+);', manifest)[1])
+        self.assertEqual(dict(dev_ram.high_buffers())['HK_RENDER_COVERS'], textures * dev_ram.COVER_BYTES)
 
     def test_other_values_are_refused(self):
         with self.assertRaises(ValueError):

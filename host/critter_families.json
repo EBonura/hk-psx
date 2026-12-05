@@ -33,7 +33,7 @@
         "HERO CAST SPELL"
       ],
       "trigger_on": "Hero Range",
-      "interpreter": false
+      "interpreter": true
     },
     {
       "name": "hatcher",
@@ -177,7 +177,7 @@
         "Idle"
       ],
       "trigger_on": null,
-      "interpreter": false
+      "interpreter": true
     },
     {
       "name": "mosquito",
@@ -206,7 +206,65 @@
         "Recover"
       ],
       "trigger_on": null,
-      "interpreter": false
-    }
+      "interpreter": true
+    },
+    {
+      "name": "moss_walker",
+      "kind": "MossWalker",
+      "table": "moss_walker",
+      "fsms": [
+        {
+          "on": "",
+          "name": "Moss Walker"
+        },
+        {
+          "on": "Wake Range",
+          "name": "FSM"
+        }
+      ],
+      "clips": [
+        "Walk",
+        "Turn",
+        "Shake",
+        "Appear",
+        "Bury"
+      ],
+      "events": [],
+      "states": [
+        "Rest",
+        "Walking",
+        "Turn Check",
+        "Cancel Frame",
+        "Walk Start",
+        "Turn"
+      ],
+      "trigger_on": "Wake Range",
+      "interpreter": true
+    },
+    {
+      "name": "baldur",
+      "kind": "Baldur",
+      "table": "baldur",
+      "fsms": [
+        {
+          "on": "",
+          "name": "Roller"
+        }
+      ],
+      "clips": [
+        "Idle",
+        "Start",
+        "Roll",
+        "Stop"
+      ],
+      "events": ["RECOIL HORIZONTAL"],
+      "states": [
+        "Roll R",
+        "Roll L"
+      ],
+      "trigger_on": null,
+      "interpreter": true
+    },
+    {"name": "moss_charger", "kind": "MossCharger", "table": "moss_charger", "fsms": [{"on": "", "name": "Mossy Control"}], "clips": ["Appear", "Charge", "Disappear", "Stun", "Get Up", "TurnRun", "Escape"], "events": ["TAKE DAMAGE", "BLOCKED HIT"], "states": ["Hidden", "Charge", "Run L", "Run R", "In Air"], "trigger_on": null, "interpreter": true}
   ]
 }

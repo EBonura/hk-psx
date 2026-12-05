@@ -14,7 +14,7 @@
 //!   control record and the actor spec (host/enemy_family.py).
 //!
 //! Python twin of the admission rules: host/enemy_family.py. Rust twin: host/hk-cook/src/enemy_family.rs.
-use crate::cook3::{cook_tree_zeroed, write_families_pub, write_names_pub, Cooked};
+use crate::cook3::{cook_tree_in, write_families_pub, write_names_pub, Cooked};
 use hk_format::fsm3::Bank;
 use hk_unity::scene::Scene;
 use hk_unity::{Source, Value};
@@ -72,6 +72,9 @@ struct Row {
     /// The PlayerData bool the row's placements wait for: they come from a loader's alternative scene, merged only under
     /// the `HK_POST_BOSS_SCENES` dev switch (host/hk-unity scene.rs); with the switch off the row is not cooked.
     after_flag: Option<String>,
+    /// The child that carries the tk2dSprite and its animator (the Grass Hopper's `Sprite`), seated on the object; None: the
+    /// object carries them. The tree turns that child, not the body (`Family::art`).
+    sprite_child: Option<String>,
 }
 
 fn manifest(root: &std::path::Path) -> Result<Vec<Row>> {
@@ -129,6 +132,7 @@ fn manifest(root: &std::path::Path) -> Result<Vec<Row>> {
             terrain_child: row.get("terrain_child").and_then(serde_json::Value::as_str).map(str::to_owned),
             shell_child: row.get("shell_child").and_then(serde_json::Value::as_str).map(str::to_owned),
             after_flag: row.get("after_flag").and_then(serde_json::Value::as_str).map(str::to_owned),
+            sprite_child: row.get("sprite_child").and_then(serde_json::Value::as_str).map(str::to_owned),
         });
     }
     for (i, r) in rows.iter().enumerate() {
@@ -161,6 +165,37 @@ pub(crate) fn children(sc: &Scene, gid: i64) -> Result<Vec<(String, i64)>> {
     Ok(out)
 }
 
+/// The actor `root`'s hierarchy for the cook (`cook3::Hierarchy`): its descendants' names under each parent and their offsets
+/// from it in world units (each local position through the scales above it; the root's own scale by magnitude).
+pub fn hierarchy(sc: &Scene, root: i64) -> Result<crate::cook3::Hierarchy> {
+    let mut h = crate::cook3::Hierarchy::default();
+    let scale_of = |g: i64| -> Result<[f64; 2]> {
+        let tid = *sc.go_transform.get(&g).ok_or("object has no transform")?;
+        let s = sc.transform(tid).and_then(|t| t.get("m_LocalScale")).ok_or("scale")?;
+        let c = |k: &str| s.get(k).and_then(Value::float).ok_or("scale component");
+        Ok([c("x")?, c("y")?])
+    };
+    let r = scale_of(root)?;
+    let mut stack = vec![(root, [0.0f64; 2], [r[0].abs(), r[1].abs()])];
+    while let Some((at, offset, scale)) = stack.pop() {
+        let kids = children(sc, at)?;
+        for (_, kid) in &kids {
+            let tid = *sc.go_transform.get(kid).ok_or("child has no transform")?;
+            let p = sc.transform(tid).and_then(|t| t.get("m_LocalPosition")).ok_or("child position")?;
+            let c = |k: &str| p.get(k).and_then(Value::float).ok_or("child coordinate");
+            let o = [offset[0] + c("x")? * scale[0], offset[1] + c("y")? * scale[1]];
+            h.offsets.insert(*kid, [q16(o[0]), q16(o[1])]);
+            if sc.go(*kid).and_then(|g| g.get("m_IsActive")).is_some_and(Value::truthy) {
+                h.active.insert(*kid);
+            }
+            let s = scale_of(*kid)?;
+            stack.push((*kid, o, [scale[0] * s[0], scale[1] * s[1]]));
+        }
+        h.kids.insert(at, kids);
+    }
+    Ok(h)
+}
+
 fn q16(v: f64) -> i32 {
     (v * 65536.0).round_ties_even() as i32
 }
@@ -169,6 +204,8 @@ fn q16(v: f64) -> i32 {
 struct Placement {
     scene: String,
     source_id: i64,
+    /// The actor's children, for FindChild.
+    hier: crate::cook3::Hierarchy,
     fsms: Vec<(i64, Value)>,
     library: String,
     /// The row's points: each child's path id and local offset (Q16).
@@ -181,6 +218,30 @@ struct Placement {
     /// The root carries an enabled `BigBouncer`, and its HealthManager's `invincibleFromDirection`.
     bounce_high: bool,
     blocks_from: u8,
+    /// The child that carries the sprite (`Row::sprite_child`), and the root Rigidbody2D's gravity scale (Q16; 1 without one).
+    art_kid: Option<i64>,
+    gravity_scale: i32,
+}
+
+/// The GameObject that carries the row's sprite and animator: the object itself, or its `sprite_child`, which must sit on it
+/// unturned at scale 1 so the object's transform is the sprite's.
+fn art_object(sc: &Scene, row: &Row, gid: i64) -> Result<i64> {
+    let Some(want) = &row.sprite_child else { return Ok(gid) };
+    let kid = children(sc, gid)?.into_iter().find(|k| k.0 == *want).ok_or(format!("{}: no child {want}", row.name))?.1;
+    let tid = *sc.go_transform.get(&kid).ok_or("sprite child transform")?;
+    let t = sc.transform(tid).ok_or("sprite child transform")?;
+    let f = |v: Option<&Value>| v.and_then(Value::float).ok_or("sprite child field");
+    let (p, s, r) = (t.get("m_LocalPosition"), t.get("m_LocalScale"), t.get("m_LocalRotation"));
+    let seated = f(p.and_then(|v| v.get("x")))? == 0.0
+        && f(p.and_then(|v| v.get("y")))? == 0.0
+        && f(s.and_then(|v| v.get("x")))? == 1.0
+        && f(s.and_then(|v| v.get("y")))? == 1.0
+        && f(r.and_then(|v| v.get("z")))? == 0.0
+        && f(r.and_then(|v| v.get("w")))? == 1.0;
+    if !seated || !sc.active(kid) {
+        return Err(format!("{}: the {want} child is not seated on the object", row.name).into());
+    }
+    Ok(kid)
 }
 
 /// The box of the one enabled BoxCollider2D of `kid` (a trigger or a solid one, as `trigger` says), seated on the object
@@ -248,7 +309,9 @@ fn scan(sc: &Scene, row: &Row, out: &mut Vec<Placement>) -> Result<()> {
                 fsms.push((owner, hits[0].clone()));
             }
         }
-        let animator = own
+        let art = art_object(sc, row, gid)?;
+        let art_records = records(sc, art);
+        let animator = art_records
             .iter()
             .find(|r| r.1 == "tk2dSpriteAnimator")
             .ok_or(format!("{name}: no animator"))?
@@ -264,7 +327,11 @@ fn scan(sc: &Scene, row: &Row, out: &mut Vec<Placement>) -> Result<()> {
         }
         let body = if row.body.as_deref() == Some("boxes") {
             // Every enabled solid BoxCollider2D of the root, as the box that bounds them (the terrain solver's and the
-            // hurt box; the compound shape is not kept). The placement's scale is 1.
+            // hurt box; the compound shape is not kept), scaled by the placement's local scale (1 but for a `scaled` row's).
+            let tid = *sc.go_transform.get(&gid).ok_or("actor transform")?;
+            let scale = sc.transform(tid).and_then(|t| t.get("m_LocalScale")).ok_or("actor scale")?;
+            let sf = |k: &str| scale.get(k).and_then(Value::float).map(f64::abs).ok_or("actor scale");
+            let (sx, sy) = (sf("x")?, sf("y")?);
             let mut union: Option<[i32; 4]> = None;
             for b in own.iter().filter(|r| r.1 == "BoxCollider2D").map(|r| r.2) {
                 if !b.get("m_Enabled").is_some_and(Value::truthy) || b.get("m_IsTrigger").is_some_and(Value::truthy) {
@@ -272,8 +339,8 @@ fn scan(sc: &Scene, row: &Row, out: &mut Vec<Placement>) -> Result<()> {
                 }
                 let f = |v: Option<&Value>| v.and_then(Value::float).ok_or("box field");
                 let (offset, size) = (b.get("m_Offset"), b.get("m_Size"));
-                let (ox, oy) = (f(offset.and_then(|o| o.get("x")))?, f(offset.and_then(|o| o.get("y")))?);
-                let (hx, hy) = (f(size.and_then(|o| o.get("x")))? / 2.0, f(size.and_then(|o| o.get("y")))? / 2.0);
+                let (ox, oy) = (f(offset.and_then(|o| o.get("x")))? * sx, f(offset.and_then(|o| o.get("y")))? * sy);
+                let (hx, hy) = (f(size.and_then(|o| o.get("x")))? * sx / 2.0, f(size.and_then(|o| o.get("y")))? * sy / 2.0);
                 let one = [q16(ox - hx), q16(oy - hy), q16(ox + hx), q16(oy + hy)];
                 union = Some(match union {
                     None => one,
@@ -319,9 +386,16 @@ fn scan(sc: &Scene, row: &Row, out: &mut Vec<Placement>) -> Result<()> {
         let shell = child(&row.shell_child)?.map(|k| child_box(sc, k, false, "Shell")).transpose()?;
         let bounce_high = own.iter().any(|r| r.1 == "BigBouncer" && r.2.get("m_Enabled").is_some_and(Value::truthy));
         let blocks_from = u8::try_from(o.tree.get("invincibleFromDirection").and_then(Value::int).unwrap_or(0))?;
+        let gravity_scale = own
+            .iter()
+            .find(|r| r.1 == "Rigidbody2D")
+            .and_then(|r| r.2.get("m_GravityScale"))
+            .and_then(Value::float)
+            .map_or(1 << 16, q16);
         out.push(Placement {
             scene: sc.base.name.clone(),
             source_id: o.id,
+            hier: hierarchy(sc, gid)?,
             fsms,
             library,
             points,
@@ -330,6 +404,8 @@ fn scan(sc: &Scene, row: &Row, out: &mut Vec<Placement>) -> Result<()> {
             shell,
             bounce_high,
             blocks_from,
+            art_kid: row.sprite_child.is_some().then_some(art),
+            gravity_scale,
         });
     }
     Ok(())
@@ -368,7 +444,7 @@ fn library(sc: &Scene, row: &Row) -> Result<Library> {
                     })
         })
         .ok_or("no placement")?;
-    let gid = go_of(&hm.tree).ok_or("object")?;
+    let gid = art_object(sc, row, go_of(&hm.tree).ok_or("object")?)?;
     let animator = records(sc, gid).into_iter().find(|r| r.1 == "tk2dSpriteAnimator").ok_or("animator")?.2;
     let lib_obj = sc.deref(animator.get("library").ok_or("library")?)?;
     let lib = source.read(&lib_obj)?;
@@ -494,15 +570,25 @@ pub fn cook_families(root: &std::path::Path) -> Result<()> {
         let mut dropped = 0usize;
         // The row's points as `(entity handle, local offset)`, and the body box: the same for every placement.
         let mut points: Option<Vec<(u8, [i32; 2])>> = None;
+        let mut art: Option<u8> = None;
         for p in &placements {
             let trees: Vec<(i64, &Value)> = p.fsms.iter().map(|(g, f)| (*g, f)).collect();
             let zeroed: Vec<String> = row.vary.iter().chain(&row.unread_initials).cloned().collect();
-            let c = cook_tree_zeroed(&trees, None, &zeroed).map_err(|e| format!("{} {}:{}: {e}", row.name, p.scene, p.source_id))?;
+            let c = cook_tree_in(&trees, None, &zeroed, Some(&p.hier)).map_err(|e| format!("{} {}:{}: {e}", row.name, p.scene, p.source_id))?;
             let mut these = Vec::new();
             for (kid, offset) in &p.points {
                 let h = *c.entities.get(kid).ok_or(format!("{} {}:{}: the tree never names point {kid}", row.name, p.scene, p.source_id))?;
                 these.push((h, *offset));
             }
+            // The sprite child's handle: the tree must name it (FindChild) to turn it.
+            let this_art = match p.art_kid {
+                None => 255,
+                Some(k) => *c.entities.get(&k).ok_or(format!("{} {}:{}: the tree never names its sprite child", row.name, p.scene, p.source_id))?,
+            };
+            if art.is_some_and(|a| a != this_art) {
+                return Err(format!("{}: the sprite child's handle differs at {}:{}", row.name, p.scene, p.source_id).into());
+            }
+            art = Some(this_art);
             match &points {
                 None => points = Some(these),
                 Some(first) if *first != these => {
@@ -516,6 +602,7 @@ pub fn cook_families(root: &std::path::Path) -> Result<()> {
                 || p.shell != first.shell
                 || p.bounce_high != first.bounce_high
                 || p.blocks_from != first.blocks_from
+                || p.gravity_scale != first.gravity_scale
             {
                 return Err(format!("{}: the colliders or the HealthManager differ at {}:{}", row.name, p.scene, p.source_id).into());
             }
@@ -550,11 +637,8 @@ pub fn cook_families(root: &std::path::Path) -> Result<()> {
             slots.push((id, slot as u8));
             let c = &lib.clips[slot];
             if c.wrap == 2 {
-                let ticks = u32::from(c.frames) * 60;
-                if ticks % u32::from(c.fps) != 0 {
-                    return Err(format!("{}: clip {clip} does not last a whole number of ticks", row.name).into());
-                }
-                env_clips.push((id, ticks / u32::from(c.fps)));
+                // A clip that ends between two ticks has played out on the tick after (host/hk-fsm critter.rs).
+                env_clips.push((id, (u32::from(c.frames) * 60).div_ceil(u32::from(c.fps))));
             }
         }
         if env_clips.len() > 4 {
@@ -647,7 +731,7 @@ pub fn cook_families(root: &std::path::Path) -> Result<()> {
              env_clips: {env:?}, death_slot: {death}, rest_slot: {rest}, runtime: RUNTIME_{up} as u16, points: &POINTS_{up}, \
              turns: {}, vary: &VARY_{up}, shot_slot: {}, moves: {}, gravity: {}, shell: {}, bounce_high: {}, blocks_from: {}, \
              ev_blocked_down: {ev_blocked_down}, terrain_box: {}, terrain_fsm: {terrain_fsm}, trigger_fsms: {trigger_fsms}, \
-             after_flag: {after} }},",
+             after_flag: {after}, art: {}, gravity_scale: {} }},",
             row.name,
             row.turns,
             if row.shot { row.clips.len() } else { 255 },
@@ -657,6 +741,8 @@ pub fn cook_families(root: &std::path::Path) -> Result<()> {
             first.bounce_high,
             first.blocks_from,
             opt(first.terrain_box),
+            art.unwrap_or(255),
+            first.gravity_scale,
         )?;
         runtimes.push(runtime);
         println!(

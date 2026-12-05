@@ -172,6 +172,9 @@ pub struct Env {
     pub walker_senses: u8,
     /// The actor's transform x scale (Q16.16): SetScale, FlipScale, GetScale and the Walker read and write it.
     pub scale_x: i32,
+    /// The actor's transform y scale (Q16.16): GetScale reads it and FlipScale flips it; only its sign is kept elsewhere
+    /// (`position_of` mirrors the children by it, as the x scale's sign).
+    pub scale_y: i32,
     /// The clip AudioPlayRandom picked this step (an index into its list).
     pub sound_pick: u8,
     /// Writes to the actor's HealthManager this step (`HEALTH_*`) and the hp SetHP set.
@@ -224,10 +227,17 @@ pub struct Env {
     /// The actor's z rotation, Q16.16 degrees in [0, 360) as Unity's `eulerAngles.z` reads it: GetRotation reads it,
     /// iTweenRotateTo, LookAt2dGameObjectSmooth and RotateTo turn it.
     pub rotation: i32,
+    /// The child that carries the actor's sprite (`ENT_SELF` when the actor carries it itself, NONE8 for none named) and its
+    /// local z rotation (Q16.16 degrees in [0, 360)): SetRotation and Rotate on that child turn the drawn art, not the body.
+    pub art: u8,
+    pub art_rotation: i32,
     /// The actor's children the tree names, as `(entity handle, local x, local y)` in the actor's unturned frame (Q16.16),
-    /// `point_count` of them; null when the tree names none. `position_of` turns them by `rotation`.
+    /// `point_count` of them; null when the tree names none. `position_of` mirrors them by the scales and turns them by `rotation`.
     pub points: *const (u8, [i32; 2]),
     pub point_count: u8,
+    /// What became of those children (`points` order, `point_count` of them), kept by the adapter across steps: whether each
+    /// is active or destroyed, and its scale. Null when the adapter keeps none: the actions on a child then change nothing.
+    pub kids: *mut Kid,
     /// The CreateObject and FireAtTarget request of this step (`Spawn::count` 0: none).
     pub spawn: Spawn,
     /// The FSM whose iTweenMoveBy last started on the actor (NONE8: none). iTween.ConflictCheck disposes a running move of
@@ -453,6 +463,7 @@ impl Env {
             walker: core::ptr::null_mut(),
             walker_senses: 0,
             scale_x: crate::ONE,
+            scale_y: crate::ONE,
             sound_pick: 0,
             health: 0,
             recoil: 0,
@@ -472,8 +483,11 @@ impl Env {
             pd: core::ptr::null_mut(),
             pd_writes: 0,
             rotation: 0,
+            art: NONE8,
+            art_rotation: 0,
             points: core::ptr::null(),
             point_count: 0,
+            kids: core::ptr::null_mut(),
             spawn: Spawn::NONE,
             move_tween: NONE8,
             cage: 0,
@@ -499,14 +513,16 @@ impl Env {
     }
 }
 impl Env {
-    /// Where entity `handle` is: the actor, the hero, the camera, one of the actor's `points` (its local offset turned by
-    /// the actor's rotation); anything else is the origin.
+    /// Where entity `handle` is: the actor, the hero, the camera, one of the actor's `points` (its local offset mirrored
+    /// by the signs of the actor's scales, then turned by its rotation: `Transform.TransformPoint`, whose magnitudes the
+    /// cook already took); anything else is the origin.
     pub fn position_of(&self, handle: u8) -> [i32; 3] {
         match handle {
             f3::ENT_SELF => self.pos,
             f3::ENT_HERO => self.hero,
             f3::ENT_CAMERA => self.camera,
             _ => self.point(handle).map_or([0; 3], |o| {
+                let o = [if self.scale_x < 0 { -o[0] } else { o[0] }, if self.scale_y < 0 { -o[1] } else { o[1] }];
                 let t = turn(o, self.rotation);
                 [self.pos[0] + t[0], self.pos[1] + t[1], self.pos[2]]
             }),
@@ -528,6 +544,44 @@ impl Env {
         // SAFETY: the adapter points `points` at `point_count` entries of its family's static table.
         let points = unsafe { core::slice::from_raw_parts(self.points, self.point_count as usize) };
         points.iter().find(|p| p.0 == handle).map(|p| p.1)
+    }
+}
+
+/// One of the actor's children as the actions left it (`Env::kids`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kid {
+    /// `KID_ON`, `KID_GONE`.
+    pub flags: u8,
+    /// Its local x and y scale (Q16.16).
+    pub scale: [i32; 2],
+}
+/// The child is active (ActivateGameObject).
+pub const KID_ON: u8 = 1;
+/// The child was destroyed (DestroyObject): nothing switches it on again.
+pub const KID_GONE: u8 = 2;
+impl Kid {
+    /// A child as authored: active or not, at scale 1.
+    pub const fn new(on: bool) -> Self {
+        Kid { flags: if on { KID_ON } else { 0 }, scale: [crate::ONE; 2] }
+    }
+}
+impl Env {
+    /// The actor's children the tree names (`points`).
+    #[inline(always)]
+    pub fn set_points(&mut self, points: &'static [(u8, [i32; 2])]) {
+        self.points = points.as_ptr();
+        self.point_count = points.len() as u8;
+    }
+    /// The state of child `handle`, when the adapter keeps it.
+    pub fn kid(&mut self, handle: u8) -> Option<&mut Kid> {
+        if self.kids.is_null() || self.points.is_null() {
+            return None;
+        }
+        // SAFETY: the adapter points `points` at `point_count` entries of its family's static table.
+        let points = unsafe { core::slice::from_raw_parts(self.points, self.point_count as usize) };
+        let i = points.iter().position(|p| p.0 == handle)?;
+        // SAFETY: the adapter points `kids` at `point_count` entries it owns for the length of the step.
+        Some(unsafe { &mut *self.kids.add(i) })
     }
 }
 
@@ -924,7 +978,9 @@ impl<'a> Tree<'a> {
                 PH_UPDATE => flags & F_UPDATE != 0,
                 PH_FIXED => flags & F_FIXED != 0,
                 PH_LATE => flags & F_LATE != 0,
-                _ => true,
+                // OnCollisionEnter2D/OnCollisionStay2D reach only the actions that override them; an everyFrame
+                // FloatSubtract or SetVelocity2d must not run a second time in the frame's contact callback.
+                _ => listens_to_contacts(fam, op),
             };
             if !done && wanted {
                 let mut c = Ctx { t: &mut *(self as *mut Self), f, flags, phase, index: i, ops: at + 2, at: lay };
@@ -1059,6 +1115,15 @@ impl<'a> Tree<'a> {
 
 // ---- family dispatch ------------------------------------------------------------------
 
+/// The actions with a collision callback (family 5 CheckCollisionSide and its Enter twin, family 2 Collision2dEvent):
+/// the only ones a contact phase runs.
+#[inline(always)]
+fn listens_to_contacts(family: u8, op: u8) -> bool {
+    use hk_format::fsm3::ops::{ai, events};
+    (family == 5 && (op == ai::CHECK_COLLISION_SIDE || op == ai::CHECK_COLLISION_SIDE_ENTER))
+        || (family == 2 && op == events::COLLISION2D_EVENT)
+}
+
 /// A family whose module code is not written yet refuses its actions: the cook never emits one.
 #[inline(never)]
 pub fn refuse(_c: &mut Ctx<'_, '_>, _op: u8) -> u16 {
@@ -1164,11 +1229,12 @@ impl<'t, 'a> Ctx<'t, 'a> {
             self.obj(0)
         }
     }
-    /// The entity an owner-default parameter names.
+    /// The entity an owner-default parameter names: the GameObject the FSM is attached to (the actor, or the child whose FSM
+    /// it is; the cook records each FSM's).
     #[inline(always)]
     pub fn target(&self) -> u8 {
         if self.flags & f3::F_OWNER != 0 {
-            f3::ENT_SELF
+            self.t.bank.owner(self.f)
         } else {
             self.obj(0)
         }

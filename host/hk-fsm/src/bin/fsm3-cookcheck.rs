@@ -20,6 +20,8 @@ fn main() -> Result<()> {
     let mut out = std::io::BufWriter::new(std::fs::File::create(&a[3])?);
     writeln!(out, "scene\tsid\tresult")?;
     let (mut ok, mut refused) = (0usize, 0usize);
+    // Scenes by level file, loaded once: each placement's hierarchy lets FindChild resolve as the game's cook does.
+    let mut scenes: std::collections::HashMap<String, hk_unity::scene::Scene> = std::collections::HashMap::new();
     for line in input.lines().skip(1) {
         let c: Vec<&str> = line.split('\t').collect();
         let (scene, sid, comps) = (c[0], c[1], c.get(2).copied().unwrap_or(""));
@@ -35,8 +37,18 @@ fn main() -> Result<()> {
             let go = t.get("m_GameObject").and_then(|v| v.get("m_PathID")).and_then(Value::int).unwrap_or(0);
             fsms.push((go, t.get("fsm").ok_or("component without an fsm")?));
         }
+        // The placement's own hierarchy (its sid is the root GameObject), as the families' cooks give it.
+        let hier = match sid.rsplit_once(':') {
+            Some((level, root)) if level.starts_with("level") => {
+                if !scenes.contains_key(level) {
+                    scenes.insert(level.to_owned(), hk_unity::scene::Scene::new(&source, level).map_err(|e| e.to_string())?);
+                }
+                hk_fsm_cook::enemy_family::hierarchy(&scenes[level], root.parse()?).ok()
+            }
+            _ => None,
+        };
         // The cooker's refusal text, on one line.
-        let result = match hk_fsm_cook::cook3::cook_tree(&fsms) {
+        let result = match hk_fsm_cook::cook3::cook_tree_in(&fsms, None, &[], hier.as_ref()) {
             Ok(_) => {
                 ok += 1;
                 "ok".to_owned()

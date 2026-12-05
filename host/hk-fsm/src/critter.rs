@@ -7,8 +7,8 @@
 //! shares identical banks, and writes per table (the row's `table`, `critter` unless named) `data/<table>3.hkf3` and
 //! `data/<table>_fsm3.rs`, and per row `data/<name>3_names.txt`, `data/<name>3_families.txt`. Every bank of a row must give its
 //! events, clip names and states the ids the first does.
-use crate::cook3::{cook_tree, write_families_pub, write_names_pub, Cooked};
-use crate::enemy_family::{children, records};
+use crate::cook3::{cook_tree_in, write_families_pub, write_names_pub, Cooked};
+use crate::enemy_family::{children, hierarchy, records};
 use hk_format::fsm3::Bank;
 use hk_unity::scene::Scene;
 use hk_unity::{Source, Value};
@@ -34,7 +34,8 @@ fn fsm_on(sc: &Scene, gid: i64, name: &str, every: bool) -> Result<Vec<(i64, Val
     }
 }
 
-/// The 60 Hz length of clip `name` of the placement's animation library when it plays once (None: it loops).
+/// The 60 Hz length of clip `name` of the placement's animation library when it plays once (None: it loops), rounded up to
+/// the tick it completes on.
 fn clip_ticks(sc: &Scene, gid: i64, name: &str) -> Result<Option<u16>> {
     let animator = records(sc, gid).into_iter().find(|r| r.1 == "tk2dSpriteAnimator").ok_or("no tk2dSpriteAnimator")?.2;
     let lib = sc.source.read(&sc.deref(animator.get("library").ok_or("library")?).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -51,10 +52,11 @@ fn clip_ticks(sc: &Scene, gid: i64, name: &str) -> Result<Option<u16>> {
     if wrap == 0 || wrap == 1 {
         return Ok(None);
     }
-    if wrap != 2 || fps.fract() != 0.0 || fps < 1.0 || (frames * 60) % fps as u32 != 0 {
-        return Err(format!("clip {name}: a once-clip that does not last a whole number of ticks").into());
+    if wrap != 2 || fps.fract() != 0.0 || fps < 1.0 {
+        return Err(format!("clip {name}: a once-clip at a fractional rate").into());
     }
-    Ok(Some(u16::try_from(frames * 60 / fps as u32)?))
+    // tk2d completes it on the frame its clock passes the last frame: the first whole tick at or past frames / fps.
+    Ok(Some(u16::try_from((frames * 60).div_ceil(fps as u32))?))
 }
 
 /// One output table: the banks of its rows and the generated lines.
@@ -67,6 +69,9 @@ struct Table {
     count: usize,
     /// Each row's runtime bytes (`RUNTIME_<NAME>`).
     consts: String,
+    /// The children the placements' trees name (`Env::points`), and each GRAPHS row's set.
+    point_sets: Vec<Vec<(u8, [i32; 2])>>,
+    graph_points: String,
 }
 
 /// Cook every row of host/critter_families.json.
@@ -140,7 +145,16 @@ pub fn cook_critters(root: &std::path::Path) -> Result<()> {
                 trees.extend(fsm_on(sc, owner, fsm_name, *every).map_err(|e| format!("{name} {scene}:{id}: {e}"))?);
             }
             let refs: Vec<(i64, &Value)> = trees.iter().map(|(g, f)| (*g, f)).collect();
-            let cooked = cook_tree(&refs).map_err(|e| format!("{name} {scene}:{id}: {e}"))?;
+            let hier = hierarchy(sc, *gid).map_err(|e| format!("{name} {scene}:{id}: {e}"))?;
+            let cooked = cook_tree_in(&refs, None, &[], Some(&hier)).map_err(|e| format!("{name} {scene}:{id}: {e}"))?;
+            let set = match table.point_sets.iter().position(|p| *p == cooked.points) {
+                Some(i) => i,
+                None => {
+                    table.point_sets.push(cooked.points.clone());
+                    table.point_sets.len() - 1
+                }
+            };
+            write!(table.graph_points, "{set},")?;
             if let Some(first) = banks.first() {
                 let clips_agree = clip_names.iter().all(|n| first.string_id(n) == cooked.string_id(n));
                 let states_agree = state_names.iter().all(|n| first.state(0, n) == cooked.state(0, n));
@@ -215,13 +229,22 @@ pub fn cook_critters(root: &std::path::Path) -> Result<()> {
              /// (family, scene, source id, bank offset, bank length) per placement.\n\
              pub static GRAPHS:&[(u8,u16,u32,u16,u16)]=&[\n{}];\n\
              pub static FAMILIES:&[CritterFamily]=&[\n{}];\n\
-             pub const RUNTIME_BYTES:usize={};\n{}",
+             pub const RUNTIME_BYTES:usize={};\n{}\
+             /// The children each placement's tree names, as `(entity handle, offset from the actor)` (`Env::points`), and the\n\
+             /// set of each GRAPHS row.\n\
+             pub static POINT_SETS:&[&[(u8,[i32;2])]]=&[{}];\n\
+             pub static GRAPH_POINTS:&[u8]=&[{}];\n",
             t.bundle.len(),
             t.rows,
             t.families,
             t.runtime_max,
             t.consts,
+            t.point_sets.iter().map(|p| format!("&{p:?}")).collect::<Vec<_>>().join(","),
+            t.graph_points,
         );
+        if t.point_sets.len() > 255 {
+            return Err(format!("{name}: more than 255 point sets").into());
+        }
         std::fs::write(root.join(format!("data/{name}3.hkf3")), &t.bundle)?;
         std::fs::write(root.join(format!("data/{name}_fsm3.rs")), out)?;
     }

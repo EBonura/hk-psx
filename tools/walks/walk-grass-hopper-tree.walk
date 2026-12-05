@@ -1,0 +1,27 @@
+name walk-grass-hopper-tree
+title Fungus1_23's Grass Hoppers on their original Crazy Hopper tree (compact actor tier, host/enemy_families.json grass_hopper): they hop, land on floors, walls and roofs with the sprite turned to the surface, and the Knight fights one, closed loop, no cheat
+max_ticks 12000
+sync poll
+# grass-hopper.mcd is a seeded record (tools/seed_card.py --scene 77 --region 1218 --x 57 --y 8.39, from f17-charger.mcd): it proves
+# the room, not the way to it. The floor at x 57 (y 7, hk-walkplan) is about 6 units west of Grass Hopper (2) (63.19, 6.88).
+card grass-hopper.mcd
+wait 300
+press cross
+wait 40
+press cross
+wait until HK_GAME_MODE == 1 timeout 1200
+wait until HK_WALK_READY == 1 timeout 600
+check seated HK_DEATHS == 0 ; HK_CHEATS == 0
+wait 600
+show idle HK_FSM_ACTOR_CONTACTS HK_FSM_ACTOR_PLAY HK_HEALTH HK_ENEMY_HITS
+loop hopper-round until expr u32(HK_ENEMY_HITS) >= 2 || u32(HK_HEALTH) <= 2 || u32(HK_INPUT_POLLS) >= 2000 max 600 timeout 6000
+  fight 4
+  guard 2
+  wait until HK_WALK_READY == 1 timeout 300
+  wait 4
+end
+wait 60
+show fought HK_FSM_ACTOR_CONTACTS HK_FSM_ACTOR_PLAY HK_HEALTH HK_ENEMY_HITS HK_ENEMY_KILLS HK_INPUT_POLLS
+# A landing is the tree's: Jump set the velocity along a drawn angle, In Air's CheckCollisionSide(Enter) heard the side the body
+# touched, and the hops go on from there.
+check hopper-tree HK_FSM_ACTOR_CONTACTS ge 10 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ENEMY_HITS ge 1
