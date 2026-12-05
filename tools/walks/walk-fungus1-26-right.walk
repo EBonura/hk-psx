@@ -9,17 +9,17 @@ sync poll
 def in_f25 u32(HK_AMBIENCE_SCENE) == 75
 def in_f26 u32(HK_AMBIENCE_SCENE) == 76
 # 12-05: the arrival checks are where the side-gate walk-in leaves him (great_door ENTRY lead 12 + walk 28 ticks, 3.87 units in
-# from the gate's arrival point, as walk-fungus1-03-left checks), not the arrival point itself; and `show`, not `probe`, for the
+# from the gate's arrival point (1 unit outside the room, as HeroController.EnterScene sets him down), as walk-fungus1-03-left checks), not the arrival point itself; and `show`, not `probe`, for the
 # gate figures (a probe fails on purpose). Written before any disc could load these cards, never run until then.
 card f26-from-25.mcd
 include title-continue.walk
 check start expr $in_f25 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 hold left until expr $in_f26 timeout 900
 wait until HK_WALK_READY == 1 timeout 900
-check in-26-from-25 x between 105.0 106.3 ; y between 15.2 15.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+check in-26-from-25 x between 107.0 108.3 ; y between 15.2 15.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 show gate-25-26 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
 show lake-title HK_AMBIENCE_SCENE HK_GAME_MODE
 hold right until expr $in_f25 timeout 900
 wait until HK_WALK_READY == 1 timeout 900
-check back-in-25 x between 3.8 5.0 ; y between 10.2 10.6 ; HK_DEATHS == 0
+check back-in-25 x between 1.8 3.0 ; y between 10.2 10.6 ; HK_DEATHS == 0
 show gate-26-25 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS

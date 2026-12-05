@@ -7,16 +7,16 @@ sync poll
 # room's floors up to that ledge (nearest x 4.48, y 22.27), so it proves the gate, not the way to it.
 # Arrivals: Fungus1_29 right1 at (84.5, 14.40), Fungus1_11 left1 at (0.5, 32.40). Scene ids: Fungus1_11 69, Fungus1_29 80.
 # 12-05: the arrival checks are where the side-gate walk-in leaves him (great_door ENTRY lead 12 + walk 28 ticks, 3.87 units in
-# from the gate's arrival point, as walk-fungus1-03-left checks), not the arrival point itself; and `show`, not `probe`, for the
+# from the gate's arrival point (1 unit outside the room, as HeroController.EnterScene sets him down), as walk-fungus1-03-left checks), not the arrival point itself; and `show`, not `probe`, for the
 # gate figures (a probe fails on purpose). Written before any disc could load these cards, never run until then.
 card f29-from-11.mcd
 include title-continue.walk
 check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_AMBIENCE_SCENE == 69
 hold left until HK_AMBIENCE_SCENE == 80 timeout 900
 wait until HK_WALK_READY == 1 timeout 900
-check in-29-from-11 x between 80.0 81.3 ; y between 14.2 14.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+check in-29-from-11 x between 82.0 83.3 ; y between 14.2 14.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 show gate-11-29 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
 hold right until HK_AMBIENCE_SCENE == 69 timeout 900
 wait until HK_WALK_READY == 1 timeout 900
-check back-in-11 x between 3.8 5.0 ; y between 32.2 32.6 ; HK_DEATHS == 0
+check back-in-11 x between 1.8 3.0 ; y between 32.2 32.6 ; HK_DEATHS == 0
 show gate-29-11 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS

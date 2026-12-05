@@ -9,14 +9,14 @@ sync poll
 # (tools/cook_scene_pack.py, 12-01), not on an integration build: re-plan there if a landing misses. Bench Control's
 # trigger is x 21.9 to 24.8 (RestBench level163:262 at x 23.4).
 # 12-05: the arrival checks are where the side-gate walk-in leaves him (great_door ENTRY lead 12 + walk 28 ticks, 3.87 units in
-# from the gate's arrival point, as walk-fungus1-03-left checks), not the arrival point itself; and `show`, not `probe`, for the
+# from the gate's arrival point (1 unit outside the room, as HeroController.EnterScene sets him down), as walk-fungus1-03-left checks), not the arrival point itself; and `show`, not `probe`, for the
 # gate figures (a probe fails on purpose). Written before any disc could load these cards, never run until then.
 card f37-from-11.mcd
 include title-continue.walk
 check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_AMBIENCE_SCENE == 69
 hold right until HK_AMBIENCE_SCENE == 84 timeout 900
 wait until HK_WALK_READY == 1 timeout 900
-check in-37-from-11 x between 3.8 5.0 ; y between 6.2 6.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+check in-37-from-11 x between 1.8 3.0 ; y between 6.2 6.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 show gate-11-37 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
 walk 2.99
 walk 2.56   # run-up
@@ -105,5 +105,5 @@ wait until HK_WALK_READY == 1 timeout 300
 walk 1.27
 hold left until HK_AMBIENCE_SCENE == 69 timeout 1800
 wait until HK_WALK_READY == 1 timeout 900
-check back-in-11 x between 50.0 51.3 ; y between 61.2 61.6 ; HK_DEATHS == 0   # right2 arrival 54.5 less the 3.87 walk-in
+check back-in-11 x between 52.0 53.3 ; y between 61.2 61.6 ; HK_DEATHS == 0   # right2 arrival 56.5 less the 3.87 walk-in
 show gate-37-11 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
