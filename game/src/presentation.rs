@@ -160,6 +160,9 @@ fn service() {
         // The vblanks between this frame's drain and the last one's.
         HK_FRAME_VBLANKS = now.wrapping_sub(QUEUED_AT);
         QUEUED_AT = now;
+        HK_FRAMES_PRESENTED = HK_FRAMES_PRESENTED.wrapping_add(1);
+        HK_FRAME_VBLANKS_SUM = HK_FRAME_VBLANKS_SUM.wrapping_add(HK_FRAME_VBLANKS);
+        HK_FRAMES_OVER_TWO = HK_FRAMES_OVER_TWO.wrapping_add(u32::from(HK_FRAME_VBLANKS > 2));
         crate::render::HK_FRAME_FLIP_LINES = crate::render::frame_lines();
     }
 }
@@ -185,6 +188,14 @@ static mut QUEUED_AT: u32 = 0;
 /// resource a slow frame ran out of (render::begin_frame).
 #[no_mangle]
 pub static mut HK_FRAME_VBLANKS: u32 = 0;
+/// Frames presented, the vblanks they took in all, and how many took more than two: a walk reads the frame time of a
+/// stretch of play from two readings (the sums over the frame count).
+#[no_mangle]
+pub static mut HK_FRAMES_PRESENTED: u32 = 0;
+#[no_mangle]
+pub static mut HK_FRAME_VBLANKS_SUM: u32 = 0;
+#[no_mangle]
+pub static mut HK_FRAMES_OVER_TWO: u32 = 0;
 /// The main loop's flip has waited FLIP_TIMEOUT_VBLANKS for its GPU.
 pub fn flip_overdue() -> bool {
     queued()

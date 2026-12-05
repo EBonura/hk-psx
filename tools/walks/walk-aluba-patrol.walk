@@ -16,9 +16,8 @@ check start expr $in_f25 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 hold left until expr $in_f26 timeout 900
 wait until HK_WALK_READY == 1 timeout 900
 at 109.5 15.4
-# Only actors within one view of the Knight's advance (game/src/enemies.rs NEAR, 24 units): from x 84 the Aluba never
-# ticked. From 69 (view 1199, x 46 to 70) it flies, but its west bound (31 - 10 = 21) lies a unit past that reach (22), so a
-# beat that heads west freezes short of its turn. The Knight cannot stand west of about 57 here. Not passing yet.
+# From 69 (view 1199) the Aluba's west turn (x 21) lies past one view of the Knight; off-view actors advance in bursts
+# (enemies.rs FAR_RATE: patrollers on fixed paths keep running off view, as the source runs every actor), so it turns.
 walk 69
 show vantage HK_PLAYER_X HK_PLAYER_Y HK_REGION_ID HK_FSM_ACTOR_PLAY
 wait until HK_FSM_ACTOR_PLAY == 513 timeout 1200
