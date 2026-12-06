@@ -40,16 +40,16 @@ hold left for 21
 wait 6
 wait until HK_WALK_READY == 1 timeout 300
 end
-# The Moss Charger's floor (x 118.3 to 154.7, y 8.39; it lies buried at x 136.4, comes up when the Knight is near and charges along
-# the floor). A fight here walks him onto it and a hop lands in its run, so the floor is crossed without one: walk west, and jump
-# west over anything within 5.5 units ahead or 3 behind at his height (a buried charger, or one that charges), until he stands
-# at x 123 for the hop down. Hand-written 2026-11-23 when the Moss Chargers were admitted; the planner does not model foes.
-def moss_near any(i in 0..33: let ax = i32($row), dx = ax - i32(HK_PLAYER_X), dy = i32($row + 4) - i32(HK_PLAYER_Y) in $live && ax != 2147483647 && abs(dy) <= 163840 && dx >= -360448 && dx <= 196608)
-loop d10-moss until expr i32(HK_PLAYER_X) <= 8060928 && u32(HK_WALK_READY) == 1 max 8 timeout 900
-hold left until expr $moss_near || i32(HK_PLAYER_X) <= 8060928 timeout 400
-if expr $moss_near
-hold left+cross for 34
-hold left for 20
+# The Moss Charger's floor (x 118.3 to 154.7, y 8.39; it lies buried at x 136.4, comes up 14 units from the Knight and charges along
+# the floor). A fight here walks him onto it and a hop lands in its run, so the floor is crossed without one: he walks west and
+# jumps straight up whenever anything not buried (HK_ACT_BURIED: a charger in its tuft is buried) is within 7.5 units ahead or 3
+# behind at his height, letting a charge pass under him, until he stands at x 123 for the hop down. The jump west over it
+# (2026-11-23) landed in the charge on every run since the chargers went into the walk words as buried (12-06: a mask at 140.70).
+def charge_near any(i in 0..33: let ax = i32($row), dx = ax - i32(HK_PLAYER_X), dy = i32($row + 4) - i32(HK_PLAYER_Y) in $live && ax != 2147483647 && (i < 32 ? i32(HK_ACT_BURIED + 8 * i) : 2147483647) == 2147483647 && abs(dy) <= 163840 && dx >= -491520 && dx <= 196608)
+loop d10-moss until expr i32(HK_PLAYER_X) <= 8060928 && u32(HK_WALK_READY) == 1 max 12 timeout 1800
+hold left until expr $charge_near || i32(HK_PLAYER_X) <= 8060928 timeout 400
+if expr $charge_near
+hold cross for 34
 end
 wait until HK_WALK_READY == 1 timeout 300
 end
@@ -127,9 +127,11 @@ retreat 90.36 103.75
 heal
 # A Moss Walker lies buried at x 99 on this floor and is not a foe to the walk until it surfaces, which it does under the Knight as he
 # walks west past it (new-game on d1d6f0898cb9: a mask). Jump the spot from 101.5 and fight it on this floor once it is up.
+# Land well west of it (about x 93): landing at 97.1 (hold 12) left him 2 units from the spot when it surfaced, and its first
+# step west took his last mask (walk-fungus1-07-to-30 on 2ce0bf7774e7, 12-06).
 walk 101.48
 hold left+cross for 20
-hold left for 12
+hold left for 40
 wait until HK_WALK_READY == 1 timeout 300
 wait 40
 fight 4 90.36 103.75
@@ -146,52 +148,18 @@ hold left for 39
 wait 6
 wait until HK_WALK_READY == 1 timeout 300
 end
-fight 4 57.31 84.66
-snipe
-guard 2
-retreat 57.31 84.66
-heal
-clear d10-h014-arc 73.820 8.390 57.31 84.66
-loop d10-h014 until expr (abs(i32(HK_PLAYER_X) - 4837868) <= 58982 || (i32(HK_PLAYER_X) >= 3716547 && i32(HK_PLAYER_X) <= 5587599)) && abs(i32(HK_PLAYER_Y) - 549847) <= 19661 max 3 timeout 900
-walk 82.69   # run-up
-walk 82.26   # take-off
-hold left+cross for 34
-hold left for 27
-wait 6
+# The Moss Charger's second floor (x 57.3 to 84.7, y 8.39; level139:8037 lies buried at x 71.0) is crossed without a fight:
+# `fight` closed on it and its charge took the last mask (walk-fungus1-07-to-30 on 2ce0bf7774e7, 12-06). It comes up 14 units
+# from the Knight (`Emerge Right`/`Left`) and charges him, so he walks west and jumps straight up whenever anything is within 7.5
+# units ahead or 3 behind at his height and not buried (HK_ACT_BURIED), letting a charge pass under him, until he stands at x
+# 57.93 for the hop down.
+loop d10-moss2 until expr i32(HK_PLAYER_X) <= 3796500 && u32(HK_WALK_READY) == 1 max 12 timeout 1500
+hold left until expr $charge_near || i32(HK_PLAYER_X) <= 3796500 timeout 400
+if expr $charge_near
+hold cross for 34
+end
 wait until HK_WALK_READY == 1 timeout 300
 end
-fight 4 57.31 84.66
-snipe
-guard 2
-retreat 57.31 84.66
-heal
-clear d10-h015-arc 65.380 8.390 57.31 84.66
-loop d10-h015 until expr (abs(i32(HK_PLAYER_X) - 4284744) <= 58982 || (i32(HK_PLAYER_X) >= 3715891 && i32(HK_PLAYER_X) <= 5587599)) && abs(i32(HK_PLAYER_Y) - 549847) <= 19661 max 3 timeout 900
-walk 74.25   # run-up
-walk 73.82   # take-off
-hold left+cross for 34
-hold left for 27
-wait 6
-wait until HK_WALK_READY == 1 timeout 300
-end
-fight 4 57.30 84.66
-snipe
-guard 2
-retreat 57.30 84.66
-heal
-clear d10-h016-arc 57.500 8.390 57.30 84.66
-loop d10-h016 until expr (abs(i32(HK_PLAYER_X) - 3768320) <= 58982 || (i32(HK_PLAYER_X) >= 3716547 && i32(HK_PLAYER_X) <= 5587599)) && abs(i32(HK_PLAYER_Y) - 549847) <= 19661 max 3 timeout 900
-walk 65.81   # run-up
-walk 65.38   # take-off
-hold left+cross for 28
-hold left for 29
-wait 6
-wait until HK_WALK_READY == 1 timeout 300
-end
-fight 4 57.31 84.66
-snipe
-guard 2
-retreat 57.31 84.66
 heal
 clear d10-h017-arc 49.060 8.390 57.31 84.66
 loop d10-h017 until expr (abs(i32(HK_PLAYER_X) - 3215196) <= 58982 || (i32(HK_PLAYER_X) >= 1359217 && i32(HK_PLAYER_X) <= 3493724)) && abs(i32(HK_PLAYER_Y) - 549847) <= 19661 max 3 timeout 900

@@ -3190,6 +3190,13 @@ impl Actor {
     fn buried(&self) -> bool {
         matches!(self.runtime, Runtime::MossWalker(m) if m.hidden())
     }
+    /// What a walk reads as buried (HK_ACT_BURIED, and no foe in HK_ACT): a buried Moss Walker, or a Moss Charger in
+    /// its tuft (`Init`, `Hidden`, `Emerge Pause`, `Submerge CD`: collider and renderer off), which nothing can hit and
+    /// which hurts nothing (its frame box is `NO_FRAME_BOX` while hidden, so `buried` need not know it).
+    #[inline(never)]
+    fn walk_buried(&self) -> bool {
+        self.buried() || matches!(&self.runtime, Runtime::MossCharger(m) if !m.visible())
+    }
     /// `HealthManager.IsBlockingByDirection` for a hit from `cardinal` (0 right, 1 up, 2 left, 3 down) that no
     /// `Spell Vulnerable` tag lets through: the nail's, and Thorns of Agony's (attack type Generic). The live
     /// `SetInvincible` of a Zombie Shield, a shut Blocker, a Moss Charger or a buried Moss Walker, and the Acid Flyer's
@@ -8285,13 +8292,13 @@ impl EnemyWorld {
             let mut ranged = [0; 3];
             // A parked reserve (Gruz Mother's flies, the Vengefly King's summons) waits off the map, out of play. Hornet's
             // Greenpath sightings are no foe: the nail passes through her, so a walk must not swing at her. Nor is a buried
-            // Moss Walker (invincible, harmless): a walk that swings at one never ends its fight.
-            let live = entry.as_ref().filter(|a| {
-                a.scene == scene
-                    && !a.health.dead
+            // Moss Walker or a Moss Charger in its tuft (invincible, harmless): a walk that swings at one never ends its fight.
+            let here = entry.as_ref().filter(|a| a.scene == scene && !a.health.dead);
+            let buried = here.filter(|a| a.walk_buried()).map_or([ACT_NONE, 0], |a| [a.x, a.y]);
+            let live = here.filter(|a| {
+                buried[0] == ACT_NONE
                     && !matches!(a.runtime, Runtime::Static { .. } | Runtime::HornetEncounter(_))
                     && !a.parked_reserve()
-                    && !a.buried()
             });
             if let Some(a) = live {
                 row = [a.x, a.y];
@@ -8312,7 +8319,6 @@ impl EnemyWorld {
                     }
                 }
             }
-            let buried = entry.as_ref().filter(|a| a.scene == scene && !a.health.dead && a.buried()).map_or([ACT_NONE, 0], |a| [a.x, a.y]);
             unsafe {
                 HK_ACT[slot] = row;
                 HK_ACT_BURIED[slot] = buried;
