@@ -9,6 +9,6 @@ sync poll
 # tick of check smoke, for a frame against the original at the same place.
 card salubra-c04.mcd
 include title-continue.walk
-check start HK_REGION_ID == 172 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+check start HK_REGION_ID == 179 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 wait 200
 check smoke HK_AMBIENT_RAISED ge 2 ; HK_PARTICLES_DROPPED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0

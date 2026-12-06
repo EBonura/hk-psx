@@ -7,7 +7,7 @@ def in_f13 u32(HK_AMBIENCE_SCENE) == 74
 card f13-grub.mcd
 include title-continue.walk
 check start expr $in_f13 ; HK_GRUBS_FREED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
-hold right until x ge 134.4 timeout 120
+hold right until x ge 134.3 timeout 120   # the jar stops the body at x 134.35; 134.4 only ever passed on a stale pre-load read of x
 press square
 wait until HK_GRUBS_FREED ge 1 timeout 240
 wait 120

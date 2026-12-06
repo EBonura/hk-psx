@@ -12,7 +12,7 @@ sync poll
 # notch needs 5 charms owned (`charmsRequired`), the second 10. With 6 charms her next talk is `Combo` (bounds 1, 6, 12).
 card salubra-c04.mcd
 include title-continue.walk
-check start HK_GEO_WALLET == 2000 ; HK_REGION_ID == 172 ; HK_CHARMS_OWNED == 5 ; HK_SALUBRA_TALKS == 0 ; HK_DEATHS == 0
+check start HK_GEO_WALLET == 2000 ; HK_REGION_ID == 179 ; HK_CHARMS_OWNED == 5 ; HK_SALUBRA_TALKS == 0 ; HK_DEATHS == 0
 walk 144.06
 wait 10
 press up
