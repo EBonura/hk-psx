@@ -34,6 +34,17 @@ tools/hot-layout.sh DIR          # writes game/hk.layout
 Collect again after any change to frame-path code or a new SDK pin that changes the code of a function the
 profile lists (an inlined SDK function that changed shape changes its caller's hash).
 
+## The dev 8 MiB layout (2026-12-06)
+
+While the game does not fit 2 MiB, every disc is a dev 8 MiB build (`HK_DEV_RAM=8`), and the frame-table tapes cannot
+play one (the frontend that replays them has no dev-kit RAM). The committed layout is then searched from fetch traces
+of walks on the dev disc's plain link, taken with the dev-kit gate (`psoxide-gate run WALK.toml --fetch-trace PATH
+FROM..TO`): the fixed-pose frame-time walks `walk-perf-far-{c04,f31,f08}` with the off-view actors held off and
+advancing, and four stretches of play (`walk-hornet-fight`, `walk-greenpath-west`, two of
+`walk-false-knight-from-bench-47`). The per-word counts `psoxide-pgo layout` reads come from the same traces (each
+retired instruction counted), and `psoxide-pgo search` places from them. Build the dev disc with `HK_HOT_LAYOUT=1`. A
+change to frame-path code makes `place` refuse the layout: trace the new plain link and search again.
+
 ## One layout for the shipping disc and the route-input twin
 
 The frame table is measured on the route-input twin (its tapes press buttons by poll count); the shipping
