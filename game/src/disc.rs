@@ -2998,6 +2998,9 @@ impl Cache {
     }
     /// Plan the read for the latest prefetch hint: the hinted group's prefix
     /// that fits the arena tail the resident scene leaves free.
+    // Out of line and at size (dev 8 MiB fit, 12-06): it plans at most once per hint and returns early otherwise.
+    #[inline(never)]
+    #[cfg_attr(target_arch = "mips", optimize(size))]
     pub fn pump(&mut self) -> Result<(), LoadError> {
         let p = prefetch_state();
         let scene = p.hint;
@@ -3072,6 +3075,13 @@ impl Cache {
         };
         if sectors == 0 {
             return Ok(());
+        }
+        // A spill plan still short of its sectors reads its next bursts through the slack this
+        // prefix lands in (12-06: a Ready prefix lost its last sectors to one, and the gate that
+        // took it failed the decoder's checksum). This prefix was planned without it: drop it
+        // (with no plan, or one lent pool bytes, the reset is harmless and costs fewer bytes than asking).
+        if !spill_state().ready {
+            spill_reset();
         }
         plan_bank(scene, sectors, bank);
         let destination = unsafe {

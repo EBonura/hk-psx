@@ -54,3 +54,5 @@ nothing, the loader's inlining attributes and the cache's fields do not depend o
 `route-input` changes only the title menu. The profile collected on the twin binds onto the shipping link
 with the same hashes, and the placed functions land at the same cache offsets in both (the check: the
 cache offset of every placed function in the two link maps).
+
+2026-12-06, later: searched again on the plain lib-p7a after `disc::Cache::pump` went out of line (the spill fix), same 10 windows: objective 10.0 -> 8.4399 in 790 s.

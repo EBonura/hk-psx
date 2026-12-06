@@ -78,8 +78,9 @@ mod gate_probe{pub fn event(_:u8,_:u32,_:u32){}}
 fn bank_needed(_:usize)->usize{0}
 fn plan_bank(_:usize,_:usize,_:usize){}
 fn spill_upload(){}
-struct SpillStub{ready:bool,scene:usize,want:usize}
-fn spill_state()->SpillStub{SpillStub{ready:false,scene:usize::MAX,want:0}}
+fn spill_reset(){}
+struct SpillStub{ready:bool,scene:usize,want:usize,pool:bool}
+fn spill_state()->SpillStub{SpillStub{ready:false,scene:usize::MAX,want:0,pool:false}}
 const EMPTY:usize=usize::MAX;
 const DECODE_STEP:usize=1024;
 const SCENE_GATE_LOAD:bool=EXCLUSIVE;
