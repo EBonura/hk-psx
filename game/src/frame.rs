@@ -3006,15 +3006,25 @@ pub fn simulate(
                 }
             }
         }
+        // The next region is taken when the origin leaves the bounds, and also when the body plus one tick of
+        // movement (x +-1, y -2..+0.5) reaches past the region's collision clip: Fungus1_01b's region 727 has
+        // its clip at its bounds (y 6), so a Knight falling from it kept 727 until his origin left y 6, with
+        // his feet 1.39 below it and the y 5 floor outside the clip: he fell through it. Located at the
+        // reach edge that left the clip, which the region's own bounds (inside its clip) never hold.
+        let (hx, hy) = (game.player.x, game.player.y);
+        let c = r.collision_bounds;
+        let px = if hx - ONE < c[0] { hx - ONE } else if hx + ONE > c[2] { hx + ONE } else { hx };
+        let py = if hy - 2 * ONE < c[1] { hy - 2 * ONE } else if hy + ONE / 2 > c[3] { hy + ONE / 2 } else { hy };
+        let outside = !world::contains(r.bounds, hx, hy);
         if target.is_none()
             && !game.vitals.dead
             && !game.vitals.hazard_pending
-            && !world::contains(r.bounds, game.player.x, game.player.y)
+            && (outside || px != hx || py != hy)
         {
-            if let Some(id) = cache.locate(r.scene, game.player.x, game.player.y) {
+            if let Some(id) = cache.locate(r.scene, if outside { hx } else { px }, if outside { hy } else { py }) {
                 *target = Some(id);
                 *spatial_target = true;
-            } else {
+            } else if outside {
                 apply_hurt(
                     &game.settings.cheats,
                     &mut game.vitals,
