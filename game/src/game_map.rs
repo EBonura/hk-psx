@@ -229,7 +229,7 @@ const UPLOAD_BAND_ROWS: u16 = 25;
 /// they held the pad poll off for a whole VBlank in a scene load (walk-new-game-to-greenpath, the gate into
 /// scene 8 at tick 37,268: `HK_INPUT_MISSED_VBLANKS` 1). Same bytes in the same place.
 #[inline(never)]
-#[optimize(size)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn upload(blob: &[u8], checkpoint: fn()) {
     assert_eq!(blob.len(), BANK_BYTES);
     let (page, palettes) = blob.split_at(128 * MAP_ROWS as usize);
