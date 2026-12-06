@@ -1,167 +1,1540 @@
 # Crossroads_06 (the room left of the False Knight's cave): in at the right on the floor, left along the tunnel and up the
-# shaft's ledges, over the upper passages and back along the top platform to the Ancestral Mound's door (x 28.4, y 29.7).
-# Written by a route planner over the room's own collision edges and the guest's own Player::step (a search over walk, drop
-# and jump actions; every jump is kept only when a take-off a sixth of a unit either side still lands on the same floor),
-# then proved on the disc: nothing in this room needs a fight or a pickup.
-at 59.5 3.4
-walk 57.01
-walk 57.79   # run-up
-walk 57.01   # take-off
+# shaft's ledges, over the upper passages and back along the top platform to the Ancestral Mound's door (x 28.4, y 30.39).
+# Planned again 12-06 with hk-walkplan room on the dev disc 2ce0bf7774e7 from the arrival the side-gate entry (adc3b218) gives,
+# with crest-save-reload's whole run before it as the pre (--card cold): each hop is a retry loop with the way back from the
+# floors a miss can end on. Nothing in this room needs a fight or a pickup. The Mound is waited for by its scene (44).
+at 57.63 3.40
+clear c06-h001-arc 45.590 3.390 31.75 59.62
+loop c06-h001 until expr (abs(i32(HK_PLAYER_X) - 2987786) <= 58982 || (i32(HK_PLAYER_X) >= 2044723 && i32(HK_PLAYER_X) <= 3942888)) && abs(i32(HK_PLAYER_Y) - 222167) <= 19661 max 3 timeout 900
+walk 53.75
+walk 54.18   # run-up
+walk 53.75   # take-off
+hold left+cross for 34
+hold left for 25
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h002-arc 36.740 3.390 31.75 59.61
+loop c06-h002 until expr (abs(i32(HK_PLAYER_X) - 2407793) <= 58982 || (i32(HK_PLAYER_X) >= 2044723 && i32(HK_PLAYER_X) <= 3943055)) && abs(i32(HK_PLAYER_Y) - 222167) <= 19661 max 3 timeout 900
+walk 45.04
+walk 45.47   # run-up
+walk 45.04   # take-off
+hold left+cross for 34
+hold left for 26
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h003-arc 29.960 4.390 31.75 59.62
+loop c06-h003 until expr (abs(i32(HK_PLAYER_X) - 1963459) <= 58982 || (i32(HK_PLAYER_X) >= 1782579 && i32(HK_PLAYER_X) <= 2048321)) && abs(i32(HK_PLAYER_Y) - 287703) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 1651507 && i32(HK_PLAYER_X) <= 1788472 && abs(i32(HK_PLAYER_Y) - 353280) <= 19661   # c06-h003: back from the floor at y 5.39 (x 25.2 to 27.2)
+drop 28.90 4.39
+walk 30.28
+walk 29.85   # run-up
+walk 30.28   # take-off
+hold right+cross for 16
+hold right for 28
+wait until HK_WALK_READY == 1 timeout 300
+end
+walk 37.17   # run-up
+walk 36.74   # take-off
 hold left+cross for 24
-hold left for 28
-wait until y between 3.24 3.54 timeout 240 # land at x 49.82
-wait 6
+hold left for 25
 wait until HK_WALK_READY == 1 timeout 300
-walk 49.26
-walk 50.04   # run-up
-walk 49.26   # take-off
-hold left+cross for 20
-hold left for 32
-wait until y between 3.24 3.54 timeout 240 # land at x 42.76
-wait 6
+end
+clear c06-h004-arc 23.320 7.390 27.75 30.70
+loop c06-h004 until expr (abs(i32(HK_PLAYER_X) - 1528300) <= 58982 || (i32(HK_PLAYER_X) >= 1425308 && i32(HK_PLAYER_X) <= 1649422)) && abs(i32(HK_PLAYER_Y) - 484311) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 2044723 && i32(HK_PLAYER_X) <= 3949345 && abs(i32(HK_PLAYER_Y) - 222208) <= 19661   # c06-h004: back from the floor at y 3.39 (x 31.2 to 60.2)
+walk 33.39   # run-up
+walk 32.96   # take-off
+hold left+cross for 8
+hold left for 13
 wait until HK_WALK_READY == 1 timeout 300
-walk 43.54   # run-up
-walk 42.76   # take-off
-hold left+cross for 20
-hold left for 32
-wait until y between 3.24 3.54 timeout 240 # land at x 36.26
-wait 6
+end
+if expr i32(HK_PLAYER_X) >= 1651507 && i32(HK_PLAYER_X) <= 1784971 && abs(i32(HK_PLAYER_Y) - 353280) <= 19661   # c06-h004: back from the floor at y 5.39 (x 25.2 to 27.2)
+walk 27.19
+drop 28.85 4.39
+walk 29.68
+end
+if expr i32(HK_PLAYER_X) >= 1165480 && i32(HK_PLAYER_X) <= 1428685 && abs(i32(HK_PLAYER_Y) - 287744) <= 19661   # c06-h004: back from the floor at y 4.39 (x 17.8 to 21.8)
+walk 20.03   # run-up
+walk 20.46   # take-off
+hold right+cross for 16
+hold right for 13
 wait until HK_WALK_READY == 1 timeout 300
-walk 37.04   # run-up
-walk 36.26   # take-off
-hold left+cross for 24
-hold left for 28
-wait until y between 4.24 4.54 timeout 240 # land at x 29.48
-wait 6
-wait until HK_WALK_READY == 1 timeout 300
-walk 30.26   # run-up
-walk 29.48   # take-off
-hold left+cross for 20
+walk 25.21
+drop 28.11 4.39
+walk 29.50
+end
+walk 30.39   # run-up
+walk 29.96   # take-off
+hold left+cross for 28
 hold left for 20
-wait until y between 7.24 7.54 timeout 240 # land at x 24.50
-wait 6
 wait until HK_WALK_READY == 1 timeout 300
-# The y 7.39 ledge ends at x 25.2: a run-up to 25.15 from a landing short of 24.50 (23.88 on m8, take-off 0.35 late after the
-# side-gate walk-in moved the arrival) overshoots the end and drops him under the ledge's wall (12-05). Run up to 24.85.
-walk 24.85   # run-up
-walk 24.50   # take-off
+end
+clear c06-h005-arc 17.510 12.390 22.30 24.62
+loop c06-h005 until expr (abs(i32(HK_PLAYER_X) - 1147535) <= 58982 || (i32(HK_PLAYER_X) >= 78643 && i32(HK_PLAYER_X) <= 1259592)) && abs(i32(HK_PLAYER_Y) - 811991) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 1162069 && i32(HK_PLAYER_X) <= 1428685 && abs(i32(HK_PLAYER_Y) - 287744) <= 19661   # c06-h005: back from the floor at y 4.39 (x 17.8 to 21.8)
+walk 20.67   # run-up
+walk 21.10   # take-off
+hold right+cross for 16
+hold right for 8
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr i32(HK_PLAYER_X) >= 1651507 && i32(HK_PLAYER_X) <= 1782771 && abs(i32(HK_PLAYER_Y) - 353280) <= 19661   # c06-h005: back from the floor at y 5.39 (x 25.2 to 27.2)
+walk 26.75   # run-up
+walk 26.32   # take-off
+hold left+cross for 12
+hold left for 12
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr i32(HK_PLAYER_X) >= 1782579 && i32(HK_PLAYER_X) <= 2045656 && abs(i32(HK_PLAYER_Y) - 287744) <= 19661   # c06-h005: back from the floor at y 4.39 (x 27.2 to 31.2)
+walk 27.84
+walk 28.27   # run-up
+walk 27.84   # take-off
+hold left+cross for 16
+hold left for 13
+wait until HK_WALK_READY == 1 timeout 300
+walk 23.56
+end
+walk 23.75   # run-up
+walk 23.32   # take-off
+hold left+cross for 34
+hold left for 8
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h006-arc 14.890 12.390 1.75 18.67
+loop c06-h006 until expr (abs(i32(HK_PLAYER_X) - 975831) <= 58982 || (i32(HK_PLAYER_X) >= 78643 && i32(HK_PLAYER_X) <= 1260123)) && abs(i32(HK_PLAYER_Y) - 811991) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 1168894 && i32(HK_PLAYER_X) <= 1428685 && abs(i32(HK_PLAYER_Y) - 287744) <= 19661   # c06-h006: back from the floor at y 4.39 (x 17.9 to 21.8)
+walk 20.08   # run-up
+walk 20.51   # take-off
+hold right+cross for 16
+hold right for 8
+wait until HK_WALK_READY == 1 timeout 300
+walk 22.86
+walk 23.29   # run-up
+walk 22.86   # take-off
+hold left+cross for 28
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr i32(HK_PLAYER_X) >= 1422714 && i32(HK_PLAYER_X) <= 1655893 && abs(i32(HK_PLAYER_Y) - 484352) <= 19661   # c06-h006: back from the floor at y 7.39 (x 21.8 to 25.2)
+walk 22.60   # run-up
+walk 22.17   # take-off
+hold left+cross for 28
+hold left for 4
+wait until HK_WALK_READY == 1 timeout 300
+end
+walk 17.94   # run-up
+walk 17.51   # take-off
+hold left+cross for 5
+hold left for 14
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h007-arc 10.600 12.390 1.75 18.68
+loop c06-h007 until expr (abs(i32(HK_PLAYER_X) - 694682) <= 58982 || (i32(HK_PLAYER_X) >= 78643 && i32(HK_PLAYER_X) <= 1259989)) && abs(i32(HK_PLAYER_Y) - 811991) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 1163207 && i32(HK_PLAYER_X) <= 1428685 && abs(i32(HK_PLAYER_Y) - 287744) <= 19661   # c06-h007: back from the floor at y 4.39 (x 17.8 to 21.8)
+walk 19.60
+walk 19.17   # run-up
+walk 19.60   # take-off
+hold right+cross for 16
+hold right for 8
+wait until HK_WALK_READY == 1 timeout 300
+walk 22.36
+walk 22.79   # run-up
+walk 22.36   # take-off
+hold left+cross for 34
+hold left for 8
+wait until HK_WALK_READY == 1 timeout 300
+walk 15.17
+end
+if expr i32(HK_PLAYER_X) >= 1422720 && i32(HK_PLAYER_X) <= 1655899 && abs(i32(HK_PLAYER_Y) - 484352) <= 19661   # c06-h007: back from the floor at y 7.39 (x 21.8 to 25.2)
+walk 22.60   # run-up
+walk 22.17   # take-off
+hold left+cross for 28
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 15.24
+end
+walk 15.32   # run-up
+walk 14.89   # take-off
+hold left+cross for 12
+hold left for 19
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h008-arc 6.310 12.390 1.75 18.68
+loop c06-h008 until expr (abs(i32(HK_PLAYER_X) - 413532) <= 58982 || (i32(HK_PLAYER_X) >= 78643 && i32(HK_PLAYER_X) <= 1259854)) && abs(i32(HK_PLAYER_Y) - 811991) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 1163204 && i32(HK_PLAYER_X) <= 1428685 && abs(i32(HK_PLAYER_Y) - 287744) <= 19661   # c06-h008: back from the floor at y 4.39 (x 17.8 to 21.8)
+walk 19.60
+walk 19.17   # run-up
+walk 19.60   # take-off
+hold right+cross for 16
+hold right for 8
+wait until HK_WALK_READY == 1 timeout 300
+walk 22.36
+walk 22.79   # run-up
+walk 22.36   # take-off
+hold left+cross for 34
+hold left for 8
+wait until HK_WALK_READY == 1 timeout 300
+walk 14.62
+walk 15.05   # run-up
+walk 14.62   # take-off
+hold left+cross for 8
+hold left for 18
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr i32(HK_PLAYER_X) >= 1422717 && i32(HK_PLAYER_X) <= 1655896 && abs(i32(HK_PLAYER_Y) - 484352) <= 19661   # c06-h008: back from the floor at y 7.39 (x 21.8 to 25.2)
+walk 22.60   # run-up
+walk 22.17   # take-off
+hold left+cross for 28
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 14.69
+walk 15.12   # run-up
+walk 14.69   # take-off
+hold left+cross for 8
+hold left for 18
+wait until HK_WALK_READY == 1 timeout 300
+end
+walk 11.03   # run-up
+walk 10.60   # take-off
+hold left+cross for 12
+hold left for 19
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h009-arc 2.300 12.390 1.75 18.67
+loop c06-h009 until expr (abs(i32(HK_PLAYER_X) - 150733) <= 58982 || (i32(HK_PLAYER_X) >= 78643 && i32(HK_PLAYER_X) <= 1259940)) && abs(i32(HK_PLAYER_Y) - 811991) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 1163200 && i32(HK_PLAYER_X) <= 1428685 && abs(i32(HK_PLAYER_Y) - 287744) <= 19661   # c06-h009: back from the floor at y 4.39 (x 17.8 to 21.8)
+walk 19.60
+walk 19.17   # run-up
+walk 19.60   # take-off
+hold right+cross for 16
+hold right for 8
+wait until HK_WALK_READY == 1 timeout 300
+walk 22.36
+walk 22.79   # run-up
+walk 22.36   # take-off
+hold left+cross for 34
+hold left for 8
+wait until HK_WALK_READY == 1 timeout 300
+walk 15.17
+walk 15.60   # run-up
+walk 15.17   # take-off
+hold left+cross for 12
+hold left for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 11.31   # run-up
+walk 10.88   # take-off
+hold left+cross for 12
+hold left for 19
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr i32(HK_PLAYER_X) >= 1422713 && i32(HK_PLAYER_X) <= 1655892 && abs(i32(HK_PLAYER_Y) - 484352) <= 19661   # c06-h009: back from the floor at y 7.39 (x 21.8 to 25.2)
+walk 22.60   # run-up
+walk 22.17   # take-off
+hold left+cross for 28
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 14.69
+walk 15.12   # run-up
+walk 14.69   # take-off
+hold left+cross for 8
+hold left for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 11.52   # run-up
+walk 11.09   # take-off
+hold left+cross for 12
+hold left for 19
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr i32(HK_PLAYER_X) >= 78643 && i32(HK_PLAYER_X) <= 85197 && abs(i32(HK_PLAYER_Y) - 881362) <= 19661   # c06-h009: back from the floor at y 13.45 (x 1.2 to 1.2)
+drop 3.05 12.39
+walk 3.32
+walk 2.89   # run-up
+walk 3.32   # take-off
+hold right+cross for 5
+hold right for 14
+wait until HK_WALK_READY == 1 timeout 300
+end
+walk 6.74   # run-up
+walk 6.31   # take-off
+hold left+cross for 12
+hold left for 17
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h010-arc 5.480 16.670 1.75 18.68
+loop c06-h010 until expr (abs(i32(HK_PLAYER_X) - 359137) <= 58982 || (i32(HK_PLAYER_X) >= 292405 && i32(HK_PLAYER_X) <= 416804)) && abs(i32(HK_PLAYER_Y) - 1092485) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 1163215 && i32(HK_PLAYER_X) <= 1428685 && abs(i32(HK_PLAYER_Y) - 287744) <= 19661   # c06-h010: back from the floor at y 4.39 (x 17.8 to 21.8)
+walk 19.60
+walk 19.17   # run-up
+walk 19.60   # take-off
+hold right+cross for 16
+hold right for 8
+wait until HK_WALK_READY == 1 timeout 300
+walk 22.36
+walk 22.79   # run-up
+walk 22.36   # take-off
+hold left+cross for 34
+hold left for 8
+wait until HK_WALK_READY == 1 timeout 300
+walk 14.89
+walk 15.32   # run-up
+walk 14.89   # take-off
+hold left+cross for 12
+hold left for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 11.04   # run-up
+walk 10.61   # take-off
+hold left+cross for 12
+hold left for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 6.75   # run-up
+walk 6.32   # take-off
+hold left+cross for 12
+hold left for 17
+wait until HK_WALK_READY == 1 timeout 300
+walk 1.75
+end
+if expr i32(HK_PLAYER_X) >= 1422728 && i32(HK_PLAYER_X) <= 1655907 && abs(i32(HK_PLAYER_Y) - 484352) <= 19661   # c06-h010: back from the floor at y 7.39 (x 21.8 to 25.2)
+walk 22.60   # run-up
+walk 22.17   # take-off
+hold left+cross for 28
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 14.69
+walk 15.12   # run-up
+walk 14.69   # take-off
+hold left+cross for 8
+hold left for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 10.26
+walk 10.69   # run-up
+walk 10.26   # take-off
+hold left+cross for 12
+hold left for 22
+wait until HK_WALK_READY == 1 timeout 300
+walk 5.00
+walk 5.43   # run-up
+walk 5.00   # take-off
+hold left+cross for 5
+hold left for 14
+wait until HK_WALK_READY == 1 timeout 300
+walk 1.82
+end
+walk 1.47
+walk 1.47   # take-off
+hold right+cross for 20
+hold right for 9
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h011-arc 12.260 18.390 5.01 5.81
+loop c06-h011 until expr (abs(i32(HK_PLAYER_X) - 803471) <= 58982 || (i32(HK_PLAYER_X) >= 573569 && i32(HK_PLAYER_X) <= 1101005)) && abs(i32(HK_PLAYER_Y) - 1205207) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 78643 && i32(HK_PLAYER_X) <= 1259323 && abs(i32(HK_PLAYER_Y) - 812032) <= 19661   # c06-h011: back from the floor at y 12.39 (x 1.2 to 19.2)
+walk 5.47
+walk 5.04   # run-up
+walk 5.47   # take-off
+hold right+cross for 24
+hold right for 28
+wait until HK_WALK_READY == 1 timeout 300
+walk 10.29   # run-up
+walk 9.86   # take-off
+hold left+cross for 24
+hold left for 8
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr i32(HK_PLAYER_X) >= 570622 && i32(HK_PLAYER_X) <= 1166401 && abs(i32(HK_PLAYER_Y) - 1074176) <= 19661   # c06-h011: back from the floor at y 16.39 (x 8.8 to 17.7)
+drop 8.13 12.39
+walk 9.31
+walk 9.74   # run-up
+walk 9.31   # take-off
+hold left+cross for 20
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+end
+walk 5.76
+walk 5.33   # run-up
+walk 5.76   # take-off
+hold right+cross for 24
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h012-arc 20.140 20.390 9.30 16.25
+loop c06-h012 until expr (abs(i32(HK_PLAYER_X) - 1319895) <= 58982 || (i32(HK_PLAYER_X) >= 1099058 && i32(HK_PLAYER_X) <= 3787981)) && abs(i32(HK_PLAYER_Y) - 1336279) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 78643 && i32(HK_PLAYER_X) <= 1259275 && abs(i32(HK_PLAYER_Y) - 812032) <= 19661   # c06-h012: back from the floor at y 12.39 (x 1.2 to 19.2)
+walk 9.48
+walk 9.91   # run-up
+walk 9.48   # take-off
+hold left+cross for 20
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 5.75
+walk 5.32   # run-up
+walk 5.75   # take-off
+hold right+cross for 24
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr i32(HK_PLAYER_X) >= 286138 && i32(HK_PLAYER_X) <= 419602 && abs(i32(HK_PLAYER_Y) - 1092728) <= 19661   # c06-h012: back from the floor at y 16.67 (x 4.4 to 6.4)
+walk 5.37   # run-up
+walk 5.80   # take-off
+hold right+cross for 20
+hold right for 22
+wait until HK_WALK_READY == 1 timeout 300
+walk 12.16
+end
+walk 12.53
+walk 12.10   # run-up
+walk 12.53   # take-off
+hold right+cross for 34
+hold right for 21
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h013-arc 25.540 20.390 17.32 57.25
+loop c06-h013 until expr (abs(i32(HK_PLAYER_X) - 1673789) <= 58982 || (i32(HK_PLAYER_X) >= 1099417 && i32(HK_PLAYER_X) <= 3787981)) && abs(i32(HK_PLAYER_Y) - 1336279) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 572897 && i32(HK_PLAYER_X) <= 1101005 && abs(i32(HK_PLAYER_Y) - 1205248) <= 19661   # c06-h013: back from the floor at y 18.39 (x 8.8 to 16.8)
+walk 15.69   # run-up
+walk 16.12   # take-off
+hold right+cross for 16
+hold right for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 20.90
+end
+if expr i32(HK_PLAYER_X) >= 3978035 && i32(HK_PLAYER_X) <= 3993654 && abs(i32(HK_PLAYER_Y) - 808196) <= 19661   # c06-h013: back from the floor at y 12.33 (x 60.8 to 60.9)
+walk 60.47
+drop 57.21 3.39
+walk 56.38
+walk 56.81   # run-up
+walk 56.38   # take-off
+hold left+cross for 24
+hold left for 27
+wait until HK_WALK_READY == 1 timeout 300
+walk 49.75   # run-up
+walk 49.32   # take-off
+hold left+cross for 20
+hold left for 27
+wait until HK_WALK_READY == 1 timeout 300
+walk 43.25   # run-up
+walk 42.82   # take-off
+hold left+cross for 24
+hold left for 25
+wait until HK_WALK_READY == 1 timeout 300
+walk 36.47   # run-up
+walk 36.04   # take-off
+hold left+cross for 20
+hold left for 24
+wait until HK_WALK_READY == 1 timeout 300
+walk 30.39   # run-up
+walk 29.96   # take-off
 hold left+cross for 34
 hold left for 18
-wait until y between 12.24 12.54 timeout 240 # land at x 18.70
-wait 6
+wait until HK_WALK_READY == 1 timeout 300
+walk 22.49
+walk 22.92   # run-up
+walk 22.49   # take-off
+hold left+cross for 28
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 17.80   # run-up
+walk 17.37   # take-off
+hold left+cross for 8
+hold left for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 14.20   # run-up
+walk 13.77   # take-off
+hold left+cross for 12
+hold left for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 9.92   # run-up
+walk 9.49   # take-off
+hold left+cross for 20
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 5.75
+walk 5.32   # run-up
+walk 5.75   # take-off
+hold right+cross for 24
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 12.53
+walk 12.10   # run-up
+walk 12.53   # take-off
+hold right+cross for 34
+hold right for 21
+wait until HK_WALK_READY == 1 timeout 300
+walk 20.97
+end
+walk 21.25
+walk 20.82   # run-up
+walk 21.25   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h014-arc 30.930 20.390 17.33 57.25
+loop c06-h014 until expr (abs(i32(HK_PLAYER_X) - 2027028) <= 58982 || (i32(HK_PLAYER_X) >= 1099121 && i32(HK_PLAYER_X) <= 3787981)) && abs(i32(HK_PLAYER_Y) - 1336279) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 572901 && i32(HK_PLAYER_X) <= 1101005 && abs(i32(HK_PLAYER_Y) - 1205248) <= 19661   # c06-h014: back from the floor at y 18.39 (x 8.8 to 16.8)
+walk 15.69   # run-up
+walk 16.12   # take-off
+hold right+cross for 16
+hold right for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 20.90
+walk 20.47   # run-up
+walk 20.90   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr i32(HK_PLAYER_X) >= 3978035 && i32(HK_PLAYER_X) <= 3993654 && abs(i32(HK_PLAYER_Y) - 808196) <= 19661   # c06-h014: back from the floor at y 12.33 (x 60.8 to 60.9)
+walk 60.47
+drop 57.21 3.39
+walk 56.38
+walk 56.81   # run-up
+walk 56.38   # take-off
+hold left+cross for 24
+hold left for 27
+wait until HK_WALK_READY == 1 timeout 300
+walk 49.75   # run-up
+walk 49.32   # take-off
+hold left+cross for 20
+hold left for 27
+wait until HK_WALK_READY == 1 timeout 300
+walk 43.25   # run-up
+walk 42.82   # take-off
+hold left+cross for 24
+hold left for 25
+wait until HK_WALK_READY == 1 timeout 300
+walk 36.47   # run-up
+walk 36.04   # take-off
+hold left+cross for 20
+hold left for 24
+wait until HK_WALK_READY == 1 timeout 300
+walk 30.39   # run-up
+walk 29.96   # take-off
+hold left+cross for 34
+hold left for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 22.49
+walk 22.92   # run-up
+walk 22.49   # take-off
+hold left+cross for 28
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 17.80   # run-up
+walk 17.37   # take-off
+hold left+cross for 8
+hold left for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 14.20   # run-up
+walk 13.77   # take-off
+hold left+cross for 12
+hold left for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 9.92   # run-up
+walk 9.49   # take-off
+hold left+cross for 20
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 5.75
+walk 5.32   # run-up
+walk 5.75   # take-off
+hold right+cross for 24
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 12.53
+walk 12.10   # run-up
+walk 12.53   # take-off
+hold right+cross for 34
+hold right for 21
+wait until HK_WALK_READY == 1 timeout 300
+walk 20.97
+walk 20.54   # run-up
+walk 20.97   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+end
+walk 25.11   # run-up
+walk 25.54   # take-off
+hold right+cross for 16
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h015-arc 34.390 20.390 17.32 57.25
+loop c06-h015 until expr (abs(i32(HK_PLAYER_X) - 2253783) <= 58982 || (i32(HK_PLAYER_X) >= 1099251 && i32(HK_PLAYER_X) <= 3787981)) && abs(i32(HK_PLAYER_Y) - 1336279) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 572872 && i32(HK_PLAYER_X) <= 1101005 && abs(i32(HK_PLAYER_Y) - 1205248) <= 19661   # c06-h015: back from the floor at y 18.39 (x 8.8 to 16.8)
+walk 15.69   # run-up
+walk 16.12   # take-off
+hold right+cross for 20
+hold right for 20
+wait until HK_WALK_READY == 1 timeout 300
+walk 21.65
+walk 21.22   # run-up
+walk 21.65   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 25.51   # run-up
+walk 25.94   # take-off
+hold right+cross for 16
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr i32(HK_PLAYER_X) >= 3978035 && i32(HK_PLAYER_X) <= 3993654 && abs(i32(HK_PLAYER_Y) - 808196) <= 19661   # c06-h015: back from the floor at y 12.33 (x 60.8 to 60.9)
+walk 60.47
+drop 57.21 3.39
+walk 56.38
+walk 56.81   # run-up
+walk 56.38   # take-off
+hold left+cross for 24
+hold left for 27
+wait until HK_WALK_READY == 1 timeout 300
+walk 49.75   # run-up
+walk 49.32   # take-off
+hold left+cross for 20
+hold left for 27
+wait until HK_WALK_READY == 1 timeout 300
+walk 43.25   # run-up
+walk 42.82   # take-off
+hold left+cross for 24
+hold left for 25
+wait until HK_WALK_READY == 1 timeout 300
+walk 36.47   # run-up
+walk 36.04   # take-off
+hold left+cross for 20
+hold left for 24
+wait until HK_WALK_READY == 1 timeout 300
+walk 30.39   # run-up
+walk 29.96   # take-off
+hold left+cross for 34
+hold left for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 22.49
+walk 22.92   # run-up
+walk 22.49   # take-off
+hold left+cross for 28
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 17.80   # run-up
+walk 17.37   # take-off
+hold left+cross for 8
+hold left for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 14.20   # run-up
+walk 13.77   # take-off
+hold left+cross for 12
+hold left for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 9.92   # run-up
+walk 9.49   # take-off
+hold left+cross for 20
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 5.75
+walk 5.32   # run-up
+walk 5.75   # take-off
+hold right+cross for 16
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 11.42
+walk 10.99   # run-up
+walk 11.42   # take-off
+hold right+cross for 24
+hold right for 22
+wait until HK_WALK_READY == 1 timeout 300
+walk 17.36   # run-up
+walk 17.79   # take-off
+hold right+cross for 8
+hold right for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 21.66
+walk 21.23   # run-up
+walk 21.66   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 25.52   # run-up
+walk 25.95   # take-off
+hold right+cross for 16
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+end
+walk 31.76
+walk 31.33   # run-up
+walk 31.76   # take-off
+hold right+cross for 5
+hold right for 14
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h016-arc 38.680 20.390 17.32 57.25
+loop c06-h016 until expr (abs(i32(HK_PLAYER_X) - 2534932) <= 58982 || (i32(HK_PLAYER_X) >= 1099385 && i32(HK_PLAYER_X) <= 3787981)) && abs(i32(HK_PLAYER_Y) - 1336279) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 572894 && i32(HK_PLAYER_X) <= 1101005 && abs(i32(HK_PLAYER_Y) - 1205248) <= 19661   # c06-h016: back from the floor at y 18.39 (x 8.8 to 16.8)
+walk 15.69   # run-up
+walk 16.12   # take-off
+hold right+cross for 20
+hold right for 20
+wait until HK_WALK_READY == 1 timeout 300
+walk 21.65
+walk 21.22   # run-up
+walk 21.65   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 26.50
+walk 26.07   # run-up
+walk 26.50   # take-off
+hold right+cross for 16
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 31.46   # run-up
+walk 31.89   # take-off
+hold right+cross for 8
+hold right for 15
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr i32(HK_PLAYER_X) >= 3978035 && i32(HK_PLAYER_X) <= 3993654 && abs(i32(HK_PLAYER_Y) - 808196) <= 19661   # c06-h016: back from the floor at y 12.33 (x 60.8 to 60.9)
+walk 60.47
+drop 57.21 3.39
+walk 56.38
+walk 56.81   # run-up
+walk 56.38   # take-off
+hold left+cross for 24
+hold left for 27
+wait until HK_WALK_READY == 1 timeout 300
+walk 49.75   # run-up
+walk 49.32   # take-off
+hold left+cross for 20
+hold left for 27
+wait until HK_WALK_READY == 1 timeout 300
+walk 43.25   # run-up
+walk 42.82   # take-off
+hold left+cross for 24
+hold left for 25
+wait until HK_WALK_READY == 1 timeout 300
+walk 36.47   # run-up
+walk 36.04   # take-off
+hold left+cross for 20
+hold left for 24
+wait until HK_WALK_READY == 1 timeout 300
+walk 30.39   # run-up
+walk 29.96   # take-off
+hold left+cross for 34
+hold left for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 22.49
+walk 22.92   # run-up
+walk 22.49   # take-off
+hold left+cross for 28
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 17.80   # run-up
+walk 17.37   # take-off
+hold left+cross for 8
+hold left for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 14.20   # run-up
+walk 13.77   # take-off
+hold left+cross for 12
+hold left for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 9.92   # run-up
+walk 9.49   # take-off
+hold left+cross for 20
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 5.75
+walk 5.32   # run-up
+walk 5.75   # take-off
+hold right+cross for 16
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 10.16   # run-up
+walk 10.59   # take-off
+hold right+cross for 34
+hold right for 21
+wait until HK_WALK_READY == 1 timeout 300
+walk 17.77   # run-up
+walk 18.20   # take-off
+hold right+cross for 8
+hold right for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 21.37   # run-up
+walk 21.80   # take-off
+hold right+cross for 12
+hold right for 22
+wait until HK_WALK_READY == 1 timeout 300
+walk 26.07   # run-up
+walk 26.50   # take-off
+hold right+cross for 16
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 31.46   # run-up
+walk 31.89   # take-off
+hold right+cross for 8
+hold right for 15
+wait until HK_WALK_READY == 1 timeout 300
+end
+walk 35.50
+walk 35.07   # run-up
+walk 35.50   # take-off
+hold right+cross for 8
+hold right for 15
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h017-arc 43.240 20.390 17.33 57.25
+loop c06-h017 until expr (abs(i32(HK_PLAYER_X) - 2833777) <= 58982 || (i32(HK_PLAYER_X) >= 1099085 && i32(HK_PLAYER_X) <= 3787981)) && abs(i32(HK_PLAYER_Y) - 1336279) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 572892 && i32(HK_PLAYER_X) <= 1101005 && abs(i32(HK_PLAYER_Y) - 1205248) <= 19661   # c06-h017: back from the floor at y 18.39 (x 8.8 to 16.8)
+walk 15.69   # run-up
+walk 16.12   # take-off
+hold right+cross for 20
+hold right for 20
+wait until HK_WALK_READY == 1 timeout 300
+walk 22.21
+walk 21.78   # run-up
+walk 22.21   # take-off
+hold right+cross for 12
+hold right for 22
+wait until HK_WALK_READY == 1 timeout 300
+walk 26.48   # run-up
+walk 26.91   # take-off
+hold right+cross for 16
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 31.88   # run-up
+walk 32.31   # take-off
+hold right+cross for 8
+hold right for 15
+wait until HK_WALK_READY == 1 timeout 300
+walk 35.06   # run-up
+walk 35.49   # take-off
+hold right+cross for 8
+hold right for 15
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr i32(HK_PLAYER_X) >= 3978035 && i32(HK_PLAYER_X) <= 3993654 && abs(i32(HK_PLAYER_Y) - 808196) <= 19661   # c06-h017: back from the floor at y 12.33 (x 60.8 to 60.9)
+walk 60.47
+drop 57.21 3.39
+walk 56.38
+walk 56.81   # run-up
+walk 56.38   # take-off
+hold left+cross for 24
+hold left for 27
+wait until HK_WALK_READY == 1 timeout 300
+walk 49.75   # run-up
+walk 49.32   # take-off
+hold left+cross for 20
+hold left for 27
+wait until HK_WALK_READY == 1 timeout 300
+walk 43.25   # run-up
+walk 42.82   # take-off
+hold left+cross for 24
+hold left for 25
+wait until HK_WALK_READY == 1 timeout 300
+walk 36.47   # run-up
+walk 36.04   # take-off
+hold left+cross for 20
+hold left for 24
+wait until HK_WALK_READY == 1 timeout 300
+walk 30.39   # run-up
+walk 29.96   # take-off
+hold left+cross for 34
+hold left for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 22.49
+walk 22.92   # run-up
+walk 22.49   # take-off
+hold left+cross for 28
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 17.80   # run-up
+walk 17.37   # take-off
+hold left+cross for 8
+hold left for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 14.20   # run-up
+walk 13.77   # take-off
+hold left+cross for 12
+hold left for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 9.92   # run-up
+walk 9.49   # take-off
+hold left+cross for 20
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 5.75
+walk 5.32   # run-up
+walk 5.75   # take-off
+hold right+cross for 24
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 12.53
+walk 12.10   # run-up
+walk 12.53   # take-off
+hold right+cross for 34
+hold right for 21
+wait until HK_WALK_READY == 1 timeout 300
+walk 21.24
+walk 20.81   # run-up
+walk 21.24   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 25.10   # run-up
+walk 25.53   # take-off
+hold right+cross for 16
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 31.76
+walk 31.33   # run-up
+walk 31.76   # take-off
+hold right+cross for 5
+hold right for 14
+wait until HK_WALK_READY == 1 timeout 300
+walk 35.49
+walk 35.06   # run-up
+walk 35.49   # take-off
+hold right+cross for 8
+hold right for 15
+wait until HK_WALK_READY == 1 timeout 300
+end
+walk 38.95
+walk 38.52   # run-up
+walk 38.95   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h018-arc 48.640 20.390 17.32 57.25
+loop c06-h018 until expr (abs(i32(HK_PLAYER_X) - 3187671) <= 58982 || (i32(HK_PLAYER_X) >= 1099444 && i32(HK_PLAYER_X) <= 3787981)) && abs(i32(HK_PLAYER_Y) - 1336279) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 572896 && i32(HK_PLAYER_X) <= 1101005 && abs(i32(HK_PLAYER_Y) - 1205248) <= 19661   # c06-h018: back from the floor at y 18.39 (x 8.8 to 16.8)
+walk 15.69   # run-up
+walk 16.12   # take-off
+hold right+cross for 20
+hold right for 20
+wait until HK_WALK_READY == 1 timeout 300
+walk 22.21
+walk 21.78   # run-up
+walk 22.21   # take-off
+hold right+cross for 12
+hold right for 22
+wait until HK_WALK_READY == 1 timeout 300
+walk 26.48   # run-up
+walk 26.91   # take-off
+hold right+cross for 16
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 31.88   # run-up
+walk 32.31   # take-off
+hold right+cross for 8
+hold right for 15
+wait until HK_WALK_READY == 1 timeout 300
+walk 35.06   # run-up
+walk 35.49   # take-off
+hold right+cross for 8
+hold right for 15
+wait until HK_WALK_READY == 1 timeout 300
+walk 38.24   # run-up
+walk 38.67   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr i32(HK_PLAYER_X) >= 3978035 && i32(HK_PLAYER_X) <= 3993654 && abs(i32(HK_PLAYER_Y) - 808196) <= 19661   # c06-h018: back from the floor at y 12.33 (x 60.8 to 60.9)
+walk 60.47
+drop 57.21 3.39
+walk 56.38
+walk 56.81   # run-up
+walk 56.38   # take-off
+hold left+cross for 24
+hold left for 27
+wait until HK_WALK_READY == 1 timeout 300
+walk 49.75   # run-up
+walk 49.32   # take-off
+hold left+cross for 20
+hold left for 27
+wait until HK_WALK_READY == 1 timeout 300
+walk 43.25   # run-up
+walk 42.82   # take-off
+hold left+cross for 24
+hold left for 25
+wait until HK_WALK_READY == 1 timeout 300
+walk 36.47   # run-up
+walk 36.04   # take-off
+hold left+cross for 20
+hold left for 24
+wait until HK_WALK_READY == 1 timeout 300
+walk 30.39   # run-up
+walk 29.96   # take-off
+hold left+cross for 34
+hold left for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 22.49
+walk 22.92   # run-up
+walk 22.49   # take-off
+hold left+cross for 28
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 17.80   # run-up
+walk 17.37   # take-off
+hold left+cross for 8
+hold left for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 14.20   # run-up
+walk 13.77   # take-off
+hold left+cross for 12
+hold left for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 9.92   # run-up
+walk 9.49   # take-off
+hold left+cross for 20
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 5.75
+walk 5.32   # run-up
+walk 5.75   # take-off
+hold right+cross for 24
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 12.53
+walk 12.10   # run-up
+walk 12.53   # take-off
+hold right+cross for 34
+hold right for 21
+wait until HK_WALK_READY == 1 timeout 300
+walk 21.24
+walk 20.81   # run-up
+walk 21.24   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 25.10   # run-up
+walk 25.53   # take-off
+hold right+cross for 16
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 31.76
+walk 31.33   # run-up
+walk 31.76   # take-off
+hold right+cross for 5
+hold right for 14
+wait until HK_WALK_READY == 1 timeout 300
+walk 35.49
+walk 35.06   # run-up
+walk 35.49   # take-off
+hold right+cross for 8
+hold right for 15
+wait until HK_WALK_READY == 1 timeout 300
+walk 38.24   # run-up
+walk 38.67   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+end
+walk 42.81   # run-up
+walk 43.24   # take-off
+hold right+cross for 16
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h019-arc 53.340 25.520 17.33 57.25
+loop c06-h019 until expr (abs(i32(HK_PLAYER_X) - 3495690) <= 58982 || (i32(HK_PLAYER_X) >= 3428958 && i32(HK_PLAYER_X) <= 3634942)) && abs(i32(HK_PLAYER_Y) - 1672479) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 572885 && i32(HK_PLAYER_X) <= 1101005 && abs(i32(HK_PLAYER_Y) - 1205248) <= 19661   # c06-h019: back from the floor at y 18.39 (x 8.8 to 16.8)
+walk 15.69   # run-up
+walk 16.12   # take-off
+hold right+cross for 16
+hold right for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 20.90
+walk 20.47   # run-up
+walk 20.90   # take-off
+hold right+cross for 8
+hold right for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 24.07   # run-up
+walk 24.50   # take-off
+hold right+cross for 12
+hold right for 22
+wait until HK_WALK_READY == 1 timeout 300
+walk 29.48
+walk 29.05   # run-up
+walk 29.48   # take-off
+hold right+cross for 8
+hold right for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 32.64   # run-up
+walk 33.07   # take-off
+hold right+cross for 8
+hold right for 15
+wait until HK_WALK_READY == 1 timeout 300
+walk 35.82   # run-up
+walk 36.25   # take-off
+hold right+cross for 8
+hold right for 15
+wait until HK_WALK_READY == 1 timeout 300
+walk 39.00   # run-up
+walk 39.43   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 43.29   # run-up
+walk 43.72   # take-off
+hold right+cross for 12
+hold right for 22
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr i32(HK_PLAYER_X) >= 3978035 && i32(HK_PLAYER_X) <= 3993654 && abs(i32(HK_PLAYER_Y) - 808196) <= 19661   # c06-h019: back from the floor at y 12.33 (x 60.8 to 60.9)
+walk 60.47
+drop 57.21 3.39
+walk 56.38
+walk 56.81   # run-up
+walk 56.38   # take-off
+hold left+cross for 24
+hold left for 27
+wait until HK_WALK_READY == 1 timeout 300
+walk 49.75   # run-up
+walk 49.32   # take-off
+hold left+cross for 20
+hold left for 27
+wait until HK_WALK_READY == 1 timeout 300
+walk 43.25   # run-up
+walk 42.82   # take-off
+hold left+cross for 24
+hold left for 25
+wait until HK_WALK_READY == 1 timeout 300
+walk 36.47   # run-up
+walk 36.04   # take-off
+hold left+cross for 20
+hold left for 24
+wait until HK_WALK_READY == 1 timeout 300
+walk 30.39   # run-up
+walk 29.96   # take-off
+hold left+cross for 34
+hold left for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 22.49
+walk 22.92   # run-up
+walk 22.49   # take-off
+hold left+cross for 28
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 17.80   # run-up
+walk 17.37   # take-off
+hold left+cross for 8
+hold left for 18
+wait until HK_WALK_READY == 1 timeout 300
+walk 14.20   # run-up
+walk 13.77   # take-off
+hold left+cross for 12
+hold left for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 9.92   # run-up
+walk 9.49   # take-off
+hold left+cross for 20
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 5.75
+walk 5.32   # run-up
+walk 5.75   # take-off
+hold right+cross for 24
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 12.53
+walk 12.10   # run-up
+walk 12.53   # take-off
+hold right+cross for 34
+hold right for 21
+wait until HK_WALK_READY == 1 timeout 300
+walk 21.24
+walk 20.81   # run-up
+walk 21.24   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 25.10   # run-up
+walk 25.53   # take-off
+hold right+cross for 16
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 31.76
+walk 31.33   # run-up
+walk 31.76   # take-off
+hold right+cross for 5
+hold right for 14
+wait until HK_WALK_READY == 1 timeout 300
+walk 35.49
+walk 35.06   # run-up
+walk 35.49   # take-off
+hold right+cross for 8
+hold right for 15
+wait until HK_WALK_READY == 1 timeout 300
+walk 39.23
+walk 38.80   # run-up
+walk 39.23   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 43.08   # run-up
+walk 43.51   # take-off
+hold right+cross for 12
+hold right for 22
+wait until HK_WALK_READY == 1 timeout 300
+walk 48.49
+end
+walk 48.91
+walk 48.48   # run-up
+walk 48.91   # take-off
+hold right+cross for 28
+hold right for 4
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h020-arc 48.770 28.390 52.87 54.91
+loop c06-h020 until expr (abs(i32(HK_PLAYER_X) - 3196191) <= 58982 || (i32(HK_PLAYER_X) >= 3093299 && i32(HK_PLAYER_X) <= 3290118)) && abs(i32(HK_PLAYER_Y) - 1860567) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 1098656 && i32(HK_PLAYER_X) <= 3787981 && abs(i32(HK_PLAYER_Y) - 1336320) <= 19661   # c06-h020: back from the floor at y 20.39 (x 16.8 to 57.8)
+walk 50.01
+walk 49.58   # run-up
+walk 50.01   # take-off
+hold right+cross for 28
+hold right for 4
+wait until HK_WALK_READY == 1 timeout 300
+walk 53.06
+end
+walk 52.79
+walk 53.22   # run-up
+walk 52.79   # take-off
+hold left+cross for 16
+hold left for 13
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h021-arc 45.320 30.390 47.75 49.65
+loop c06-h021 until expr (abs(i32(HK_PLAYER_X) - 2970092) <= 58982 || (i32(HK_PLAYER_X) >= 573655 && i32(HK_PLAYER_X) <= 3091214)) && abs(i32(HK_PLAYER_Y) - 1991639) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 1096339 && i32(HK_PLAYER_X) <= 3787981 && abs(i32(HK_PLAYER_Y) - 1336320) <= 19661   # c06-h021: back from the floor at y 20.39 (x 16.8 to 57.8)
+walk 49.98
+walk 49.55   # run-up
+walk 49.98   # take-off
+hold right+cross for 28
+hold right for 4
+wait until HK_WALK_READY == 1 timeout 300
+walk 53.06
+walk 53.49   # run-up
+walk 53.06   # take-off
+hold left+cross for 16
+hold left for 13
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr i32(HK_PLAYER_X) >= 3435109 && i32(HK_PLAYER_X) <= 3641093 && abs(i32(HK_PLAYER_Y) - 1672480) <= 19661   # c06-h021: back from the floor at y 25.52 (x 52.5 to 55.5)
+walk 53.59   # run-up
+walk 53.16   # take-off
+hold left+cross for 16
+hold left for 13
+wait until HK_WALK_READY == 1 timeout 300
+end
+walk 49.20   # run-up
+walk 48.77   # take-off
+hold left+cross for 12
+hold left for 13
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h022-arc 37.430 30.390 9.30 46.62
+loop c06-h022 until expr (abs(i32(HK_PLAYER_X) - 2453012) <= 58982 || (i32(HK_PLAYER_X) >= 573280 && i32(HK_PLAYER_X) <= 3090839)) && abs(i32(HK_PLAYER_Y) - 1991639) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 78643 && i32(HK_PLAYER_X) <= 1259271 && abs(i32(HK_PLAYER_Y) - 812032) <= 19661   # c06-h022: back from the floor at y 12.39 (x 1.2 to 19.2)
+walk 9.48
+walk 9.91   # run-up
+walk 9.48   # take-off
+hold left+cross for 20
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 5.75
+walk 5.32   # run-up
+walk 5.75   # take-off
+hold right+cross for 24
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 12.53
+walk 12.10   # run-up
+walk 12.53   # take-off
+hold right+cross for 34
+hold right for 21
+wait until HK_WALK_READY == 1 timeout 300
+walk 21.24
+walk 20.81   # run-up
+walk 21.24   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 25.10   # run-up
+walk 25.53   # take-off
+hold right+cross for 16
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 31.75
+walk 31.32   # run-up
+walk 31.75   # take-off
+hold right+cross for 5
+hold right for 14
+wait until HK_WALK_READY == 1 timeout 300
+walk 35.49
+walk 35.06   # run-up
+walk 35.49   # take-off
+hold right+cross for 8
+hold right for 15
+wait until HK_WALK_READY == 1 timeout 300
+walk 38.94
+walk 38.51   # run-up
+walk 38.94   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 42.80   # run-up
+walk 43.23   # take-off
+hold right+cross for 16
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 48.20   # run-up
+walk 48.63   # take-off
+hold right+cross for 28
+hold right for 8
+wait until HK_WALK_READY == 1 timeout 300
+walk 53.05
+walk 53.48   # run-up
+walk 53.05   # take-off
+hold left+cross for 16
+hold left for 13
+wait until HK_WALK_READY == 1 timeout 300
+walk 49.47   # run-up
+walk 49.04   # take-off
+hold left+cross for 12
+hold left for 12
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr i32(HK_PLAYER_X) >= 376784 && i32(HK_PLAYER_X) <= 383338 && abs(i32(HK_PLAYER_Y) - 1687891) <= 19661   # c06-h022: back from the floor at y 25.76 (x 5.8 to 5.8)
+walk 6.08
+drop 10.36 18.39
+walk 12.02
+walk 11.59   # run-up
+walk 12.02   # take-off
+hold right+cross for 34
+hold right for 21
 wait until HK_WALK_READY == 1 timeout 300
 walk 19.20   # run-up
-walk 18.70   # take-off
-hold left+cross for 12
-hold left for 20
-wait until y between 12.24 12.54 timeout 240 # land at x 14.41
-wait 6
-wait until HK_WALK_READY == 1 timeout 300
-walk 15.19   # run-up
-walk 14.41   # take-off
-hold left+cross for 12
-hold left for 20
-wait until y between 12.24 12.54 timeout 240 # land at x 10.12
-wait 6
-wait until HK_WALK_READY == 1 timeout 300
-walk 10.90   # run-up
-walk 10.12   # take-off
-hold left+cross for 20
-hold left for 12
-wait until y between 16.52 16.82 timeout 240 # land at x 6.11
-wait 6
-wait until HK_WALK_READY == 1 timeout 300
-walk 5.33   # run-up
-walk 6.11   # take-off
-hold right+cross for 24
-hold right for 28
-wait until y between 18.24 18.54 timeout 240 # land at x 12.61
-wait 6
-wait until HK_WALK_READY == 1 timeout 300
-walk 11.83   # run-up
-walk 12.61   # take-off
-hold right+cross for 28
-hold right for 24
-wait until y between 20.24 20.54 timeout 240 # land at x 19.66
-wait 6
-wait until HK_WALK_READY == 1 timeout 300
-walk 18.88   # run-up
-walk 19.66   # take-off
+walk 19.63   # take-off
 hold right+cross for 12
-hold right for 20
-wait until y between 20.24 20.54 timeout 240 # land at x 23.95
-wait 6
+hold right for 19
 wait until HK_WALK_READY == 1 timeout 300
-walk 23.17   # run-up
-walk 23.95   # take-off
+walk 23.49   # run-up
+walk 23.92   # take-off
 hold right+cross for 16
-hold right for 24
-wait until y between 20.24 20.54 timeout 240 # land at x 29.35
-wait 6
+hold right for 23
 wait until HK_WALK_READY == 1 timeout 300
-walk 28.57   # run-up
-walk 29.35   # take-off
+walk 28.88   # run-up
+walk 29.31   # take-off
 hold right+cross for 12
-hold right for 28
-wait until y between 20.24 20.54 timeout 240 # land at x 33.63
-wait 6
+hold right for 19
 wait until HK_WALK_READY == 1 timeout 300
-walk 34.74
-walk 33.96   # run-up
-walk 34.74   # take-off
+walk 35.26
+walk 34.83   # run-up
+walk 35.26   # take-off
 hold right+cross for 8
-hold right for 16
-wait until y between 20.24 20.54 timeout 240 # land at x 37.92
-wait 6
+hold right for 15
 wait until HK_WALK_READY == 1 timeout 300
-walk 38.48
-walk 37.70   # run-up
-walk 38.48   # take-off
-hold right+cross for 12
-hold right for 20
-wait until y between 20.24 20.54 timeout 240 # land at x 42.76
-wait 6
-wait until HK_WALK_READY == 1 timeout 300
-walk 41.98   # run-up
-walk 42.76   # take-off
-hold right+cross for 16
-hold right for 24
-wait until y between 20.24 20.54 timeout 240 # land at x 48.16
-wait 6
-wait until HK_WALK_READY == 1 timeout 300
-walk 48.71
-walk 47.93   # run-up
-walk 48.71   # take-off
-hold right+cross for 24
-hold right for 8
-wait until y between 25.37 25.67 timeout 240 # land at x 52.58
-wait 6
-wait until HK_WALK_READY == 1 timeout 300
-walk 53.36   # run-up
-walk 52.58   # take-off
-hold left+cross for 34
-hold left for 18
-wait until y between 30.24 30.54 timeout 240 # land at x 46.77
-wait 6
-wait until HK_WALK_READY == 1 timeout 300
-walk 46.50
-walk 46.95   # run-up (47.14 was 0.11 from the ledge edge at 47.25: one tick of walk is 0.28, so a phase shift overshot it)
-walk 46.50   # take-off
-hold left+cross for 34
-hold left for 36
-wait until y between 30.24 30.54 timeout 240 # land at x 38.06
-wait 6
-wait until HK_WALK_READY == 1 timeout 300
-walk 37.51
+walk 38.72
 walk 38.29   # run-up
-walk 37.51   # take-off
-hold left+cross for 34
-hold left for 36
-wait until y between 30.24 30.54 timeout 240 # land at x 29.07
-wait 6
+walk 38.72   # take-off
+hold right+cross for 12
+hold right for 19
 wait until HK_WALK_READY == 1 timeout 300
-walk 28.79
-walk 28.4                                      # under the door
-press up                                       # into the Ancestral Mound
-hold up until HK_SCENE_LOADS ge 16 timeout 1500
+walk 42.58   # run-up
+walk 43.01   # take-off
+hold right+cross for 16
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 48.96
+walk 48.53   # run-up
+walk 48.96   # take-off
+hold right+cross for 28
+hold right for 4
+wait until HK_WALK_READY == 1 timeout 300
+walk 53.11
+walk 53.53   # run-up
+walk 53.11   # take-off
+hold left+cross for 16
+hold left for 13
+wait until HK_WALK_READY == 1 timeout 300
+walk 49.52   # run-up
+walk 49.09   # take-off
+hold left+cross for 12
+hold left for 12
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr i32(HK_PLAYER_X) >= 3093299 && i32(HK_PLAYER_X) <= 3287559 && abs(i32(HK_PLAYER_Y) - 1860608) <= 19661   # c06-h022: back from the floor at y 28.39 (x 47.2 to 50.1)
+walk 48.75   # run-up
+walk 48.32   # take-off
+hold left+cross for 12
+hold left for 12
+wait until HK_WALK_READY == 1 timeout 300
+end
+walk 45.75   # run-up
+walk 45.32   # take-off
+hold left+cross for 28
+hold left for 29
+wait until HK_WALK_READY == 1 timeout 300
+end
+clear c06-h023-arc 28.990 30.390 9.30 46.61
+loop c06-h023 until expr (abs(i32(HK_PLAYER_X) - 1899889) <= 58982 || (i32(HK_PLAYER_X) >= 573122 && i32(HK_PLAYER_X) <= 3099746)) && abs(i32(HK_PLAYER_Y) - 1991639) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 78643 && i32(HK_PLAYER_X) <= 1259291 && abs(i32(HK_PLAYER_Y) - 812032) <= 19661   # c06-h023: back from the floor at y 12.39 (x 1.2 to 19.2)
+walk 9.48
+walk 9.91   # run-up
+walk 9.48   # take-off
+hold left+cross for 20
+hold left for 9
+wait until HK_WALK_READY == 1 timeout 300
+walk 5.75
+walk 5.32   # run-up
+walk 5.75   # take-off
+hold right+cross for 24
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 12.53
+walk 12.10   # run-up
+walk 12.53   # take-off
+hold right+cross for 34
+hold right for 21
+wait until HK_WALK_READY == 1 timeout 300
+walk 21.24
+walk 20.81   # run-up
+walk 21.24   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 25.10   # run-up
+walk 25.53   # take-off
+hold right+cross for 16
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 31.75
+walk 31.32   # run-up
+walk 31.75   # take-off
+hold right+cross for 5
+hold right for 14
+wait until HK_WALK_READY == 1 timeout 300
+walk 35.49
+walk 35.06   # run-up
+walk 35.49   # take-off
+hold right+cross for 8
+hold right for 15
+wait until HK_WALK_READY == 1 timeout 300
+walk 38.95
+walk 38.52   # run-up
+walk 38.95   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 42.80   # run-up
+walk 43.23   # take-off
+hold right+cross for 16
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 48.20   # run-up
+walk 48.63   # take-off
+hold right+cross for 28
+hold right for 8
+wait until HK_WALK_READY == 1 timeout 300
+walk 54.04   # run-up
+walk 53.61   # take-off
+hold left+cross for 20
+hold left for 17
+wait until HK_WALK_READY == 1 timeout 300
+walk 48.92   # run-up
+walk 48.49   # take-off
+hold left+cross for 12
+hold left for 13
+wait until HK_WALK_READY == 1 timeout 300
+walk 45.46   # run-up
+walk 45.03   # take-off
+hold left+cross for 24
+hold left for 28
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr i32(HK_PLAYER_X) >= 376804 && i32(HK_PLAYER_X) <= 383358 && abs(i32(HK_PLAYER_Y) - 1687716) <= 19661   # c06-h023: back from the floor at y 25.75 (x 5.8 to 5.8)
+walk 6.08
+drop 10.36 18.39
+walk 12.02
+walk 11.59   # run-up
+walk 12.02   # take-off
+hold right+cross for 34
+hold right for 21
+wait until HK_WALK_READY == 1 timeout 300
+walk 19.20   # run-up
+walk 19.63   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 23.49   # run-up
+walk 23.92   # take-off
+hold right+cross for 16
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 28.88   # run-up
+walk 29.31   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 35.26
+walk 34.83   # run-up
+walk 35.26   # take-off
+hold right+cross for 8
+hold right for 15
+wait until HK_WALK_READY == 1 timeout 300
+walk 38.72
+walk 38.29   # run-up
+walk 38.72   # take-off
+hold right+cross for 12
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 300
+walk 42.58   # run-up
+walk 43.01   # take-off
+hold right+cross for 16
+hold right for 23
+wait until HK_WALK_READY == 1 timeout 300
+walk 48.68
+walk 48.25   # run-up
+walk 48.68   # take-off
+hold right+cross for 28
+hold right for 8
+wait until HK_WALK_READY == 1 timeout 300
+walk 54.09   # run-up
+walk 53.66   # take-off
+hold left+cross for 20
+hold left for 17
+wait until HK_WALK_READY == 1 timeout 300
+walk 48.97   # run-up
+walk 48.54   # take-off
+hold left+cross for 12
+hold left for 13
+wait until HK_WALK_READY == 1 timeout 300
+walk 45.51   # run-up
+walk 45.08   # take-off
+hold left+cross for 24
+hold left for 28
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr i32(HK_PLAYER_X) >= 3094032 && i32(HK_PLAYER_X) <= 3290951 && abs(i32(HK_PLAYER_Y) - 1860608) <= 19661   # c06-h023: back from the floor at y 28.39 (x 47.3 to 50.2)
+walk 48.24   # run-up
+walk 47.81   # take-off
+hold left+cross for 20
+hold left for 20
+wait until HK_WALK_READY == 1 timeout 300
+walk 42.55
+walk 42.98   # run-up
+walk 42.55   # take-off
+hold left+cross for 12
+hold left for 22
+wait until HK_WALK_READY == 1 timeout 300
+end
+walk 37.86   # run-up
+walk 37.43   # take-off
+hold left+cross for 34
+hold left for 27
+wait until HK_WALK_READY == 1 timeout 300
+end
+walk 28.4
+press up
+hold up until HK_AMBIENCE_SCENE == 44 timeout 1500
 wait until HK_GAME_MODE == 1 timeout 1800
