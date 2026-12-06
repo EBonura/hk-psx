@@ -3011,17 +3011,29 @@ pub fn simulate(
         // its clip at its bounds (y 6), so a Knight falling from it kept 727 until his origin left y 6, with
         // his feet 1.39 below it and the y 5 floor outside the clip: he fell through it. Located at the
         // reach edge that left the clip, which the region's own bounds (inside its clip) never hold.
+        // The reach box is tested against the clip only on a tick that is near its edge; the point to
+        // locate is worked out only then.
         let (hx, hy) = (game.player.x, game.player.y);
         let c = r.collision_bounds;
-        let px = if hx - ONE < c[0] { hx - ONE } else if hx + ONE > c[2] { hx + ONE } else { hx };
-        let py = if hy - 2 * ONE < c[1] { hy - 2 * ONE } else if hy + ONE / 2 > c[3] { hy + ONE / 2 } else { hy };
         let outside = !world::contains(r.bounds, hx, hy);
         if target.is_none()
             && !game.vitals.dead
             && !game.vitals.hazard_pending
-            && (outside || px != hx || py != hy)
+            && (outside
+                || hx - ONE < c[0]
+                || hx + ONE > c[2]
+                || hy - 2 * ONE < c[1]
+                || hy + ONE / 2 > c[3])
         {
-            if let Some(id) = cache.locate(r.scene, if outside { hx } else { px }, if outside { hy } else { py }) {
+            let (px, py) = if outside {
+                (hx, hy)
+            } else {
+                (
+                    if hx - ONE < c[0] { hx - ONE } else if hx + ONE > c[2] { hx + ONE } else { hx },
+                    if hy - 2 * ONE < c[1] { hy - 2 * ONE } else if hy + ONE / 2 > c[3] { hy + ONE / 2 } else { hy },
+                )
+            };
+            if let Some(id) = cache.locate(r.scene, px, py) {
                 *target = Some(id);
                 *spatial_target = true;
             } else if outside {
