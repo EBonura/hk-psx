@@ -74,6 +74,7 @@ class StoredSchedulerTests(unittest.TestCase):
             'protect_upload', 'pending', 'is_ready', 'atlases_ready'))
         code = r'''
 #![allow(dead_code)]
+#[path="SPILL_SPLIT"] mod spill_split;
 mod gate_probe{pub fn event(_:u8,_:u32,_:u32){}}
 fn bank_needed(_:usize)->usize{0}
 fn plan_bank(_:usize,_:usize,_:usize){}
@@ -193,7 +194,7 @@ METHODS
   }
  }
 }
-'''.replace('METHODS', methods)
+'''.replace('METHODS', methods).replace('SPILL_SPLIT', str(ROOT / 'game/src/spill_split.rs'))
         for exclusive in ('true',):
             with self.subTest(exclusive=exclusive):self.run_rust(code.replace('EXCLUSIVE',exclusive))
 

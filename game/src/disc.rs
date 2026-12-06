@@ -3059,15 +3059,19 @@ impl Cache {
         // A room of the other runner audio family: its bank rides below the prefix.
         let bank = bank_needed(scene);
         let slack = if bank > 0 && slack > bank { slack - bank } else if bank > 0 { 0 } else { slack };
-        // Spare VRAM pages hold the first sectors of a prefix the slack cannot.
-        let skip = if !code_only && bank == 0 {
-            match self.spill_plan(scene, skip, total, slack) {
-                None => return Ok(()),
-                Some(held) => skip + held,
-            }
-        } else {
-            skip
-        };
+        // Spare VRAM pages hold the first sectors of a prefix the slack cannot. Only a prefix planned on
+        // this path holds any: the bank and code-only paths never asked the plan (crate::spill_split).
+        let (skip, held) = crate::spill_split::prefix_start(
+            skip,
+            if !code_only && bank == 0 {
+                match self.spill_plan(scene, skip, total, slack) {
+                    None => return Ok(()),
+                    planned => planned,
+                }
+            } else {
+                None
+            },
+        );
         let sectors = if code_only {
             code
         } else {
@@ -3093,12 +3097,8 @@ impl Cache {
         // The group's prefix: the chunks the gate decodes first, so the rest
         // can still be arriving while they decode.
         crate::gate_probe::event(2, scene as u32, sectors as u32 | (skip as u32) << 10);
-        {
-            let sp = spill_state();
-            let held = if sp.ready && sp.scene == scene { sp.want } else { 0 };
-            p.spill_first = skip - held;
-            p.spill_want = held;
-        }
+        p.spill_first = skip - held;
+        p.spill_want = held;
         p.want = Some((
             scene,
             total,
