@@ -37,6 +37,10 @@
 //! needs      intro                       refuse a disc built without the opening movies (no `intro_cook` in its provenance record)
 //! sync       poll                        from here on, every wait/hold/press acts on the game's own pad polls (`sync = "poll"`,
 //!                                        psoxide-gate 03b72e6f or later) instead of video frames; HK polls once per simulation tick
+//! lockstep   off | on                    while sync is poll, every step also holds L3+R3 (waits become holds of those two), which
+//!                                        on a dev disc puts the game in the walk lockstep (game/src/input.rs): each gameplay poll is
+//!                                        taken by the tick that consumes it, so every reaction reads the state of the tick before it on
+//!                                        any layout. On by default; `lockstep off` for a walk that measures frame time (walk-perf-far-*)
 //! snapshot                               hand the memory card to the next journey
 //! reboot                                 power the console off and on again with the memory card as it stands (a save made earlier
 //!                                        in the walk is reloaded from Continue); `HK_SCENE_LOADS` constants after it count from the reload
@@ -306,6 +310,14 @@ fn write_cond(out: &mut String, table: &str, cond: &Cond, note: Option<&str>) {
     }
 }
 
+/// The two buttons a walk in lockstep holds on every step (game/src/input.rs `LOCKSTEP_ASK`).
+const LOCKSTEP_ASK: &str = "\"l3\", \"r3\"";
+
+/// `pad` (the gate's quoted names) with L3+R3 added when the walk is in lockstep.
+fn with_ask(pad: String, lockstep: bool) -> String {
+    if lockstep { format!("{pad}, {LOCKSTEP_ASK}") } else { pad }
+}
+
 fn escape(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "'")
 }
@@ -371,6 +383,7 @@ pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<Strin
     let mut card = None;
     let mut max_ticks = 3_000_000u64;
     let mut sync = start == StartSync::Poll;
+    let mut lockstep_wanted = true;
     let mut body = String::new();
     // Blocks of the loops written so far (top level of the journey), and the loops still open: (name, until, max, timeout, outer body).
     let mut blocks = String::new();
@@ -386,6 +399,7 @@ pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<Strin
             continue;
         };
         let label = if comment.is_empty() { code } else { comment };
+        let lockstep = sync && lockstep_wanted;
         let step = |out: &mut String| {
             let _ = writeln!(out, "\n[[step]]\nlabel = \"{}\"", escape(label));
         };
@@ -441,6 +455,11 @@ pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<Strin
                 ["frame"] => sync = false,
                 _ => return Err(located("sync poll | frame".into())),
             },
+            "lockstep" => match rest {
+                ["on"] => lockstep_wanted = true,
+                ["off"] => lockstep_wanted = false,
+                _ => return Err(located("lockstep on | off".into())),
+            },
             "wait" => {
                 step(&mut body);
                 if sync {
@@ -453,11 +472,20 @@ pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<Strin
                         let timeout = options(opts).map_err(located)?.get("timeout").copied();
                         let cond = parse_cond(cond, &words).map_err(located)?;
                         let _ = writeln!(body, "timeout = {}", timeout.unwrap_or(DEFAULT_TIMEOUT));
-                        write_cond(&mut body, "step.wait_until", &cond, None);
+                        if lockstep {
+                            let _ = writeln!(body, "press = [{LOCKSTEP_ASK}]");
+                            write_cond(&mut body, "step.hold_until", &cond, None);
+                        } else {
+                            write_cond(&mut body, "step.wait_until", &cond, None);
+                        }
                     }
                     [ticks] => {
                         let ticks = ticks.parse::<u64>().map_err(|_| located("wait N".into()))?;
-                        let _ = writeln!(body, "wait = {ticks}");
+                        if lockstep {
+                            let _ = writeln!(body, "press = [{LOCKSTEP_ASK}]\nhold = {ticks}");
+                        } else {
+                            let _ = writeln!(body, "wait = {ticks}");
+                        }
                     }
                     _ => return Err(located("wait N | wait until COND".into())),
                 }
@@ -466,7 +494,7 @@ pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<Strin
                 let [pad, tail @ ..] = rest else {
                     return Err(located("hold BUTTONS until COND | for N".into()));
                 };
-                let pad = buttons(pad).map_err(located)?;
+                let pad = with_ask(buttons(pad).map_err(located)?, lockstep);
                 step(&mut body);
                 if sync {
                     body.push_str("sync = \"poll\"\n");
@@ -501,7 +529,7 @@ pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<Strin
                 let [pad, opts @ ..] = rest else {
                     return Err(located("press BUTTONS [for H] [rest R]".into()));
                 };
-                let pad = buttons(pad).map_err(located)?;
+                let pad = with_ask(buttons(pad).map_err(located)?, lockstep);
                 let opts = options_of(opts, &[("for", "for"), ("rest", "rest")]).map_err(located)?;
                 step(&mut body);
                 if sync {
@@ -509,8 +537,17 @@ pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<Strin
                 }
                 let _ = writeln!(body, "press = [{pad}]");
                 let _ = writeln!(body, "hold = {}", opts.get("for").copied().unwrap_or(3));
-                if let Some(rest) = opts.get("rest") {
-                    let _ = writeln!(body, "wait = {rest}");
+                match opts.get("rest") {
+                    // The rest keeps L3+R3 down, as a step of its own. A repeated tap's rests let them go, which the
+                    // game's lockstep does not mind once it has been asked for.
+                    Some(rest) if lockstep && count == 1 => {
+                        step(&mut body);
+                        let _ = writeln!(body, "sync = \"poll\"\npress = [{LOCKSTEP_ASK}]\nhold = {rest}");
+                    }
+                    Some(rest) => {
+                        let _ = writeln!(body, "wait = {rest}");
+                    }
+                    None => {}
                 }
                 if count > 1 {
                     let _ = writeln!(body, "repeat = {count}");
@@ -1571,6 +1608,26 @@ mod tests {
         // A probe or check between two synchronous steps is taken where the previous step ended (it must not move the chain by a poll).
         let toml = compile_text("name t\nsync poll\nprobe p x\ncheck c x ge 0\n").unwrap();
         assert_eq!(toml.matches("sync = \"poll\"\ncheckpoint").count(), 2, "{toml}");
+    }
+
+    #[test]
+    fn a_poll_walk_holds_the_lockstep_buttons_on_every_step_unless_told_not_to() {
+        let script = "name t\nwait 3\nsync poll\nwait 4\nwait until HK_GAME_MODE == 1\nhold right for 2\npress cross rest 5\n\
+                      lockstep off\nwait 6\nhold left for 7\nlockstep on\nsync frame\nwait 8\n";
+        let toml = compile_text(script).unwrap();
+        // Frame steps never hold them; poll steps do, waits become holds of the two, a tap's rest keeps them down.
+        assert!(toml.contains("wait = 3\n"), "{toml}");
+        assert!(toml.contains("press = [\"l3\", \"r3\"]\nhold = 4\n"), "{toml}");
+        assert!(toml.contains("press = [\"l3\", \"r3\"]\n[step.hold_until]\nkind = \"ram\"\nsym = \"HK_GAME_MODE\""), "{toml}");
+        assert!(toml.contains("press = [\"right\", \"l3\", \"r3\"]\nhold = 2\n"), "{toml}");
+        assert!(toml.contains("press = [\"cross\", \"l3\", \"r3\"]\nhold = 3\n"), "{toml}");
+        assert!(toml.contains("press = [\"l3\", \"r3\"]\nhold = 5\n"), "{toml}");
+        assert!(!toml.contains("wait = 5"), "{toml}");
+        // `lockstep off` (a frame-time walk) plays as before.
+        assert!(toml.contains("wait = 6\n"), "{toml}");
+        assert!(toml.contains("press = [\"left\"]\nhold = 7\n"), "{toml}");
+        assert!(toml.contains("wait = 8\n"), "{toml}");
+        assert!(compile_text("name t\nlockstep maybe\n").unwrap_err().contains("lockstep"));
     }
 
     #[test]

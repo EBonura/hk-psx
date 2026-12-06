@@ -162,7 +162,11 @@ static mut ARMED: bool = false;
 /// `lock_resume`. A player's pad never does, and the open-loop routes never do, so their
 /// timing is what it always was. Asking once also arms `route_armed` for the rest of the run.
 pub fn lock_requested() -> bool {
+    #[cfg(not(feature = "walk-lockstep"))]
     let on = unsafe { LAST_POLLED } & psx_pad::button::L3 != 0;
+    // Once a walk has asked for the lockstep it has the lock at every load, a step that let L3 go or not.
+    #[cfg(feature = "walk-lockstep")]
+    let on = unsafe { LAST_POLLED } & psx_pad::button::L3 != 0 || unsafe { LOCKSTEP };
     if on {
         unsafe { ARMED = true };
     }
@@ -188,6 +192,70 @@ pub fn lock_resume(clock: u32) -> u32 {
         checkpoint();
     }
     end_scene_load()
+}
+/// Walk lockstep (feature `walk-lockstep`, which only a dev disc builds; a shipping build has none of this).
+///
+/// A walk (psoxide-gate, `sync = "poll"`) reads guest RAM as each pad poll starts and sets the pad that
+/// poll reads. The game polls once per VBlank and the simulation consumes the samples later, up to
+/// `HK_INPUT_PENDING` of them behind, by as many as the layout's frame times leave waiting, so the walk
+/// decided on a state some ticks old and each reaction landed on another tick on every disc. Once a
+/// walk holds L3 and R3 together at a gameplay poll (a player's pad and the route tapes never do), the
+/// gameplay poll is taken by the tick that consumes it, just before that tick runs, and stamped with
+/// that tick: every poll then sees the state of the tick before it, on any layout. The frame, the ticks
+/// it runs and the checkpoints' services are what they were; only the pad poll moves. Scene loads poll
+/// on the VBlank clock as ever. It lasts until the console is switched off.
+#[cfg(feature = "walk-lockstep")]
+const LOCKSTEP_ASK: u16 = psx_pad::button::L3 | psx_pad::button::R3;
+#[cfg(feature = "walk-lockstep")]
+static mut LOCKSTEP: bool = false;
+/// The VBlank of the last checkpoint that reached the pad service in lockstep: a VBlank with no
+/// checkpoint at all still counts in `HK_INPUT_MISSED_VBLANKS`.
+#[cfg(feature = "walk-lockstep")]
+static mut LOCKSTEP_SEEN: u32 = 0;
+/// `poll_slow` is taking the lockstep poll: its clock is the tick, not the VBlank counter.
+#[cfg(feature = "walk-lockstep")]
+static mut LOCKSTEP_TAKING: bool = false;
+#[cfg(feature = "walk-lockstep")]
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+fn lockstep_arm() {
+    unsafe {
+        LOCKSTEP = true;
+        LOCKSTEP_SEEN = psx_rt::interrupts::vblank_count();
+    }
+}
+/// A checkpoint in lockstep: true when it takes no poll (gameplay), false in a scene load, which
+/// polls as ever.
+#[cfg(feature = "walk-lockstep")]
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+fn lockstep_defer(now: u32) -> bool {
+    unsafe {
+        let seen = LOCKSTEP_SEEN;
+        LOCKSTEP_SEEN = now;
+        if SAMPLER.loading() {
+            SAMPLER.resume_poll_clock(seen);
+            return false;
+        }
+        SAMPLER.unpolled(now.wrapping_sub(seen));
+        true
+    }
+}
+/// The lockstep poll for `tick`, taken as the tick consumes it. Samples polled before the walk asked
+/// for the lockstep are consumed first.
+#[cfg(feature = "walk-lockstep")]
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+fn lockstep_poll(tick: u32) {
+    unsafe {
+        if SAMPLER.pending_count() != 0 {
+            return;
+        }
+        LOCKSTEP_TAKING = true;
+        poll_slow(tick);
+        LOCKSTEP_TAKING = false;
+        LOCKSTEP_SEEN = psx_rt::interrupts::vblank_count();
+    }
 }
 fn failed(fault: Fault) -> ! {
     unsafe {
@@ -244,12 +312,25 @@ pub fn poll_only() {
 // Keep the hardware transaction and stats publication out of idle checkpoints.
 #[inline(never)]
 fn poll_slow(now: u32) {
+    #[cfg(feature = "walk-lockstep")]
+    if unsafe { LOCKSTEP && !LOCKSTEP_TAKING } && lockstep_defer(now) {
+        return;
+    }
     unsafe {
         #[cfg(feature = "gate-events")]
         let missed = SAMPLER.missed();
         let result = SAMPLER.checkpoint(now, || {
             let bits = poll_bits();
             LAST_POLLED = bits;
+            #[cfg(feature = "walk-lockstep")]
+            if bits & LOCKSTEP_ASK == LOCKSTEP_ASK {
+                lockstep_arm();
+            }
+            // The lockstep poll is stamped with the tick that takes it (`lockstep_poll`).
+            #[cfg(feature = "walk-lockstep")]
+            if LOCKSTEP_TAKING {
+                return (now, bits);
+            }
             (psx_rt::interrupts::vblank_count(), bits)
         });
         match result {
@@ -397,6 +478,10 @@ pub fn consume(tick: u32) -> u16 {
     // The main-loop clock read can cross VBlank after its preceding checkpoint.
     // Observe actual current time before consuming; never poll a historical tick.
     checkpoint();
+    #[cfg(feature = "walk-lockstep")]
+    if unsafe { LOCKSTEP } {
+        lockstep_poll(tick);
+    }
     unsafe {
         match SAMPLER.consume(tick) {
             Ok(bits) => {

@@ -2,6 +2,7 @@ name walk-perf-far-c04
 title Crossroads_04: frame time with the off-view actors advancing (FAR_RATE) against held off (Triangle, dev builds), the Knight standing
 max_ticks 6000
 sync poll
+lockstep off                       # frame time is measured with the pad polled as a player's is (no walk lockstep)
 # Measurement only. Triangle held = no off-view advancing (enemies.rs far_held_off); the first part has no Dream Nail, so
 # Triangle does nothing else. Frame time of a window = HK_FRAME_VBLANKS_SUM over HK_FRAMES_PRESENTED, between two readings.
 card salubra-c04.mcd

@@ -62,7 +62,11 @@ route-input = []
 bank-timing = []
 # A dev kit's 8 MiB of RAM (HK_DEV_RAM=8, host/dev_ram.py: buffers linked above 2 MiB). main stops at once on a
 # retail console's mirrored 2 MiB. Development discs only, never shipped.
-dev-ram-8m = []
+dev-ram-8m = ["walk-lockstep"]
+# Walk lockstep (input.rs): once a walk holds L3+R3 at a gameplay poll, each gameplay pad poll is taken by the
+# tick that consumes it, so a closed-loop walk reacts to the state of the tick before, whatever the layout's frame
+# times. Development discs only (dev-ram-8m turns it on); a shipping build compiles none of it.
+walk-lockstep = []
 [dependencies]
 psx-math = { path = "../.psoxide/sdk/crates/psx-math" }
 psx-fx = { path = "../.psoxide/sdk/crates/psx-fx" }

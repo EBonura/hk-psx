@@ -339,6 +339,27 @@ impl Sampler {
     pub fn missed(&self) -> u32 {
         self.stats.missed_vblanks
     }
+    /// A scene load owns the sampler (begin_scene_load .. end_scene_load).
+    #[cfg(feature = "walk-lockstep")]
+    pub fn loading(&self) -> bool {
+        self.loading
+    }
+    /// Walk lockstep (input.rs): gameplay polls are taken by the ticks that consume them, so a
+    /// VBlank without a checkpoint is counted here, from the gap between two checkpoints'
+    /// clock reads, as a poll gap would count it.
+    #[cfg(feature = "walk-lockstep")]
+    pub fn unpolled(&mut self, gap: u32) {
+        self.stats.missed_vblanks = self.stats.missed_vblanks.saturating_add(gap.saturating_sub(1));
+    }
+    /// Walk lockstep: a scene load starts polling on the VBlank clock again after polls stamped
+    /// with ticks. `seen` is the last VBlank a checkpoint ran in; the first loading poll's gap is
+    /// taken from it, not from the last tick's stamp, so the switch itself is not a miss.
+    #[cfg(feature = "walk-lockstep")]
+    pub fn resume_poll_clock(&mut self, seen: u32) {
+        if seen.wrapping_sub(self.last_poll) < HALF {
+            self.last_poll = seen;
+        }
+    }
     pub fn stats(&self) -> Stats {
         self.stats
     }
