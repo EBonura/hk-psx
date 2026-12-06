@@ -691,6 +691,19 @@ pub fn play_text(gate: &Path, library: &Path, map: &Path, out: &Path, name: &str
     Ok((output.status.success() && headline.starts_with("PASS ") && !failures, headline))
 }
 
+/// True while a volley shot (HK_VOLLEY_SHOT) is in the box of a hop from where the Knight stands to (TX, TY), in Q16
+/// units: the arc 1.5 units either side and below and 4 above, or within 4 units of that box and moving toward its
+/// middle (HK_VOLLEY_SHOT_DIR bit 0: the shot moves right).
+fn shot_across(tx: i64, ty: i64) -> String {
+    format!(
+        "any(j in 0..8: let ax = i32($vrow), ay = i32($vrow + 4), sx = (u8(HK_VOLLEY_SHOT_DIR + j) & 1) * 2 - 1, \
+         x0 = (i32(HK_PLAYER_X) < {tx} ? i32(HK_PLAYER_X) : {tx}) - 98304, x1 = (i32(HK_PLAYER_X) > {tx} ? i32(HK_PLAYER_X) : {tx}) + 98304, \
+         y0 = (i32(HK_PLAYER_Y) < {ty} ? i32(HK_PLAYER_Y) : {ty}) - 98304, y1 = (i32(HK_PLAYER_Y) > {ty} ? i32(HK_PLAYER_Y) : {ty}) + 262144 \
+         in ax != 2147483647 && ax >= x0 - 262144 && ax <= x1 + 262144 && ay >= y0 - 262144 && ay <= y1 + 262144 \
+         && ((ax >= x0 && ax <= x1 && ay >= y0 && ay <= y1) || sx * (x0 + x1 - 2 * ax) > 0))"
+    )
+}
+
 /// A position in world units, written as the gate's two-decimal text.
 fn units(value: f64) -> String {
     format!("{value:.2}")
@@ -1196,6 +1209,17 @@ pub fn macros(text: &str) -> Result<String> {
                     let _ = writeln!(out, "wait until expr !({near}){fire} || (u32(HK_INPUT_POLLS) & 127) == 0 timeout 300");
                     let _ = writeln!(out, "end");
                 }
+                // A shot already in flight that is in the hop's box (the arc, 1.5 units either side and below, 4 above) or
+                // within 4 units of it and coming its way is waited out on the ground, with no cap on the pad poll count:
+                // the passes above end at a multiple of 128 polls, which is a different tick on every layout, and on
+                // lib-p7h the last one let the hop go with an Obble shot 4 units behind the Knight moving with the arc
+                // (d31b-h011: hit on the landing, thrown off the ledge). A shot passes or dies in well under the timeout,
+                // and the next volley is at least 166 ticks away.
+                let _ = writeln!(
+                    out,
+                    "wait until expr !{} timeout 400 # {name}: no shot in flight crosses the hop",
+                    shot_across(tx, ty)
+                );
             }
             ["strike"] => strike_both(&mut out, label),
             ["snipe"] => snipe(&mut out, label),

@@ -70,9 +70,16 @@ hold left until expr i32(HK_PLAYER_X) <= 753664 timeout 60   # x 11.5
 wait until y between 57.24 57.54 timeout 240   # land at x 10.85 jump -1 34 61 from 19.284 57.391 tight -
 wait until HK_WALK_READY == 1 timeout 300
 walk 10.02
-# At 9.39 he drifts 0.13 west in the fall and lands on the ledge at y 55.06 (x up to about 9.0, 12-05 m7): drop nearer the
-# floor's end (x 10) instead, still clear of it.
-drop 9.55 47.39
+# The ledge at y 55.06 under the floor's west end catches a Knight who falls from x 9.39 (12-05 m7) or 9.32 (lib-p8a: a
+# drop to 9.55 released late); he leaves the floor near x 9.46. Closed loop instead of a release x: walk off, fall clear of
+# the floor's top with nothing held, then hold right against the floor's side until he is below the ledge.
+hold left until expr u32(HK_WALK_READY) == 0 timeout 120
+wait until y le 56.9 timeout 60
+hold right until y le 54.5 timeout 120
+wait until y between 47.24 47.54 timeout 300
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+at 9.55 47.39
 walk 9.31   # run-up
 walk 9.74   # take-off
 hold right+cross for 12
@@ -85,6 +92,9 @@ hold right+cross for 20
 hold right for 36
 wait until y between 44.24 44.54 timeout 240   # land at x 22.19 jump 1 20 56 from 14.442 47.391 tight -
 wait until HK_WALK_READY == 1 timeout 300
+# The landing moves with the take-off step and the samples a missed VBlank repeats (21.50 and 21.64 on lib-p7h, planned
+# 22.19): walk to the spot under the turret on the floor itself.
+walk 22.19
 check under-turret x between 21.6 23.0 ; y between 44.2 44.6 ; HK_DEATHS == 0
 # The tree tests Hide Distance only in Check and the pauses: Wake (20 ticks) and the Idle Anim after it (Wait 0.55 s, 33
 # ticks) never do, and so do Shoot and the Idle Anim after it (hk-sim on the cooked bank). The Shoot window is no use: its
