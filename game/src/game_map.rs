@@ -218,20 +218,30 @@ pub fn lose() {
     }
     cancel();
 }
+/// Rows of the map page sent between two checkpoints (`upload`): about 24,000 instructions.
+const UPLOAD_BAND_ROWS: u16 = 25;
 /// Upload the streamed blob: the two palettes, then the page rows. Nothing
 /// else ever writes page 18 or those two CLUT rows, the title art included,
 /// so this happens once, before the title, and the bytes are not kept.
-pub fn upload(blob: &[u8]) {
+///
+/// The page goes up in bands of `UPLOAD_BAND_ROWS` rows with `checkpoint` (the loader's) between them: the
+/// GPU takes the 32,000 bytes through its FIFO at its own pace, about 240,000 instructions, and as one copy
+/// they held the pad poll off for a whole VBlank in a scene load (walk-new-game-to-greenpath, the gate into
+/// scene 8 at tick 37,268: `HK_INPUT_MISSED_VBLANKS` 1). Same bytes in the same place.
+#[inline(never)]
+#[optimize(size)]
+pub fn upload(blob: &[u8], checkpoint: fn()) {
     assert_eq!(blob.len(), BANK_BYTES);
     let (page, palettes) = blob.split_at(128 * MAP_ROWS as usize);
     upload_bytes(
         VramRect::new(MAP_CLUT_XY[0].0, MAP_CLUT_XY[0].1, 64, 1),
         palettes,
     );
-    upload_bytes(
-        VramRect::new(MAP_PAGE_XY.0, MAP_PAGE_XY.1, 64, MAP_ROWS),
-        page,
-    );
+    for (band, rows) in page.chunks(128 * UPLOAD_BAND_ROWS as usize).enumerate() {
+        checkpoint();
+        let y = MAP_PAGE_XY.1 + band as u16 * UPLOAD_BAND_ROWS;
+        upload_bytes(VramRect::new(MAP_PAGE_XY.0, y, 64, (rows.len() / 128) as u16), rows);
+    }
     unsafe {
         READY = true;
     }

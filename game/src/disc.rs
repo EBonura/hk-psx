@@ -2070,7 +2070,7 @@ impl Cache {
         }
         if !crate::game_map::ready() {
             let blob = self.audio_bank(MAP_BANK)?;
-            crate::game_map::upload(blob);
+            crate::game_map::upload(blob, checkpoint);
         }
         crate::game_map::restore_second();
         Ok(())
@@ -2181,7 +2181,7 @@ impl Cache {
                 hash.update_bulk(block);
             }
             if hash.finish() == checksum {
-                crate::game_map::upload(bytes);
+                crate::game_map::upload(bytes, checkpoint);
                 unsafe {
                     HK_BANK_AHEAD_USED += 1;
                     HK_MAP_RELOADS = HK_MAP_RELOADS.saturating_add(1);
@@ -2191,7 +2191,7 @@ impl Cache {
         }
         prefetch_guard(crate::game_map::BANK_BYTES.div_ceil(SECTOR_BYTES) * SECTOR_BYTES);
         let blob = self.audio_bank(MAP_BANK)?;
-        crate::game_map::upload(blob);
+        crate::game_map::upload(blob, checkpoint);
         unsafe {
             HK_MAP_RELOADS = HK_MAP_RELOADS.saturating_add(1);
         }

@@ -84,6 +84,9 @@ pub static mut HK_INPUT_PENDING: u32 = 0;
 /// buttons, for main to publish with the tick's results (HK_SIM_TICKS).
 pub static mut CONSUMED: u32 = 0;
 pub static mut CONSUMED_PAD: u32 = 0;
+// Out of line and at size (dev 8 MiB fit, 12-06): three callers, once a poll at most.
+#[inline(never)]
+#[optimize(size)]
 fn publish_stats() {
     unsafe {
         let stats = SAMPLER.stats();
