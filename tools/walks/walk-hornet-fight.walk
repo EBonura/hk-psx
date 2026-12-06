@@ -7,11 +7,8 @@ sync poll
 # The fight is one round of reactions (hornet-round.walk, on the raw words of hornet-defs.walk) in a gate loop until she is dying: no cheat,
 # no invulnerability, the nail only. Needs a gate with loops (PSoXide-emulator 358eae9a).
 card hornet-04-entry.mcd
-wait 300
-press cross
-wait 53                                       # phase-rest title: rest after the title: 40 loses this fight on the 2026-11-09 layout (phase class, docs/ROUTES.md); 5, 17, 31 and 47 extra ticks all win there. On the 35b285c78 pin with the Controllers change 57 and 17 lose it and 5, 31, 47 and 63 win. On SDK 6c0ed4ebd5ed 47 loses it (the Hornet stands in her wind-up while a hold waits 90 ticks) and 40, 41, 44, 45, 48, 49, 52, 53, 54, 55 win, 42, 43, 46, 50, 51 lose
-press cross
-wait until HK_GAME_MODE == 1 timeout 1200
+include title-continue.walk
+wait 17                                       # phase-rest: the fight is chaotic in the rest before Fungus1_04 (phase class, docs/ROUTES.md). The old open-loop title (wait 300, press, wait 53, press) was tuned in frame sync, where inputs land on video frames; with poll sync (12-05) they land on game ticks and the Knight lost at Hornet HP 65 (lib-m8). Closed-loop title-continue.walk then 0, 5, 17, 47 and 53 win on lib-m8 and 31 loses; 17 is the shortest win (3259 ticks)
 include fungus1-04.walk
 wait until HK_HORNET_ENCOUNTERS == 1 timeout 300
 wait until expr u8(HK_HERO_LOCK) == 1 timeout 300                      # her greeting has taken hold of the Knight (the lock can come a few ticks after the encounter count)
