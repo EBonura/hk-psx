@@ -8,7 +8,9 @@ card fungus1-31-entry.mcd
 include title-continue.walk
 check start HK_MW_SURFACE_WAKES == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 include fungus1-31a-chain.walk
+# The wall walker wakes on the climb below the toll; the power cycle in continue-reload.walk starts the session counters again.
+check woke HK_MW_SURFACE_WAKES >= 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 include fungus1-31-toll-chain.walk
 include continue-reload.walk
 include fungus1-31b-chain.walk
-check woke-and-climbed HK_MW_SURFACE_WAKES >= 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HEALTH >= 1
+check climbed HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HEALTH >= 1
