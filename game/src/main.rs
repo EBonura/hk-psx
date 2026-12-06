@@ -92,6 +92,7 @@ mod dialogue_art;
 /// placed alike in both (docs/HOT-TEXT.md).
 mod intro;
 mod disc;
+mod spill_split;
 mod display;
 mod draw_packet;
 mod drip;
@@ -1581,6 +1582,11 @@ fn main() {
             // the current camera/state. A later changed state rejects/replaces
             // it through the same exact-key validation as any other prefix.
             let mut coverage_clock = sim_clock.wrapping_sub(1);
+            // A region crossing a tick asked for is taken before the next tick, not at the end of a frame whose
+            // length is the layout's: a Knight falling out of Fungus1_01b's region 727 kept its clip for up to six
+            // more ticks on one disc and fell through the y 5 floor of the next (greenpath-west, lib-p7h). Once a
+            // tick asks for a crossing the frame simulates no more and ends at its flip.
+            let mut crossing = false;
             loop {
                 // An earlier chunk may still be walking: kick the final list as
                 // soon as the channel is free, then queue the display only
@@ -1592,7 +1598,7 @@ fn main() {
                 // the observed VBlanks first, including ticks spent rendering.
                 if presentation::queued()
                     && !psx_rt::present::is_flip_pending()
-                    && sim_clock == psx_rt::interrupts::vblank_count()
+                    && (crossing || sim_clock == psx_rt::interrupts::vblank_count())
                 {
                     break;
                 }
@@ -1607,7 +1613,7 @@ fn main() {
                     sim_clock = tick;
                     hk_clock.realign(tick.wrapping_add(1));
                 }
-                while hk_clock.due(now) {
+                while !crossing && hk_clock.due(now) {
                     sim_clock = hk_clock.next_due().wrapping_sub(1);
                     let raw = enemies::roar_lock(gate_tour::pad(input::consume(sim_clock)));
                     // Menus, dialogue and the shop read the pad as polled; the
@@ -1730,6 +1736,8 @@ fn main() {
                     emit::task_end(task::FIXED_UPDATE);
                     ticks += 1;
                     input::checkpoint();
+                    // A crossing that is not ready yet waits at the frame's end (pending_target) as before.
+                    crossing = spatial_target && target.is_some();
                 }
                 // Final DMA has drained, so CPU-only work may reuse packet
                 // RAM while the GPU finishes its copied commands. Reflect the
