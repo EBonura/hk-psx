@@ -19,14 +19,37 @@ wait until HK_MEGA_PHASE == 3 timeout 400
 check roaring HK_MEGA_PHASE == 3 ; HK_DEATHS == 0
 wait until HK_MEGA_PHASE >= 4 timeout 300
 wait until HK_WALK_READY == 1 timeout 300
-# The fight: rounds of dodging and striking on the arena floor, until it dies or the Knight does.
+# The fight: rounds of reactions to its phase (mega-moss-round.walk), until it dies or the Knight does: jump each charge toward
+# it at once with a down slash on its back, walk in under each leap, strike it while it sinks.
+include mega-moss-defs.walk
 loop mega until expr u32(HK_MEGA_PHASE) == 15 || u32(HK_DEATHS) > 0 max 3000 timeout 50000
-fight 1 32 67
-wait 2
+include mega-moss-round.walk
 end
 check killed HK_MEGA_PHASE == 15 ; HK_MEGA_DEFEATED == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 wait 120
 # Out through right1 and back in: `DeactivateIfPlayerdataTrue(megaMossChargerDefeated)` keeps it gone.
+# Back up to the right1 ledge (y 14.39) from the arena floor, planned with hk-walkplan (Fungus1_29, margin 0.4): a hop over the
+# floor's bump, up to the y 12.39 step, the ledge, and along it.
+walk 58.49
+walk 58.06   # run-up
+walk 58.49   # take-off
+hold right+cross for 24
+hold right for 28
+wait until y between 7.24 7.54 timeout 240   # land at x 65.68
+wait until HK_WALK_READY == 1 timeout 300
+walk 65.96
+walk 65.53   # run-up
+walk 65.96   # take-off
+hold right+cross for 34
+hold right for 8
+wait until y between 12.24 12.54 timeout 240   # land at x 71.77
+wait until HK_WALK_READY == 1 timeout 300
+walk 71.34   # run-up
+walk 71.77   # take-off
+hold right+cross for 28
+hold right for 23
+wait until y between 14.24 14.54 timeout 240   # land at x 78.70
+wait until HK_WALK_READY == 1 timeout 300
 hold right until HK_AMBIENCE_SCENE == 69 timeout 2400
 wait until HK_WALK_READY == 1 timeout 900
 hold left until HK_AMBIENCE_SCENE == 80 timeout 900

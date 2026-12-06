@@ -1,0 +1,21 @@
+# One round of the Massive Moss Charger fight (mega-moss-defs.walk has the expressions). Each reaction costs no time when there is
+# nothing to react to. Every hold also ends when the boss leaves the phase it reacts to (a hold that runs into
+# its timeout ends the walk).
+# Face it while it comes up and charges, and strike its front as it comes into reach: a front hit stops a charge and pushes it
+# back 2.5 units (`Hit Left`/`Hit Right`, hk_sim `struck`), and it charges again from there.
+hold right until expr !($incoming && $mdx > 0 && i32(HK_PLAYER_FACING) < 0) timeout 200
+hold left until expr !($incoming && $mdx < 0 && i32(HK_PLAYER_FACING) > 0) timeout 200
+hold square until expr !($front_reach && $ready) timeout 200
+hold right until expr !$leap_right timeout 200
+hold left until expr !$leap_left timeout 200
+hold right until expr !$mclose_right timeout 200
+hold left until expr !$mclose_left timeout 200
+hold right until expr !($mhit_right && i32(HK_PLAYER_FACING) < 0) timeout 200
+hold square until expr !$mhit_right timeout 200
+wait until expr $ready || !$sinking timeout 200
+hold left until expr !($mhit_left && i32(HK_PLAYER_FACING) > 0) timeout 200
+hold square until expr !$mhit_left timeout 200
+wait until expr $ready || !$sinking timeout 200
+hold right until expr !($hidden && $px < 3178496) timeout 400
+hold left until expr !($hidden && $px > 3297280) timeout 400
+wait 1
