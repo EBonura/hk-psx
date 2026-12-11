@@ -21,6 +21,8 @@ struct CoinTex {
 static mut COIN_TEX: [CoinTex; geo::GEO_ART.len()] =
     [CoinTex { u: 0, v: 0, tpage: 0 }; geo::GEO_ART.len()];
 static mut COIN_CLUT: u16 = 0;
+/// The scene's bank holds the Gathering Swarm bug's frames (`upload_scene`).
+static mut BUG_ART: bool = false;
 /// A texture as the quad draw needs it.
 #[derive(Clone, Copy)]
 struct Art {
@@ -49,11 +51,14 @@ pub fn upload_scene(chunk: &[u8]) -> bool {
     }
     let block = &chunk[at..last];
     let (uploads, coins) = (u16_at(block, 0), u16_at(block, 2));
-    if coins != geo::GEO_ART.len() || 8 + uploads * 12 + coins * 4 > block.len() {
+    // Every coin frame, and the Gathering Swarm bug's after them unless the scene's rocks left no room (host/geo.py).
+    let bug = coins == geo::GEO_ART.len();
+    if !bug && coins != geo::GEO_BUG_CLIP.start as usize || 8 + uploads * 12 + coins * 4 > block.len() {
         return false;
     }
     unsafe {
         COIN_CLUT = u16_at(block, 4) as u16;
+        BUG_ART = bug;
     }
     for i in 0..uploads {
         let row = 8 + i * 12;
@@ -69,7 +74,7 @@ pub fn upload_scene(chunk: &[u8]) -> bool {
         upload_bytes(VramRect::new(x as u16, y as u16, w as u16, h as u16), &block[offset..end]);
     }
     let table = unsafe { &mut *(&raw mut COIN_TEX) };
-    for (k, tex) in table.iter_mut().enumerate() {
+    for (k, tex) in table.iter_mut().enumerate().take(coins) {
         let b = &block[8 + uploads * 12 + k * 4..];
         *tex = CoinTex { u: b[0], v: b[1], tpage: u16_at(b, 2) as u16 };
     }
@@ -145,6 +150,20 @@ fn draw_art(art: Art, world: [[i32; 2]; 4], camera: (i32, i32)) -> bool {
     render::resident_quad(&template, vertices.map(|(x, y)| (x as i16, y as i16)));
     true
 }
+/// One frame of a looping coin-bank clip `age` ticks in, its box placed at `at`.
+#[inline(never)]
+fn draw_frame(clip: geo::GeoClip, age: u32, at: [i32; 2], camera: (i32, i32)) -> bool {
+    let index = clip.start as usize
+        // age * fps / 60 stays below 2^32 for any fps up to 60.
+        + (hk_sim::fixed::mul_div_floor(age, u32::from(clip.fps), 60) % u32::from(clip.count)) as usize;
+    let b = geo::GEO_COIN_BOUNDS[index];
+    let [x, y] = at;
+    let world = [[b[0] + x, b[3] + y], [b[2] + x, b[3] + y], [b[0] + x, b[1] + y], [b[2] + x, b[1] + y]];
+    let size = geo::GEO_ART[index];
+    let tex = unsafe { (*(&raw const COIN_TEX))[index] };
+    let art = Art { u: tex.u, v: tex.v, w: size.w, h: size.h, clut: unsafe { COIN_CLUT }, tpage: tex.tpage };
+    draw_art(art, world, camera)
+}
 #[inline(never)]
 pub fn draw(geo: &geo::World, region: usize, camera: (i32, i32)) -> u32 {
     let scene = world::scene_of(region);
@@ -175,27 +194,15 @@ pub fn draw(geo: &geo::World, region: usize, camera: (i32, i32)) -> u32 {
         .filter(|c| c.scene as usize == scene && c.denomination & geo::ROCK == 0)
     {
         let clip = geo::GEO_COIN_CLIPS[coin.denomination as usize][usize::from(!coin.landed)];
-        let index = clip.start as usize
-            // age * fps / 60 stays below 2^32 for any fps up to 60.
-            + (hk_sim::fixed::mul_div_floor(coin.age, u32::from(clip.fps), 60) % u32::from(clip.count)) as usize;
-        let b = geo::GEO_COIN_BOUNDS[index];
-        let world = [
-            [b[0] + coin.x, b[3] + coin.y],
-            [b[2] + coin.x, b[3] + coin.y],
-            [b[0] + coin.x, b[1] + coin.y],
-            [b[2] + coin.x, b[1] + coin.y],
-        ];
-        drawn += u32::from(draw_art(
-            {
-                let size = geo::GEO_ART[index];
-                let tex = unsafe { (*(&raw const COIN_TEX))[index] };
-                Art { u: tex.u, v: tex.v, w: size.w, h: size.h, clut: unsafe { COIN_CLUT }, tpage: tex.tpage }
-            },
-            world,
-            camera,
-        ));
+        drawn += u32::from(draw_frame(clip, coin.age, [coin.x, coin.y], camera));
+        // Gathering Swarm's `Getter` bug, in front of its coin (local z -0.001), `Lamp_Bug_idle` from the tick it appeared.
+        if let Some(at) = coin.bug_offset().filter(|_| unsafe { BUG_ART }) {
+            let at = [coin.x + at[0], coin.y + at[1]];
+            drawn += u32::from(draw_frame(geo::GEO_BUG_CLIP, u32::from(coin.bug_age), at, camera));
+        }
     }
-    assert!(drawn <= 80);
+    // The scene's rocks, then every coin and its Gathering Swarm bug.
+    assert!(drawn <= (geo::MAX_ROCKS_PER_SCENE + 2 * geo::MAX_COINS) as u32);
     unsafe {
         HK_GEO_DRAWN = drawn;
     }

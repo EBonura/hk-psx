@@ -2805,6 +2805,7 @@ pub fn simulate(
             );
         }
         let h = geo::HERO_BOX;
+        game.geo.set_swarm(hero_params::current().swarm && r.scene != grubfather::GRUBFATHER_SCENE);
         let collected = game.geo.tick(
             r.scene,
             geo::GEO_PARAMS,
@@ -2814,6 +2815,7 @@ pub fn simulate(
                 game.player.x + h[2],
                 game.player.y + h[3],
             ],
+            [game.player.x, game.player.y],
             r.collision_bounds,
             room.counts[5],
             game.state.edge_reader(r, room),

@@ -823,7 +823,6 @@ def glowing_womb(source):
 # Why each charm the cook cannot express has no effect yet (it still equips). Every
 # entry names the port system that is missing, not the charm's flavour.
 UNIMPLEMENTED = {
-    1: 'no loose-Geo attractor: geo.rs collects on hero overlap only',
     5: 'no Baldur Shell actor, and Focus has no absorbing shell state',
     10: 'no spore cloud actor and no Defender’s Crest trail',
     11: 'no Fluke spell variant; Vengeful Spirit is the only cast the port has',
@@ -895,6 +894,10 @@ def _effect(charm_id, shell, bonuses, heart, nails, grub, numeric):
         # `Thorn Counter`: as a hit's recoil ends, `Thorn Hit` strikes around the Knight for PlayerData `nailDamage`
         # (`set_thorn_damage`), the nail before Fragile Strength. No freeze, art or sound here (frame.rs `thorns_due`).
         return 'Effect::Thorns'
+    if charm_id == 1:
+        # Gathering Swarm: `GeoControl.OnEnable` starts `Getter` on every coin while `equippedCharm_1` is set
+        # (game/src/geo.rs `Coin::attract`); no stat changes.
+        return 'Effect::Swarm'
     if charm_id == 2:
         # Wayward Compass: no stat; the map draws the Knight's marker while it is worn (game_map.rs).
         return 'Effect::Compass'

@@ -1,0 +1,27 @@
+name walk-gathering-swarm
+title Gathering Swarm equipped, King's Pass: the Crawler's Geo waits, each coin's bug flies onto it, and the coins fly to the Knight where he stands, through anything between
+max_ticks 9000
+sync poll
+# charms-kp-swarm.mcd is charms-kp-fury.mcd's seeded record (tools/seed_card.py from secret-kp.mcd: Tutorial_01, scene 0, region 17,
+# the pit's far rim at (120.0, 11.39) beside the Crawler there), then hks6 with Gathering Swarm (charm 1) owned and equipped
+# (port.gotCharm_1to32 = port.equippedCharm_1to32 = 1). The same recipe rebuilds the Fury card byte for byte.
+# GeoControl.OnEnable starts `Getter` on each coin while equippedCharm_1 is set: WaitForSeconds(Range(1, 1.7)), the bug eases onto
+# the coin in Range(0.3, 0.5) s, then the coin is a gravity-free trigger pulled to the Knight. HK_GEO_ATTRACTED counts the coins
+# that reached that last step; HK_GEO_ACTIVE the loose coins; HK_GEO_COLLECTED_VALUE what the Knight took.
+card charms-kp-swarm.mcd
+include title-continue.walk
+check start HK_CHARMS_EQUIPPED == 1 ; HK_GEO_ATTRACTED == 0 ; HK_ENEMY_KILLS == 0 ; HK_GEO_ACTIVE == 0 ; HK_CHEATS == 0
+# Two nail hits kill the Crawler (8 masks, the nail deals 5).
+loop strike until expr u32(HK_ENEMY_KILLS) >= 1 max 60 timeout 6000
+hold right until expr i32(HK_CRAWLER_X) < i32(HK_PLAYER_X) + 98304 || u32(HK_ENEMY_KILLS) >= 1 timeout 90
+hold left until expr i32(HK_CRAWLER_X) > i32(HK_PLAYER_X) - 98304 || u32(HK_ENEMY_KILLS) >= 1 timeout 90
+press square for 2 rest 24
+end
+wait 20
+check flung HK_ENEMY_KILLS == 1 ; HK_GEO_ACTIVE >= 1 ; HK_GEO_ATTRACTED == 0 ; expr u32(HK_GEO_SPAWNED_VALUE) > 0
+# Away from where they fall, then stand still: whatever was not under him comes to him.
+hold left for 30
+wait 50
+check bugs HK_GEO_ACTIVE >= 1 ; HK_DEATHS == 0
+wait until expr u32(HK_GEO_ACTIVE) == 0 timeout 400
+check gathered HK_GEO_ACTIVE == 0 ; expr u32(HK_GEO_ATTRACTED) >= 1 && u32(HK_GEO_COLLECTED_VALUE) == u32(HK_GEO_SPAWNED_VALUE) ; HK_DEATHS == 0 ; HK_CHEATS == 0
