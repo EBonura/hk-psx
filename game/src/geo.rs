@@ -128,6 +128,7 @@ pub struct RockSpec<'a> {
     pub hit_cooldown: u16,
 }
 impl RockSpec<'_> {
+    #[cfg_attr(not(test), optimize(size))]
     fn overlaps(&self, polygon: &[[i32; 2]]) -> bool {
         let mut at = 0;
         for &len in self.lens.iter().take_while(|&&l| l != 0) {
@@ -594,6 +595,7 @@ impl World {
         }
         queued
     }
+    #[cfg_attr(not(test), optimize(size))]
     pub fn reset_enemies(&mut self, scene: usize) {
         for e in &mut self.enemies {
             if e.is_some_and(|e| e.scene as usize == scene) {
@@ -601,6 +603,7 @@ impl World {
             }
         }
     }
+    #[cfg_attr(not(test), optimize(size))]
     fn queue(
         &mut self,
         source: u32,

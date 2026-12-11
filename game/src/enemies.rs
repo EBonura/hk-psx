@@ -2843,6 +2843,7 @@ mod walker_trees {
             core::ptr::write_bytes(TREES_AT, 0, 1);
         }
     }
+    #[cfg_attr(not(test), optimize(size))]
     fn put_critter(tree: Critter) -> Handle {
         tables().critters.put(tree)
     }
@@ -2901,6 +2902,7 @@ mod walker_trees {
         // SAFETY: as above.
         tables().hatchers.get(h)
     }
+    #[cfg_attr(not(test), optimize(size))]
     pub fn put_baby(tree: BabyFsm) -> Handle {
         // SAFETY: as above.
         tables().babies.put(tree)

@@ -525,6 +525,7 @@ impl World {
     }
     /// The cooked hazard with this source id belongs to a Goam or a stalactite
     /// of the current scene, whose damage this module runs instead.
+    #[cfg_attr(not(test), optimize(size))]
     pub fn owns_hazard(&self, source_id: u32) -> bool {
         source_id != 0
             && (self

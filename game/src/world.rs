@@ -2395,6 +2395,7 @@ fn inside(poly: &[[i32; 2]], point: [i32; 2]) -> bool {
     }
     inside
 }
+#[cfg_attr(not(test), optimize(size))]
 pub(crate) fn polygons_overlap(a: &[[i32; 2]], b: &[[i32; 2]]) -> bool {
     if !(3..=16).contains(&a.len()) || !(3..=16).contains(&b.len()) {
         return false;

@@ -103,6 +103,7 @@ pub fn nail_response() -> hk_sim::NailResponseParams {
 }
 
 #[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 fn compose(key: u8) {
     let mut p = BASE;
     // The source's order: `PlayerData::MaxHealth` is `maxHealthBase` plus the

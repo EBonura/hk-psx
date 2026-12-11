@@ -347,6 +347,7 @@ pub fn forget(lo: u32, hi: u32) {
 }
 
 /// Stop whatever of `stems` is still sounding and give up their bytes.
+#[cfg_attr(not(test), optimize(size))]
 fn cut(stems: u8) {
     if stems == 0 {
         return;
@@ -494,6 +495,7 @@ pub fn tick() {
 }
 
 /// Preserve each source stem's fade/mix while changing the user's level.
+#[cfg_attr(not(test), optimize(size))]
 pub fn set_volume(level: u8) {
     unsafe {
         LEVEL = level.min(10);

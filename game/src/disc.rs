@@ -1906,6 +1906,7 @@ impl Cache {
     /// (A single validate-and-install pass measured slower on the gate tour: the voices' release
     /// then has to finish before the read instead of behind the validating pass.)
     #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     fn prepare_runner_audio(&mut self,scene:usize)->Result<(),LoadError> {
         // A room without a Runner or Zombie Shield never plays the bank: keep whichever family the
         // SPU holds, so only the gate into a room of the other family pays for the swap.
@@ -2188,6 +2189,7 @@ impl Cache {
     /// the first gate into a scene that leaves the page alone. Staged at the
     /// arena front like an ambience clip, before the scene's own reads.
     #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     fn prepare_map(&mut self, scene: usize) -> Result<(), LoadError> {
         // The second page comes back from RAM, before this scene's atlases, which leave it alone.
         if scene_pages(scene) < hk_cache::residency::STATIC_PAGES - 1 {

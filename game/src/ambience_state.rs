@@ -220,6 +220,7 @@ impl Mixer {
     /// Give back the voices of stems the caller has just keyed off. Separate
     /// from `tick` so a voice cannot be handed to another stem before the SPU
     /// has been told the stem that held it stopped.
+    #[cfg_attr(not(test), optimize(size))]
     pub fn release(&mut self, stems: u8) {
         for stem in 0..STEMS {
             if stems & (1 << stem) == 0 || self.held[stem] == NO_VOICE {
