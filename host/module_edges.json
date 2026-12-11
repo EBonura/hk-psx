@@ -991,8 +991,23 @@
   ],
   [
     "hk_psx::frame::render",
+    "mega_moss_charger",
+    "hk_psx::enemies::mega_moss_charger::draw"
+  ],
+  [
+    "hk_psx::frame::render",
     "mosquito",
     "hk_sim::mosquito_fsm::MosquitoFsm::rotation"
+  ],
+  [
+    "hk_psx::frame::render",
+    "moss_knight",
+    "hk_psx::enemies::moss_knight::draw"
+  ],
+  [
+    "hk_psx::frame::render",
+    "moss_knight",
+    "hk_psx::enemies::moss_knight::draw_ball"
   ],
   [
     "hk_psx::frame::render",
