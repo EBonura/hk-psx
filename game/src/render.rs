@@ -204,7 +204,127 @@ const _: () = assert!(core::mem::size_of::<QuadTextured>() == 40);
 // tile events and the secondary scissor cache at their fixed sizes.
 const _: () = assert!(core::mem::size_of::<tile_events::Events<MAX_DRAWS>>() == 5896);
 const _: () = assert!(core::mem::size_of::<alpha_scissor_cache::Secondary>() == 5184);
-static mut PACKETS: [Packet; CAP] = [const { Packet::ZERO }; CAP];
+/// The frame's packets, back to back in one word arena: each takes its own words and its link word
+/// (a plain quad 10, a black or flat quad 6, a ramp pass 10 or 11, a hero-light triangle 8, a
+/// scissored piece 14), where a slot sized for the largest used to cost every packet 14 words
+/// (57,792 B). The arena fills downwards from WORD_CAP: `NEXT` is the newest packet's first word,
+/// so the packets of a range read from `NEXT` upwards are newest first, and the SDK's tagged-stream
+/// link (one pass, prepending each) leaves them in drawing order without an index per packet.
+///
+/// What bounds it: a view's mandatory scenery packets (the cooker's `scenery_packets`, at most
+/// CAP - DYNAMIC_PACKET_RESERVE) are plain quads, black quads or ramp passes, at most
+/// MANDATORY_WORDS each; the dynamic reserve's packets (actors, effects, Geo) are plain quads, at
+/// most DYNAMIC_WORDS each. Optional words (scissored pieces, black cores, hit flashes, the hero
+/// light's fan) are spent only from what that bound leaves of WORD_CAP (EXTRA_WORD_ALLOWANCE),
+/// beside the packet allowance, and an optional draw without them falls back to its plain packet
+/// or is skipped and counted, as it was when the packet allowance ran out. WORD_CAP is the most
+/// any frame of the walks needed for the bound to leave it the optional words it spent (12,311,
+/// feature buf-peaks, HK_PACKET_STATS[7]: walk-mega-moss-charger, Greenpath) plus 489 (4 %).
+const MANDATORY_WORDS: usize = 11;
+const DYNAMIC_WORDS: usize = 10;
+const SCISSORED_WORDS: usize = 14;
+const PLAIN_WORDS: usize = 10;
+const BLACK_WORDS: usize = 6;
+/// A ramp pass without its restore word.
+const RAMP_WORDS: usize = 10;
+const FAN_WORDS: usize = 8;
+const WORD_CAP: usize = 12_800;
+const _: () = assert!(
+    WORD_CAP
+        >= MANDATORY_WORDS * (CAP - DYNAMIC_PACKET_RESERVE)
+            + DYNAMIC_WORDS * DYNAMIC_PACKET_RESERVE
+);
+/// A packet view (SCISSORED_WORDS long) at the newest packet stays inside the array.
+static mut ARENA: [u32; WORD_CAP + SCISSORED_WORDS] = [0; WORD_CAP + SCISSORED_WORDS];
+static mut NEXT: usize = WORD_CAP;
+/// `NEXT` when the last chunk was handed over (packets `[KICKED, USED)` lie in `[NEXT, KICKED_AT)`).
+static mut KICKED_AT: usize = WORD_CAP;
+/// Storage for the next packet, `words` long with its link word: write it, then `push(words)`.
+/// Both limits are checked here, once, before anything is written.
+#[inline(always)]
+unsafe fn slot(words: usize) -> &'static mut Packet {
+    unsafe {
+        if USED >= CAP || NEXT < words {
+            overflow();
+        }
+        &mut *(&raw mut ARENA).cast::<u32>().add(NEXT - words).cast::<Packet>()
+    }
+}
+/// Commit the packet written at `slot(words)`.
+#[inline(always)]
+unsafe fn push(words: usize) {
+    unsafe {
+        USED += 1;
+        NEXT -= words;
+    }
+}
+/// One shared panic for every packet site: an assert at each inlined `push` cost its own call
+/// and location record.
+#[cold]
+#[inline(never)]
+fn overflow() -> ! {
+    panic!("packet arena overflow");
+}
+/// A plain quad from the dynamic paths (actors, effects, Geo, the HUD), out of line: they are a
+/// few dozen a frame against hundreds of scenery packets, and inlined at every caller the write
+/// and `push` cost about 1 KB of code.
+#[inline(never)]
+fn push_plain(words: [u32; 9]) {
+    unsafe {
+        slot(PLAIN_WORDS).write_plain(words);
+        push(PLAIN_WORDS);
+    }
+}
+/// Room for `n` more packets of up to `words` words each.
+#[inline(always)]
+unsafe fn fits(n: usize, words: usize) -> bool {
+    unsafe { USED + n <= CAP && n * words <= NEXT }
+}
+/// `Packet::write_scissored_all` below `NEXT`, reversed: each piece is SCISSORED_WORDS long, so the
+/// pieces sit back to back as an array of packets, the first piece highest (newest first, as the
+/// link reads them).
+#[inline(always)]
+unsafe fn push_scissored(quad: [u32; 9], rects: &[[i16; 4]]) {
+    unsafe {
+        let n = rects.len();
+        if !fits(n, SCISSORED_WORDS) {
+            overflow();
+        }
+        let at = NEXT - n * SCISSORED_WORDS;
+        let out = core::slice::from_raw_parts_mut(
+            (&raw mut ARENA).cast::<u32>().add(at).cast::<Packet>(),
+            n,
+        );
+        Packet::write_scissored_all(out, quad, rects, FRAMEBUFFER_Y);
+        out.reverse();
+        USED += n;
+        NEXT = at;
+    }
+}
+/// Clear the links a retained back prefix took when it was last drawn, leaving each tag its word
+/// count and slot 0 as the tagged-stream link reads it.
+#[inline(never)]
+unsafe fn untag_prefix() {
+    unsafe {
+        let base = (&raw mut ARENA).cast::<u32>();
+        let mut w = NEXT;
+        while w < WORD_CAP {
+            let tag = base.add(w);
+            *tag &= 0xff00_0000;
+            w += (*tag >> 24) as usize + 1;
+        }
+    }
+}
+/// Link the packets in `[NEXT, KICKED_AT)` into slot 0 of `ot`, in drawing order.
+#[inline(always)]
+unsafe fn link_since_kick(ot: &mut OrderingTable<1>) {
+    unsafe {
+        let base = (&raw mut ARENA).cast::<u32>();
+        ot.resume_frame()
+            .add_tagged_packet_stream_unchecked(base.add(NEXT), base.add(KICKED_AT));
+        KICKED_AT = NEXT;
+    }
+}
 static mut OT: OrderingTable<1> = OrderingTable::new();
 /// Packets are kicked progressively as their own DMA lists whenever the
 /// channel is free, so the GPU starts within the first draws of a frame and
@@ -258,6 +378,13 @@ pub static mut HK_FRAME_LAST_KICK_LINES: u32 = 0;
 #[no_mangle]
 pub static mut HK_FRAME_FLIP_LINES: u32 = 0;
 static mut FRAME_START_LINE: u16 = 0;
+/// The frame's packet use, measurement builds only (feature buf-peaks): the last submitted frame's
+/// packets, arena words and optional packets, the most of each seen, the last frame's optional
+/// words, and the most arena any frame needed for the bound to leave it the optional words it
+/// spent (the smallest WORD_CAP that changes nothing on the frames seen).
+#[cfg(feature = "buf-peaks")]
+#[no_mangle]
+pub static mut HK_PACKET_STATS: [u32; 8] = [0; 8];
 pub fn frame_lines() -> u32 {
     psx_io::timers::counter(psx_io::timers::Timer::Timer1).wrapping_sub(unsafe { FRAME_START_LINE })
         as u32
@@ -383,6 +510,20 @@ const LIGHT_RESERVE: usize = 8;
 #[cfg(not(feature = "hero-light"))]
 const LIGHT_RESERVE: usize = 0;
 static mut EXTRA_USED: usize = 0;
+/// The optional words this view may spend (see ARENA), what the scenery's trimming may spend of
+/// them (the hero light's fan keeps LIGHT_RESERVE triangles), and what this frame has spent.
+static mut EXTRA_WORD_ALLOWANCE: usize = 0;
+static mut SCENERY_WORD_ALLOWANCE: usize = 0;
+static mut EXTRA_WORDS: usize = 0;
+/// The view's mandatory scenery packets, for the measurement counters.
+#[cfg(feature = "buf-peaks")]
+static mut VIEW_SCENERY_PACKETS: usize = 0;
+/// Optional words a draw of `pieces` scissored pieces and `cores` black cores spends beyond the
+/// plain packet the bound already holds for it.
+#[inline(always)]
+fn trim_words(pieces: usize, cores: usize) -> usize {
+    (pieces * SCISSORED_WORDS + cores * BLACK_WORDS).saturating_sub(MANDATORY_WORDS)
+}
 static mut FRAMEBUFFER_Y: u16 = 0;
 // Cumulative diagnostics wrap after u32::MAX; they never control rendering.
 #[no_mangle]
@@ -466,6 +607,14 @@ pub fn init(
             .checked_sub(DYNAMIC_PACKET_RESERVE + scenery_packets)
             .expect("scenery packet budget");
         SCENERY_ALLOWANCE = EXTRA_ALLOWANCE.saturating_sub(LIGHT_RESERVE);
+        EXTRA_WORD_ALLOWANCE = WORD_CAP
+            .checked_sub(MANDATORY_WORDS * scenery_packets + DYNAMIC_WORDS * DYNAMIC_PACKET_RESERVE)
+            .expect("scenery word budget");
+        SCENERY_WORD_ALLOWANCE = EXTRA_WORD_ALLOWANCE.saturating_sub(LIGHT_RESERVE * FAN_WORDS);
+        #[cfg(feature = "buf-peaks")]
+        {
+            VIEW_SCENERY_PACKETS = scenery_packets;
+        }
         if scene_changed {
             // Texture IDs, dimensions and covers are immutable within a scene
             // bank. Cache keys already include exact texture and signed spans,
@@ -1120,7 +1269,10 @@ pub fn prepare_back_prefix(camera: (i32, i32), framebuffer_y: u16, coverage: Cov
         }
         USED = 0;
         EXTRA_USED = 0;
+        EXTRA_WORDS = 0;
         KICKED = 0;
+        NEXT = WORD_CAP;
+        KICKED_AT = WORD_CAP;
         CHUNK_COUNT = 0;
         FRAMEBUFFER_Y = framebuffer_y;
         let started = psx_io::timers::counter(psx_io::timers::Timer::Timer1);
@@ -1136,7 +1288,9 @@ pub fn prepare_back_prefix(camera: (i32, i32), framebuffer_y: u16, coverage: Cov
             count,
             next,
             USED,
+            NEXT,
             EXTRA_USED,
+            EXTRA_WORDS,
             emitted,
             TILE_MAX_RANK,
             &*Scratch::tile_rows(occlusion_scratch::base()),
@@ -1227,7 +1381,7 @@ pub fn begin(room: &Room, animation_ids: &[u16], framebuffer_y: u16) -> hk_cache
     bind_animation(room, animation_ids, false)
 }
 /// The packet half of `begin`: the frame's packet pool and occlusion workspace.
-/// Prior-frame references have ended; DMA only owns PACKETS.
+/// Prior-frame references have ended; DMA only owns ARENA.
 #[inline(never)]
 pub fn begin_frame(framebuffer_y: u16) {
     unsafe {
@@ -1274,8 +1428,11 @@ pub fn begin_frame(framebuffer_y: u16) {
         Scratch::initialize_at(occlusion_scratch::base());
         USED = 0;
         KICKED = 0;
+        NEXT = WORD_CAP;
+        KICKED_AT = WORD_CAP;
         CHUNK_COUNT = 0;
         EXTRA_USED = 0;
+        EXTRA_WORDS = 0;
         FRAMEBUFFER_Y = framebuffer_y;
     }
 }
@@ -1506,7 +1663,10 @@ pub fn texture(id: usize, verts: [(i16, i16); 4], tint: (u8, u8, u8)) {
 pub fn texture_flash(id: usize, verts: [(i16, i16); 4], tint: (u8, u8, u8)) {
     unsafe {
         assert!(id < TEXTURE_COUNT);
-        if EXTRA_USED >= EXTRA_ALLOWANCE || USED + 1 >= CAP {
+        if EXTRA_USED >= EXTRA_ALLOWANCE
+            || USED + 1 >= CAP
+            || EXTRA_WORDS + PLAIN_WORDS > EXTRA_WORD_ALLOWANCE
+        {
             HK_FLASH_SKIPPED = HK_FLASH_SKIPPED.wrapping_add(1);
             return;
         }
@@ -1525,9 +1685,9 @@ pub fn texture_flash(id: usize, verts: [(i16, i16); 4], tint: (u8, u8, u8)) {
         words[2] = (words[2] & 0xffff)
             | ((Clut::new(FLASH_CLUT_X, FLASH_CLUT_Y).uv_word() as u32) << 16);
         words[4] = (words[4] & !(3 << 21)) | (1 << 21);
-        PACKETS[USED].write_plain(words);
-        USED += 1;
+        push_plain(words);
         EXTRA_USED += 1;
+        EXTRA_WORDS += PLAIN_WORDS;
         HK_FLASH_QUADS = HK_FLASH_QUADS.wrapping_add(1);
     }
 }
@@ -1546,7 +1706,10 @@ pub fn clut_word(palette: u16) -> u16 {
 #[inline(never)]
 pub fn resident_quad_flash(template: &QuadTextured, verts: [(i16, i16); 4], tint: (u8, u8, u8)) {
     unsafe {
-        if EXTRA_USED >= EXTRA_ALLOWANCE || USED + 1 >= CAP {
+        if EXTRA_USED >= EXTRA_ALLOWANCE
+            || USED + 1 >= CAP
+            || EXTRA_WORDS + PLAIN_WORDS > EXTRA_WORD_ALLOWANCE
+        {
             HK_FLASH_SKIPPED = HK_FLASH_SKIPPED.wrapping_add(1);
             return;
         }
@@ -1561,9 +1724,9 @@ pub fn resident_quad_flash(template: &QuadTextured, verts: [(i16, i16); 4], tint
         words[2] = (words[2] & 0xffff)
             | ((Clut::new(FLASH_CLUT_X, FLASH_CLUT_Y).uv_word() as u32) << 16);
         words[4] = (words[4] & !(3 << 21)) | (1 << 21);
-        PACKETS[USED].write_plain(words);
-        USED += 1;
+        push_plain(words);
         EXTRA_USED += 1;
+        EXTRA_WORDS += PLAIN_WORDS;
         HK_FLASH_QUADS = HK_FLASH_QUADS.wrapping_add(1);
     }
 }
@@ -1582,7 +1745,6 @@ pub fn texture_sub(id: usize, verts: [(i16, i16); 4], tint: (u8, u8, u8), rect: 
             record_dynamic_hidden_quad();
             return;
         }
-        assert!(USED < CAP);
         if STREAMED[id / 32] & (1 << (id % 32)) != 0 {
             animation_cache::slot(id as u16);
         }
@@ -1592,14 +1754,13 @@ pub fn texture_sub(id: usize, verts: [(i16, i16); 4], tint: (u8, u8, u8), rect: 
             ((t.uv0_clut >> 8) & 255) as u8 + rect[1],
         );
         let (r, b) = (u + rect[2] - 1, v + rect[3] - 1);
-        PACKETS[USED].write_plain(quad_words(
+        push_plain(quad_words(
             t,
             verts,
             tint,
             Some([(u, v), (r, v), (u, b), (r, b)]),
             128,
         ));
-        USED += 1;
     }
 }
 #[cfg(feature = "hero-light")]
@@ -1617,16 +1778,20 @@ pub fn light_fan(tris: &[[u32; 7]]) -> u32 {
         if tris.is_empty() {
             return 0;
         }
-        if EXTRA_USED + tris.len() > EXTRA_ALLOWANCE || USED + tris.len() >= CAP {
+        if EXTRA_USED + tris.len() > EXTRA_ALLOWANCE
+            || USED + tris.len() >= CAP
+            || EXTRA_WORDS + tris.len() * FAN_WORDS > EXTRA_WORD_ALLOWANCE
+        {
             HK_GLOW_SKIPPED = HK_GLOW_SKIPPED.wrapping_add(1);
             return 0;
         }
         for tri in tris {
-            let p = &mut PACKETS[USED];
+            let p = slot(FAN_WORDS);
             p.tag = 7 << 24;
             p.words[..7].copy_from_slice(tri);
-            USED += 1;
+            push(FAN_WORDS);
             EXTRA_USED += 1;
+            EXTRA_WORDS += FAN_WORDS;
         }
         HK_GLOW_QUADS = HK_GLOW_QUADS.wrapping_add(tris.len() as u32);
         tris.len() as u32
@@ -1646,16 +1811,20 @@ pub fn soft_fan(tris: &[[u32; 7]]) -> u32 {
         if tris.is_empty() {
             return 0;
         }
-        if EXTRA_USED + tris.len() > EXTRA_ALLOWANCE || USED + tris.len() >= CAP {
+        if EXTRA_USED + tris.len() > EXTRA_ALLOWANCE
+            || USED + tris.len() >= CAP
+            || EXTRA_WORDS + tris.len() * FAN_WORDS > EXTRA_WORD_ALLOWANCE
+        {
             HK_SOFT_FX_SKIPPED = HK_SOFT_FX_SKIPPED.wrapping_add(1);
             return 0;
         }
         for tri in tris {
-            let p = &mut PACKETS[USED];
+            let p = slot(FAN_WORDS);
             p.tag = 7 << 24;
             p.words[..7].copy_from_slice(tri);
-            USED += 1;
+            push(FAN_WORDS);
             EXTRA_USED += 1;
+            EXTRA_WORDS += FAN_WORDS;
         }
         HK_SOFT_FX_TRIS = HK_SOFT_FX_TRIS.wrapping_add(tris.len() as u32);
         tris.len() as u32
@@ -1842,7 +2011,7 @@ fn draw_scenery_xy(draw: usize, xy: [i32; 8], camera: (i32, i32)) -> u32 {
         let d = draw_record(draw);
         if STREAMED[d.texture() / 32] & (1 << (d.texture() % 32)) != 0
             || DRAW_FLAGS[draw] & EMPTY_TEXTURE != 0
-            || USED >= CAP
+            || !fits(1, PLAIN_WORDS)
         {
             return 0;
         }
@@ -1873,14 +2042,13 @@ fn draw_scenery_xy(draw: usize, xy: [i32; 8], camera: (i32, i32)) -> u32 {
             } else {
                 0
             };
-        PACKETS[USED].write_plain(quad_words(
+        push_plain(quad_words(
             &templates()[d.texture()],
             verts,
             d.tint(),
             None,
             opacity,
         ));
-        USED += 1;
         1
     }
 }
@@ -1889,9 +2057,7 @@ fn draw_scenery_xy(draw: usize, xy: [i32; 8], camera: (i32, i32)) -> u32 {
 /// hidden by an occluder, because it is drawn after them all.
 pub fn hud_quad(template: &QuadTextured, verts: [(i16, i16); 4], tint: (u8, u8, u8)) {
     unsafe {
-        assert!(USED < CAP);
-        PACKETS[USED].write_plain(quad_words(template, verts, tint, None, 128));
-        USED += 1;
+        push_plain(quad_words(template, verts, tint, None, 128));
     }
 }
 // Keep the resident counter address out of cold renderer-loop scheduling.
@@ -1915,9 +2081,7 @@ pub fn resident_quad_tinted(template: &QuadTextured, verts: [(i16, i16); 4], tin
             record_dynamic_hidden_quad();
             return;
         }
-        assert!(USED < CAP);
-        PACKETS[USED].write_plain(quad_words(template, verts, tint, None, 128));
-        USED += 1;
+        push_plain(quad_words(template, verts, tint, None, 128));
     }
 }
 /// The selected texture has baked source/lifetime alpha coverage0,1/2,1.
@@ -1934,7 +2098,6 @@ pub fn texture_material_alpha(id: usize, verts: [(i16, i16); 4], tint: (u8, u8, 
             record_dynamic_hidden_quad();
             return;
         }
-        assert!(USED < CAP);
         if STREAMED[id / 32] & (1 << (id % 32)) != 0 {
             animation_cache::slot(id as u16);
         }
@@ -1942,8 +2105,7 @@ pub fn texture_material_alpha(id: usize, verts: [(i16, i16); 4], tint: (u8, u8, 
         if material == SOURCE_ALPHA_COVERAGE {
             words[4] &= !(3 << 21);
         }
-        PACKETS[USED].write_plain(words);
-        USED += 1;
+        push_plain(words);
     }
 }
 fn quad_words(
@@ -2166,7 +2328,10 @@ pub fn scenery(camera: (i32, i32), front: bool) -> u32 {
                 }
                 *Scratch::union(scratch) = saved.union();
                 USED = prefix.packets;
+                NEXT = prefix.next_word;
+                untag_prefix();
                 EXTRA_USED = prefix.extra;
+                EXTRA_WORDS = prefix.extra_words;
                 start = prefix.next;
                 emitted = prefix.emitted;
                 TILE_MAX_RANK = prefix.max_rank;
@@ -2267,9 +2432,8 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
             if flags & LEGAL_EXTENT != 0 || scenery_geometry::legal(&v) {
                 let xy = v.map(|p| (p.0 as i16, p.1 as i16));
                 if flags & SOLID_BLACK != 0 && opacity & 255 == 128 && opacity & 256 != 0 {
-                    assert!(USED < CAP);
-                    PACKETS[USED].write_black(xy.map(vertex));
-                    USED += 1;
+                    slot(BLACK_WORDS).write_black(xy.map(vertex));
+                    push(BLACK_WORDS);
                     n += 1;
                     continue;
                 }
@@ -2399,16 +2563,17 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
                 };
                 if core_rect.is_some() || saved > 0 {
                     let extra = (pieces.len() + usize::from(core_rect.is_some())).saturating_sub(1);
-                    if extra <= SCENERY_ALLOWANCE.saturating_sub(EXTRA_USED) {
+                    let extra_words = trim_words(pieces.len(), usize::from(core_rect.is_some()));
+                    if extra <= SCENERY_ALLOWANCE.saturating_sub(EXTRA_USED)
+                        && extra_words <= SCENERY_WORD_ALLOWANCE.saturating_sub(EXTRA_WORDS)
+                    {
                         EXTRA_USED += extra;
-                        let rects = pieces.as_slice();
-                        Packet::write_scissored_all(&mut PACKETS[USED..], words, rects, FRAMEBUFFER_Y);
-                        USED += rects.len();
+                        EXTRA_WORDS += extra_words;
+                        push_scissored(words, pieces.as_slice());
                         if let Some(c) = core_rect {
                             let q = [(c[0], c[1]), (c[2], c[1]), (c[0], c[3]), (c[2], c[3])];
-                            assert!(USED < CAP);
-                            PACKETS[USED].write_black(q.map(vertex));
-                            USED += 1;
+                            slot(BLACK_WORDS).write_black(q.map(vertex));
+                            push(BLACK_WORDS);
                             HK_CORE_QUADS = HK_CORE_QUADS.wrapping_add(1);
                         }
                         if saved > 0 {
@@ -2427,11 +2592,13 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
                 }
                 if let Some(scissors) = scissors {
                     let extra = scissors.len().saturating_sub(1);
-                    if extra <= SCENERY_ALLOWANCE.saturating_sub(EXTRA_USED) {
+                    let extra_words = trim_words(scissors.len(), 0);
+                    if extra <= SCENERY_ALLOWANCE.saturating_sub(EXTRA_USED)
+                        && extra_words <= SCENERY_WORD_ALLOWANCE.saturating_sub(EXTRA_WORDS)
+                    {
                         EXTRA_USED += extra;
-                        let rects = scissors.as_slice();
-                        Packet::write_scissored_all(&mut PACKETS[USED..], words, rects, FRAMEBUFFER_Y);
-                        USED += rects.len();
+                        EXTRA_WORDS += extra_words;
+                        push_scissored(words, scissors.as_slice());
                         HK_SCISSOR_QUADS = HK_SCISSOR_QUADS.wrapping_add(scissors.len() as u32);
                         HK_SCISSOR_SAVED_PIXELS =
                             HK_SCISSOR_SAVED_PIXELS.wrapping_add(scissors.saved_pixels());
@@ -2440,9 +2607,8 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
                     }
                     HK_SCISSOR_CAPACITY_FALLBACKS = HK_SCISSOR_CAPACITY_FALLBACKS.wrapping_add(1);
                 }
-                assert!(USED < CAP);
-                PACKETS[USED].write_plain(words);
-                USED += 1;
+                slot(PLAIN_WORDS).write_plain(words);
+                push(PLAIN_WORDS);
                 n += 1;
             } else {
                 // Oversized repair retains its existing packet construction.
@@ -2551,9 +2717,8 @@ unsafe fn ramp_band(d: &Draw, factor: u32, v: [(i32, i32); 4]) -> u32 {
     let mid = (a0 + a1) >> 1;
     let n = if mid >= RAMP_FLAT {
         let quad = [(left, top), (right, top), (left, bottom), (right, bottom)];
-        assert!(USED < CAP);
-        PACKETS[USED].write_flat(ramp_mix(false, 255, [0; 3], tint), quad.map(|p| vertex((p.0 as i16, p.1 as i16))));
-        USED += 1;
+        slot(BLACK_WORDS).write_flat(ramp_mix(false, 255, [0; 3], tint), quad.map(|p| vertex((p.0 as i16, p.1 as i16))));
+        push(BLACK_WORDS);
         1
     } else {
         let (e0, e1) = if y0 <= y1 { (top, bottom) } else { (bottom, top) };
@@ -2589,11 +2754,12 @@ unsafe fn ramp_band(d: &Draw, factor: u32, v: [(i32, i32); 4]) -> u32 {
             passes[n] = (mode(0), [ramp_mix(true, 2 * l0, s0, tint), ramp_mix(true, 2 * l1, s1, tint)]);
             n += 1;
         }
-        assert!(USED + n <= CAP);
         let restore = gp0::draw_mode(0, 0, 0, 0, false, true);
         for (i, &(m, colours)) in passes[..n].iter().enumerate() {
-            PACKETS[USED].write_ramp(m, colours, quad, (i + 1 == n).then_some(restore));
-            USED += 1;
+            let last = i + 1 == n;
+            let words = if last { RAMP_WORDS + 1 } else { RAMP_WORDS };
+            slot(words).write_ramp(m, colours, quad, last.then_some(restore));
+            push(words);
         }
         n as u32
     };
@@ -2703,11 +2869,13 @@ fn repair(
                 // Mandatory repair children were reserved by the cooker.
                 // Only final extra scissors consume the shared optional reserve.
                 let extra = chosen.len().saturating_sub(1);
-                if extra <= SCENERY_ALLOWANCE.saturating_sub(EXTRA_USED) {
+                let extra_words = trim_words(chosen.len(), 0);
+                if extra <= SCENERY_ALLOWANCE.saturating_sub(EXTRA_USED)
+                    && extra_words <= SCENERY_WORD_ALLOWANCE.saturating_sub(EXTRA_WORDS)
+                {
                     EXTRA_USED += extra;
-                    let rects = chosen.as_slice();
-                    Packet::write_scissored_all(&mut PACKETS[USED..], words, rects, FRAMEBUFFER_Y);
-                    USED += rects.len();
+                    EXTRA_WORDS += extra_words;
+                    push_scissored(words, chosen.as_slice());
                     emitted += chosen.len() as u32;
                     HK_REPAIR_OCCLUSION_QUADS = HK_REPAIR_OCCLUSION_QUADS.wrapping_add(1);
                     HK_REPAIR_OCCLUSION_SAVED_PIXELS =
@@ -2716,9 +2884,8 @@ fn repair(
                 }
                 HK_SCISSOR_CAPACITY_FALLBACKS = HK_SCISSOR_CAPACITY_FALLBACKS.wrapping_add(1);
             }
-            assert!(USED < CAP);
-            PACKETS[USED].write_plain(words);
-            USED += 1;
+            slot(PLAIN_WORDS).write_plain(words);
+            push(PLAIN_WORDS);
             emitted += 1;
         }
         HK_SCENERY_REPAIRS = HK_SCENERY_REPAIRS.wrapping_add(1);
@@ -2740,10 +2907,7 @@ pub fn kick_ready() {
         }
         let ot = &mut CHUNK_OTS[CHUNK_COUNT];
         ot.clear();
-        for i in (KICKED..USED).rev() {
-            let words = PACKETS[i].word_count();
-            crate::display::ot_add(ot, 0, &mut PACKETS[i], words);
-        }
+        link_since_kick(ot);
         crate::presentation::submit_more(ot.submit_head());
         if CHUNK_COUNT == 0 {
             HK_FRAME_FIRST_KICK_LINES = frame_lines();
@@ -2804,14 +2968,29 @@ pub fn submit(
         // panel text, so the spell's message shows on black.
         crate::shaman::append(ot);
         crate::hud::append(ot, health, max_health, soul, max_soul, paused, blue_health);
-        for i in (KICKED..USED).rev() {
-            if i & 31 == 0 {
-                crate::input::checkpoint_scratch();
-            }
-            let words = PACKETS[i].word_count();
-            crate::display::ot_add(ot, 0, &mut PACKETS[i], words);
-        }
+        // One pass of sixteen instructions a packet: the whole final list is a fraction of a
+        // millisecond, so one input checkpoint replaces the one every 32 packets a slower link took.
+        crate::input::checkpoint_scratch();
+        link_since_kick(ot);
         KICKED = USED;
+        #[cfg(feature = "buf-peaks")]
+        {
+            let words = (WORD_CAP - NEXT) as u32;
+            // The arena this frame would have needed for the bound to leave it the optional
+            // words it spent: the view's mandatory and dynamic bound plus those words.
+            let need = (MANDATORY_WORDS * VIEW_SCENERY_PACKETS
+                + DYNAMIC_WORDS * DYNAMIC_PACKET_RESERVE
+                + EXTRA_WORDS) as u32;
+            let s = &mut *(&raw mut HK_PACKET_STATS);
+            s[0] = USED as u32;
+            s[1] = words;
+            s[2] = EXTRA_USED as u32;
+            s[3] = s[3].max(USED as u32);
+            s[4] = s[4].max(words);
+            s[5] = s[5].max(EXTRA_USED as u32);
+            s[6] = EXTRA_WORDS as u32;
+            s[7] = s[7].max(need);
+        }
     }
     crate::input::checkpoint_scratch();
 }

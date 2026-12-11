@@ -9,7 +9,9 @@ pub struct Prefix {
     state: [u32; SNAPSHOT_CAPACITY],
     pub next: usize,
     pub packets: usize,
+    pub next_word: usize,
     pub extra: usize,
+    pub extra_words: usize,
     pub emitted: u32,
     pub max_rank: u16,
     pub rows: [u32; 15],
@@ -24,7 +26,9 @@ impl Prefix {
             state: [0; SNAPSHOT_CAPACITY],
             next: 0,
             packets: 0,
+            next_word: 0,
             extra: 0,
+            extra_words: 0,
             emitted: 0,
             max_rank: 0,
             rows: [0; 15],
@@ -52,7 +56,9 @@ impl Prefix {
         count: usize,
         next: usize,
         packets: usize,
+        next_word: usize,
         extra: usize,
+        extra_words: usize,
         emitted: u32,
         max_rank: u16,
         rows: &[u32; 15],
@@ -63,7 +69,9 @@ impl Prefix {
         self.count = count as u16;
         self.next = next;
         self.packets = packets;
+        self.next_word = next_word;
         self.extra = extra;
+        self.extra_words = extra_words;
         self.emitted = emitted;
         self.max_rank = max_rank;
         self.rows.copy_from_slice(rows);
@@ -78,12 +86,12 @@ mod tests {
         let mut p = Prefix::new();
         assert!(!p.matches((0, 0), 0));
         p.state_mut()[..3].copy_from_slice(&[3, 5, 7]);
-        p.save((123, -456), 240, 3, 17, 31, 9, 31, 1042, &[0x12345; 15]);
+        p.save((123, -456), 240, 3, 17, 31, 777, 9, 101, 31, 1042, &[0x12345; 15]);
         assert!(p.matches((123, -456), 240));
         assert_eq!(p.state(), &[3, 5, 7]);
         assert_eq!(
-            (p.next, p.packets, p.extra, p.emitted, p.max_rank),
-            (17, 31, 9, 31, 1042)
+            (p.next, p.packets, p.next_word, p.extra, p.extra_words, p.emitted, p.max_rank),
+            (17, 31, 777, 9, 101, 31, 1042)
         );
         assert_eq!(p.rows, [0x12345; 15]);
         assert!(!p.matches((124, -456), 240));
@@ -91,7 +99,7 @@ mod tests {
         assert!(!p.matches((123, -456), 0));
         p.invalidate();
         assert!(!p.matches((123, -456), 240));
-        p.save((0, 0), 0, 0, 480, 80, 4, 80, 0, &[0; 15]);
+        p.save((0, 0), 0, 0, 480, 80, 0, 4, 40, 80, 0, &[0; 15]);
         assert!(p.matches((0, 0), 0));
         assert!(p.state().is_empty());
         let _ = p.state_mut();
@@ -119,6 +127,8 @@ mod tests {
                 0,
                 stop,
                 words.len(),
+                0,
+                0,
                 0,
                 words.len() as u32,
                 1,
