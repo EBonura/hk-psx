@@ -22,6 +22,8 @@ impl Bank {
     /// The sprite `clip` shows `tick` 60 Hz ticks after it started, with the
     /// guest's usual loop / loop-section / once rules. None for a clip cooked
     /// with no frames (the Mawlek's `Dummy Blank`), which draws nothing.
+    /// Out of line: inlined, it was copied once per boss into `prepare_draws` (about 2 KB), for a call per boss frame.
+    #[inline(never)]
     pub fn frame(&self, clip: usize, tick: u32) -> Option<usize> {
         let (first, count, fps, wrap, loop_start) = self.clips[clip];
         if count == 0 {
