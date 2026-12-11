@@ -46,7 +46,7 @@ fn main() {
 /// portraits, the quick map's second page), in `unpack.rs`'s format (host/ability_art.py `packbits`): a token below 0x80 is a literal of
 /// token + 1 bytes, from 0x80 a run of (token & 0x7f) + 2 copies of the next byte. Each tile is coded on its
 /// own, so `unpack::upload` streams one straight into the GPU. Raw, the three were 52 KB of resident data;
-/// coded about 33 KB (dev 8 MiB fit, 12-05). Writes `$OUT_DIR/linked_art.rs`.
+/// coded about 33 KB with a greedy parse (dev 8 MiB fit, 12-05), less with the shortest one. Writes `$OUT_DIR/linked_art.rs`.
 fn code_linked_art() {
     let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data");
     let dialogue_table = data.join("dialogue_art.rs");
@@ -135,26 +135,46 @@ fn emit(out: &mut String, name: &str, raw: &[u8], tiles: &[(usize, usize)]) {
     ));
 }
 
-/// host/ability_art.py `packbits`, byte for byte.
+/// host/ability_art.py `packbits`, byte for byte: the tokens are chosen for the fewest coded bytes (a
+/// shortest path over the tile's positions), the same format and decoder as a greedy coder.
 fn packbits(data: &[u8]) -> Vec<u8> {
-    let (mut out, mut i, n) = (Vec::new(), 0, data.len());
-    while i < n {
-        let mut j = i;
-        while j + 1 < n && data[j + 1] == data[i] && j - i < 128 {
-            j += 1;
+    let n = data.len();
+    // run[i]: how many bytes from i equal data[i].
+    let mut run = vec![1usize; n];
+    for i in (0..n.saturating_sub(1)).rev() {
+        if data[i] == data[i + 1] {
+            run[i] = run[i + 1] + 1;
         }
-        if j > i {
-            out.extend([0x80 | (j - i - 1) as u8, data[i]]);
-            i = j + 1;
-            continue;
-        }
-        let mut k = i;
-        while k < n && k - i < 128 && !(k + 1 < n && data[k] == data[k + 1]) {
-            k += 1;
-        }
-        out.push((k - i - 1) as u8);
-        out.extend(&data[i..k]);
-        i = k;
     }
+    // cost[i]: the fewest bytes that code data[i..]; reach[i] = i + cost[i], whose window minimum
+    // prices a literal; step[i] > 0 is a literal of that many bytes, < 0 a run of minus that many.
+    let (mut cost, mut reach, mut step) = (vec![0usize; n + 1], vec![n; n + 1], vec![0isize; n]);
+    for i in (0..n).rev() {
+        let far = n.min(i + 128);
+        let j = (i + 1..=far).min_by_key(|&j| reach[j]).expect("a literal ends past i");
+        let (mut best, mut how) = (1 + reach[j] - i, (j - i) as isize);
+        if run[i] >= 2 {
+            let last = i + run[i].min(129);
+            let j = (i + 2..=last).min_by_key(|&j| cost[j]).expect("a run ends past i + 1");
+            if 2 + cost[j] < best {
+                (best, how) = (2 + cost[j], i as isize - j as isize);
+            }
+        }
+        (cost[i], reach[i], step[i]) = (best, i + best, how);
+    }
+    let (mut out, mut i) = (Vec::with_capacity(cost[0]), 0);
+    while i < n {
+        if step[i] > 0 {
+            let len = step[i] as usize;
+            out.push((len - 1) as u8);
+            out.extend(&data[i..i + len]);
+            i += len;
+        } else {
+            let len = (-step[i]) as usize;
+            out.extend([0x80 | (len - 2) as u8, data[i]]);
+            i += len;
+        }
+    }
+    assert_eq!(out.len(), cost[0], "packbits parse");
     out
 }
