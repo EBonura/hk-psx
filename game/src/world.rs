@@ -256,6 +256,21 @@ pub fn grass<'a>(region: meta::Region<'a>) -> impl Iterator<Item = Patch> + 'a {
 pub fn region_grass(region: &Region) -> impl Iterator<Item = Patch> {
     bank_region(region).into_iter().flat_map(grass)
 }
+/// A catalogue region's actor list: the bank's first region, which stores each
+/// actor placement of the scene once, and the u16 object indices into it that
+/// the region's statics object spans, in listing order (tools/world_metadata.py).
+#[inline(never)]
+fn actor_list(region: &Region) -> Option<(meta::Region<'static>, meta::Indices<'static>)> {
+    let own = bank_region(region)?;
+    let statics = own.objects().flatten().find(|o| o.kind() == KIND_REGION_STATICS)?;
+    Some((admitted_bank()?.region(0)?, statics.actor_list()))
+}
+/// The placements `actor_list` names.
+fn listed_actors(region: &Region) -> impl Iterator<Item = meta::Object<'static>> {
+    actor_list(region)
+        .into_iter()
+        .flat_map(|(table, list)| list.filter_map(move |local| table.object(local as usize)))
+}
 /// Supported actor placements of a catalogue region, each with the
 /// `SCENE_ACTORS[scene]` type it places. The type is linked once per scene and
 /// the placement comes out of the bank object, so a scene pays for the enemy
@@ -264,21 +279,18 @@ pub fn region_actors(
     region: &Region,
 ) -> impl Iterator<Item = (hk_sim::ActorPlacement, &'static hk_sim::ActorSpec)> {
     let specs: &'static [hk_sim::ActorSpec] = scene_specs(region.scene);
-    bank_region(region)
-        .into_iter()
-        .flat_map(|bank| bank.objects().flatten())
+    listed_actors(region)
         .filter(|o| o.kind() == KIND_ACTOR && o.flags() & 64 != 0)
         .map(move |o| (actor_placement(&o), &specs[(o.extra(0) & 0xff) as usize]))
 }
-/// `region_actors` with each placement's object index in its bank region,
-/// which `region_actor` reads back without a scan.
+/// `region_actors` with each placement's position in the region's actor
+/// list, which `region_actor` reads back.
 pub fn region_actors_indexed(
     region: &Region,
 ) -> impl Iterator<Item = (usize, hk_sim::ActorPlacement, &'static hk_sim::ActorSpec)> {
     let specs: &'static [hk_sim::ActorSpec] = scene_specs(region.scene);
-    bank_region(region)
-        .into_iter()
-        .flat_map(|bank| (0..bank.object_count()).filter_map(move |i| Some((i, bank.object(i)?))))
+    listed_actors(region)
+        .enumerate()
         .filter(|(_, o)| o.kind() == KIND_ACTOR && o.flags() & 64 != 0)
         .map(move |(i, o)| (i, actor_placement(&o), &specs[(o.extra(0) & 0xff) as usize]))
 }
@@ -299,7 +311,8 @@ pub fn region_actor(
     region: &Region,
     index: usize,
 ) -> Option<(hk_sim::ActorPlacement, &'static hk_sim::ActorSpec)> {
-    let o = bank_region(region)?.object(index)?;
+    let (table, mut list) = actor_list(region)?;
+    let o = table.object(list.nth(index)? as usize)?;
     (o.kind() == KIND_ACTOR && o.flags() & 64 != 0).then(|| {
         (
             actor_placement(&o),
@@ -307,9 +320,9 @@ pub fn region_actor(
         )
     })
 }
-/// Upper bound for placement indices, including the scenery between actors.
+/// Upper bound for placement indices: the length of the region's actor list.
 pub fn region_actor_count(region: &Region) -> usize {
-    bank_region(region).map_or(0, |bank| bank.object_count())
+    actor_list(region).map_or(0, |(_, list)| list.count())
 }
 /// What a table built from `region_actors` is valid for: the catalogue
 /// region, whose bank bytes are the same every time its scene is admitted.

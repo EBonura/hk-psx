@@ -45,7 +45,8 @@ def memory_budget(link_map,exe,arena_bytes,coverage_bytes=0):
     arenas=re.search(r'^([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+1\s+hk_psx::disc::BUFFERS$',text,re.M)
     if not arenas:raise ValueError('Cannot verify linked room arenas')
     arena_start,arena_total=int(arenas[1],16),int(arenas[2],16)
-    if arena_bytes<=0 or not arena_total or arena_total%arena_bytes or not bss<=arena_start<arena_start+arena_total<=static_end:
+    # The linked arena is the scenes' need or more: staging room past it, or the intro player's floor (disc.rs).
+    if arena_bytes<=0 or arena_total<arena_bytes or not bss<=arena_start<arena_start+arena_total<=static_end:
         raise ValueError('Invalid linked room arena allocation')
     high_coverage=re.search(r'\bHK_COVERAGE_BUFFER = (0x[0-9a-fA-F]+)',text)
     if coverage_bytes and high_coverage:

@@ -25,7 +25,8 @@ pub const KIND_BREAKABLE: u16 = 1;
 pub const KIND_GRASS: u16 = 2;
 pub const KIND_HAZARD: u16 = 3;
 pub const KIND_CHECKPOINT: u16 = 4;
-/// One enemy placement. Flag 32 marks any recorded actor; flag 64 means the
+/// One enemy placement, stored once per scene in the bank's first region and
+/// listed by the regions that hold it (`KIND_REGION_STATICS`). Flag 32 marks any recorded actor; flag 64 means the
 /// guest has a controller for it, and then the object carries the whole
 /// placement, because `SCENE_ACTORS[scene]` is a catalogue of enemy *types*
 /// shared by every placement of one: payload word 0 is the index into it,
@@ -42,6 +43,8 @@ pub const KIND_REMOTE_MASK: u16 = 7;
 /// One per region: interleaved (controller, draw) reveal binding pairs.
 pub const KIND_REVEAL_BINDINGS: u16 = 8;
 /// One per region: variant catalogue indices (debris, particle bank, impact).
+/// Its `state` spans the region's actor list in the index section: object
+/// indices of `KIND_ACTOR` placements in the first region (`Object::actor_list`).
 pub const KIND_REGION_STATICS: u16 = 9;
 /// Static NailSlash target: polygons, flag 1 = horizontal and up slashes too,
 /// state = owning breakable id or 0xFFFFFFFF.
@@ -310,6 +313,18 @@ impl<'a> WorldMeta<'a> {
                 }
                 if used != count {
                     return Err(Error::Reference);
+                }
+            }
+            if object.kind() == KIND_REGION_STATICS {
+                // The actor list names placements of the first region's table.
+                let value = object.state_id();
+                self.span(4, (value & 0xFFFF) as usize, (value >> 16) as usize)?;
+                let table = self.region(0).ok_or(Error::Reference)?;
+                for local in object.actor_list() {
+                    let actor = table.object(local as usize).ok_or(Error::Reference)?;
+                    if actor.kind() != KIND_ACTOR {
+                        return Err(Error::Reference);
+                    }
                 }
             }
             if object.kind() == KIND_FRAGMENT_FRAMES && object.index_span(0).1 % 2 != 0 {
@@ -586,6 +601,17 @@ impl<'a> Object<'a> {
             meta: self.meta,
             at: first,
             end: first + count,
+        }
+    }
+    /// A `KIND_REGION_STATICS` object's actor list: the u16 list its `state`
+    /// spans, object indices into the first region; admission checked them.
+    pub fn actor_list(&self) -> Indices<'a> {
+        let value = self.state_id();
+        Indices {
+            meta: self.meta,
+            first: (value & 0xFFFF) as usize,
+            index: 0,
+            count: (value >> 16) as usize,
         }
     }
     /// The u16 list a payload word spans; admission checked the span.

@@ -206,7 +206,7 @@ fn header_rejects_wrong_owners_limits_offsets_padding_alignment_and_truncation()
     .is_err());
 }
 #[test]
-fn certificates_require_nonempty_shapes_canonical_word_offsets_and_zero_unused_bits() {
+fn certificates_require_nonempty_shapes_in_table_offsets_and_zero_unused_bits() {
     let b = fixture();
     for section in [0, 3] {
         for field in [4, 6] {
@@ -214,7 +214,7 @@ fn certificates_require_nonempty_shapes_canonical_word_offsets_and_zero_unused_b
             half(&mut bad, offset(&b, section) + field, 0);
             rejected(&bad);
         }
-        for start in [1, 32, u32::MAX] {
+        for start in [91, u32::MAX] {
             let mut bad = b.clone();
             put(&mut bad, offset(&b, section) + 8, start);
             rejected(&bad);
@@ -230,7 +230,6 @@ fn certificates_require_nonempty_shapes_canonical_word_offsets_and_zero_unused_b
         rejected(&bad);
     }
     for (p, n) in [
-        (offset(&b, 1), 64),
         (offset(&b, 1) + 8, 2),
         (offset(&b, 4), 4),
     ] {
@@ -341,4 +340,13 @@ fn no_certificates_is_a_valid_explicit_owner_with_a_full_no_certificate_pool_map
     let v = CoverageView::parse(&b, OWNER).unwrap();
     assert!(v.tile_certs().is_empty() && v.groups().is_empty());
     assert_eq!(v.pool_map(), &[NO_CERT; 3]);
+}
+#[test]
+fn certificates_may_share_bits_inside_the_table() {
+    let b = fixture();
+    // The first certificate reads six bits of the second one's run of ones.
+    let mut shared = b.clone();
+    put(&mut shared, offset(&b, 0) + 8, 33);
+    let v = CoverageView::parse(&shared, OWNER).unwrap();
+    assert_eq!(v.tile_certs()[0].offset, 33);
 }

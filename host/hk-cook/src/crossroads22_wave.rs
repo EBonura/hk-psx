@@ -5,7 +5,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -379,47 +379,137 @@ fn replace_actors(raw: &[u8], actors: &[[u8; 48]], binding: [u8; 32]) -> Result<
     if sections[0].len() / 76 != word(raw, 48)? as usize {
         return Err("region count mismatch".into());
     }
+    // The scene's placements ride once in the first region; each region lists
+    // the ones it holds through its statics object's `state`, a span of the u16
+    // index section (tools/world_metadata.py). The arena's forty replace the
+    // table's actors by source id, the ones it lacks join the table at the
+    // first region's end, and every region lists all forty: its own in their
+    // listed order, then the others in placement order.
+    let kind = |object: &[u8]| u16::from_le_bytes([object[8], object[9]]);
+    let span = |value: u32| ((value & 0xFFFF) as usize, (value >> 16) as usize);
+    let index_at = |section: &[u8], i: usize| -> Result<usize> {
+        let at = i.checked_mul(2).ok_or("index offset")?;
+        let b = section.get(at..at + 2).ok_or("index span outside the index section")?;
+        Ok(u16::from_le_bytes([b[0], b[1]]) as usize)
+    };
     let old_objects = std::mem::take(&mut sections[1]);
-    let mut objects = Vec::new();
-    for region in sections[0].chunks_exact_mut(76) {
+    let mut indices = std::mem::take(&mut sections[4]);
+    let regions = sections[0].len() / 76;
+    let region_span = |region: &[u8]| -> Result<(usize, usize)> {
         let first = word(region, 60)? as usize;
         let count = word(region, 64)? as usize;
         let end = first.checked_add(count).ok_or("object count overflow")?;
-        let original = old_objects
-            .get(
-                first.checked_mul(48).ok_or("object offset")?
-                    ..end.checked_mul(48).ok_or("object end")?,
-            )
-            .ok_or("region object span invalid")?;
+        if end.checked_mul(48).ok_or("object end")? > old_objects.len() {
+            return Err("region object span invalid".into());
+        }
+        Ok((first, count))
+    };
+    if regions == 0 {
+        return Err("arena metadata has no region".into());
+    }
+    let (first0, count0) = region_span(&sections[0][..76])?;
+    // Old first-region object index of each table actor -> its source id.
+    let mut table_ids = HashMap::new();
+    for local in 0..count0 {
+        let object = &old_objects[(first0 + local) * 48..(first0 + local + 1) * 48];
+        if kind(object) == 5 {
+            let id = word(object, 0)?;
+            if !actors.iter().any(|a| word(&a[..], 0).ok() == Some(id)) {
+                return Err("ordinary metadata contains an unbound arena actor".into());
+            }
+            if table_ids.values().any(|&v| v == id) {
+                return Err("duplicate actor in the placement table".into());
+            }
+            table_ids.insert(local, id);
+        }
+    }
+    // Each region's listed ids, before the rewrite.
+    let mut listed = Vec::new();
+    for region in sections[0].chunks_exact(76) {
+        let (first, count) = region_span(region)?;
+        let statics = (first..first + count)
+            .map(|i| &old_objects[i * 48..(i + 1) * 48])
+            .find(|object| kind(object) == 9)
+            .ok_or("arena region without its statics object")?;
+        let (at, n) = span(word(statics, 4)?);
+        let mut ids = Vec::new();
+        for i in at..at + n {
+            let local = index_at(&indices, i)?;
+            let id = *table_ids.get(&local).ok_or("actor list names no table actor")?;
+            if ids.contains(&id) {
+                return Err("duplicate actor in region".into());
+            }
+            ids.push(id);
+        }
+        listed.push(ids);
+    }
+    let mut objects = Vec::new();
+    let mut table = HashMap::new();
+    let mut lists: HashMap<Vec<u16>, u32> = HashMap::new();
+    for (r, region) in sections[0].chunks_exact_mut(76).enumerate() {
+        let (first, count) = (word(region, 60)? as usize, word(region, 64)? as usize);
         let start = objects.len() / 48;
-        let mut present = HashSet::new();
-        for object in original.chunks_exact(48) {
-            if u16::from_le_bytes([object[8], object[9]]) == 5 {
-                let id = word(object, 0)?;
-                let replacement = actors
-                    .iter()
-                    .find(|a| word(&a[..], 0).ok() == Some(id))
-                    .ok_or("ordinary metadata contains an unbound arena actor")?;
-                if !present.insert(id) {
-                    return Err("duplicate actor in region".into());
+        for local in 0..count {
+            let object = &old_objects[(first + local) * 48..(first + local + 1) * 48];
+            match table_ids.get(&local).filter(|_| r == 0) {
+                Some(&id) => {
+                    let replacement = actors
+                        .iter()
+                        .find(|a| word(&a[..], 0).ok() == Some(id))
+                        .ok_or("ordinary metadata contains an unbound arena actor")?;
+                    table.insert(id, local);
+                    objects.extend(replacement);
                 }
-                objects.extend(replacement);
-            } else {
-                objects.extend(object);
+                None => objects.extend(object),
             }
         }
+        if r == 0 {
+            for actor in actors {
+                let id = word(&actor[..], 0)?;
+                if let std::collections::hash_map::Entry::Vacant(slot) = table.entry(id) {
+                    slot.insert(objects.len() / 48 - start);
+                    objects.extend(actor);
+                }
+            }
+        }
+        let mut ids = listed[r].clone();
         for actor in actors {
-            if present.insert(word(&actor[..], 0)?) {
-                objects.extend(actor);
+            let id = word(&actor[..], 0)?;
+            if !ids.contains(&id) {
+                ids.push(id);
             }
         }
-        if present.len() != 40 {
+        if ids.len() != 40 {
             return Err("arena region lost actors".into());
         }
+        let values = ids
+            .iter()
+            .map(|id| u16::try_from(table[id]))
+            .collect::<std::result::Result<Vec<u16>, _>>()?;
+        let packed = match lists.get(&values) {
+            Some(&packed) => packed,
+            None => {
+                let next = u32::try_from(indices.len() / 2)?;
+                if next > 0xFFFF {
+                    return Err("actor list outside the u16 span".into());
+                }
+                for value in &values {
+                    indices.extend(value.to_le_bytes());
+                }
+                let packed = next | (values.len() as u32) << 16;
+                lists.insert(values, packed);
+                packed
+            }
+        };
+        let statics = (start..objects.len() / 48)
+            .find(|&i| kind(&objects[i * 48..(i + 1) * 48]) == 9)
+            .ok_or("arena region without its statics object")?;
+        put(&mut objects[statics * 48..(statics + 1) * 48], 4, packed);
         put(region, 60, u32::try_from(start)?);
         put(region, 64, u32::try_from(objects.len() / 48 - start)?);
     }
     sections[1] = objects;
+    sections[4] = indices;
     let mut output = raw.get(..160).ok_or("metadata header truncated")?.to_vec();
     output[16..48].copy_from_slice(&binding);
     for (i, section) in sections.iter().enumerate() {
@@ -586,14 +676,17 @@ pub fn finish(root: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// One region: a scenery record, the old actor 100 (the first region's
+    /// placement table), the statics object whose `state` spans the region's
+    /// actor list, and that one-entry list (object index 1).
     fn fixture() -> (Vec<u8>, Vec<[u8; 48]>) {
-        let mut raw = vec![0; 160 + 76 + 96];
+        let mut raw = vec![0; 160 + 76 + 3 * 48 + 4];
         raw[..8].copy_from_slice(b"HKWMTA01");
         put(&mut raw, 8, 21);
         put(&mut raw, 48, 1);
         put(&mut raw, 60, 5);
         let mut offset = 160;
-        for (i, (count, stride)) in [(1, 76), (2, 48), (0, 8), (0, 8), (0, 2)]
+        for (i, (count, stride)) in [(1, 76), (3, 48), (0, 8), (0, 8), (1, 2)]
             .into_iter()
             .enumerate()
         {
@@ -605,12 +698,15 @@ mod tests {
         let len = raw.len() as u32;
         put(&mut raw, 52, len);
         put(&mut raw, 160, 123);
-        put(&mut raw, 224, 2);
+        put(&mut raw, 224, 3);
         // A scenery record stays byte-for-byte intact before the old actor.
         put(&mut raw, 236, 17);
         raw[244..246].copy_from_slice(&1u16.to_le_bytes());
         put(&mut raw, 284, 100);
         raw[292..294].copy_from_slice(&5u16.to_le_bytes());
+        put(&mut raw, 336, 1 << 16);
+        raw[340..342].copy_from_slice(&9u16.to_le_bytes());
+        raw[380..382].copy_from_slice(&1u16.to_le_bytes());
         let actors = (100..140)
             .map(|id| {
                 let mut a = [0; 48];
@@ -624,35 +720,36 @@ mod tests {
     }
 
     #[test]
-    fn every_room_keeps_scenery_and_all_forty_actor_identities() {
+    fn every_room_keeps_scenery_and_lists_all_forty_actor_identities() {
         let (raw, actors) = fixture();
         let out = replace_actors(&raw, &actors, [42; 32]).unwrap();
         assert_eq!(&out[16..48], &[42; 32]);
-        assert_eq!(word(&out, 80).unwrap(), 41);
+        assert_eq!(word(&out, 80).unwrap(), 42);
+        assert_eq!(word(&out, 160 + 64).unwrap(), 42);
         let first = word(&out, 76).unwrap() as usize;
-        assert_eq!(&out[first..first + 48], &raw[236..284]);
-        assert_eq!(word(&out, 160 + 64).unwrap(), 41);
-        let ids = out[first + 48..first + 41 * 48]
-            .chunks_exact(48)
-            .map(|a| word(a, 0).unwrap())
+        let object = |i: usize| &out[first + i * 48..first + (i + 1) * 48];
+        assert_eq!(object(0), &raw[236..284]);
+        // The statics object keeps its place and spans the new list.
+        assert_eq!(u16::from_le_bytes([object(2)[8], object(2)[9]]), 9);
+        let state = word(object(2), 4).unwrap() as usize;
+        let (at, count) = (state & 0xFFFF, state >> 16);
+        assert_eq!(count, 40);
+        let index = word(&out, 64 + 4 * 12).unwrap() as usize;
+        let ids = (at..at + count)
+            .map(|i| u16::from_le_bytes([out[index + i * 2], out[index + i * 2 + 1]]) as usize)
+            .map(|local| word(object(local), 0).unwrap())
             .collect::<Vec<_>>();
         assert_eq!(ids, (100..140).collect::<Vec<_>>());
     }
 
     #[test]
     fn an_odd_index_list_still_ends_on_a_word_boundary() {
-        let (mut raw, actors) = fixture();
-        let index_offset = raw.len() as u32;
-        raw.extend_from_slice(&[7, 0, 0, 0]);
-        put(&mut raw, 64 + 4 * 12, index_offset);
-        put(&mut raw, 68 + 4 * 12, 1);
-        let len = raw.len() as u32;
-        put(&mut raw, 52, len);
+        let (raw, actors) = fixture();
         let out = replace_actors(&raw, &actors, [0; 32]).unwrap();
+        // One old entry and the forty-entry list: 41 halfwords.
+        assert_eq!(word(&out, 68 + 4 * 12).unwrap(), 41);
         assert_eq!(out.len() % 4, 0);
         assert_eq!(word(&out, 52).unwrap() as usize, out.len());
-        let at = word(&out, 64 + 4 * 12).unwrap() as usize;
-        assert_eq!(&out[at..at + 2], &[7, 0]);
     }
 
     #[test]
