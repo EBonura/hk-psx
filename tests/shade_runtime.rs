@@ -3,3 +3,4 @@
 pub mod disc{pub const SCENE_TEXTURE_CAPACITY:usize=1152;}
 pub const KNIGHT_SCALE:i32=0;
 #[path="../game/src/shade.rs"]pub mod shade;
+#[path="../game/src/unpack.rs"]pub mod unpack;
