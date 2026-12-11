@@ -278,7 +278,7 @@ fn apply_reveal_masks(state: &reveal_masks::State, region: &world::Region) {
         HK_REVEAL_MASKS_VISIBLE = counts.visible;
     }
 }
-/// Frames an ability pose was due and its pack (`art_move`, `art_late`, or `art_spell`'s stand-ins) was not
+/// Frames an ability pose was due and its pack (`art_fx`, `art_late`, or `art_spell`'s stand-ins) was not
 /// resident, so the Knight kept his ordinary pose, for the route pins (none expected).
 #[no_mangle]
 pub static mut HK_POSE_ART_LATE: u32 = 0;

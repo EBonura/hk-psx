@@ -194,7 +194,7 @@ impl Game {
             }
         }
     }
-    /// Carry the ability art (`art_move` and `art_fx` for the movement abilities' poses and effects, `art_fx_spell`
+    /// Carry the ability art (`art_fx` for the movement abilities' poses and effects, `art_fx_spell`
     /// for Vengeful Spirit, `art_spell` for Desolate Dive and Howling Wraiths, their poses included, `art_late` for
     /// the Dream Nail's and the Crystal Heart's poses) into the scene
     /// while the Knight owns an ability that draws one, so every gate reads them
@@ -207,19 +207,15 @@ impl Game {
     pub fn carry_ability_art(&self, current: usize) {
         static mut ASKED: (usize, u8) = (usize::MAX, 0);
         let here = crate::disc::manifest_index(current);
-        // In host/code_modules.py `OPTIONAL` order, which is the order they are granted in: the movement poses
-        // (`art_move`) before their effects, so a room with room for one of the two keeps the Knight's own body.
-        let moving = u8::from(ability_fx::wants_move(&self.player));
-        let wants = moving
-            | moving << 1
-            | u8::from(ability_fx::wants_spell(self.cast.has_fireball)) << 2
-            | u8::from(ability_fx::wants_quake_scream(&self.cast)) << 3
+        let wants = u8::from(ability_fx::wants_move(&self.player))
+            | u8::from(ability_fx::wants_spell(self.cast.has_fireball)) << 1
+            | u8::from(ability_fx::wants_quake_scream(&self.cast)) << 2
             // Thorns of Agony worn: its counter's `Thorn Attack` (`art_thorns`).
-            | u8::from(hero_params::get(self.settings.cheats).thorns != 0) << 4
+            | u8::from(hero_params::get(self.settings.cheats).thorns != 0) << 3
             // Glowing Womb worn: its hatchlings (`art_womb`, game/src/womb.rs).
-            | u8::from(womb::wants_art(hero_params::get(self.settings.cheats).womb)) << 5
+            | u8::from(womb::wants_art(hero_params::get(self.settings.cheats).womb)) << 4
             // The Dream Nail or the Crystal Heart owned: their poses (`art_late`).
-            | u8::from(self.dream.has_dream_nail || self.player.has_super_dash) << 6;
+            | u8::from(self.dream.has_dream_nail || self.player.has_super_dash) << 5;
         let wants = here.map_or(0, |scene| crate::modules::fx_fit(scene, self.shade.art_wanted(current), wants));
         if unsafe { ASKED } == (current, wants) {
             return;
@@ -227,13 +223,12 @@ impl Game {
         unsafe {
             ASKED = (current, wants);
         }
-        crate::modules::carry(crate::modules::ART_MOVE, here.filter(|_| wants & 1 != 0));
-        crate::modules::carry(crate::modules::ART_FX, here.filter(|_| wants & 2 != 0));
-        crate::modules::carry(crate::modules::ART_FX_SPELL, here.filter(|_| wants & 4 != 0));
-        crate::modules::carry(crate::modules::ART_SPELL, here.filter(|_| wants & 8 != 0));
-        crate::modules::carry(crate::modules::ART_THORNS, here.filter(|_| wants & 16 != 0));
-        crate::modules::carry(crate::modules::ART_WOMB, here.filter(|_| wants & 32 != 0));
-        crate::modules::carry(crate::modules::ART_LATE, here.filter(|_| wants & 64 != 0));
+        crate::modules::carry(crate::modules::ART_FX, here.filter(|_| wants & 1 != 0));
+        crate::modules::carry(crate::modules::ART_FX_SPELL, here.filter(|_| wants & 2 != 0));
+        crate::modules::carry(crate::modules::ART_SPELL, here.filter(|_| wants & 4 != 0));
+        crate::modules::carry(crate::modules::ART_THORNS, here.filter(|_| wants & 8 != 0));
+        crate::modules::carry(crate::modules::ART_WOMB, here.filter(|_| wants & 16 != 0));
+        crate::modules::carry(crate::modules::ART_LATE, here.filter(|_| wants & 32 != 0));
     }
     /// Screen darkness for the death fade, 0 (none) to 255 (black).
     pub fn death_shade(&self) -> u8 {

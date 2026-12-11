@@ -148,18 +148,19 @@ FX_PALETTE_BURST_WEIGHT = 6
 # (host/code_modules.py CARRIED, read into the room pool by the scene gate or the pool's background fetch):
 # the clips that make it and the file it is written to. To stream another group of clips, add a row here and a
 # module of its name to CARRIED.
-# `art_move` and `art_late` are the Knight's own poses for abilities, carried only while he owns one (frame.rs
-# `carry_ability_art`): the Mothwing Cloak's dash, the Mantis Claw's wall slide and jump and the Monarch Wings'
-# double jump; then the Dream Nail's four clips and the Crystal Heart's four. Where a pack is not resident the
-# Knight keeps his ordinary pose (main.rs `ability_pose`).
+# The Knight's own poses for abilities ride with their effects, carried only while he owns one (frame.rs
+# `carry_ability_art`): `art_fx` leads with the Mothwing Cloak's dash, the Mantis Claw's wall slide and jump and the
+# Monarch Wings' double jump (one read with the effects they raise, the Cloak's item panel covers it), and `art_late`
+# holds the Dream Nail's four clips and the Crystal Heart's four. Where a pose's pack is not resident the Knight
+# keeps his ordinary pose (main.rs `ability_pose`).
 STREAM_PACKS = (('art_death', 'data/art-death.hk', ('Death',)),
                 ('art_wake', 'data/art-wake.hk', ('Sit Fall Asleep', 'Wake To Sit', 'Wake Up Ground Lie', 'Wake Up Ground Rise')),
-                ('art_fx', 'data/art-fx.hk', ('Dash Effect', 'Double Jump Wings', 'Wall Puff', 'Double Jump Flash')),
+                ('art_fx', 'data/art-fx.hk', ('Dash', 'Wall Slide', 'Walljump', 'Double Jump',
+                                              'Dash Effect', 'Double Jump Wings', 'Wall Puff', 'Double Jump Flash')),
                 ('art_fx_spell', 'data/art-fx-spell.hk', ('Fireball Blast', 'Fireball Wall Impact')),
                 ('art_spell', 'data/art-spell.hk', ('Quake Slam', 'Scream Heads') + SPELL_CLIPS),
                 ('art_thorns', 'data/art-thorns.hk', THORN_CLIPS),
                 ('art_womb', 'data/art-womb.hk', (WOMB_CLIP,)),
-                ('art_move', 'data/art-move.hk', ('Dash', 'Wall Slide', 'Walljump', 'Double Jump')),
                 ('art_late', 'data/art-late.hk', ('DN Start', 'DN Charge', 'DN Slash Antic', 'DN Slash',
                                                   'SD Charge Ground', 'SD Wall Charge', 'SD Dash', 'SD Hit Wall')))
 # One streamed frame's record at the head of its pack: offset into the pack's coded texels (u32), width and
