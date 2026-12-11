@@ -42,9 +42,18 @@ def hcalm $hs < 64 && ((4566826223321225330 >> $hs) & 1) == 1
 # In a swing's reach (the Knight's origin to her centre: 3.2 and her half width), at his height.
 def hreach_left $hlive && $level && $hdx < 0 && $adx <= 229376
 def hreach_right $hlive && $level && $hdx >= 0 && $adx <= 229376
-# Her ground dash is on its way: the wind-up lasts 33 ticks and the dash 10; a jump from the 19th tick of the wind-up is high when she passes.
-def dash_coming $hlive && (($hs == 2 && $age >= 19) || $hs == 3) && $adx < 524288
-# Where her dash ends (it covers 5.7 units toward the Knight): the jump drifts away from that.
+# Her ground dash (measured on lib-q3b/q3c, 12-11): the wind-up (GDash Antic, 2) lasts 33 ticks and the dash (3) 22, covering 8.7 units
+# at 5/12 a tick, and its hit box reaches about 4 units ahead of her (Knights 3.6 and 4.2 off were struck at 0.7 to 1 unit up).
+# $dash_eta is how far, in dash ticks of 27307, her hit box's front still has to come to reach him; $dash_reach how far from her it can.
+# A full jump is above 1.3 units from its 5th tick to about its 33rd, so it starts when the front is 10 ticks away: it is high from
+# then until the 13 ticks her hit box takes to pass. A Knight beyond her reach does not jump at all.
+def dash_eta $adx - 262144 + ($hs == 2 ? (33 - $age) * 27307 : 0)
+def dash_reach ($hs == 2 ? 832307 : (21 - $age) * 27307 + 262144)
+def dash_coming $hlive && (($hs == 2 && $age >= 19) || $hs == 3) && $adx < $dash_reach && $dash_eta <= 273070
+# The drift during the jump: away from a point 5.7 units short of her, which moves with her. It is not where the dash ends (8.7
+# units on), but it carries a Knight near her over her and lands him by her GDash Recover, which is where most of the walk's nail
+# hits land (id-c, 12-11: 15 of 33). Drifting from the true end point instead kept him out of reach and the fights ran past 60,000
+# ticks (hf-q3c3, q3c-hornetB).
 def dash_end ($hdx < 0 ? $hx + 373555 : $hx - 373555)
 # She is winding up the needle (47 ticks) and the Knight is inside its reach: 13.8 units to the hover and 2.4 past it, so 16.5 counts as
 # near. A Knight 11 to 16.5 units off has the hovering needle sitting on him: he backs out past 16.5 when the arena has room for it
@@ -73,7 +82,10 @@ def flee_right $air_threat && $hdx <= 0 && $px < 2326528 && !$hunder_left
 # calm and more than 12.5 units off, past her needle's reach (a short window, worth the risk only then: at 5 units her dash wind-up (33 ticks) cut three Focus starts
 # short in one run, each throwing away the SOUL it had drained). Not gated on the mask count otherwise: a boot that came in
 # with 4 of 5 masks never healed and died with SOUL drained (hk-fix NOTES "Hornet walks 11-25").
-def hheal $focus && !($needle_out && $adx < 1081344) && !$g_dash && !$dash_coming && !$air_threat && (($adx > 294912 && u16(HK_HORNET_INVULN) >= 45) || ($adx > 1081344 && ($hs == 35 || $hs == 36 || $hs == 37 || $hs == 38)) || ($adx > 1081344 && $hs != 35) || (u32(HK_HEALTH) <= 3 && $adx > 819200 && $hcalm))
+# 12-11 (b2h-q3b2): since her evasion is 0.2 s (INVULNERABLE_TICKS 12) the INVULN >= 45 clause never holds, and the Knight spent
+# 20,000 fight ticks on 2 masks with 33+ SOUL, mostly 4 to 10 units from her, healing once. On 2 masks or fewer he also Focuses
+# beyond 4.5 units while she is calm; $hkeep still ends the Focus the moment a dash, air attack, throw or needle comes.
+def hheal $focus && !($needle_out && $adx < 1081344) && !$g_dash && !$dash_coming && !$air_threat && (($adx > 294912 && u16(HK_HORNET_INVULN) >= 45) || ($adx > 1081344 && ($hs == 35 || $hs == 36 || $hs == 37 || $hs == 38)) || ($adx > 1081344 && $hs != 35) || (u32(HK_HEALTH) <= 3 && $adx > 819200 && $hcalm) || (u32(HK_HEALTH) <= 2 && $adx > 294912 && $hcalm))
 # A Focus once started is held while no hit is coming (her dashes, her air dash, a needle wound up with him in its reach or on its way, or an
 # attack within 4 units at his height; a Focus held at 9 units through her 48-tick throw wind-up took the needle at one mask, b2h9 12-06): letting go when the start window merely closes (his invulnerability running down) threw the drained SOUL away.
 def hkeep $focus && !$g_dash && !$dash_coming && !$air_threat && !$throw_near && !($hlive && $needle_near) && !($hlive && !$hcalm && $level && $adx < 262144)

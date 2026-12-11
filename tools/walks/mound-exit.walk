@@ -52,7 +52,7 @@ include mound-baldur-round.walk
 loop mound-baldur until expr (u32(HK_BLOCKERS_DEAD) & 2) != 0 max 400 timeout 12000
 include mound-baldur-round.walk
 end
-check baldur-dead expr (u32(HK_BLOCKERS_DEAD) & 2) != 0 ; HK_SHAMAN_UPDATES >= 1 ; HK_DEATHS == 0
+check mound-baldur-dead expr (u32(HK_BLOCKERS_DEAD) & 2) != 0 ; HK_SHAMAN_UPDATES >= 1 ; HK_DEATHS == 0
 wait until HK_WALK_READY == 1 timeout 300
 walk 60 tol 0.3
 walk 59.72
