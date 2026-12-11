@@ -54,6 +54,9 @@ pub enum Effect {
     /// Fragile Greed: `HealthManager::Die` adds `CeilToInt(n * 0.2f)` to each drop count
     /// while the charm is worn and unbroken; `GREED_SHARE` is that 0.2 (`geo_drops`).
     GeoDrops,
+    /// Gathering Swarm: `GeoControl.OnEnable` starts the coin's `Getter` while `equippedCharm_1` is set,
+    /// and the coin flies to the Knight once its bug has landed on it (`geo::Coin`).
+    Swarm,
     /// Fragile Strength: `Set Slash Damage` truncates nail damage times 1.5.
     NailScale { numerator: u16, denominator: u16 },
     /// Grubsong: `TakeDamageCharmEffects` charges SOUL on a damaging hit.
@@ -489,6 +492,7 @@ fn compose(s: &State, mut p: HeroParams) -> HeroParams {
             }
             // `Die` tests `brokenCharm_24` as well as `equippedCharm_24`.
             Effect::GeoDrops => p.greed = !s.broken(charm),
+            Effect::Swarm => p.swarm = true,
             Effect::Fury {
                 numerator,
                 denominator,

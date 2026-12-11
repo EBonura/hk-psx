@@ -27,6 +27,8 @@ pub struct HeroParams {
     /// Fragile Greed worn and unbroken, which `HealthManager::Die` tests before it raises
     /// each drop count (the game holds the cooked share).
     pub greed: bool,
+    /// Gathering Swarm worn, which `GeoControl.OnEnable` tests as each coin appears (the game's Geo pool reads it).
+    pub swarm: bool,
     /// The reserve vessels: the shop's `MPReserveMax` and the charmed full-vessel charge.
     pub reserve: SoulReserve,
     /// `NailSlash::StartSlash`'s localScale multiplier, Q16: `ONE` bare,

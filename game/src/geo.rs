@@ -35,6 +35,17 @@ const ROCK_COIN: CoinSpec = CoinSpec {
 };
 #[cfg(test)]
 const ROCK_TICKS: u32 = 570;
+/// The cooked `GEO_SWARM` (data/geo.rs, host/geo.py), for the native tests.
+#[cfg(test)]
+pub const GEO_SWARM: Swarm = Swarm {
+    wait: [60, 102],
+    ease: [18, 30],
+    rest: [-6512, 18994],
+    spread: [-98304, 98304, 49152, 147456],
+    pull: 196608,
+    limit: 1310720,
+    drop: 32768,
+};
 fn spec(params: Params, denomination: u8) -> CoinSpec {
     if denomination & ROCK != 0 {
         ROCK_COIN
@@ -72,6 +83,33 @@ pub struct Params {
     pub coins: [CoinSpec; 3],
     pub pickup_ticks: u16,
     pub wallet_max: u32,
+}
+/// Gathering Swarm's `GeoControl.Getter` and attracted `FixedUpdate`, cooked by host/geo.py (`GEO_SWARM`).
+#[derive(Clone, Copy, Debug)]
+pub struct Swarm {
+    /// The coroutine's first wait, in ticks (`Range(1, 1.7)` seconds).
+    pub wait: [u16; 2],
+    /// The bug's ease into place, in ticks (`Range(0.3, 0.5)` seconds).
+    pub ease: [u16; 2],
+    /// The bug's rest point on the coin, world units (Q16) from the coin's origin.
+    pub rest: [i32; 2],
+    /// Where the bug starts from its rest point: x low, x high, y low, y high (Q16).
+    pub spread: [i32; 4],
+    /// The pull a 0.02 s step adds toward the Knight at full length (Q16 units a second).
+    pub pull: i32,
+    /// The speed the body is held to before each step (Q16 units a second).
+    pub limit: i32,
+    /// The pull aims this far under the Knight's origin (Q16).
+    pub drop: i32,
+}
+/// Where a coin's `Getter` stands: not started (the charm was off when it appeared), waiting, the bug easing in, or
+/// attracted (a gravity-free trigger flying to the Knight).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Getter {
+    Off,
+    Waiting,
+    Easing,
+    Attracted,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct RockSpec<'a> {
@@ -144,6 +182,14 @@ pub struct Coin {
     pub denomination: u8,
     pub grounded: bool,
     pub landed: bool,
+    /// Gathering Swarm's coroutine on this coin.
+    pub getter: Getter,
+    /// Ticks the coroutine still waits (Waiting) or the ease's length (Easing).
+    getter_ticks: u8,
+    /// Ticks since the bug appeared, its ease and its animation; once it rests it counts round `BUG_CYCLE`.
+    pub bug_age: u8,
+    /// The bug's random start offset from its rest point, in `BUG_STEP`s (the coin is 64 a pool, so 2 bytes).
+    bug_from: [i8; 2],
     was_inside: bool,
     cache_ticks: u8,
     last: [i32; 2],
@@ -200,6 +246,8 @@ pub struct World {
     /// The token of the last ball strike (`strike_ball`), high bit set so it never meets a swing's.
     ball_token: u32,
     phase: u8,
+    /// Gathering Swarm worn, outside the scenes `OnEnable` exempts: each coin that appears starts its `Getter`.
+    swarm: bool,
     wallet: u32,
     pub hit_events: u32,
     pub depleted_rocks: u32,
@@ -222,6 +270,9 @@ pub static mut HK_GEO_COLLECTED_VALUE: u32 = 0;
 pub static mut HK_GEO_ACTIVE: u32 = 0;
 #[no_mangle]
 pub static mut HK_GEO_PENDING_VALUE: u32 = 0;
+/// Gathering Swarm: coins whose `Getter` reached `attracted` (their bug landed and they fly to the Knight).
+#[no_mangle]
+pub static mut HK_GEO_ATTRACTED: u32 = 0;
 impl World {
     pub const fn new() -> Self {
         Self {
@@ -232,6 +283,7 @@ impl World {
             swing: 0,
             ball_token: 0,
             phase: 0,
+            swarm: false,
             wallet: 0,
             hit_events: 0,
             depleted_rocks: 0,
@@ -243,6 +295,11 @@ impl World {
     }
     pub fn wallet(&self) -> u32 {
         self.wallet
+    }
+    /// `GeoControl.OnEnable`'s test as coins appear: `equippedCharm_1`, except in the Colosseum and
+    /// Crossroads_38 (the Grubfather's room), where it returns before the charm is read.
+    pub fn set_swarm(&mut self, on: bool) {
+        self.swarm = on;
     }
     pub fn reset(&mut self, params: Params) {
         *self = Self::new();
@@ -608,14 +665,11 @@ impl World {
                 .saturating_add(range(&mut p.rng, [-p.fling.spread[0], p.fling.spread[0]]));
             let y = p.origin[1]
                 .saturating_add(range(&mut p.rng, [-p.fling.spread[1], p.fling.spread[1]]));
-            *slot = Some(Coin::flung(
-                p.scene,
-                [x, y],
-                angle,
-                speed,
-                kind as u8,
-                p.rng,
-            ));
+            let mut coin = Coin::flung(p.scene, [x, y], angle, speed, kind as u8, p.rng);
+            if self.swarm {
+                coin.start_getter();
+            }
+            *slot = Some(coin);
             p.counts[kind] -= 1;
             self.spawned_value = self.spawned_value.saturating_add(params.coins[kind].value);
             if p.counts == [0; 3] {
@@ -632,6 +686,7 @@ impl World {
         scene: usize,
         params: Params,
         hero: [i32; 4],
+        hero_at: [i32; 2],
         coverage: [i32; 4],
         count: usize,
         edge: impl Fn(usize) -> [i32; 4],
@@ -659,6 +714,7 @@ impl World {
                 .filter(|c| {
                     c.scene as usize == scene
                         && !(c.grounded && c.vx == 0 && c.vy == 0)
+                        && c.getter != Getter::Attracted
                         && inside([c.x, c.y], coverage)
                 })
                 .count()
@@ -707,7 +763,13 @@ impl World {
             checkpoint();
             let spec = spec(params, coin.denomination);
             coin.age = coin.age.saturating_add(1);
-            if physics && inside([coin.x, coin.y], coverage) {
+            coin.advance_getter();
+            if coin.getter == Getter::Attracted {
+                // A trigger with no gravity: no terrain, and no apron to wait for.
+                if physics {
+                    coin.attract(hero_at);
+                }
+            } else if physics && inside([coin.x, coin.y], coverage) {
                 event.bounces += coin.step(spec, count, &edge, columns.as_ref()) as u32;
             }
             if coin.denomination & ROCK != 0 {
@@ -815,6 +877,10 @@ fn random(seed: &mut u32) -> u32 {
     *seed = NrLcg::step(*seed);
     *seed
 }
+/// A whole tick count in `b` (inclusive), for the swarm's waits.
+fn draw(seed: &mut u32, b: [u16; 2]) -> u8 {
+    (u32::from(b[0]) + random(seed) % u32::from(b[1] - b[0] + 1)) as u8
+}
 fn range(seed: &mut u32, b: [i32; 2]) -> i32 {
     assert!(b[0] <= b[1]);
     let span = psx_math::Wide::of(b[1]).sub_w(psx_math::Wide::of(b[0])).plus(1);
@@ -835,7 +901,91 @@ fn overlap(a: [i32; 4], b: [i32; 4]) -> bool {
 fn length(v: [i32; 2]) -> i32 {
     hk_sim::fixed::hypot(v[0], v[1]).min(i32::MAX as u32) as i32
 }
+/// The bug's start offsets are drawn in steps of 1/32 unit (Q16), well under a pixel at the camera's scale.
+const BUG_STEP: i32 = ONE / 32;
+/// `Lamp_Bug_idle` loops in 40 ticks (8 frames at 12 a second): the resting bug's age counts round six loops.
+const BUG_CYCLE: u8 = 240;
 impl Coin {
+    /// `GeoControl.OnEnable` with the charm worn: `StartCoroutine(Getter())`, whose first
+    /// `WaitForSeconds(Range(1, 1.7))` starts now.
+    fn start_getter(&mut self) {
+        self.getter = Getter::Waiting;
+        self.getter_ticks = draw(&mut self.rng, GEO_SWARM.wait);
+    }
+    /// One tick of `Getter`: the wait runs out, the bug appears at its start (rest plus a random offset)
+    /// and eases to rest by `Sin(t / ease * pi / 2)`; the tick it reaches rest the coin becomes a trigger
+    /// with no gravity and `attracted` is set.
+    #[cfg_attr(not(test), optimize(size))]
+    #[inline(never)]
+    fn advance_getter(&mut self) {
+        match self.getter {
+            Getter::Off | Getter::Attracted => {}
+            Getter::Waiting => {
+                self.getter_ticks = self.getter_ticks.saturating_sub(1);
+                if self.getter_ticks == 0 {
+                    let s = GEO_SWARM.spread;
+                    // Offsets in BUG_STEPs: the low end and the span, each a step count well inside an i8.
+                    let step = |rng: &mut u32, lo: i32, hi: i32| {
+                        let (lo, hi) = (lo / BUG_STEP, hi / BUG_STEP);
+                        (lo + (random(rng) % (hi - lo + 1) as u32) as i32) as i8
+                    };
+                    self.bug_from = [step(&mut self.rng, s[0], s[1]), step(&mut self.rng, s[2], s[3])];
+                    self.getter_ticks = draw(&mut self.rng, GEO_SWARM.ease);
+                    self.getter = Getter::Easing;
+                    self.bug_age = 0;
+                }
+            }
+            Getter::Easing => {
+                self.bug_age += 1;
+                if self.bug_age >= self.getter_ticks {
+                    // From here the coin never takes a terrain step again (`World::tick`), so its contact state is moot.
+                    self.getter = Getter::Attracted;
+                    unsafe {
+                        HK_GEO_ATTRACTED = HK_GEO_ATTRACTED.wrapping_add(1);
+                    }
+                }
+            }
+        }
+        if self.getter == Getter::Attracted {
+            self.bug_age = (self.bug_age + 1) % BUG_CYCLE;
+        }
+    }
+    /// The bug's offset from the coin's origin (Q16), or None before it appears.
+    #[cfg_attr(not(test), optimize(size))]
+    #[inline(never)]
+    pub fn bug_offset(&self) -> Option<[i32; 2]> {
+        let rest = GEO_SWARM.rest;
+        match self.getter {
+            Getter::Off | Getter::Waiting => None,
+            Getter::Attracted => Some(rest),
+            Getter::Easing => {
+                // age < ease <= 30 ticks, so age * 90 degrees (Q16) stays inside an i32.
+                let t = sin(i32::from(self.bug_age) * (90 * ONE) / i32::from(self.getter_ticks).max(1));
+                // Lerp(rest + from, rest, t): the start offset (a step count) shrinks by t, in Q8 to stay in an i32.
+                let left = (ONE - t) >> 8;
+                Some([
+                    rest[0] + (i32::from(self.bug_from[0]) * BUG_STEP >> 8) * left,
+                    rest[1] + (i32::from(self.bug_from[1]) * BUG_STEP >> 8) * left,
+                ])
+            }
+        }
+    }
+    /// One 0.02 s step of an attracted coin (`FixedUpdate`, then the body's integration): the velocity
+    /// held to `limit`, the pull `ClampMagnitude(hero - (0, drop) - coin, 1) * 150` added at mass 1, and
+    /// the move. Its collider is a trigger now, so no terrain stops it.
+    #[cfg_attr(not(test), optimize(size))]
+    #[inline(never)]
+    fn attract(&mut self, hero: [i32; 2]) {
+        let mut v = [self.vx, self.vy];
+        hk_sim::fixed::clamp_magnitude(&mut v, GEO_SWARM.limit);
+        let mut d = [hero[0] - self.x, hero[1] - GEO_SWARM.drop - self.y];
+        hk_sim::fixed::clamp_magnitude(&mut d, ONE);
+        // |d| <= ONE and the pull is a few units, so the products and sums stay small.
+        self.vx = v[0] + mul(d[0], GEO_SWARM.pull);
+        self.vy = v[1] + mul(d[1], GEO_SWARM.pull);
+        self.x += self.vx / 50;
+        self.y += self.vy / 50;
+    }
     /// A coin leaving `at` at `angle` (Q16 degrees) and `speed`.
     #[inline(never)]
     fn flung(scene: u8, at: [i32; 2], angle: i32, speed: i32, denomination: u8, rng: u32) -> Self {
@@ -849,6 +999,10 @@ impl Coin {
             denomination,
             grounded: false,
             landed: false,
+            getter: Getter::Off,
+            getter_ticks: 0,
+            bug_age: 0,
+            bug_from: [0, 0],
             was_inside: false,
             cache_ticks: 0,
             last: [0, 0],

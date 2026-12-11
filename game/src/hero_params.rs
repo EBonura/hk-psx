@@ -22,6 +22,7 @@ pub const BASE: HeroParams = HeroParams {
     ground_speed: crate::PARAMS.speed,
     dash_cooldown_ticks: crate::PARAMS.dash_cooldown_ticks,
     greed: false,
+    swarm: false,
     reserve: hk_sim::SoulReserve {
         max: 0,
         per_hit: crate::charms::RESERVE_SOUL_PER_HIT,

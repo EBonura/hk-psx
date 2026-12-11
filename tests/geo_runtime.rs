@@ -13,7 +13,7 @@ const FAR:[i32;4]=[100*ONE,100*ONE,101*ONE,101*ONE];
 const NEAR:[i32;4]=[-ONE,-ONE,ONE,ONE];
 const COVER:[i32;4]=[-100*ONE,-100*ONE,100*ONE,100*ONE];
 fn enemy(id:u32,drops:[u16;3])->EnemySpec {EnemySpec{source_id:id,scene:0,drops,fling:FLING,offset:[0,0]}}
-fn ticks(w:&mut World,n:usize,hero:[i32;4])->Tick {let mut last=Tick::default();for _ in 0..n {last=w.tick(0,P,hero,COVER,0,|_|[0;4]);}last}
+fn ticks(w:&mut World,n:usize,hero:[i32;4])->Tick {let mut last=Tick::default();for _ in 0..n {last=w.tick(0,P,hero,[0,0],COVER,0,|_|[0;4]);}last}
 #[test]fn source_rock_counts_last_hit_adds_both_payouts_and_each_attack_hits_once(){
  for spec in [ROCK,RockSpec{hits:4,per_hit:3,final_payout:6,..ROCK}]{
   let mut w=World::new();let mut total=0;
@@ -88,25 +88,25 @@ fn ticks(w:&mut World,n:usize,hero:[i32;4])->Tick {let mut last=Tick::default();
  let mut w=World::new();w.spawn_enemy(0,1,[0,0],enemy(1,[1,1,1]));ticks(&mut w,15,FAR);
  let index=w.indexed_coins().find(|(_,c)|c.denomination==0).unwrap().0;
  assert!(w.acid(index,P));assert!(!w.acid(index,P));assert_eq!(w.wallet(),0);
- let p=Params{wallet_max:20,..P};let result=w.tick(0,p,NEAR,COVER,0,|_|[0;4]);
+ let p=Params{wallet_max:20,..P};let result=w.tick(0,p,NEAR,[0,0],COVER,0,|_|[0;4]);
  assert_eq!(result.collected,30);assert_eq!(w.wallet(),20);assert_eq!(w.discarded_value,1);
 }
 #[test]fn authored_physics_clock_and_fling_are_deterministic(){
  let p=Params{coins:[CoinSpec{gravity:-45*ONE,..COIN};3],..P};
  let e=EnemySpec{fling:Fling{speed:[15*ONE,30*ONE],angle:[80*ONE,100*ONE],spread:[ONE/4;2]},..enemy(1,[2,0,0])};
  let mut a=World::new();let mut b=World::new();for w in [&mut a,&mut b]{w.spawn_enemy(0,1,[0,20*ONE],e);}
- for _ in 0..60 {a.tick(0,p,FAR,COVER,0,|_|[0;4]);b.tick(0,p,FAR,COVER,0,|_|[0;4]);}
+ for _ in 0..60 {a.tick(0,p,FAR,[0,0],COVER,0,|_|[0;4]);b.tick(0,p,FAR,[0,0],COVER,0,|_|[0;4]);}
  let pose=|w:&World|w.coins().map(|c|(c.x,c.y,c.vx,c.vy,c.age)).collect::<Vec<_>>();assert_eq!(pose(&a),pose(&b));
  let mut w=World::new();w.spawn_enemy(0,2,[0,20*ONE],enemy(2,[1,0,0]));
- for _ in 0..60 {w.tick(0,p,FAR,COVER,0,|_|[0;4]);}
+ for _ in 0..60 {w.tick(0,p,FAR,[0,0],COVER,0,|_|[0;4]);}
  assert_eq!(w.coins().next().unwrap().vy,-(45*ONE/50)*50);
 }
 #[test]fn floor_bounce_settles_and_cached_support_removal_wakes_without_losing_coin(){
  let p=Params{coins:[CoinSpec{gravity:-45*ONE,..COIN};3],..P};
  let mut w=World::new();w.spawn_enemy(0,1,[0,3*ONE],enemy(1,[1,0,0]));let mut bounces=0;
- for _ in 0..1200 {bounces+=w.tick(0,p,FAR,COVER,1,|_|[-20*ONE,0,20*ONE,0]).bounces;}
+ for _ in 0..1200 {bounces+=w.tick(0,p,FAR,[0,0],COVER,1,|_|[-20*ONE,0,20*ONE,0]).bounces;}
  assert!(bounces>0);let c=w.coins().next().unwrap();assert!(c.grounded);assert_eq!((c.vx,c.vy),(0,0));assert_eq!(c.y,ONE/4);
- let y=c.y;for _ in 0..6 {w.tick(0,p,FAR,COVER,1,|_|[0;4]);}
+ let y=c.y;for _ in 0..6 {w.tick(0,p,FAR,[0,0],COVER,1,|_|[0;4]);}
  assert!(w.coins().next().unwrap().y<y);assert_eq!(w.active(),1);assert_eq!(w.wallet(),0);
 }
 #[test]fn full_pool_long_edge_scans_preserve_order_contacts_and_currency(){
@@ -118,8 +118,8 @@ fn ticks(w:&mut World,n:usize,hero:[i32;4])->Tick {let mut last=Tick::default();
  for w in [&mut small,&mut large]{assert!(w.spawn_enemy(0,1,[0,3*ONE],spec));}
  let floor=[-80*ONE,0,80*ONE,0];
  for _ in 0..120 {
-  let a=small.tick(0,p,FAR,COVER,1,|_|floor);
-  let b=large.tick(0,p,FAR,COVER,1024,|i|if i==511 {floor}else{[0;4]});
+  let a=small.tick(0,p,FAR,[0,0],COVER,1,|_|floor);
+  let b=large.tick(0,p,FAR,[0,0],COVER,1024,|i|if i==511 {floor}else{[0;4]});
   assert_eq!(a,b);
   let pose=|w:&World|w.coins().map(|c|(c.x,c.y,c.vx,c.vy,c.age,c.grounded,c.landed)).collect::<Vec<_>>();
   assert_eq!(pose(&small),pose(&large));
@@ -135,7 +135,7 @@ fn ticks(w:&mut World,n:usize,hero:[i32;4])->Tick {let mut last=Tick::default();
  while w.active()>0 {
   // The Knight stands on the rock the whole time and takes nothing.
   let hero=w.coins().next().map_or(NEAR,|c|[c.x-ONE,c.y-ONE,c.x+ONE,c.y+ONE]);
-  let t=w.tick(0,P,hero,COVER,1,|_|floor);assert_eq!(t.collected,0);
+  let t=w.tick(0,P,hero,[0,0],COVER,1,|_|floor);assert_eq!(t.collected,0);
   if let Some(c)=w.coins().next() {assert!(c.y>floor[1]);if c.landed&&landed_at.is_none(){landed_at=Some(ticks);}}
   ticks+=1;assert!(ticks<60*30,"the rock never went");
  }
@@ -162,4 +162,43 @@ fn ticks(w:&mut World,n:usize,hero:[i32;4])->Tick {let mut last=Tick::default();
  let mut w=World::new();assert!(w.restore_rock(0,0,3));assert_eq!(w.hits_remaining(0,0),Some(3));
  w.begin_attack();assert_eq!(w.rocks(0,&[ROCK],SHAPE).hits,1);assert_eq!(w.hits_remaining(0,0),Some(2));
  let mut over=World::new();assert!(over.restore_rock(0,0,99));over.begin_attack();assert_eq!(over.rocks(0,&[ROCK],SHAPE).hits,1);assert_eq!(over.hits_remaining(0,0),Some(ROCK.hits-1));
+}
+
+/// Gathering Swarm (`GeoControl.OnEnable` starts `Getter` while the charm is worn): the coin waits `Range(1, 1.7)` s,
+/// its bug eases in, then it is a gravity-free trigger pulled to the Knight through any terrain, and his HeroBox takes it.
+#[test]fn a_swarm_coin_waits_eases_its_bug_in_then_flies_to_the_knight(){
+ let mut w=World::new();w.set_swarm(true);
+ assert!(w.spawn_enemy(0,7,[0,0],enemy(7,[1,0,0])));
+ // Far away (20 units right and 5 up), a wall's worth of edges between: the coin rests until the bug lands.
+ let hero_at=[20*ONE,5*ONE];let hero=[hero_at[0]-ONE/2,hero_at[1]-ONE,hero_at[0]+ONE/2,hero_at[1]+ONE];
+ let wall=|_:usize|[10*ONE,-50*ONE,10*ONE,50*ONE];
+ let mut seen_easing=false;let mut attracted_at=None;let mut collected_at=None;
+ for t in 0..600 {
+  let e=w.tick(0,P,hero,hero_at,COVER,1,wall);
+  let c=w.coins().next().copied();
+  if let Some(c)=c {
+   if c.getter==Getter::Easing {if !seen_easing {assert!(t>=59&&t<=103,"bug at tick {t}");}seen_easing=true;assert!(c.bug_offset().is_some());}
+   if c.getter==Getter::Attracted&&attracted_at.is_none(){attracted_at=Some(t);assert_eq!(c.bug_offset(),Some(GEO_SWARM.rest));}
+   if c.getter==Getter::Waiting {assert!(c.bug_offset().is_none());}
+  }
+  if e.coins==1 {collected_at=Some(t);break;}
+ }
+ assert!(seen_easing);let a=attracted_at.expect("never attracted");let c=collected_at.expect("never collected");
+ assert!(a>=59+18&&a<=102+30,"attracted at {a}");assert!(c>a,"collected at {c}");
+ assert_eq!(w.wallet(),1);assert_eq!(w.active(),0);
+}
+#[test]fn without_the_charm_a_coin_never_starts_its_getter(){
+ let mut w=World::new();assert!(w.spawn_enemy(0,7,[0,0],enemy(7,[1,0,0])));
+ let hero_at=[20*ONE,5*ONE];let hero=[hero_at[0]-ONE/2,hero_at[1]-ONE,hero_at[0]+ONE/2,hero_at[1]+ONE];
+ for _ in 0..400 {w.tick(0,P,hero,hero_at,COVER,0,|_|[0;4]);}
+ let c=w.coins().next().copied().expect("the coin stays");assert_eq!(c.getter,Getter::Off);assert!(c.bug_offset().is_none());
+ assert_eq!(w.wallet(),0);
+}
+/// `FixedUpdate`'s pull: the velocity held to 20 before each step, plus at most 3 a step (150 * 0.02 at mass 1).
+#[test]fn the_pull_holds_the_coin_near_its_speed_limit(){
+ let mut w=World::new();w.set_swarm(true);assert!(w.spawn_enemy(0,7,[0,0],enemy(7,[1,0,0])));
+ let hero_at=[500*ONE,0];let hero=[hero_at[0]-ONE/2,-ONE,hero_at[0]+ONE/2,ONE];
+ for _ in 0..600 {w.tick(0,P,hero,hero_at,COVER,0,|_|[0;4]);}
+ let c=w.coins().next().copied().unwrap();assert_eq!(c.getter,Getter::Attracted);
+ let speed=hk_sim::fixed::hypot(c.vx,c.vy) as i32;assert!(speed>=20*ONE-ONE/64&&speed<=23*ONE+ONE/64,"speed {speed}");assert!(c.vx>0);
 }

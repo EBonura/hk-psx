@@ -233,12 +233,29 @@ def collect(source):
         for k in ('idleAnim','airAnim'):coin['clips'][k]=clip_art(file,anim['library'],size[k],(scale['x'],scale['y']))
         for ref in t['pickupSounds']:
             so=source.ref(file,ref);st=source.read(so);coin['pickup_sounds'].append({'source':source.sid(so),'name':st['m_Name'],'seconds':st['m_Length']})
+        bug=source.read(source.ref(file,t['getterBug']));bc={source.typename(source.ref(file,c['component'])):source.read(source.ref(file,c['component']))for c in bug['m_Component']}
+        ba=bc['tk2dSpriteAnimator'];rb=coin['rigidbody']
+        coin['getter_bug']={'library':ba['library'],'clip':ba['defaultClipId'],'auto':ba['playAutomatically'],'scale':bc['Transform']['m_LocalScale']}
+        if rb['m_Mass']!=1.0 or rb['m_LinearDamping']!=0.0:raise ValueError('Geo body mass or damping changed: the attract pull assumes 1 and 0')
         coins.append(coin)
     coins.sort(key=lambda c:c['type'])
     if [c['value']for c in coins]!=[1,5,25]:raise ValueError('Geo denomination source changed')
+    # Gathering Swarm's `Getter` bug: one animator (library, default clip, played on activation) on every coin, at the
+    # coin's scale. It is drawn with the coins, so its frames ride in their bank after them.
+    bugs={(c['getter_bug']['library']['m_PathID'],c['getter_bug']['clip'],c['getter_bug']['auto'],c['getter_bug']['scale']['x'],c['getter_bug']['scale']['y'],c['scale'])for c in coins}
+    if len(bugs)!=1 or not next(iter(bugs))[2] or next(iter(bugs))[3:5]!=(1.0,1.0):raise ValueError('Geo getter bugs differ')
+    lib=coins[0]['getter_bug']['library'];library=source.read(source.ref(file,lib))
+    bug_clip=clip_art(file,lib,library['clips'][coins[0]['getter_bug']['clip']]['name'],(coins[0]['scale'],coins[0]['scale']))
+    for c in coins:c['getter_bug']['clip_index']=bug_clip
+    # The bug's frames are mostly a faint halo under the coverage cut: trimmed as the rock frames are, or they would not
+    # fit beside the coins in the reserved fragments.
+    for a in art[clips[bug_clip]['start']:]:a['trim']=True
     from quality import SCENE_FILES
     unsupported_rocks=[];scene_ranges={}
     coin_art=len(art)  # the coins' frames come first; only rock art is trimmed and cut
+    # Rocks are admitted against the coins alone, as before the bug was cooked; a scene's bank then takes the bug's frames
+    # where they still place (`banks` below), and a scene whose rocks leave no room draws coins without the bug.
+    bug_start=clips[bug_clip]['start']
     for scene_id,name in enumerate(SCENE_FILES):
         sc=Scene(source,name);scene_objects.append(sc)
         for ident,(kind,t) in sc.objects.items():
@@ -276,7 +293,7 @@ def collect(source):
             # finished the way the cook will finish it (`finalize`), still places: the exact packed bytes, not an
             # estimate. Rocks of other scenes never compete for the space.
             scene_ranges.setdefault(scene_id,[]).append((art_mark,len(art)))
-            try:scene_bank(art,coin_art,scene_ranges[scene_id])
+            try:scene_bank(art,bug_start,scene_ranges[scene_id])
             except ValueError as error:
                 scene_ranges[scene_id].pop();del art[art_mark:];del clips[clip_mark:]
                 unsupported_rocks.append({'source':f'{name}:{ident}','scene':scene_id,'reason':f'Geo art VRAM budget: the scene bank no longer places with this rock ({str(error)[:90]})'})
@@ -296,7 +313,10 @@ def collect(source):
                 'draw_sources':[f'{name}:{by[k][0]}'for k in ('tk2dSprite','MeshRenderer')if k in by], 'collider_sources':colliders,'broken_frame':clips[ai]['start'], 'intact_frame':intact_frame,
                 'fsm_source':f'{name}:{fid}','vertices_of':vertices_of,'intact_vertices':None,'broken_vertices':None})
     canonical_images(art)
-    banks={scene:scene_bank(art,coin_art,ranges) for scene,ranges in sorted(scene_ranges.items()) if ranges}
+    def with_bug(ranges):
+        try:return scene_bank(art,coin_art,ranges)
+        except ValueError:return scene_bank(art,bug_start,ranges)
+    banks={scene:with_bug(ranges) for scene,ranges in sorted(scene_ranges.items()) if ranges}
     banks[None]=scene_bank(art,coin_art,[])  # the coins alone: every scene without rocks
     # Trim, cut and place: the art the bank holds, then every rock's quads from its frames' final boxes.
     final,parts=finalize(art,coin_art)
@@ -340,7 +360,7 @@ def finalize(art,coin_art=0):
     for index,a in enumerate(art):
         image=a['original_image'].resize(groups[a['source']],Image.Resampling.LANCZOS) if 'original_image' in a else a['image']
         box=a['box'];source=a['source']
-        if index>=coin_art:
+        if index>=coin_art or a.get('trim'):
             keep=image.getchannel('A').point(lambda v:255 if v>=ALPHA_KEPT else 0).getbbox()
             if keep and keep!=(0,0)+image.size:
                 x0,y0,x1,y1=box;w,h=image.size
@@ -389,7 +409,8 @@ def generate(rocks,enemies,coins,art,clips,textures,mapping,hero_box,gravity):
     for c in coins:
         scale=c['scale'];b=c['body'];offset=[q16(b['m_Offset'][k]*scale)for k in 'xy'];half=[q16(b['m_Size'][k]*scale/2)for k in 'xy']
         lines.append('CoinSpec{value:'+str(c['value'])+',gravity:'+str(q16(gravity*c['rigidbody']['m_GravityScale']))+',body_offset:'+rust_array(offset)+',half:'+rust_array(half)+',pickup_offset:'+rust_array(offset)+',pickup_half:'+rust_array(half)+',bounce:'+str(q16(c['bounce']['bounceFactor']))+',threshold:'+str(q16(c['bounce']['speedThreshold']))+',friction:'+str(q16(c['material']['friction']))+'},')
-    coin_frames=max(clips[c['clips'][name]]['start']+clips[c['clips'][name]]['count']for c in coins for name in ('idleAnim','airAnim'))
+    bug=clips[coins[0]['getter_bug']['clip_index']]
+    coin_frames=max([clips[c['clips'][name]]['start']+clips[c['clips'][name]]['count']for c in coins for name in ('idleAnim','airAnim')]+[bug['start']+bug['count']])
     lines.append(']};\n#[derive(Clone,Copy)] pub struct GeoArt{pub w:u8,pub h:u8}\npub const GEO_ART:&[GeoArt]=&[')
     for a,tid in zip(art,mapping):
         t=textures[tid];lines.append('GeoArt{'+','.join(f'{k}:{t[k]}'for k in ('w','h'))+'},')
@@ -404,7 +425,18 @@ def generate(rocks,enemies,coins,art,clips,textures,mapping,hero_box,gravity):
             if cl['fps']!=int(cl['fps']) or cl['wrap']!=0:raise ValueError('Geo loop animation contract')
             vals.append('GeoClip{'+','.join(f'{k}:{int(cl[k])}'for k in ('start','count','fps'))+'}')
         lines.append('['+','.join(vals)+'],')
-    lines.append('];\n');return '\n'.join(lines)
+    lines.append('];')
+    # Gathering Swarm (GeoControl `Getter` and `FixedUpdate`, CIL literals checked by source_cil_evidence): the bug comes after
+    # WaitForSeconds(Range(1, 1.7)), eases in Range(0.3, 0.5) seconds by Sin(t / ease * pi / 2) from its rest point plus
+    # (Range(-1, 1), Range(0.5, 1.5)) to that rest point (local, so times the coin's scale), and then the coin is a gravity-free
+    # trigger pulled by ClampMagnitude(hero - (0, 0.5) - coin, 1) * 150 at mass 1, every 0.02 s step 3 units/s, its velocity
+    # held to 20 before each step. Seconds are 60 Hz ticks.
+    if bug['fps']!=int(bug['fps']) or bug['wrap']!=0:raise ValueError('Geo getter bug loop contract')
+    sc=coins[0]['scale'];rest=GETTER_REST
+    lines.append('pub const GEO_BUG_CLIP:GeoClip=GeoClip{'+','.join(f'{k}:{int(bug[k])}'for k in ('start','count','fps'))+'};')
+    lines.append('pub const GEO_SWARM:Swarm=Swarm{wait:[60,102],ease:[18,30],rest:'+rust_array([q16(v*sc)for v in rest])+
+        ',spread:'+rust_array([q16(-1*sc),q16(1*sc),q16(.5*sc),q16(1.5*sc)])+',pull:'+str(q16(150*.02))+',limit:'+str(q16(20))+',drop:'+str(q16(.5))+'};\n')
+    return '\n'.join(lines)
 
 def scene_art(banks):
     """Per scene with rocks: {art index: where its bank put it (u, v, w, h, clut, tpage)}."""
@@ -417,7 +449,8 @@ def block_bytes(bank,coin_art):
     u16 rectangles, u16 coin frames, u16 clut, u16 0; per rectangle u16 x, y, w, h and u32 offset; per coin frame u8 u, u8 v,
     u16 tpage; then the texels of each rectangle, rows of halfwords."""
     blob,uploads,textures,mapping,sheet,entries=bank
-    coins=[textures[mapping[k]]for k in range(coin_art)]
+    # The coins' frames, and the Gathering Swarm bug's after them where the bank took it (`collect`).
+    coins=[textures[mapping[k]]for k in range(sum(e<coin_art for e in entries))]
     if len({t['clut']for t in coins})!=1:raise ValueError('Geo coins do not share one palette')
     head=8+12*len(uploads)+4*len(coins);out=bytearray(struct.pack('<4H',len(uploads),len(coins),coins[0]['clut'],0))
     at=(head+3)//4*4;rows=bytearray();data=bytearray()
@@ -462,12 +495,16 @@ def bind_regions(rocks,metadata):
         bindings.append(row)
     return bindings
 
+# `Getter`'s destination, the bug's local rest point on the coin (a literal in the coroutine, the same for every size).
+GETTER_REST=(-0.0662434920668602,0.1932118982076645)
+
 def source_cil_evidence(source):
     import dnfile
     from dncil.cil.body.reader import read_method_body_from_bytes
     from actors import _literal
     path=source.directory/'Managed/Assembly-CSharp.dll';pe=dnfile.dnPE(str(path));found={}
-    expected={('GeoControl','OnEnable'):(.25,),('PlayerData','AddGeo'):(9999999,),('HealthManager','Die'):(15.,30.,80.,100.)}
+    expected={('GeoControl','OnEnable'):(.25,),('GeoControl','FixedUpdate'):(.5,1.,150.,20.),
+        ('<Getter>d__41','MoveNext'):(1.,1.7000000476837158,*GETTER_REST,-1.,.5,1.5,.30000001192092896,1.5707963705062866),('PlayerData','AddGeo'):(9999999,),('HealthManager','Die'):(15.,30.,80.,100.)}
     for typ in pe.net.mdtables.TypeDef.rows:
         for ref in typ.MethodList:
             method=ref.row;key=(str(typ.TypeName),str(method.Name))
@@ -504,7 +541,7 @@ def cook():
     banks_dir.mkdir(parents=True,exist_ok=True);scene_banks={}
     for scene_id in range(len(SCENE_FILES)):
         data=block_bytes(banks.get(scene_id,banks[None]),coin_art);(banks_dir/f'scene_{scene_id}.bin').write_bytes(data)
-        scene_banks[str(scene_id)]={'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest(),'rocks':scene_id in banks,'texels':sum(u['w']*u['h']*2 for u in (banks.get(scene_id,banks[None]))[1])}
+        scene_banks[str(scene_id)]={'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest(),'rocks':scene_id in banks,'swarm_bug':sum(e<coin_art for e in banks.get(scene_id,banks[None])[5])==coin_art,'texels':sum(u['w']*u['h']*2 for u in (banks.get(scene_id,banks[None]))[1])}
     report={'format':'HKGEO01','region_metadata_sha256':hashlib.sha256((ROOT/'data/regions.json').read_bytes()).hexdigest(),'code_sha256':{n:hashlib.sha256((ROOT/n).read_bytes()).hexdigest()for n in ('host/geo.py','host/source.py','host/cook.py','host/materials.py','host/scene.py','host/focus.py')},'cil_evidence':cil,'previously_omitted_rock_art':True,'rocks':rocks,'unsupported_rocks':unsupported_rocks,'enemies':enemies,'coins':coins,'clips':clips,'art':[{k:v for k,v in a.items()if k!='image'}|{'texture':tid}for a,tid in zip(art,mapping)],'scene_banks':scene_banks,'textures':textures,'uploads':uploads,'bindings':bindings,'bank':bank_rows(rocks,bindings,metadata,banks),'hero_box':hero,'gravity':gravity,
         'vram_bytes':len(blob),'vram_limit':MAX_VRAM_BYTES,'permitted_rectangles':VRAM_RECTS,'payload_sha256':hashlib.sha256(blob).hexdigest(),'rust_sha256':hashlib.sha256(rust.encode()).hexdigest(),
         'source_files':{str(Path(n).relative_to(source.directory)):hashlib.sha256(Path(n).read_bytes()).hexdigest()for n in sorted({str(source.directory/name)for name in source.files}|{str(source.directory/'Managed/Assembly-CSharp.dll'),str(source.directory/'Managed/PlayMaker.dll')}|{str(p)for name in source.files for p in source.directory.glob(name+'*')if p.is_file()})if Path(n).is_file()},
