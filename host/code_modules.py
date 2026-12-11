@@ -319,7 +319,7 @@ DATA_MODULES = ('art_grub', 'art_stalactite', 'art_goam') + (('art_hornet',) if 
 # Howling Wraiths' poses and effects), `art_thorns` (Thorns of Agony's counter) while the charm is worn, and `art_womb`
 # (Glowing Womb's hatchlings, game/src/womb.rs) while that charm is worn. All of them can be asked for at once (modules.rs
 # CARRY_SLOTS).
-CARRIED = {'art_shade': 'data/shade.hk', 'art_death': 'data/art-death.hk', 'art_wake': 'data/art-wake.hk',
+CARRIED = {'art_shade': 'data/shade-coded.hk', 'art_death': 'data/art-death.hk', 'art_wake': 'data/art-wake.hk',
            'art_fx': 'data/art-fx.hk', 'art_fx_spell': 'data/art-fx-spell.hk', 'art_spell': 'data/art-spell.hk',
            'art_thorns': 'data/art-thorns.hk', 'art_womb': 'data/art-womb.hk', 'art_late': 'data/art-late.hk'}
 # Carried packages the pool-fit guarantee leaves out: the guest asks for one only where it fits beside the room's own
@@ -497,6 +497,27 @@ def all_names():
         raise ValueError(f'{len(MODULES) + len(DATA_MODULES)} room modules, one more than a room\'s set holds: '
                          f'{(*MODULES, *DATA_MODULES)[ROOM_MODULE_IDS:]}')
     return names
+
+
+def shade_coded(root):
+    """The Shade's carried package (`art_shade`): the cook's palettes (data/shade.hk), then every frame coded on its own
+    with host/ability_art.py `packbits` (the guest decodes one straight into the GPU, game/src/linked_art.rs `upload`),
+    and where each frame's code starts after the palettes, one more entry ending the last. Raw, the frames were 49,996
+    bytes of the pool in any scene the Shade is in; coded, about 29 KB."""
+    from ability_art import packbits
+    root = Path(root)
+    text = (root / 'data/shade.rs').read_text()
+    raw = (root / 'data/shade.hk').read_bytes()
+    palette = int(re.search(r'pub const PALETTE_BYTES:usize=(\d+);', text)[1])
+    frames = [tuple(map(int, m)) for m in re.findall(r'Frame\{offset:(\d+),width:(\d+),height:(\d+),', text)]
+    blob, at = bytearray(raw[:palette]), []
+    for offset, width, height in frames:
+        at.append(len(blob) - palette)
+        blob += packbits(raw[palette + offset:palette + offset + (width + 3) // 4 * 2 * height])
+    at.append(len(blob) - palette)
+    if at[-1] >= 1 << 16:
+        raise ValueError('the coded Shade frames pass 64 KB: SHADE_CODED_AT is u16')
+    return bytes(blob), at
 
 
 def carried_blobs(root):
