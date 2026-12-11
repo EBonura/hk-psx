@@ -190,7 +190,11 @@ pub fn tick<'a>(
         s.cloak_seen = true;
         // black_box: the compiler would otherwise fold the lines into immediate string addresses (docs/SCENE-SPECS.md,
         // hk-resident 11-03).
-        crate::dialogue::card_open(core::hint::black_box(HORNET_ITEM), 60 * 8);
+        // `Msg Control` `Detect` has no Wait: the message stays until a press, and the shiny's `Dash` state holds the Knight
+        // down until `GET ITEM MSG END`, so the card is a held one (as the Fireball's is). 30 ticks before a press counts,
+        // as the piece screens, so the press that took the shiny does not close it.
+        let item = core::hint::black_box(HORNET_ITEM);
+        crate::dialogue::card_hold(item[0], &item[1..], 30, (0, 0));
     }
     // With the Cloak taken she has nothing left to do: her fight code (half of the room's pool) is given back, so the Knight's
     // ability art is read into it while the item panel is still up and the first dash draws its effect (modules.rs `retire_boss`).

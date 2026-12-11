@@ -40,7 +40,9 @@ wait 120
 check cloak expr (u32(HK_WORLD_PLAYER) & 67108868) == 67108868 ; HK_DEATHS == 0
 check no-item-banner expr u32(HK_TITLE_CARD) != 255                  # the Cloak is announced by its item panel alone: the corner item banner of a charm or relic pickup must not name it too
 check fx-before HK_FX_DASH_RAISED == 0
+check cloak-msg-held HK_CARD_HELD == 1                               # Msg Control waits for a press with the Knight held (no timeout)
 press cross                                                          # closes the item panel
+wait until HK_CARD_HELD == 0 timeout 60
 check pack-resident expr (u8(HK_MODULE_RESIDENT + 5) & 2) == 2   # art_fx (module 41, data/modules.rs ART_FX) was read while the panel was up
 hold right+r2 for 20                                                 # the first dash, at once
 wait 40
