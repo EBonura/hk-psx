@@ -1146,6 +1146,21 @@
   ],
   [
     "hk_sim::fsm3::dispatch",
+    "fsm3_senses",
+    "hk_sim::fsm3_collider::entry"
+  ],
+  [
+    "hk_sim::fsm3::dispatch",
+    "fsm3_senses",
+    "hk_sim::fsm3_combat::entry"
+  ],
+  [
+    "hk_sim::fsm3::dispatch",
+    "fsm3_senses",
+    "hk_sim::fsm3_raycast::entry"
+  ],
+  [
+    "hk_sim::fsm3::dispatch",
     "fsm3_world",
     "hk_sim::fsm3_animation::entry"
   ],

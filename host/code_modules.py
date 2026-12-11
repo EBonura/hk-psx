@@ -211,8 +211,11 @@ MODULES = {
     'fsm3_logic': _sim('fsm3_flow', 'fsm3_math', 'fsm3_events', 'fsm3_timers', 'fsm3_playerdata'),
     'fsm3_world': _sim('fsm3_object', 'fsm3_audio', 'fsm3_animation', 'fsm3_fx'),
     # The shared Walker (hk_sim::walker, which the WalkerActions drive) and the Walker families' adapter (walker_fsm.rs, which a
-    # dev build's Runner rooms run when host/walker_families.json switches a row on) ride `body` with the senses.
-    'fsm3_body': _sim('fsm3_transform', 'fsm3_ai', 'fsm3_raycast', 'fsm3_combat', 'fsm3_collider', 'walker', 'walker_fsm'),
+    # dev build's Runner rooms run when host/walker_families.json switches a row on) ride `body` with movement.
+    'fsm3_body': _sim('fsm3_transform', 'fsm3_ai', 'walker', 'walker_fsm'),
+    # The senses and hits (raycasts, colliders, damage): no tree of a shipping build's rooms uses them (crawler3, gruzzer3,
+    # vengefly3, scripts3), so those rooms leave their 6 KB out of the pool; the critter and walker trees carry them.
+    'fsm3_senses': _sim('fsm3_raycast', 'fsm3_combat', 'fsm3_collider'),
     # The title and its front-end pages (game/src/menu.rs): run once at boot, then dead. The boot reads this
     # package right before the title art (BOOT_MODULES), installs it into the pool for the title, and evicts
     # it when the first scene is loading (game/src/title.rs). `skip_drop` and the statics stay resident.
@@ -357,7 +360,7 @@ FSM3_TREE = {'Crawler': 'crawler3', 'Gruzzer': 'gruzzer3', 'GruzMother': 'gruzze
              'Vengefly': 'vengefly3'}
 FSM3_SCRIPTS = 'scripts3'
 FAMILY_MODULE = {0: 'fsm3_logic', 1: 'fsm3_logic', 2: 'fsm3_logic', 3: 'fsm3_logic', 13: 'fsm3_logic',
-                 4: 'fsm3_body', 5: 'fsm3_body', 6: 'fsm3_body', 11: 'fsm3_body', 12: 'fsm3_body', 7: 'fsm3_world', 8: 'fsm3_world', 9: 'fsm3_world', 10: 'fsm3_world'}
+                 4: 'fsm3_body', 5: 'fsm3_body', 6: 'fsm3_senses', 11: 'fsm3_senses', 12: 'fsm3_senses', 7: 'fsm3_world', 8: 'fsm3_world', 9: 'fsm3_world', 10: 'fsm3_world'}
 # The cooked tree of each enemy family (host/enemy_families.json), by family id: data/<name>3_families.txt.
 # A row with `after_flag` is cooked only under HK_POST_BOSS_SCENES=1 (host/scene.py post_boss_scenes), so only then has a tree.
 FAMILY_TREE = {row['id']: row['name'] + '3' for row in enemy_family.MANIFEST
