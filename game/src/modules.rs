@@ -223,7 +223,7 @@ pub fn retire_boss() {
 const CARRY_SLOTS: usize = 9;
 static mut CARRIED: [(u8, u16); CARRY_SLOTS] = [(u8::MAX, u16::MAX); CARRY_SLOTS];
 /// Per manifest scene, the pool sectors the optional carried packs (the Knight's ability art, `art_fx`,
-/// `art_fx_spell`, `art_spell`, `art_thorns`, `art_womb` then `art_late`) may take beside the scene's own modules: byte 0 beside the Death and
+/// `art_fx_spell`, `art_thorns`, `art_womb`, `art_spell` then `art_late`) may take beside the scene's own modules: byte 0 beside the Death and
 /// respawn clips, byte 1 beside those and the Shade's art as well (the build's guarantee), byte 2 beside the Death and
 /// respawn clips and the room less what its boss has given back (`retire_boss`). The build writes it into the image
 /// (host/hk-build/module_publish.rs); until then every pack fits.

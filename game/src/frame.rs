@@ -152,10 +152,12 @@ impl Game {
     ///
     /// The Death clip is wanted from the time a hit could kill (`LOW_HEALTH`, or any boss fight) until
     /// the clip ends. A boss song takes the drive for the whole fight, so the song waits for the fetch
-    /// (modules.rs `fetch_pending`) and the respawn clips are fetched with the Death clip, in the boss
-    /// room; otherwise they are fetched once the Death clip is over, in the room he died in. When the
-    /// respawn load starts they are carried into the scene he wakes in (`frame::respawn`), which keeps
-    /// them through that gate, until he is up.
+    /// (modules.rs `fetch_pending`). The respawn clips are fetched once the Death clip is over, in the room
+    /// he died in (a boss room too: the song is fading out by then, main.rs `boss_silence`), behind the
+    /// death fade. When the respawn load starts they are carried into the scene he wakes in
+    /// (`frame::respawn`), which keeps them through that gate, until he is up. So the Death clip and the
+    /// respawn clips are never wanted at once, and the build's pool guarantee counts the larger of the two
+    /// (host/hk-build/module_publish.rs `carried_of`).
     #[cfg(not(test))]
     #[inline(never)]
     pub fn carry_streamed_art(&self, current: usize) {
@@ -181,7 +183,7 @@ impl Game {
         let death = (dying && !clip_over) || (!dying && !respawning && low);
         let wake = if respawning {
             crate::disc::manifest_index(world::scene_of(self.respawn.map_or(0, |r| r.3)))
-        } else if boss || clip_over {
+        } else if clip_over {
             here
         } else {
             None
@@ -195,12 +197,12 @@ impl Game {
         }
     }
     /// Carry the ability art (`art_fx` for the movement abilities' poses and effects, `art_fx_spell`
-    /// for Vengeful Spirit, `art_spell` for Desolate Dive and Howling Wraiths, their poses included, `art_late` for
-    /// the Dream Nail's and the Crystal Heart's poses) into the scene
-    /// while the Knight owns an ability that draws one, so every gate reads them
-    /// with the scene's own art, but only the packs that fit the pool there (`modules::fx_fit`): the
-    /// guarantee the build checks, a room beside the Shade's art, the Death clip and the respawn clips, is
-    /// never spent on them. Asked again only when the scene, what he owns or what fits changes: nearly
+    /// for Vengeful Spirit, `art_thorns` and `art_womb` for the two charms, `art_spell` for Desolate Dive and Howling
+    /// Wraiths, their poses included, `art_late` for the Dream Nail's and the Crystal Heart's poses) into the scene
+    /// while the Knight owns an ability that draws one, so every gate reads them with the scene's own art, as far as they
+    /// fit the pool there (`modules::fx_fit`). The first four are the abilities this disc's pickups grant, and the build
+    /// guarantees every room has them room beside the Shade's art, the Death clip and the respawn clips
+    /// (host/code_modules.py `OWNED`), so they always draw; the last two only a cheat grants, and they take what is left. Asked again only when the scene, what he owns or what fits changes: nearly
     /// every frame it is one compare.
     #[cfg(not(test))]
     #[inline(never)]
@@ -209,11 +211,11 @@ impl Game {
         let here = crate::disc::manifest_index(current);
         let wants = u8::from(ability_fx::wants_move(&self.player))
             | u8::from(ability_fx::wants_spell(self.cast.has_fireball)) << 1
-            | u8::from(ability_fx::wants_quake_scream(&self.cast)) << 2
             // Thorns of Agony worn: its counter's `Thorn Attack` (`art_thorns`).
-            | u8::from(hero_params::get(self.settings.cheats).thorns != 0) << 3
+            | u8::from(hero_params::get(self.settings.cheats).thorns != 0) << 2
             // Glowing Womb worn: its hatchlings (`art_womb`, game/src/womb.rs).
-            | u8::from(womb::wants_art(hero_params::get(self.settings.cheats).womb)) << 4
+            | u8::from(womb::wants_art(hero_params::get(self.settings.cheats).womb)) << 3
+            | u8::from(ability_fx::wants_quake_scream(&self.cast)) << 4
             // The Dream Nail or the Crystal Heart owned: their poses (`art_late`).
             | u8::from(self.dream.has_dream_nail || self.player.has_super_dash) << 5;
         let wants = here.map_or(0, |scene| crate::modules::fx_fit(scene, self.shade.art_wanted(current), wants));
@@ -225,9 +227,9 @@ impl Game {
         }
         crate::modules::carry(crate::modules::ART_FX, here.filter(|_| wants & 1 != 0));
         crate::modules::carry(crate::modules::ART_FX_SPELL, here.filter(|_| wants & 2 != 0));
-        crate::modules::carry(crate::modules::ART_SPELL, here.filter(|_| wants & 4 != 0));
-        crate::modules::carry(crate::modules::ART_THORNS, here.filter(|_| wants & 8 != 0));
-        crate::modules::carry(crate::modules::ART_WOMB, here.filter(|_| wants & 16 != 0));
+        crate::modules::carry(crate::modules::ART_THORNS, here.filter(|_| wants & 4 != 0));
+        crate::modules::carry(crate::modules::ART_WOMB, here.filter(|_| wants & 8 != 0));
+        crate::modules::carry(crate::modules::ART_SPELL, here.filter(|_| wants & 16 != 0));
         crate::modules::carry(crate::modules::ART_LATE, here.filter(|_| wants & 32 != 0));
     }
     /// Screen darkness for the death fade, 0 (none) to 255 (black).

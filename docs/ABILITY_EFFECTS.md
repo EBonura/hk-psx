@@ -55,8 +55,11 @@ draws them over the floor of the Elder Baldur's bridge and the arches below it (
 fan and left only its lower sparks showing under it. The effects that follow the Knight stay a hair behind him.
 
 Those sizes are more than the three sectors the pool-fit check counts per carried package, so the two packs are
-*optional* (`host/code_modules.py` `OPTIONAL`): the build's guarantee (the worst room beside the three largest of the
-Shade's art, the Death clip and the respawn clips) leaves them out. `hk-module-publish` writes `HK_FX_FIT` per
+*optional* (`host/code_modules.py` `OPTIONAL`): the build's guarantee (the worst room beside the Shade's art and the larger
+of the Death clip and the respawn clips) leaves them out. Since 2026-12-11 the packs whose abilities this disc's pickups
+grant (`OWNED`: `art_fx`, `art_fx_spell`, `art_thorns`, `art_womb`) lead the order and are checked as a second guarantee
+(`pool guarantee:` in the publisher's log; a shipping build refuses a room that cannot hold them), so an owned ability always
+draws; `art_spell` and `art_late`, which only the Cheats page grants here, take what is left. `hk-module-publish` writes `HK_FX_FIT` per
 manifest scene: the pool sectors left beside the scene's own modules and the Death and respawn clips, beside the
 Shade's art too, and beside the room less what its boss retires (one byte each), and `HK_FX_PACK_SECTORS`, each optional
 pack's size. The guest grants the packs it wants, in pack order, while they fit (2026-12-01: the earlier bits were

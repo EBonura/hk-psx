@@ -81,7 +81,8 @@ coded texels (`data/art-death.hk`, `data/art-wake.hk`); the clip table, the pale
 stay linked, so the draw path is unchanged. `ability_art::ready(clip)` says whether a clip can be drawn and
 `locate` reads a frame's record from the resident pack. When a pack is not resident the Knight is simply not
 drawn for that tick (`HK_STREAM_ART_LATE` counts a Death clip that was due and not there; the pin is 0). The
-pool holds at most the three largest carried packages at once (the host pool-fit check).
+pool holds the Shade's art and the larger of the Death clip and the respawn clips at once, since the two clips are
+never wanted together (the host pool-fit check).
 
 What asks for them (`Game::carry_streamed_art`, once a frame):
 
@@ -89,24 +90,27 @@ What asks for them (`Game::carry_streamed_art`, once a frame):
   one hit takes) or a boss fight is on, and until the clip ends. A background pool fetch reads it when the
   drive is free. A boss song takes the drive for the whole fight, so `music::boss_track` holds the song until
   `modules::service` has planned what the fight carries and `modules::fetch_pending` (also true while a
-  carried package of the current scene is not here yet) lets it go: the Shade's art, then the Death clip, then
-  the respawn clips are read in the moments before the song starts.
+  carried package of the current scene is not here yet) lets it go: the Shade's art, then the Death clip are read
+  in the moments before the song starts.
 * `art_wake` is carried into the scene he wakes in from the moment the respawn load starts
   (`frame.rs`, the respawn branch calls `carry_streamed_art` again), so that gate keeps it or reads it with the
-  scene's own art; in a boss fight it is read with the Death clip, otherwise as soon as the Death clip is over,
-  in the room he died in. `bench.rs` waits one tick for it if it is somehow still missing (the screen is black).
+  scene's own art; it is read as soon as the Death clip is over, in the room he died in, behind the death fade (in a
+  boss room too, where the song is fading out by then; until 2026-12-11 a boss fight read it with the Death clip,
+  which made the pool hold both). If the drive is not free by then, the respawn gate reads it. `bench.rs` waits one tick for it if it is somehow still missing (the screen is black).
 
 Measured on the routes (before the hit stop and the longer fades): death to respawn takes no longer than with the linked art (221 ticks on kings-death, 220
 on boss-death, 221 and 220 on husk-guard before and after) and the frames match the linked art's to the pixel except for ambient noise and
 one-tick offsets of fades and animations; the hit frames are identical.
 
-The Knight's ability effects are two more packs, `art_fx` and `art_fx_spell` (docs/ABILITY_EFFECTS.md): carried into a scene (and into the scene a gate leads to, as soon as he has chosen the gate) while he owns an ability that draws one of their effects and the scene's row of `HK_FX_FIT` says the pack fits there. They are optional in the pool-fit check, which counts only the Shade's, the Death clip's and the respawn clips' packages.
+The Knight's ability effects are two more packs, `art_fx` and `art_fx_spell` (docs/ABILITY_EFFECTS.md): carried into a scene (and into the scene a gate leads to, as soon as he has chosen the gate) while he owns an ability that draws one of their effects and the scene's row of `HK_FX_FIT` says the pack fits there. The four whose abilities this disc grants (`host/code_modules.py` `OWNED`) are the owned-ability guarantee: the publisher
+checks every room fits them beside its own modules, the Shade's art and the larger clip (`pool guarantee:` in the build log,
+refused in a shipping build); the other two are optional.
 
 To stream another group of frames (hk-effects' cocoon, door dust and grub jar): cook the clips after the last pack's
 in `ability_art.py` and add a row to `STREAM_PACKS`, add a module of that name to `CARRIED` in `code_modules.py`
 and a `STREAMS` entry in `ability_art.rs`, and call `modules::carry(module, scene)` from whatever knows the
 moment is coming (a cocoon room, a door about to open) a few seconds ahead. Keep to what fits: the pool-fit check
-fails the build if the worst room plus the three largest packages no longer fits.
+fails the build if the worst room plus the Shade's art and the larger of the two clips no longer fits.
 
 
 ## Pins
