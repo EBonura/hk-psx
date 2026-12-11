@@ -98,6 +98,9 @@ const VOLLEY_WAITS: u32 = 6;
 const LANDING_WAITS: u32 = 4;
 /// Passes of `clear`'s wait for a foe closing in before the hop (each ends at a multiple of 128 gameplay polls).
 const CLOSE_WAITS: u32 = 3;
+/// Steps the pad poll count off a multiple of 128 before a pass's wait. A pass waits until the next multiple, and the
+/// pass after one that ended there would otherwise end at once (12-11: landing passes 2 to 4 of d06b2-h002 took no tick).
+const OFF_BOUNDARY: &str = "wait until expr (u32(HK_WALK_POLLS) & 127) != 0 timeout 8";
 const LANDING_X: f64 = 2.0;
 const LANDING_Y: f64 = 1.5;
 const WALKER_WAKE: i64 = 541_983;
@@ -1223,6 +1226,7 @@ pub fn macros(text: &str) -> Result<String> {
                 let mut clearing = String::new();
                 for pass in 1..=LANDING_WAITS {
                     let _ = writeln!(clearing, "if expr {landing} # {name}: a foe on the landing, pass {pass}");
+                    let _ = writeln!(clearing, "{OFF_BOUNDARY}");
                     let _ = writeln!(clearing, "wait until expr !({landing}) || (u32(HK_WALK_POLLS) & 127) == 0 timeout 300");
                     let _ = writeln!(clearing, "end");
                 }
@@ -1233,6 +1237,7 @@ pub fn macros(text: &str) -> Result<String> {
                 // stays off is left to the hop.
                 for pass in 1..=CLOSE_WAITS {
                     let _ = writeln!(clearing, "if expr $chaser_left || $chaser_right # {name}: a foe closing in, pass {pass}");
+                    let _ = writeln!(clearing, "{OFF_BOUNDARY}");
                     let _ = writeln!(clearing, "wait until expr !($chaser_left || $chaser_right) || $strike_left || $strike_right || $strike_up || (u32(HK_WALK_POLLS) & 127) == 0 timeout 300");
                     strike_both(&mut clearing, name);
                     let _ = writeln!(clearing, "end");
@@ -1268,6 +1273,7 @@ pub fn macros(text: &str) -> Result<String> {
                 for pass in 1..=VOLLEY_WAITS {
                     let _ = writeln!(out, "if expr {near} # {name}: wait out a volley, pass {pass}");
                     dodge(&mut out, name, roomy);
+                    let _ = writeln!(out, "{OFF_BOUNDARY}");
                     let _ = writeln!(out, "wait until expr !({near}){fire} || (u32(HK_WALK_POLLS) & 127) == 0 timeout 300");
                     let _ = writeln!(out, "end");
                 }
