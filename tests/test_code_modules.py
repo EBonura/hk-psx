@@ -191,5 +191,5 @@ class ResidentMaskTest(unittest.TestCase):
         for label in {*cm.FSM3_TREE.values(), cm.FSM3_SCRIPTS}:
             for m in cm.fsm3_modules(label):
                 self.assertLess(names.index(m), 32)
-        # Code ids 0 to 31 fill the first word (`ALWAYS` is a u32): 32 code modules is the most it holds.
-        self.assertLessEqual(len(cm.MODULES), 32)
+        # Code ids may pass 31 (`ALWAYS` and `CODE_MASK` are 64-bit masks); a room's set names ids below 56.
+        self.assertLess(len(cm.MODULES), cm.ROOM_MODULE_IDS)
