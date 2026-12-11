@@ -3,7 +3,7 @@ use crate::fsm3::{
     r_event, r_stateless, Ctx, PH_COLLISION_ENTER, PH_COLLISION_STAY, PH_ENTER, PH_FIXED, PH_UPDATE, R_CONT,
 };
 use crate::{WalkState, ONE};
-use hk_format::fsm3::{ops::ai, ENT_SELF, F_OWNER, NONE8};
+use hk_format::fsm3::{ops::ai, NONE8};
 use psx_math::int32::{mul_div_i32, mul_shr_i32};
 
 #[inline(never)]
@@ -48,8 +48,6 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         r_stateless(c.flags)
     } else if op == ai::DISTANCE_FLY {
         distance_fly(c)
-    } else if op == ai::CHECK_TARGET_DIRECTION {
-        check_target_direction(c)
     } else if op == ai::FACE_ANGLE {
         // FaceAngle [gameObject, angleOffset]: the z angle becomes the velocity's angle plus the offset (DoAngle, IL: Atan2 of the
         // body's velocity, 0 at rest), on entry and, every frame, each fixed step (it handles FixedUpdate; the light encoder
@@ -62,17 +60,11 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
             e.rotation = crate::fsm3::euler(z);
         }
         r_stateless(c.flags)
-    } else if op == ai::GET_ANGLE_TO_TARGET2_D {
-        get_angle_to_target(c)
-    } else if op == ai::FIRE_AT_TARGET {
-        fire_at_target(c)
     } else if op == ai::DISTANCE_BETWEEN_POINTS2_D {
         // DistanceBetweenPoints2D [distanceResult, point1, point2]: Vector2.Distance.
         let (a, b) = ([c.comp(1, 0), c.comp(1, 1), 0], [c.comp(2, 0), c.comp(2, 1), 0]);
         c.set(0, distance(a, b));
         r_stateless(c.flags)
-    } else if op == ai::START_WALKER || op == ai::STOP_WALKER || op == ai::SET_WALKER_FACING {
-        walker_action(c, op)
     } else if op == ai::CHECK_ALERT_RANGE_BY_NAME {
         // CheckAlertRangeByName [storeResult, childName]: AlertRange.Find(owner, childName).IsHeroInRange. The tier keeps one
         // alert range per actor (the cook's), so the name picks nothing.
@@ -87,48 +79,6 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     } else {
         R_CONT
     }
-}
-
-/// The WalkerAction family on the owner's Walker (walker.rs), as `WalkerAction.OnEnter`/`OnUpdate` apply them:
-/// StartWalker [walkRight], StopWalker [], SetWalkerFacing [walkRight, randomStartDir]. Their FsmOwnerDefault is the base
-/// class's field, so it comes last; when it names another object (no Walker on this tier) nothing happens. Finished
-/// unless it runs every frame.
-#[inline(never)]
-fn walker_action(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
-    let own = if op == ai::START_WALKER {
-        1
-    } else if op == ai::STOP_WALKER {
-        0
-    } else {
-        2
-    };
-    let on_self = c.flags & F_OWNER != 0 || c.obj(own) == ENT_SELF;
-    let walker = c.env().walker;
-    if !on_self || walker.is_null() {
-        return r_stateless(c.flags);
-    }
-    let (none, right, random) = (c.is_none(0), c.bit(0), op == ai::SET_WALKER_FACING && c.bit(1));
-    let facing: i8 = if right { 1 } else { -1 };
-    // SAFETY: the adapter points `env.walker` at its own Walker for the length of the step; `Env` does not hold it otherwise.
-    let w = unsafe { &mut *walker };
-    let env = c.env();
-    if op == ai::START_WALKER {
-        // `walkRight` None: StartMoving; else Go that way. Then ClearTurnCooldown.
-        if none {
-            w.start_moving(env);
-        } else {
-            w.go(env, facing);
-        }
-        w.clear_turn_cooldown();
-    } else if op == ai::STOP_WALKER {
-        w.stop(env, crate::walker::CONTROLLED);
-    } else if random {
-        let f = w.random_facing();
-        w.change_facing(f);
-    } else if !none {
-        w.change_facing(facing);
-    }
-    r_stateless(c.flags)
 }
 
 /// WalkLeftRight of the owner [walkSpeed, spriteFacesLeft, groundLayer, turnDelay, walkAnim, turnAnim,
@@ -352,32 +302,6 @@ fn chase_object(c: &mut Ctx<'_, '_>) -> u16 {
     R_CONT
 }
 
-/// CheckTargetDirection [gameObject, target, aboveEvent, belowEvent, rightEvent, leftEvent, aboveBool, belowBool, rightBool,
-/// leftBool]: in the IL's order right, left, above, below, each bool takes whether the target is that way (strictly) and the
-/// side's event is raised; the first raised is this action's, any later one is queued after the pass.
-#[inline(never)]
-fn check_target_direction(c: &mut Ctx<'_, '_>) -> u16 {
-    let b = c.skip();
-    let (me, you) = (c.target(), c.obj(b));
-    let (a, t) = (c.env().position_of(me), c.env().position_of(you));
-    // Operand offsets of (event, bool) from `b`, in the order the original tests them.
-    let sides = [(3u8, t[0] > a[0]), (4, t[0] < a[0]), (1, t[1] > a[1]), (2, t[1] < a[1])];
-    let mut first = NONE8;
-    for (k, on) in sides {
-        c.set_bit(b + 4 + k, on);
-        let e = c.event(b + k);
-        if on && e != NONE8 {
-            if first == NONE8 {
-                first = e;
-            } else {
-                let f = c.f;
-                c.send(e, f, 0);
-            }
-        }
-    }
-    crate::fsm3::r_with(r_stateless(c.flags) & crate::fsm3::R_FIN != 0, first)
-}
-
 /// DistanceFly [gameObject, target, distance, speedMax, acceleration, targetsHeight, height]: on entry and every fixed step,
 /// each axis's velocity gains `acceleration` toward the target while farther than `distance` and away from it while not
 /// (with `targetsHeight` the vertical axis seeks the target's height plus `height` instead, and stops at it), then each
@@ -410,40 +334,4 @@ fn distance_fly(c: &mut Ctx<'_, '_>) -> u16 {
     e.vel = [v[0].clamp(-max, max), v[1].clamp(-max, max)];
     e.dirty |= crate::fsm3::DIRTY_VEL | crate::fsm3::DIRTY_VEL_X | crate::fsm3::DIRTY_VEL_Y;
     R_CONT
-}
-
-/// GetAngleToTarget2D of the owner [target, offsetX, offsetY, storeAngle]: `Atan2` from the object to the target plus the
-/// offset, in degrees, brought into [0, 360) (Assembly-CSharp.dll `DoGetAngle`). Finished unless every frame.
-#[inline(never)]
-fn get_angle_to_target(c: &mut Ctx<'_, '_>) -> u16 {
-    let b = c.skip();
-    let (me, you) = (c.target(), c.obj(b));
-    let (ox, oy) = (if c.is_none(b + 1) { 0 } else { c.fixed(b + 1) }, if c.is_none(b + 2) { 0 } else { c.fixed(b + 2) });
-    let e = c.env();
-    let (a, t) = (e.position_of(me), e.position_of(you));
-    let mut deg = crate::fsm3::atan2_deg(t[1] + oy - a[1], t[0] + ox - a[0]);
-    while deg < 0 {
-        deg += 360 << 16;
-    }
-    c.set(b + 3, deg);
-    r_stateless(c.flags)
-}
-
-/// FireAtTarget [gameObject, target, speed, position, spread]: on the object CreateObject made this step, a request
-/// (`Env::spawn`): the adapter aims it from where it makes it at the target's position plus `position`, turned by a
-/// `Random.Range(-spread, spread)` draw, at `speed` (Assembly-CSharp.dll `DoSetVelocity`). On any other object it does
-/// nothing on this tier. Finished unless every frame.
-#[inline(never)]
-fn fire_at_target(c: &mut Ctx<'_, '_>) -> u16 {
-    if c.obj(0) == crate::fsm3::ENT_SPAWNED {
-        let target = c.obj(1);
-        let (speed, spread) = (c.fixed(2), if c.is_none(4) { 0 } else { c.fixed(4) });
-        let offset = if c.is_none(3) { [0; 2] } else { [c.comp(3, 0), c.comp(3, 1)] };
-        let s = &mut c.env().spawn;
-        s.target = target;
-        s.speed = speed;
-        s.spread = spread;
-        s.offset = offset;
-    }
-    r_stateless(c.flags)
 }

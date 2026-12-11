@@ -857,6 +857,8 @@ mod modules {
     pub const MOSS_WALKER: usize = 14;
     pub const MOSS_CHARGER: usize = 18;
     pub const FAT_FLY: usize = 19;
+    pub const MOSS_KNIGHT: usize = 20;
+    pub const MEGA_MOSS_CHARGER: usize = 21;
     pub fn require(_k: usize) -> bool {
         true
     }

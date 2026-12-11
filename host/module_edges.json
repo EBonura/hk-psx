@@ -426,7 +426,7 @@
   ],
   [
     "hk_psx::enemies::Actor::horizontal_recoil::world::terrain",
-    "fsm3_body",
+    "fsm3_steer",
     "hk_sim::walker_fsm::WalkerFsm::horizontal_recoil"
   ],
   [
@@ -586,7 +586,7 @@
   ],
   [
     "hk_psx::enemies::Actor::step_walker_tree::world::terrain",
-    "fsm3_body",
+    "fsm3_steer",
     "hk_sim::walker_fsm::WalkerFsm::step"
   ],
   [
@@ -846,12 +846,12 @@
   ],
   [
     "hk_psx::enemies::RunnerRuntime::die",
-    "fsm3_body",
+    "fsm3_steer",
     "hk_sim::walker_fsm::WalkerFsm::die"
   ],
   [
     "hk_psx::enemies::RunnerRuntime::took_damage",
-    "fsm3_body",
+    "fsm3_steer",
     "hk_sim::walker_fsm::WalkerFsm::took_damage"
   ],
   [
@@ -881,12 +881,12 @@
   ],
   [
     "hk_psx::enemies::walker_tree",
-    "fsm3_body",
+    "fsm3_steer",
     "hk_sim::walker_fsm::WalkerFsm::new"
   ],
   [
     "hk_psx::enemies::walker_tree",
-    "fsm3_body",
+    "fsm3_steer",
     "hk_sim::walker_fsm::family_of"
   ],
   [
@@ -1096,23 +1096,18 @@
   ],
   [
     "hk_sim::fsm3::dispatch",
+    "fsm3_aim",
+    "hk_sim::fsm3_aim::ai"
+  ],
+  [
+    "hk_sim::fsm3::dispatch",
+    "fsm3_aim",
+    "hk_sim::fsm3_aim::transform"
+  ],
+  [
+    "hk_sim::fsm3::dispatch",
     "fsm3_body",
     "hk_sim::fsm3_ai::entry"
-  ],
-  [
-    "hk_sim::fsm3::dispatch",
-    "fsm3_body",
-    "hk_sim::fsm3_collider::entry"
-  ],
-  [
-    "hk_sim::fsm3::dispatch",
-    "fsm3_body",
-    "hk_sim::fsm3_combat::entry"
-  ],
-  [
-    "hk_sim::fsm3::dispatch",
-    "fsm3_body",
-    "hk_sim::fsm3_raycast::entry"
   ],
   [
     "hk_sim::fsm3::dispatch",
@@ -1158,6 +1153,16 @@
     "hk_sim::fsm3::dispatch",
     "fsm3_senses",
     "hk_sim::fsm3_raycast::entry"
+  ],
+  [
+    "hk_sim::fsm3::dispatch",
+    "fsm3_steer",
+    "hk_sim::fsm3_steer::ai"
+  ],
+  [
+    "hk_sim::fsm3::dispatch",
+    "fsm3_steer",
+    "hk_sim::fsm3_steer::transform"
   ],
   [
     "hk_sim::fsm3::dispatch",

@@ -212,7 +212,14 @@ MODULES = {
     'fsm3_world': _sim('fsm3_object', 'fsm3_audio', 'fsm3_animation', 'fsm3_fx'),
     # The shared Walker (hk_sim::walker, which the WalkerActions drive) and the Walker families' adapter (walker_fsm.rs, which a
     # dev build's Runner rooms run when host/walker_families.json switches a row on) ride `body` with movement.
-    'fsm3_body': _sim('fsm3_transform', 'fsm3_ai', 'walker', 'walker_fsm'),
+    'fsm3_body': _sim('fsm3_transform', 'fsm3_ai'),
+    # Two slices of families 4 and 5 a room carries only where a tree uses one of their ops (SPLIT_MODULES): `aim` is
+    # iTween's tweens and their easing, the smooth turn to a target and aiming and firing at one (the Plant Turret's, of a
+    # shipping build's trees); `steer` is forces, acceleration and constraints, the turn to an angle, the target's side
+    # and the WalkerActions, with the shared Walker and its families' adapter (no shipping tree's). The Vengefly's and the
+    # Crawler's rooms leave both out of the pool.
+    'fsm3_aim': _sim('fsm3_aim'),
+    'fsm3_steer': _sim('fsm3_steer', 'walker', 'walker_fsm'),
     # The senses and hits (raycasts, colliders, damage): no tree of a shipping build's rooms uses them (crawler3, gruzzer3,
     # vengefly3, scripts3), so those rooms leave their 6 KB out of the pool; the critter and walker trees carry them.
     'fsm3_senses': _sim('fsm3_raycast', 'fsm3_combat', 'fsm3_collider'),
@@ -352,7 +359,7 @@ KIND_MODULE = {'Crawler': 'crawler', 'FalseKnight': 'false_knight', 'Mawlek': 'm
                # The Elder Baldur spits Rollers, which run the Baldur's FSM
                # (blocker_roller.rs); both live in the `baldur` module.
                'Blocker': 'baldur', 'FsmActor': 'actor_fsm'}
-# Controller kinds that run an HKFSM03 bank -> the cooked tree label (data/<label>_families.txt, written by
+# Controller kinds that run an HKFSM03 bank -> the cooked tree label (data/<label>_ops.txt, written by
 # host/hk-fsm cook3 with the action families the bank uses), and the module each family's code lives in
 # (hk_format::fsm3 family numbers: 0 flow, 1 math, 2 events, 3 timers, 4 transform, 5 ai, 6 raycast,
 # 7 animation, 8 object, 9 audio, 10 particles, 11 collider, 12 combat, 13 playerdata).
@@ -421,15 +428,42 @@ def script_scenes():
     return {int(m[1]) for m in re.finditer(r'^\s*\((\d+),\d+,\d+,\d+\),', text, flags=re.M)}
 
 
-def fsm3_modules(label):
-    """The family modules a cooked HKFSM03 tree needs: its families (data/<label>_families.txt) through
-    FAMILY_MODULE. A family without a module refuses the build, so a bank can never reach code that is not there."""
-    root = Path(__file__).resolve().parents[1] / 'data'
+# Families 4 and 5 split by action: these modules hold some of their ops (shared/hk-sim <module>.rs `TRANSFORM`, `AI`), the
+# kernel sends those ops to them (fsm3.rs `dispatch`) and FAMILY_MODULE's module keeps the rest.
+SPLIT_MODULES = ('fsm3_aim', 'fsm3_steer')
+
+
+def split_ops():
+    """{(family, op): module} for the ops SPLIT_MODULES hold, their names resolved through hk-format's op numbers, so the
+    kernel's split and the rooms' carry read one list."""
+    root = Path(__file__).resolve().parents[1] / 'shared'
+    ops = (root / 'hk-format' / 'src' / 'fsm3' / 'ops.rs').read_text()
+    out = {}
+    for module in SPLIT_MODULES:
+        src = (root / 'hk-sim' / 'src' / f'{module}.rs').read_text()
+        for family, group, const in ((4, 'transform', 'TRANSFORM'), (5, 'ai', 'AI')):
+            body = re.search(rf'pub mod {group} \{{(.*?)\n\s*\}}', ops, flags=re.S)[1]
+            numbers = {m[1]: int(m[2]) for m in re.finditer(r'pub const (\w+): u8 = (\d+);', body)}
+            listed = re.search(rf'pub const {const}: &\[u8\] = &\[(.*?)\];', src, flags=re.S)[1]
+            for name in re.findall(rf'{group}::(\w+)', listed):
+                if (family, numbers[name]) in out:
+                    raise ValueError(f'{group}::{name} is in two split modules')
+                out[(family, numbers[name])] = module
+    return out
+
+
+def fsm3_modules(label, data=None):
+    """The action modules a cooked HKFSM03 tree needs: its actions (data/<label>_ops.txt, `family:op`) through
+    FAMILY_MODULE, less the ops a split module holds (`split_ops`), which take that module. A family without a module
+    refuses the build, so a bank can never reach code that is not there."""
+    root = Path(data) if data else Path(__file__).resolve().parents[1] / 'data'
+    split = split_ops()
     mods = set()
-    for f in (root / f'{label}_families.txt').read_text().split():
-        if int(f) not in FAMILY_MODULE:
+    for pair in (root / f'{label}_ops.txt').read_text().split():
+        f, op = (int(v) for v in pair.split(':'))
+        if f not in FAMILY_MODULE:
             raise ValueError(f'{label} uses action family {f}, which no module carries (host/code_modules.py FAMILY_MODULE)')
-        mods.add(FAMILY_MODULE[int(f)])
+        mods.add(split.get((f, op), FAMILY_MODULE[f]))
     return mods
 
 
@@ -691,8 +725,9 @@ def manifest_rust(packed, regions_rs, props_rs=None):
     lines += [f'pub const FSM3_{label.upper()}:psx_math::Mask64={_mask(fsm3_modules(label))};'
               for label in (*sorted(set(FSM3_TREE.values())), FSM3_SCRIPTS)]
     # Every Walker family's action modules (they share the adapter, so one mask guards them all).
+    # The adapter rides `fsm3_steer` with the Walker, so the mask names it whatever the trees' ops.
     lines.append('pub const FSM3_WALKERS:psx_math::Mask64='
-                 + _mask(set().union(*(fsm3_modules(row['name'] + '3') for row in WALKER_FAMILIES))) + ';')
+                 + _mask({'fsm3_steer'}.union(*(fsm3_modules(row['name'] + '3') for row in WALKER_FAMILIES))) + ';')
     # Every critter family's action modules, one mask per generated table (host/critter_families.json `table`): the Pigeon's
     # (FSM3_CRITTERS), the Hatcher's with its baby (FSM3_HATCHERS), the Spitter's (FSM3_ASPIDS), the Fat Fly's (FSM3_FAT_FLYS),
     # the Acid Flyer's (FSM3_ACID_FLYERS), the Mosquito's (FSM3_MOSQUITOS).

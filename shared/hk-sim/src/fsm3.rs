@@ -1134,6 +1134,26 @@ fn listens_to_contacts(family: u8, op: u8) -> bool {
         || (family == 2 && op == events::COLLISION2D_EVENT)
 }
 
+/// `ops` as a bit set of two words, for the kernel's one test per action of a split family (fsm3_aim.rs, fsm3_steer.rs);
+/// every op number is below 64.
+pub const fn op_bits(ops: &[u8]) -> [u32; 2] {
+    let mut out = [0u32; 2];
+    let mut k = 0;
+    while k < ops.len() {
+        assert!(ops[k] < 64);
+        out[(ops[k] >> 5) as usize] |= 1 << (ops[k] & 31);
+        k += 1;
+    }
+    out
+}
+
+/// Whether `op` is in a set `op_bits` made.
+#[inline(always)]
+pub fn op_in(set: [u32; 2], op: u8) -> bool {
+    let word = if op < 32 { set[0] } else { set[1] };
+    op < 64 && (word >> (op & 31)) & 1 != 0
+}
+
 /// A family whose module code is not written yet refuses its actions: the cook never emits one.
 #[inline(never)]
 pub fn refuse(_c: &mut Ctx<'_, '_>, _op: u8) -> u16 {
@@ -1156,7 +1176,13 @@ fn dispatch(c: &mut Ctx<'_, '_>, family: u8, op: u8) -> u16 {
         1 => fsm3_math::entry(c, op),
         2 => fsm3_events::entry(c, op),
         3 => fsm3_timers::entry(c, op),
+        // The aiming and the steering actions are modules of their own (fsm3_aim.rs, fsm3_steer.rs), carried only where
+        // a tree uses one of them.
+        4 if crate::fsm3_aim::holds(4, op) => crate::fsm3_aim::transform(c, op),
+        4 if crate::fsm3_steer::holds(4, op) => crate::fsm3_steer::transform(c, op),
         4 => fsm3_transform::entry(c, op),
+        5 if crate::fsm3_aim::holds(5, op) => crate::fsm3_aim::ai(c, op),
+        5 if crate::fsm3_steer::holds(5, op) => crate::fsm3_steer::ai(c, op),
         5 => fsm3_ai::entry(c, op),
         6 => fsm3_raycast::entry(c, op),
         7 => fsm3_animation::entry(c, op),

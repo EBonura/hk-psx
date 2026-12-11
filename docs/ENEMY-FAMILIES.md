@@ -61,7 +61,7 @@ Barger, Hornhead: 31 placements, three banks that differ only in `Lunge Speed`) 
 the Walker and answers the Runner's caller in the controller's vocabulary (`runner::Actions`), so the two are interchangeable in
 `game/src/enemies.rs`. A dev build (`HK_DEV_RAM=8`) drives the placements with the tree instead of `runner::Runner` when the row's
 `interpreter` is true (the cooked `INTERPRETER`); then the rooms that place a Runner carry the tree's action modules
-(host/code_modules.py `WALKER_TREE`). The walker and the adapter ride the `fsm3_body` module. A tree (about 150 bytes) is wider
+(host/code_modules.py `WALKER_TREE`). The walker and the adapter ride the `fsm3_steer` module (with the WalkerActions). A tree (about 150 bytes) is wider
 than a runtime slot may be (`Runtime` is held to 92 bytes), so in the dev build it lives in `enemies::walker_trees` (48 entries,
 generation-checked handles); a family switched over for good moves its trees to the room's state block like the compact families'. The controller stays the shipping path
 until the lead switches the row over on a walk that matches it (`walk-zombie-swipe-tree`, `HK_WALKER_TREE_TICKS` counts the ticks
