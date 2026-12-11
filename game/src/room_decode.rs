@@ -450,7 +450,9 @@ impl Decoder {
         // Trusted: the stored bytes matched the cook's hash, and the bounded
         // LZ4 decode of those exact bytes is deterministic, so the raw hash
         // and the format walk would re-prove what the cook already proved.
-        if self.trusted {
+        // A build that trusts the cook sets `trusted` on every payload before its decode (StoredHash), so saying
+        // so in a constant lets the link drop the raw hash's and the format walk's code it can never reach.
+        if (TRUST_COOK && !cfg!(test)) || self.trusted {
             self.phase = Phase::Done;
             return Ok(());
         }
@@ -664,6 +666,8 @@ impl Decoder {
                     self.run -= n;
                     budget -= n - 1;
                 }
+                // Unreachable in a build that trusts the cook (`decoded`): the validators are not linked there.
+                Phase::Validate if TRUST_COOK && !cfg!(test) => return Err(Error::RoomFormat),
                 Phase::Validate => {
                     // The arena is inactive/private and no phase mutates it after
                     // RawHash. The cursor publishes no borrowed Room; disc.rs may
