@@ -175,13 +175,15 @@ MODULES = {
     'climber': ('_RNvM*6hk_sim7climber*',) + _actor('advance_climber'),
     # Room logic behind entry-point guards (modules::loaded): Sly's shelf
     # screen, the Snail Shaman's drawing, Cornifer's conversation.
+    # The shelf's `tick` rides it too (7 KB): frame::interact calls `shop::idle` while the module is not resident.
     # The shop's module also holds Sly's rescue in Room_ruinhouse (game/src/sly.rs: the conversation, its drawing and its
     # text, which is one byte string with its line and page tables so the whole of it travels here): both are Sly's,
     # each room carries the pair, and the resident set has no bit to spare for a module of its own (32). Sly's entry
     # points are guarded by `modules::loaded(SHOP)`.
     # Salubra's conversation (game/src/salubra.rs, the same shape as Sly's rescue) rides it too: Room_Charm_Shop carries
     # the module for its counter. Her entry points are guarded by `modules::loaded(SHOP)` the same way.
-    'shop': ('*6hk_psx4shop12presentation*', '*6hk_psx3sly4live4tick*', '*6hk_psx3sly4live7prepare*',
+    'shop': ('*6hk_psx4shop12presentation*', '*6hk_psx4shop4tick*', '*6hk_psx3sly4live4tick*',
+             '*6hk_psx3sly4live7prepare*',
              '*6hk_psx3sly8SLY_TEXT*', '*6hk_psx3sly9SLY_LINES*', '*6hk_psx3sly9SLY_PAGES*',
              '*6hk_psx7salubra4live4tick*', '*6hk_psx7salubra4live7prepare*', '*6hk_psx7salubra12SALUBRA_TEXT*',
              '*6hk_psx7salubra13SALUBRA_LINES*', '*6hk_psx7salubra13SALUBRA_PAGES*', '*6hk_psx7salubra5TALKS*'),

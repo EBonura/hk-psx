@@ -1009,14 +1009,20 @@ pub fn interact(
     // Sly's `Shop Region`, whose trigger answers UP the way an
     // NPC's does. It takes the same hero body, so the shop and a
     // conversation cannot disagree about where the Knight is.
-    let paid = shop::tick(
-        &mut game.shop_screen,
-        r.scene,
-        body,
-        can_inspect && !dialogue::open(),
-        pad.bits(),
-        game.geo.wallet(),
-    );
+    // Its code rides the shop module (every counter's scene carries it); without it there is no counter here.
+    let paid = if crate::modules::loaded(crate::modules::SHOP) {
+        shop::tick(
+            &mut game.shop_screen,
+            r.scene,
+            body,
+            can_inspect && !dialogue::open(),
+            pad.bits(),
+            game.geo.wallet(),
+        )
+    } else {
+        shop::idle(&mut game.shop_screen, pad.bits());
+        0
+    };
     // The NPC title follows whoever is speaking (title_card.rs `npc_tick`).
     title_card::npc_tick(
         r.scene,

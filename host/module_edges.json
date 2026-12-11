@@ -917,6 +917,11 @@
   [
     "hk_psx::frame::interact",
     "shop",
+    "hk_psx::shop::tick"
+  ],
+  [
+    "hk_psx::frame::interact",
+    "shop",
     "hk_psx::sly::live::tick"
   ],
   [

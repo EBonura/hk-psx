@@ -555,7 +555,9 @@ pub fn in_region(counter: &Counter, body: [i32; 4]) -> bool {
 /// shelf and the wallet from both claiming to have charged for the same row.
 ///
 /// Out of line and compiled for size: inlined into `frame::interact` it was 6.9 KB of resident code, and
-/// outside the shops it does little (dev 8 MiB fit, 12-05).
+/// outside the shops it does little (dev 8 MiB fit, 12-05). It lives in the shop's code module (host/code_modules.py
+/// `shop`, which every counter's scene carries): `frame::interact` calls it only while that module is resident and
+/// `idle` otherwise.
 #[inline(never)]
 #[cfg_attr(not(test), optimize(size))]
 pub fn tick(
@@ -653,6 +655,12 @@ pub fn request_shelf() {
 }
 fn take_request() -> bool {
     unsafe { core::mem::replace(&mut *(&raw mut REQUEST), false) }
+}
+/// `tick` for a tick the shop module is not resident (no counter in this scene): the request is dropped as `tick`
+/// drops it away from its counter, and the screen idles. Never pays.
+pub fn idle(screen: &mut Screen, bits: u16) {
+    let _ = take_request();
+    screen.idle(bits, state(), crate::charms::state());
 }
 
 /// What one tick of the shelf did, in the terms `Shop Region` transitions in.
@@ -833,6 +841,20 @@ impl Screen {
         charms: &mut charms::State,
     ) -> Event {
         let event = self.step_inner(in_region, eligible, bits, geo, state, charms);
+        self.mirror(state, charms);
+        // A purchase is the only thing that moves the PlayerData above, so the
+        // counters are republished here rather than every frame the counter is
+        // on screen. `boot` publishes the record's own values.
+        if event.bought.is_some() {
+            publish(state);
+        }
+        event
+    }
+    /// The live flags a replay reads. Resident and out of line: the shop module's `step` and the resident `idle`
+    /// both end with it.
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
+    fn mirror(&self, state: &State, charms: &charms::State) {
         unsafe {
             HK_SHOP_OPEN = u32::from(self.open);
             HK_SHOP_PROMPT = u32::from(self.prompt);
@@ -851,13 +873,25 @@ impl Screen {
                 0
             };
         }
-        // A purchase is the only thing that moves the PlayerData above, so the
-        // counters are republished here rather than every frame the counter is
-        // on screen. `boot` publishes the record's own values.
-        if event.bought.is_some() {
-            publish(state);
+    }
+    /// What `step` does in a scene without a counter (in_region false, no `DO SHOP OPEN`), for a tick the shop
+    /// module is not resident: the pad memory and the release hold move on, a shelf not anchored to its counter
+    /// closes (a scene change takes it, as `step_inner` does), and the flags are mirrored.
+    pub fn idle(&mut self, bits: u16, state: &State, charms: &charms::State) {
+        self.request = false;
+        self.previous = bits;
+        if bits & ACTIONS == 0 {
+            self.release = false;
         }
-        event
+        if !self.open {
+            self.prompt = false;
+        } else if !self.anchored {
+            self.cancel();
+            unsafe {
+                HK_SHOP_CLOSED += 1;
+            }
+        }
+        self.mirror(state, charms);
     }
     fn step_inner(
         &mut self,
