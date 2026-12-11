@@ -115,25 +115,37 @@ mod cd_stream {
         counted::is_idle()
     }
 }
-// The manifest with its atlas rows compacted to `AtlasRow` (host/hk-build/guest_manifest.rs); `atlas` expands a row.
+// The manifest with its atlas rows reduced to the facts a row cannot derive (host/hk-build/guest_manifest.rs):
+// `ATLAS_STORED_LEN`, `ATLAS_STORED_FNV`, `ATLAS_RAW_FNV` and `SCENE_ATLAS_PALETTES`; `atlas` expands a row.
 include!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../data/scene_manifest_guest.rs"
 ));
-/// Atlas chunk `i` (manifest order) with the facts its 16-byte row leaves out put back: the owning scene, the raw
-/// length and the kind and count unpacked. The cook checked each of them for every row.
+/// The atlas rows of the manifest, every scene's together.
+pub const ATLAS_COUNT: usize = ATLAS_STORED_LEN.len();
+const _: () = assert!(ATLAS_STORED_FNV.len() == ATLAS_COUNT && ATLAS_RAW_FNV.len() == ATLAS_COUNT);
+const _: () = assert!(SCENE_ATLAS_PALETTES.len() == SCENE_ATLAS_RANGES.len());
+/// Atlas chunk `i` (manifest order) with the facts the cook checked and the manifest leaves out put back: the
+/// owning scene, the kind, first and count (a scene's pages, one a row, then one row of all its palettes), the
+/// raw length. A build that trusts the cook never checks the raw FNV (room_decode.rs `TRUST_COOK`), so it reads
+/// zero there and `ATLAS_RAW_FNV` is not linked.
 pub const fn atlas(i: usize) -> AtlasDesc {
-    let row = ATLAS_ROWS[i];
-    let kind = (row.count_kind >> 15) as u8;
-    let count = (row.count_kind & 0x7fff) as usize;
+    let scene = atlas_scene(i);
+    let (start, end) = SCENE_ATLAS_RANGES[scene];
+    let palettes = SCENE_ATLAS_PALETTES[scene] as usize;
+    let (kind, first, count) = if palettes != 0 && i + 1 == end as usize {
+        (1u8, 0, palettes)
+    } else {
+        (0u8, i - start as usize, 1)
+    };
     AtlasDesc {
-        scene_index: atlas_scene(i),
-        stored_len: row.stored_len as usize,
-        stored_fnv: row.stored_fnv,
+        scene_index: scene,
+        stored_len: ATLAS_STORED_LEN[i] as usize,
+        stored_fnv: ATLAS_STORED_FNV[i],
         raw_len: count * if kind == 0 { 32768 } else { 32 },
-        raw_fnv: row.raw_fnv,
+        raw_fnv: if crate::room_decode::TRUST_COOK { 0 } else { ATLAS_RAW_FNV[i] },
         kind,
-        first: row.first as usize,
+        first,
         count,
     }
 }
@@ -201,7 +213,7 @@ const MOSSMAN_BANK:usize=5;
 // chunk sits on the disc is a separate question, answered by `member`.
 const CLIP_COUNT: usize = crate::ambience::CLIPS.len();
 const ATLAS_INDEX: usize = SCENE_COUNT + CLIP_COUNT;
-const FOCUS_INDEX: usize = ATLAS_INDEX + ATLAS_ROWS.len();
+const FOCUS_INDEX: usize = ATLAS_INDEX + ATLAS_COUNT;
 const COVERAGE_INDEX: usize = FOCUS_INDEX + 1;
 const METADATA_INDEX: usize = COVERAGE_INDEX + COVERAGE_MANIFEST.len();
 const EFFECT_INDEX: usize = METADATA_INDEX + WORLD_META_MANIFEST.len();
@@ -606,7 +618,7 @@ const fn atlas_fingerprint(scene: usize) -> u32 {
         hash = fnv_word(hash, a.first as u32);
         hash = fnv_word(hash, a.count as u32);
         hash = fnv_word(hash, a.raw_len as u32);
-        hash = fnv_word(hash, a.raw_fnv);
+        hash = fnv_word(hash, ATLAS_RAW_FNV[i]);
         i += 1;
     }
     hash
@@ -694,7 +706,7 @@ const fn manifest_error() -> u8 {
     while scene < SCENE_ATLAS_RANGES.len() {
         let (start, end) = SCENE_ATLAS_RANGES[scene];
         let (start, end) = (start as usize, end as usize);
-        if start != previous || end <= start || end > ATLAS_ROWS.len() {
+        if start != previous || end <= start || end > ATLAS_COUNT {
             return LoadError::RoomMismatch as u8;
         }
         if SCENE_GATE_LOAD {
@@ -743,7 +755,7 @@ const fn manifest_error() -> u8 {
         previous = end;
         scene += 1;
     }
-    if previous != ATLAS_ROWS.len()
+    if previous != ATLAS_COUNT
         || peak_pages != SCENE_TOTAL_PAGES
         || peak_palettes != SCENE_TOTAL_PALETTES
     {
@@ -912,8 +924,8 @@ fn chunk_spec(index: usize) -> Option<(usize, u32, usize)> {
         let clip = &crate::ambience::CLIPS[index - SCENE_COUNT];
         (clip.byte_len, clip.checksum, SCENE_ARENA_BYTES)
     } else if index < FOCUS_INDEX {
-        let a = atlas(index - ATLAS_INDEX);
-        (a.stored_len, a.stored_fnv, SCENE_ARENA_BYTES)
+        let k = index - ATLAS_INDEX;
+        (ATLAS_STORED_LEN[k] as usize, ATLAS_STORED_FNV[k], SCENE_ARENA_BYTES)
     } else if index < COVERAGE_INDEX {
         (
             crate::focus_audio::BANK_BYTES,
@@ -2613,7 +2625,7 @@ impl Cache {
                 SCENE_ATLAS_RANGES[scene].1 as usize,
             )
         } else {
-            (0, ATLAS_ROWS.len())
+            (0, ATLAS_COUNT)
         };
         if self.atlas_scene != scene {
             self.loaded_atlases = start;
@@ -2671,7 +2683,7 @@ impl Cache {
             self.atlas_scene < SCENE_COUNT
                 && self.loaded_atlases == SCENE_ATLAS_RANGES[self.atlas_scene].1 as usize
         } else {
-            self.loaded_atlases == ATLAS_ROWS.len()
+            self.loaded_atlases == ATLAS_COUNT
         }
     }
     /// audio_probe.rs: read every chunk of scene group `scene` (modulo the

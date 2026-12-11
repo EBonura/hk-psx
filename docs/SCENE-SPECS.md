@@ -63,13 +63,17 @@ the tests. Nothing per scene or per enemy is edited anywhere else.
 
 ## The atlas rows (host/hk-build/guest_manifest.rs)
 
-`data/scene_manifest.rs` lists every atlas chunk as an `AtlasDesc` of eight words (22,656 bytes for
-708 rows). The owning scene, the raw length and the unpacked kind and count follow from a row's place
-in `SCENE_ATLAS_RANGES`, its kind and its count. On every build, after the spec pack, a Rust step
-checks that for all rows and writes `data/scene_manifest_guest.rs` with `ATLAS_ROWS` of 16-byte
-`AtlasRow`s; `disc::atlas(i)` expands a row to the old `AtlasDesc`, so every reader sees the same
-values. Like the spec pack it is derived from the final cook output each build and touches no cook
-key; `guest_manifest::verify` (disc packaging) refuses a stale guest manifest.
+`data/scene_manifest.rs` lists every atlas chunk as an `AtlasDesc` of eight words. Every scene's atlas
+rows are its pages, one page a row, then one row of all its palettes, so the owning scene, kind, first,
+count and raw length all follow from a row's place in `SCENE_ATLAS_RANGES` and the scene's palette
+count. On every build, after the spec pack, a Rust step checks that for all rows and writes
+`data/scene_manifest_guest.rs` with only what a row cannot derive: `ATLAS_STORED_LEN` (u16),
+`ATLAS_STORED_FNV`, `ATLAS_RAW_FNV` and `SCENE_ATLAS_PALETTES` (u16 a scene), 10 bytes a row instead
+of 16. `disc::atlas(i)` expands a row to the old `AtlasDesc`, so every reader sees the same values;
+a build that trusts the cook (room_decode.rs `TRUST_COOK`) never checks the raw FNV at run time, so
+`ATLAS_RAW_FNV` is only read by the compiler there and not linked (6 bytes a row resident). Like the
+spec pack it is derived from the final cook output each build and touches no cook key;
+`guest_manifest::verify` (disc packaging) refuses a stale guest manifest.
 
 ## Not done: a header chunk per group
 
