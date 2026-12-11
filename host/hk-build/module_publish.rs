@@ -601,21 +601,24 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
         fs::write(&path, stored.as_deref().unwrap_or(&raw))?;
         chunks.push(json!({"kind":kind,"scene_index":chunk["scene_index"],"modules":ids,"bytes":raw.len(),"stored_bytes":stored.as_ref().map_or(raw.len(),|b|b.len()),"path":path}));
     }
-    // The three largest carried packages can be in the pool at once (a package nobody asks for any more is
-    // evicted for the next one), each read in whole sectors after its 20-byte header. Greenpath's Hornet's room carries
-    // no Shade (game/src/shade.rs `waits_for_hornet`): her module, her trees and her state leave no room for 30 KB of it.
+    // The Shade's art and the larger of the other carried packages (the Death clip, the respawn clips) can be in the
+    // pool at once: the guest never wants the Death clip and the respawn clips together (game/src/frame.rs
+    // `carry_streamed_art`), and a package nobody asks for any more is evicted for the next one. Each is read in whole
+    // sectors after its 20-byte header. Greenpath's Hornet's room carries no Shade (game/src/shade.rs
+    // `waits_for_hornet`): her module, her trees and her state leave no room for 30 KB of it.
     let names = config["names"].as_array().ok_or("names")?;
     let carried_of = |without_shade: bool| -> std::result::Result<u32, Box<dyn std::error::Error>> {
-        let mut sizes_of = Vec::new();
+        let (mut shade, mut other) = (0, 0);
         for id in config["carried"].as_array().ok_or("carried")? {
             let id = id.as_u64().unwrap_or(u64::MAX) as usize;
-            if without_shade && names.get(id).and_then(|n| n.as_str()) == Some("art_shade") {
-                continue;
+            let bytes = (sizes.get(id).ok_or("carried id")? + 20).div_ceil(2048) * 2048;
+            if names.get(id).and_then(|n| n.as_str()) == Some("art_shade") {
+                shade = if without_shade { 0 } else { bytes };
+            } else {
+                other = other.max(bytes);
             }
-            sizes_of.push((sizes.get(id).ok_or("carried id")? + 20).div_ceil(2048) * 2048);
         }
-        sizes_of.sort_unstable_by(|a, b| b.cmp(a));
-        Ok(sizes_of.iter().take(3).sum())
+        Ok(shade + other)
     };
     let carried = carried_of(false)?;
     let carried_without_shade = carried_of(true)?;
@@ -715,6 +718,7 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
     // optional pack reserves. The guest grants the packs it wants, in the order they are listed, while they fit: a pack
     // nobody wants (Thorns of Agony's art for a Knight without the charm) no longer keeps out one that is wanted (Glowing
     // Womb's hatchlings were never drawn in King's Pass, whose room the unworn packs before it had filled).
+    let mut guarantee = json!(null);
     {
         let scenes = config["room_scenes"].as_array().ok_or("room_scenes")?;
         let optional: Vec<u32> = config["optional"]
@@ -778,6 +782,13 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
         let limit = config["pool"].as_u64().unwrap_or(0x17000) as u32 - 0x1000;
         // The Death clip and the respawn clips: what a room carries with no Shade (`carried_without_shade`).
         let light = carried_without_shade;
+        let owned = config["owned"].as_u64().unwrap_or(0) as usize;
+        if owned > optional.len() {
+            return Err("more owned packs than optional ones".into());
+        }
+        let owned_bytes: u32 = optional[..owned].iter().sum();
+        // (room own + carried + owned packs, room, own, carried) of the room that needs the most.
+        let mut owned_worst = (0u32, 0usize, 0u32, 0u32);
         for (position, scene) in scenes.iter().enumerate() {
             let scene = scene.as_u64().ok_or("room scene")? as usize;
             let (need, shadeless) = table
@@ -801,6 +812,13 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
                 let room = (limit.saturating_sub(need + beside) / 2048).min(255);
                 word |= room << (8 * row);
             }
+            // The owned-ability guarantee (host/code_modules.py `OWNED`): the first `owned` packs, which the disc's own
+            // pickups grant, fit beside the room, the Shade's art and the Death and respawn clips (the full row), so
+            // `fx_fit`, which grants in pack order, always grants them and an owned ability always draws.
+            let owned_need = need + full + owned_bytes;
+            if owned_need > owned_worst.0 {
+                owned_worst = (owned_need, position, need, full);
+            }
             if 4 * (scene + 1) > symbol.bytes as usize {
                 return Err("fx fit capacity".into());
             }
@@ -811,6 +829,24 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
                 .get_mut(offset..offset + 4)
                 .ok_or("fx fit bounds")?
                 .copy_from_slice(&word.to_le_bytes());
+        }
+        let (total, room, own, beside) = owned_worst;
+        eprintln!(
+            "pool guarantee: owned ability packs {owned_bytes} B; worst room {room}: {own} + carried {beside} + owned \
+             {owned_bytes} = {total} of {limit} ({:+}); the pool must be at least {} B (it is {pool})",
+            limit as i64 - total as i64,
+            total + 0x1000
+        );
+        guarantee = json!({"owned_bytes":owned_bytes,"worst_room":room,"worst_total":total,"pool_needed":total + 0x1000});
+        if total > limit {
+            if crate::disc::dev_ram() {
+                eprintln!("pool guarantee: DEV 8 MiB BUILD: over by {} B (refused in a shipping build)", total - limit);
+            } else {
+                return Err(format!(
+                    "room {room} cannot hold the owned ability packs: {own} + carried {beside} + owned {owned_bytes} = {total} of {limit}"
+                )
+                .into());
+            }
         }
     }
     table.sort_by(|a, b| b.cmp(a));
@@ -873,7 +909,7 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
     }
     fs::write(output.join("runtime.exe"), runtime)?;
     let report = serde_json::to_vec_pretty(
-        &json!({"chunks":chunks,"module_sizes":sizes,"carried_bytes":carried,"pool_bytes":pool,"pool_limit":limit,"rooms":report_rooms}),
+        &json!({"chunks":chunks,"module_sizes":sizes,"carried_bytes":carried,"pool_bytes":pool,"pool_limit":limit,"owned_guarantee":guarantee,"rooms":report_rooms}),
     )?;
     fs::write(output.join("transport.json"), &report)?;
     fs::write(output.join("modules.json"), &report)?;

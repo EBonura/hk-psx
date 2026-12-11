@@ -337,7 +337,16 @@ CARRIED = {'art_shade': 'data/shade-coded.hk', 'art_death': 'data/art-death.hk',
 # this order (frame.rs `carry_ability_art`). `art_fx` leads with the Knight's movement poses (the Cloak's dash, the Claw's
 # wall slide and jump, the Wings' double jump) and `art_late` holds the Dream Nail's and the Crystal Heart's: a Knight who
 # owns none of those abilities (the new game to Hornet's Cloak) never asks for them.
-OPTIONAL = ('art_fx', 'art_fx_spell', 'art_spell', 'art_thorns', 'art_womb', 'art_late')
+# The packs the disc's own pickups can grant lead (OWNED), so a pack only a cheat grants never takes their room.
+OPTIONAL = ('art_fx', 'art_fx_spell', 'art_thorns', 'art_womb', 'art_spell', 'art_late')
+# Of those, the packs whose abilities the disc's scenes grant without a cheat: the Mothwing Cloak's dash (Hornet's pickup,
+# `art_fx`), Vengeful Spirit (the Ancestral Mound's shaman, `art_fx_spell`), Thorns of Agony and Glowing Womb (charm
+# pickups). They are the owned-ability guarantee: host/hk-build/module_publish.rs checks that every room fits its own
+# modules, the Shade's art, the Death and respawn clips and all of these at once (a shipping build refuses a room that
+# does not), and `fx_fit` grants them first. Desolate Dive, Howling Wraiths, the Dream Nail, the Crystal Heart, the Claw
+# and the Wings are granted on this disc only by the Cheats page, so `art_spell` and `art_late` stay where they fit.
+OWNED = ('art_fx', 'art_fx_spell', 'art_thorns', 'art_womb')
+assert OPTIONAL[:len(OWNED)] == OWNED
 # Modules the room's boss no longer needs once she has nothing left to do (game/src/modules.rs `retire_boss`): Hornet's fight code,
 # which is half of her room's pool, is dead weight from the moment the Cloak is picked up, so the optional packs are asked for
 # against the room less these (the third row of `HK_FX_FIT`) and the pool takes the Knight's ability art in her place.
@@ -1180,8 +1189,8 @@ def harden(elf_path, exe, link_map, work, report_dir, scene_table, data_blobs=No
         if need > POOL_BYTES - 0x1000:
             raise ValueError(f"scene {scene} needs {need} pool bytes, more than the pool allows")
     # Carried packages ride on top of any room's own (the Shade's scene can be any, and the death art follows
-    # whatever scene he is in), and at most the three largest are in the pool at once (a boss fight carries the
-    # Shade's art, the Death clip and the respawn clips: the song holds the drive): a package nobody asks for any
+    # whatever scene he is in), and the Shade's art with the larger of the Death clip and the respawn clips is the most
+    # in the pool at once (the two clips are never wanted together): a package nobody asks for any
     # more is evicted for the next one that needs the room. Each is read in whole sectors. Greenpath's Hornet's
     # room carries no Shade (game/src/shade.rs `SHADELESS`: a Shade born there waits in the room before), because her
     # module, her trees and her state already fill most of the pool.
@@ -1189,7 +1198,8 @@ def harden(elf_path, exe, link_map, work, report_dir, scene_table, data_blobs=No
     sector = lambda n: -(-(report['modules'][n]['image_bytes'] + 20) // 2048) * 2048
     for scene, mods in scene_table.items():
         names = [n for n in CARRIED if n in report['modules'] and n not in OPTIONAL and not (n == 'art_shade' and scene in shadeless)]
-        carried = sorted((sector(n) for n in names), reverse=True)[:3]
+        # The Shade's art and the larger of the Death clip and the respawn clips (never wanted at once, frame.rs).
+        carried = [sector(n) for n in names if n == 'art_shade'] + [max((sector(n) for n in names if n != 'art_shade'), default=0)]
         own = sum(report['modules'][all_names()[k]]['image_bytes'] for k in mods)
         if carried and own + sum(carried) > POOL_BYTES - 0x1000:
             raise ValueError(f'scene {scene}: a room ({own} pool bytes) plus its carried packages ({sum(carried)}) exceeds the pool')
