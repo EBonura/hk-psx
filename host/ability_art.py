@@ -142,19 +142,26 @@ FX_THRESHOLD = 14
 # Weight of the Burst's and the Soul Burst's own pixels against the effects' when the shared bright palette is fitted.
 FX_PALETTE_BURST_WEIGHT = 6
 
-# Frames the guest keeps on the disc, not in linked RAM (game/src/ability_art.rs `STREAMS`). They are the
-# last frames, so the resident table ends where the first pack starts. Each pack is a carried data module
+# Frames the guest keeps on the disc, not in linked RAM (game/src/ability_art.rs `STREAMS`). The guest numbers
+# the linked frames first and the packs' after them, pack after pack (`cook`'s `order`), so the resident table
+# ends where the first pack starts whatever the cook order. Each pack is a carried data module
 # (host/code_modules.py CARRIED, read into the room pool by the scene gate or the pool's background fetch):
-# the clips that make it, in cook order, and the file it is written to. A pack's clips must be contiguous
-# and the packs must follow each other in this order; to stream another group of frames, add its clips
-# after the last pack's and a row here, and a module of its name to CARRIED.
+# the clips that make it and the file it is written to. To stream another group of clips, add a row here and a
+# module of its name to CARRIED.
+# `art_move` and `art_late` are the Knight's own poses for abilities, carried only while he owns one (frame.rs
+# `carry_ability_art`): the Mothwing Cloak's dash, the Mantis Claw's wall slide and jump and the Monarch Wings'
+# double jump; then the Dream Nail's four clips and the Crystal Heart's four. Where a pack is not resident the
+# Knight keeps his ordinary pose (main.rs `ability_pose`).
 STREAM_PACKS = (('art_death', 'data/art-death.hk', ('Death',)),
                 ('art_wake', 'data/art-wake.hk', ('Sit Fall Asleep', 'Wake To Sit', 'Wake Up Ground Lie', 'Wake Up Ground Rise')),
                 ('art_fx', 'data/art-fx.hk', ('Dash Effect', 'Double Jump Wings', 'Wall Puff', 'Double Jump Flash')),
                 ('art_fx_spell', 'data/art-fx-spell.hk', ('Fireball Blast', 'Fireball Wall Impact')),
                 ('art_spell', 'data/art-spell.hk', ('Quake Slam', 'Scream Heads') + SPELL_CLIPS),
                 ('art_thorns', 'data/art-thorns.hk', THORN_CLIPS),
-                ('art_womb', 'data/art-womb.hk', (WOMB_CLIP,)))
+                ('art_womb', 'data/art-womb.hk', (WOMB_CLIP,)),
+                ('art_move', 'data/art-move.hk', ('Dash', 'Wall Slide', 'Walljump', 'Double Jump')),
+                ('art_late', 'data/art-late.hk', ('DN Start', 'DN Charge', 'DN Slash Antic', 'DN Slash',
+                                                  'SD Charge Ground', 'SD Wall Charge', 'SD Dash', 'SD Hit Wall')))
 # One streamed frame's record at the head of its pack: offset into the pack's coded texels (u32), width and
 # height (u16), palette (u32) and the four bounds (i32, Q16): the guest's `Frame` field for field.
 STREAM_RECORD = '<IHHIiiii'
@@ -298,21 +305,35 @@ def packbits(data):
     """Run-length coding for a frame's texels, which are mostly a few long runs of
     index 0 and of the halo's flat steps. A token below 0x80 is a literal of token+1
     bytes; a token from 0x80 is a run of (token & 0x7f) + 2 copies of the next byte.
-    The guest streams it straight into the GPU (game/src/ability_art.rs `upload`)."""
-    out, i, n = bytearray(), 0, len(data)
+    The guest streams it straight into the GPU (game/src/ability_art.rs `upload`).
+    The tokens are chosen for the fewest coded bytes (a shortest path over the frame's
+    positions): the same format and decoder as a greedy coder, a few per cent smaller."""
+    n = len(data)
+    run = [1] * n
+    for i in range(n - 2, -1, -1):
+        if data[i] == data[i + 1]:
+            run[i] = run[i + 1] + 1
+    # cost[i]: the fewest bytes that code data[i:]; reach[i] = i + cost[i], whose window minimum prices a literal.
+    cost, reach, step = [0] * (n + 1), [n] * (n + 1), [0] * n
+    for i in range(n - 1, -1, -1):
+        far = min(n, i + 128)
+        j = min(range(i + 1, far + 1), key=reach.__getitem__)
+        best, how = 1 + reach[j] - i, j - i
+        if run[i] >= 2:
+            last = i + min(129, run[i])
+            j = min(range(i + 2, last + 1), key=cost.__getitem__)
+            if 2 + cost[j] < best:
+                best, how = 2 + cost[j], i - j
+        cost[i], reach[i], step[i] = best, i + best, how
+    out, i = bytearray(), 0
     while i < n:
-        j = i
-        while j + 1 < n and data[j + 1] == data[i] and j - i < 128:
-            j += 1
-        if j > i:
-            out += bytes([0x80 | (j - i - 1), data[i]])
-            i = j + 1
-            continue
-        k = i
-        while k < n and k - i < 128 and not (k + 1 < n and data[k] == data[k + 1]):
-            k += 1
-        out += bytes([k - i - 1]) + data[i:k]
-        i = k
+        if step[i] > 0:
+            out += bytes([step[i] - 1]) + data[i:i + step[i]]
+            i += step[i]
+        else:
+            out += bytes([0x80 | (-step[i] - 2), data[i]])
+            i -= step[i]
+    assert len(out) == cost[0]
     return bytes(out)
 
 def unpackbits(data):
@@ -815,18 +836,28 @@ def cook():
     flash_clut = len(groups)
     groups.append([flash_start])
 
-    # The frames from the first streamed clip on are written to their pack's file, not to the linked blob.
+    # The frames of a streamed clip are written to their pack's file, not to the linked blob. The guest numbers the
+    # frames in `order`: every linked frame in cook order, then each pack's frames in STREAM_PACKS order, so the linked
+    # table is a prefix and each pack a run of numbers. Only the numbering moves a frame: the palettes and texels above
+    # are fitted and coded in cook order whatever pack a frame lands in.
     by_clip = {c['name']: c for c in clips}
+    span = lambda clip: range(clip['start'], clip['start'] + clip.get('parts', clip['count']))
+    pack_of = {}
+    for k, (pack, _, names) in enumerate(STREAM_PACKS):
+        for name in names:
+            for i in span(by_clip[name]):
+                assert i not in pack_of, f'{pack}: frame {i} is in two packs'
+                pack_of[i] = k
+    order = [i for i in range(len(images)) if i not in pack_of]
+    resident_frames = len(order)
     pack_ranges = []
-    for pack, _, names in STREAM_PACKS:
-        first, last = by_clip[names[0]], by_clip[names[-1]]
-        for a, b in zip(names, names[1:]):
-            assert by_clip[a]['start'] + by_clip[a].get('parts', by_clip[a]['count']) == by_clip[b]['start'], f'{pack}: {a} and {b} are not contiguous'
-        pack_ranges.append((first['start'], last['start'] + last.get('parts', last['count'])))
-    for (_, end), (start, _) in zip(pack_ranges, pack_ranges[1:]):
-        assert end == start, 'the streamed packs are not back to back'
-    resident_frames = pack_ranges[0][0]
-    assert pack_ranges[-1][1] == len(images), 'frames follow the last streamed pack'
+    for _, _, names in STREAM_PACKS:
+        start = len(order)
+        for name in names:
+            order.extend(span(by_clip[name]))
+        pack_ranges.append((start, len(order)))
+    assert sorted(order) == list(range(len(images)))
+    number = {i: n for n, i in enumerate(order)}
     pack_blobs = [bytearray() for _ in STREAM_PACKS]
     palettes, blob, frames = [], bytearray(), [None] * len(images)
     raw_bytes = 0
@@ -856,10 +887,7 @@ def cook():
             assert len(texels) <= SLOT_BYTES and image.width <= 64 and image.height <= 64, f'ability frame {i} ({image.width}x{image.height}) exceeds one 64x64 animation slot'
             coded = packbits(bytes(texels))
             assert unpackbits(coded) == bytes(texels)
-            target = blob
-            for k, (start, end) in enumerate(pack_ranges):
-                if start <= i < end:
-                    target = pack_blobs[k]
+            target = pack_blobs[pack_of[i]] if i in pack_of else blob
             frames[i] = dict(offset=len(target), width=image.width, height=image.height,
                              bounds=boxes[i], clut=clut_index)
             target.extend(coded)
@@ -887,7 +915,7 @@ def cook():
             coded = packbits(bytes(texels))
             assert unpackbits(coded) == bytes(texels)
             assert len(texels) <= SLOT_BYTES and w <= FX_PART and h <= FX_PART, f'effect part {i} ({w}x{h}) exceeds one 64x64 animation slot'
-            target = next(blob for k, (start, end) in enumerate(pack_ranges) if start <= i < end for blob in (pack_blobs[k],))
+            target = pack_blobs[pack_of[i]]
             frames[i] = dict(offset=len(target), width=w, height=h, bounds=boxes[i], clut=bright_clut)
             target.extend(coded)
             raw_bytes += len(texels)
@@ -896,7 +924,7 @@ def cook():
     crack, glow = by_clip[HIT_CRACK], by_clip[HIT_GLOW]
     assert crack['start'] + crack['parts'] == glow['start'], 'the hit lights follow the crack'
     for i in range(crack['start'], glow['start'] + glow['count']):
-        assert i < resident_frames, 'the crack is not linked'
+        assert i not in pack_of, 'the crack is not linked'
         image = images[i]
         threshold = HIT_CRACK_THRESHOLD if i < glow['start'] else FX_THRESHOLD
         w, h = image.size
@@ -927,7 +955,7 @@ def cook():
             coded = packbits(texels)
             assert unpackbits(coded) == texels
             assert len(texels) <= SLOT_BYTES and image.width <= 64 and image.height <= 64, f'spell frame {i} exceeds one animation slot'
-            target = next(pack_blobs[k] for k, (start, end) in enumerate(pack_ranges) if start <= i < end)
+            target = pack_blobs[pack_of[i]]
             frames[i] = dict(offset=len(target), width=image.width, height=image.height, bounds=boxes[i], clut=spell_clut)
             target.extend(coded)
             raw_bytes += len(texels)
@@ -935,7 +963,7 @@ def cook():
     # The corpse parts take the same body palette, into the linked blob.
     for name, _, _ in CORPSE_CLIPS:
         i = by_clip[name]['start']
-        assert i < resident_frames, f'{name} is not linked'
+        assert i not in pack_of, f'{name} is not linked'
         image = images[i]
         texels = coverage_texels(image, palettes[spell_clut])
         coded = packbits(texels)
@@ -948,6 +976,19 @@ def cook():
     palette_bytes = b''.join(palettes)
     payload = bytes(palette_bytes) + bytes(blob)
     (ROOT / 'data/ability-art.hk').write_bytes(payload)
+    # From here on frames, clips and the part tables are in the guest's numbering (`order`).
+    frames = [frames[i] for i in order]
+    art_sources = [art_sources[i] for i in order]
+    for clip in clips:
+        assert [number[i] for i in span(clip)] == list(range(number[clip['start']], number[clip['start']] + len(span(clip)))), f"{clip['name']} is split"
+        clip['start'] = number[clip['start']]
+
+    def renumber(firsts):
+        # A table of where each frame's parts start, ending with the end of the last: one run of numbers in both orders.
+        base = number[firsts[0]]
+        assert all(number[i] == base + i - firsts[0] for i in range(firsts[0], firsts[-1])), 'a part table is split'
+        return [base + i - firsts[0] for i in firsts]
+    fx_frame_first, thorn_frame_first, crack_frame_first = map(renumber, (fx_frame_first, thorn_frame_first, crack_frame_first))
     pack_payloads = []
     for (_, path, _), (start, end), coded in zip(STREAM_PACKS, pack_ranges, pack_blobs):
         table = b''.join(struct.pack(STREAM_RECORD, f['offset'], f['width'], f['height'], f['clut'],

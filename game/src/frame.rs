@@ -194,8 +194,9 @@ impl Game {
             }
         }
     }
-    /// Carry the ability effects (`art_fx` for the movement abilities, `art_fx_spell` for Vengeful
-    /// Spirit, `art_spell` for Desolate Dive and Howling Wraiths, their poses included) into the scene
+    /// Carry the ability art (`art_move` and `art_fx` for the movement abilities' poses and effects, `art_fx_spell`
+    /// for Vengeful Spirit, `art_spell` for Desolate Dive and Howling Wraiths, their poses included, `art_late` for
+    /// the Dream Nail's and the Crystal Heart's poses) into the scene
     /// while the Knight owns an ability that draws one, so every gate reads them
     /// with the scene's own art, but only the packs that fit the pool there (`modules::fx_fit`): the
     /// guarantee the build checks, a room beside the Shade's art, the Death clip and the respawn clips, is
@@ -206,13 +207,19 @@ impl Game {
     pub fn carry_ability_art(&self, current: usize) {
         static mut ASKED: (usize, u8) = (usize::MAX, 0);
         let here = crate::disc::manifest_index(current);
-        let wants = u8::from(ability_fx::wants_move(&self.player))
-            | u8::from(ability_fx::wants_spell(self.cast.has_fireball)) << 1
-            | u8::from(ability_fx::wants_quake_scream(&self.cast)) << 2
+        // In host/code_modules.py `OPTIONAL` order, which is the order they are granted in: the movement poses
+        // (`art_move`) before their effects, so a room with room for one of the two keeps the Knight's own body.
+        let moving = u8::from(ability_fx::wants_move(&self.player));
+        let wants = moving
+            | moving << 1
+            | u8::from(ability_fx::wants_spell(self.cast.has_fireball)) << 2
+            | u8::from(ability_fx::wants_quake_scream(&self.cast)) << 3
             // Thorns of Agony worn: its counter's `Thorn Attack` (`art_thorns`).
-            | u8::from(hero_params::get(self.settings.cheats).thorns != 0) << 3
+            | u8::from(hero_params::get(self.settings.cheats).thorns != 0) << 4
             // Glowing Womb worn: its hatchlings (`art_womb`, game/src/womb.rs).
-            | u8::from(womb::wants_art(hero_params::get(self.settings.cheats).womb)) << 4;
+            | u8::from(womb::wants_art(hero_params::get(self.settings.cheats).womb)) << 5
+            // The Dream Nail or the Crystal Heart owned: their poses (`art_late`).
+            | u8::from(self.dream.has_dream_nail || self.player.has_super_dash) << 6;
         let wants = here.map_or(0, |scene| crate::modules::fx_fit(scene, self.shade.art_wanted(current), wants));
         if unsafe { ASKED } == (current, wants) {
             return;
@@ -220,11 +227,13 @@ impl Game {
         unsafe {
             ASKED = (current, wants);
         }
-        crate::modules::carry(crate::modules::ART_FX, here.filter(|_| wants & 1 != 0));
-        crate::modules::carry(crate::modules::ART_FX_SPELL, here.filter(|_| wants & 2 != 0));
-        crate::modules::carry(crate::modules::ART_SPELL, here.filter(|_| wants & 4 != 0));
-        crate::modules::carry(crate::modules::ART_THORNS, here.filter(|_| wants & 8 != 0));
-        crate::modules::carry(crate::modules::ART_WOMB, here.filter(|_| wants & 16 != 0));
+        crate::modules::carry(crate::modules::ART_MOVE, here.filter(|_| wants & 1 != 0));
+        crate::modules::carry(crate::modules::ART_FX, here.filter(|_| wants & 2 != 0));
+        crate::modules::carry(crate::modules::ART_FX_SPELL, here.filter(|_| wants & 4 != 0));
+        crate::modules::carry(crate::modules::ART_SPELL, here.filter(|_| wants & 8 != 0));
+        crate::modules::carry(crate::modules::ART_THORNS, here.filter(|_| wants & 16 != 0));
+        crate::modules::carry(crate::modules::ART_WOMB, here.filter(|_| wants & 32 != 0));
+        crate::modules::carry(crate::modules::ART_LATE, here.filter(|_| wants & 64 != 0));
     }
     /// Screen darkness for the death fade, 0 (none) to 255 (black).
     pub fn death_shade(&self) -> u8 {
@@ -1218,6 +1227,7 @@ pub fn debug_reset(game: &mut Game, target: &mut Option<usize>) {
         HK_DEATHS = 0;
         HK_DEATH_HOLD_TICKS = 0;
         HK_STREAM_ART_LATE = 0;
+        HK_POSE_ART_LATE = 0;
         hit_fx::HK_HIT_FX_BURSTS = 0;
         hit_fx::HK_HIT_FX_INFECTED = 0;
         bench::HK_BENCH_WAKES = 0;

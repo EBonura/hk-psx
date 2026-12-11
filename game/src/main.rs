@@ -278,11 +278,31 @@ fn apply_reveal_masks(state: &reveal_masks::State, region: &world::Region) {
         HK_REVEAL_MASKS_VISIBLE = counts.visible;
     }
 }
+/// Frames an ability pose was due and its pack (`art_move`, `art_late`, or `art_spell`'s stand-ins) was not
+/// resident, so the Knight kept his ordinary pose, for the route pins (none expected).
+#[no_mangle]
+pub static mut HK_POSE_ART_LATE: u32 = 0;
+/// `wanted_ability_pose`, where its clip's art is here: the poses of the abilities are carried packs
+/// (ability_art.rs `STREAMS`) that are read only while the Knight owns the ability.
+fn ability_pose(
+    player: &Player,
+    dream: &hk_sim::DreamNail,
+    cast: &hk_sim::Cast,
+) -> Option<(usize, u32)> {
+    let pose = wanted_ability_pose(player, dream, cast)?;
+    if ability_art::ready(pose.0) {
+        return Some(pose);
+    }
+    unsafe {
+        HK_POSE_ART_LATE = HK_POSE_ART_LATE.saturating_add(1);
+    }
+    None
+}
 /// The ability clip that owns the Knight's body this frame, if any, and how
 /// far into it we are. Ordered as the source's own states are: a cast or a
 /// Dream Nail takes control outright, then the dash, then the wall, then the
 /// wings. The Crystal Heart has no cooked clip and keeps the fall pose.
-fn ability_pose(
+fn wanted_ability_pose(
     player: &Player,
     dream: &hk_sim::DreamNail,
     cast: &hk_sim::Cast,
