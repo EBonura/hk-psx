@@ -45,7 +45,9 @@ pub struct Frame {
     pub bounds: [i32; 4],
 }
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/shade.rs"));
-/// The Shade's palettes and frames: a carried data package (modules.rs
+// `SHADE_CODED_AT`: where each frame's packbits code starts after the palettes (host/code_modules.py `shade_coded`).
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/shade_coded.rs"));
+/// The Shade's palettes and frames, each frame packbits-coded: a carried data package (modules.rs
 /// `carry`), in the pool only while the Shade's scene is, not linked.
 #[cfg(not(test))]
 fn data() -> Option<&'static [u8]> {
@@ -55,7 +57,7 @@ fn data() -> Option<&'static [u8]> {
 fn data() -> Option<&'static [u8]> {
     Some(include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../data/shade.hk"
+        "/../data/shade-coded.hk"
     )))
 }
 /// Animation-cache keys start above every room's texture table.
@@ -499,15 +501,16 @@ fn shake() {
 }
 #[cfg(test)]
 fn shake() {}
-/// Texels for one Shade frame, for the animation cache's upload closure.
-pub fn texels(index: usize) -> Option<(&'static [u8], u16, u16)> {
+/// One Shade frame for the animation cache's upload closure: its packbits code, its texel bytes, width and height.
+pub fn coded(index: usize) -> Option<(&'static [u8], usize, u16, u16)> {
     let frame = SHADE_FRAMES.get(index)?;
-    let start = PALETTE_BYTES + frame.offset;
     let len = (frame.width as usize + 3) / 4 * 2 * frame.height as usize;
     let data = data()?;
     #[cfg(not(test))]
     presentation::palettes(data);
-    Some((data.get(start..start + len)?, frame.width, frame.height))
+    let start = PALETTE_BYTES + *SHADE_CODED_AT.get(index)? as usize;
+    let end = PALETTE_BYTES + *SHADE_CODED_AT.get(index + 1)? as usize;
+    Some((data.get(start..end)?, len, frame.width, frame.height))
 }
 /// Straight-line terrain occlusion, as the flying actors use for sight.
 fn segment_hits_terrain(
@@ -672,9 +675,12 @@ mod tests {
             assert!(clip.count > 0 && clip.start + clip.count <= SHADE_FRAMES.len());
         }
         for index in 0..SHADE_FRAMES.len() {
-            let (bytes, w, h) = texels(index).expect("frame texels");
-            assert_eq!(bytes.len(), (w as usize + 3) / 4 * 2 * h as usize);
-            assert!(bytes.len() <= 2048, "a frame must fit one animation slot");
+            let (code, len, w, h) = coded(index).expect("frame code");
+            assert_eq!(len, (w as usize + 3) / 4 * 2 * h as usize);
+            assert!(len <= 2048, "a frame must fit one animation slot");
+            let mut words = 0;
+            crate::unpack::decode_words(code, len, |_| words += 1);
+            assert_eq!(words, len.div_ceil(4), "the code holds the whole frame");
         }
     }
     #[test]
