@@ -3,7 +3,7 @@ import hashlib, json, os, subprocess
 from pathlib import Path
 import code_modules as cm
 
-SDK_TOOL_REVISION = 'b7ee9adee63519fbb011533c90c9a356d41203c5'
+SDK_TOOL_REVISION = 'b5d26318717efbb87b22bc2f05f20da32ae77a43'
 
 def tool_source():
     value = os.environ.get('HK_OVERLAY_SDK')
