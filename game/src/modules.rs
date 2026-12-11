@@ -158,7 +158,7 @@ fn hblanks() -> u16 {
 /// Room logic module `m` is resident: guard its entry points with this
 /// where nothing should happen outside its room anyway.
 pub fn loaded(m: usize) -> bool {
-    resident().test(m) || (m < 32 && ALWAYS & (1 << m) != 0)
+    resident().test(m) || ALWAYS.test(m)
 }
 /// The code for actors of module `m` may run now.
 pub fn require(m: usize) -> bool {
@@ -182,7 +182,7 @@ pub fn require_all(m: Mods) -> bool {
 }
 /// Every module of the bitmask `m` is resident, without counting a miss (a tick that simply waits for its room).
 pub fn loaded_all(m: Mods) -> bool {
-    m.and_not(resident().or(Mods::from_words(ALWAYS, 0))).is_empty()
+    m.and_not(resident().or(ALWAYS)).is_empty()
 }
 /// The modules `scene`'s rooms name: the low word is a table, the ids above 31 a short list of (scene, bits) rows.
 /// One copy: the row scan unrolls, and every row was paid in each of the seven callers that had it inlined.

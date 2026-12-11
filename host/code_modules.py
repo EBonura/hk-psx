@@ -710,7 +710,7 @@ def manifest_rust(packed, regions_rs, props_rs=None):
               f'pub const SCENE_MODULES_HI:[u32;{len(his)}]=[{",".join(map(str, his))}];',
               f'pub const CODE_MASK:psx_math::Mask64={_mask_bits((1 << len(MODULES)) - 1)};',
               '/// Modules linked resident for this build (HK_RESIDENT_MODULES).',
-              f'pub const ALWAYS:u32={sum(1 << k for k, n in enumerate(MODULES) if n in ALWAYS_RESIDENT)};',
+              f'pub const ALWAYS:psx_math::Mask64={_mask_bits(sum(1 << k for k, n in enumerate(MODULES) if n in ALWAYS_RESIDENT))};',
               '/// The code chunk heading each manifest scene\'s disc group, or u8::MAX.',
               f'pub const SCENE_CODE:[u8;{n}]=[{",".join(code)}];',
               '/// The art chunk ending each manifest scene\'s disc group (a package chunk id), or u8::MAX.',
