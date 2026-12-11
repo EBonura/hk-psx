@@ -63,6 +63,7 @@ mod ambience {
 }
 mod input {
     pub fn checkpoint() {}
+    pub fn poll_only() {}
 }
 mod camera {
     pub static mut HK_CAMERA_X: i32 = 0;

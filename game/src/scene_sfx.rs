@@ -84,14 +84,189 @@ fn entries() -> &'static [Packed] {
 fn read_rows(scene: usize, bytes: &[u8]) {
     let n = (BANKS[scene].2 as usize).min(MAX_ROWS);
     let half = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+    let (mut rows, mut fights) = (0, 0);
     for i in 0..n {
         let at = i * 12;
+        let row = (bytes[at], half(at + 2), half(at + 4), half(at + 6), half(at + 8), half(at + 10));
+        // The second byte flags a fight row (`fight_begin`): kept apart, not uploaded with the bank.
         unsafe {
-            ROWS[i] = (bytes[at], half(at + 2), half(at + 4), half(at + 6), half(at + 8), half(at + 10));
+            if bytes[at + 1] & 1 != 0 && fights < MAX_FIGHT_ROWS {
+                FIGHT_ROWS[fights] = row;
+                fights += 1;
+            } else {
+                ROWS[rows] = row;
+                rows += 1;
+            }
         }
     }
     unsafe {
-        ROW_COUNT = n;
+        ROW_COUNT = rows;
+        FIGHT.rows = fights as u8;
+        FIGHT.fnv = FIGHT_FNV.iter().find(|f| f.0 as usize == scene).map_or(0, |f| f.1);
+    }
+}
+/// Fight rows: clips a bank has no room for while its gates are open, which the cook placed over the
+/// neighbours' ambience stems (host/hk-cook/src/scene_sfx.rs `FIGHT_ROWS`, Gruz Mother's body loops in
+/// Crossroads_04). Those stems are loaded only for a gate out of the scene, and a fight closes its gates: at
+/// the fight's start (`fight_begin`) the stems give their bytes up and the rows' bytes, the end of the bank's
+/// chunk, are read again from the disc a few sectors at a time while the drive is idle, into the music FIFO's
+/// free sectors like ambience's own clip prefetch, and uploaded; once all are in and their checksum holds, the
+/// rows join the bank. At its end (`fight_end`) they leave it and the stems may load again.
+static mut FIGHT_ROWS: [Packed; MAX_FIGHT_ROWS] = [(0, 0, 0, 0, 0, 0); MAX_FIGHT_ROWS];
+const FIGHT_IDLE: u8 = 0;
+const FIGHT_READING: u8 = 1;
+const FIGHT_READY: u8 = 2;
+struct Fight {
+    state: u8,
+    rows: u8,
+    /// The bank chunk's first disc sector (WORLD.PAK LBA), set at the gate (`set_chunk_lba`).
+    lba: u32,
+    /// The next chunk byte to read (a sector boundary), and the sectors of the piece in flight.
+    at: u32,
+    reading: u32,
+    stage: *mut u32,
+    fnv: u32,
+    hash: psx_pack::Fnv32,
+}
+static mut FIGHT: Fight = Fight {
+    state: FIGHT_IDLE,
+    rows: 0,
+    lba: 0,
+    at: 0,
+    reading: 0,
+    stage: core::ptr::null_mut(),
+    fnv: 0,
+    hash: psx_pack::Fnv32::new(),
+};
+/// The fight rows' clips: [state, pieces read, times they joined the bank, loops keyed on them].
+#[no_mangle]
+pub static mut HK_SCENE_SFX_FIGHT: [u32; 4] = [0; 4];
+fn fight_rows() -> &'static [Packed] {
+    // SAFETY: written by `read_rows` only, on the main thread.
+    unsafe { &*core::ptr::slice_from_raw_parts(core::ptr::addr_of!(FIGHT_ROWS).cast::<Packed>(), FIGHT.rows as usize) }
+}
+/// The chunk bytes the fight rows' clips span (they follow one another).
+fn fight_span() -> (u32, u32) {
+    let rows = fight_rows();
+    let (_, _, lo, _, _, _) = unpack(&rows[0]);
+    let (_, _, at, n, _, _) = unpack(&rows[rows.len() - 1]);
+    (lo, at + n)
+}
+/// Whether a fight holds any of `lo..hi` (ambience.rs leaves a stem there unloaded until it ends).
+pub fn fight_overlaps(lo: u32, hi: u32) -> bool {
+    (unsafe { FIGHT.state } != FIGHT_IDLE)
+        && fight_rows().iter().map(unpack).any(|(_, a, _, n, _, _)| a < hi && lo < a + n)
+}
+/// Where the resident bank's chunk starts on the disc (disc.rs, at the gate).
+pub fn set_chunk_lba(lba: u32) {
+    unsafe {
+        FIGHT.lba = lba;
+    }
+}
+/// The fight began: the resident bank's fight rows take their bytes back from the stems.
+pub fn fight_begin() {
+    let f = unsafe { &mut *(&raw mut FIGHT) };
+    if f.state != FIGHT_IDLE || f.rows == 0 || f.lba == 0 || unsafe { CURRENT } == NONE {
+        return;
+    }
+    f.state = FIGHT_READING;
+    let (lo, _) = fight_span();
+    f.at = lo & !2047;
+    f.hash = psx_pack::Fnv32::new();
+    for (_, a, _, n, _, _) in fight_rows().iter().map(unpack) {
+        crate::ambience::forget(a, a + n);
+    }
+    unsafe {
+        HK_SCENE_SFX_FIGHT[0] = FIGHT_READING as u32;
+    }
+}
+/// The fight is over (or the rows' bytes are about to be written): the rows leave the bank.
+pub fn fight_end() {
+    let f = unsafe { &mut *(&raw mut FIGHT) };
+    if f.state == FIGHT_READY {
+        for row in fight_rows() {
+            loop_stop(row.0);
+        }
+        unsafe {
+            ROW_COUNT -= f.rows as usize;
+        }
+    }
+    f.state = FIGHT_IDLE;
+    unsafe {
+        HK_SCENE_SFX_FIGHT[0] = FIGHT_IDLE as u32;
+    }
+}
+/// The fight wants its next piece read (`fight_piece`).
+pub fn fight_wanted() -> bool {
+    let f = unsafe { &*(&raw const FIGHT) };
+    f.state == FIGHT_READING && f.reading == 0
+}
+/// The next piece goes to `stage` (`room` free sectors there): its sectors and LBA.
+pub fn fight_piece(stage: *mut u32, room: usize) -> (usize, u32) {
+    let f = unsafe { &mut *(&raw mut FIGHT) };
+    let (_, hi) = fight_span();
+    let sectors = (hi - f.at).div_ceil(2048).min(room as u32);
+    f.reading = sectors;
+    f.stage = stage;
+    (sectors as usize, f.lba + f.at / 2048)
+}
+/// The piece `want_fight` handed out has landed (or failed: it is read again).
+pub fn fight_done(ok: bool) {
+    let f = unsafe { &mut *(&raw mut FIGHT) };
+    let sectors = core::mem::replace(&mut f.reading, 0);
+    if !ok || sectors == 0 || f.state != FIGHT_READING {
+        return;
+    }
+    let (lo, hi) = fight_span();
+    let (a, b) = (f.at, f.at + sectors * 2048);
+    // SAFETY: the FIFO's free sectors are this read's until it is uploaded (`want_fight`).
+    let data = unsafe { core::slice::from_raw_parts_mut(f.stage.cast::<u8>(), (sectors * 2048) as usize) };
+    let (h0, h1) = (lo.max(a), hi.min(b));
+    if h0 < h1 {
+        f.hash.update_bulk(&data[(h0 - a) as usize..(h1 - a) as usize]);
+    }
+    for (event, address, offset, len, _, _) in fight_rows().iter().map(unpack) {
+        let (c0, c1) = (offset.max(a), (offset + len).min(b));
+        if c0 >= c1 {
+            continue;
+        }
+        // A looped clip's first block starts the loop and its last data block repeats it (`make_loop`).
+        if is_loop(event) {
+            for (at, flag) in [(offset, 4u8), (offset + len - 32, 3u8)] {
+                if (c0..c1).contains(&at) {
+                    data[(at - a) as usize + 1] = flag;
+                }
+            }
+        }
+        let part = &data[(c0 - a) as usize..(c1 - a) as usize];
+        for (i, slice) in part.chunks(UPLOAD_SLICE).enumerate() {
+            // A timed-out upload is latched by psx_spu (first_upload_fault); there is no per-game retry.
+            let _ = spu::upload_adpcm(SpuAddr::new(address + (c0 - offset) + (i * UPLOAD_SLICE) as u32), slice);
+            crate::input::poll_only();
+        }
+    }
+    f.at = b;
+    unsafe {
+        HK_SCENE_SFX_FIGHT[1] = HK_SCENE_SFX_FIGHT[1].saturating_add(1);
+    }
+    if b < hi {
+        return;
+    }
+    let hash = core::mem::replace(&mut f.hash, psx_pack::Fnv32::new()).finish();
+    if hash != f.fnv {
+        // Read it all again.
+        f.at = lo & !2047;
+        return;
+    }
+    f.state = FIGHT_READY;
+    unsafe {
+        let n = f.rows as usize;
+        for i in 0..n {
+            ROWS[ROW_COUNT + i] = FIGHT_ROWS[i];
+        }
+        ROW_COUNT += n;
+        HK_SCENE_SFX_FIGHT[0] = FIGHT_READY as u32;
+        HK_SCENE_SFX_FIGHT[2] = HK_SCENE_SFX_FIGHT[2].saturating_add(1);
     }
 }
 /// A row widened: (event, SPU address, chunk offset, bytes, rate, pitch register).
@@ -109,6 +284,8 @@ pub fn invalidate() {
     unsafe {
         CURRENT = NONE;
         ROW_COUNT = 0;
+        FIGHT.state = FIGHT_IDLE;
+        FIGHT.rows = 0;
         SWITCH_CLOCK = SWITCH_IDLE;
         LOOPING = None;
         HK_SCENE_SFX_SCENE = 0;
@@ -120,6 +297,9 @@ pub fn invalidate() {
 #[inline(never)]
 pub fn overwritten(lo: u32, hi: u32) {
     spell_overwritten(lo, hi);
+    if fight_overlaps(lo, hi) {
+        fight_end();
+    }
     let current = unsafe { CURRENT };
     if current != NONE
         && entries()
@@ -577,6 +757,9 @@ fn loop_tick(event: u8, level: i32, scale: u32) {
             let claim = audio::pool_loop(weight(event), (address, rate, gain), Some(pitch));
             unsafe {
                 LOOPING = claim.map(|c| (event, c));
+                if claim.is_some() && FIGHT.state == FIGHT_READY && fight_rows().iter().any(|r| r.0 == event) {
+                    HK_SCENE_SFX_FIGHT[3] = HK_SCENE_SFX_FIGHT[3].saturating_add(1);
+                }
             }
         }
     }

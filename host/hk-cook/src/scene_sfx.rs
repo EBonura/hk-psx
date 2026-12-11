@@ -83,6 +83,10 @@ const LATE_PRIORITY: i64 = 60;
 /// ladder that fits a gap, and refused whole when not even 1600 Hz does. The allocator never sees them, so a spare row
 /// never lowers another clip's rate or takes its place.
 const SPARE_PRIORITY: i64 = 200;
+/// Spare rows a scene may hold over its neighbours' stems for a fight when its bank has no room for them
+/// (`fight_gaps`): Gruz Mother's body loops in Crossroads_04. The guest uploads them when the fight starts and
+/// gives the bytes back to the stems when it ends (game/src/scene_sfx.rs `fight_begin`).
+const FIGHT_ROWS: [&str; 2] = ["big_fly_flying", "big_fly_charge_loop"];
 /// The encoder never resamples: the PCM goes in and out at one nominal rate.
 const NOMINAL_RATE: u32 = 22050;
 const LIMITATIONS: [&str; 3] = [
@@ -3566,14 +3570,26 @@ fn place_spells(
 /// able to be resident in `scene` occupies. With `unloaded` false, the bytes of
 /// a stem the scene does not keep resident stay taken.
 fn free_gaps(ambience: &J, scene: i64, unloaded: bool) -> Result<Vec<(i64, i64)>> {
+    let g = cue_field(ambience, scene)?;
+    gaps_outside(ambience, g("mask") | g("prefetch") | if unloaded { 0 } else { g("unloaded") })
+}
+/// A field of `scene`'s ambience cue (0 when absent).
+fn cue_field(ambience: &J, scene: i64) -> Result<impl Fn(&str) -> i64 + '_> {
     let cue = ambience["cues"]
         .as_array()
         .into_iter()
         .flatten()
         .find(|c| c["scene"].as_i64() == Some(scene))
         .ok_or("no cue")?;
-    let g = |k: &str| cue.get(k).and_then(J::as_i64).unwrap_or(0);
-    let mask = g("mask") | g("prefetch") | if unloaded { 0 } else { g("unloaded") };
+    Ok(move |k: &str| cue.get(k).and_then(J::as_i64).unwrap_or(0))
+}
+/// `fight_gaps`: what `free_gaps` leaves with the neighbours' stems (the cue's `prefetch`) free as well. Those
+/// are loaded only for a gate out of the scene, and a fight closes the scene's gates.
+fn fight_gaps(ambience: &J, scene: i64) -> Result<Vec<(i64, i64)>> {
+    gaps_outside(ambience, cue_field(ambience, scene)?("mask"))
+}
+/// SPU gaps between ambience's start and the ring that no stem in `mask` occupies.
+fn gaps_outside(ambience: &J, mask: i64) -> Result<Vec<(i64, i64)>> {
     let clips = ambience["clips"].as_array().ok_or("no clips")?;
     let mut taken: Vec<(i64, i64)> = clips
         .iter()
@@ -3754,6 +3770,9 @@ struct Entry {
     offset: usize,
     bytes: usize,
     rate: i64,
+    /// A fight row (`FIGHT_ROWS`): not uploaded at the gate; its bytes end the bank and are read again
+    /// once the fight starts (game/src/scene_sfx.rs `fight_begin`).
+    fight: bool,
 }
 struct Bank {
     chunk: Vec<u8>,
@@ -3933,9 +3952,42 @@ fn assemble(
             }
             left = gaps;
         }
+        // A refused fight row goes where the neighbours' stems lie, at its own rate when that fits.
+        let mut fights = Vec::new();
+        if refused.iter().any(|e| FIGHT_ROWS.contains(&e.name)) {
+            let mut taken = Vec::new();
+            for (e, a) in &placed {
+                taken.push((*a, a + size_at(clips, &rates, e)?));
+            }
+            let mut gaps = subtract(&fight_gaps(ambience, scene)?, &taken);
+            let mut kept = Vec::new();
+            for e in refused.drain(..) {
+                let mut found = None;
+                if FIGHT_ROWS.contains(&e.name) {
+                    for rate in candidate_rates(e.rate) {
+                        let size = clips.size(&e, rate)? as i64;
+                        if let Some(n) = gaps.iter().position(|(lo, hi)| hi - lo >= size) {
+                            found = Some((rate, n, size));
+                            break;
+                        }
+                    }
+                }
+                match found {
+                    Some((rate, n, size)) => {
+                        set_rate(&mut rates, e.name, rate);
+                        fights.push((e.clone(), gaps[n].0));
+                        gaps[n].0 += size;
+                    }
+                    None => kept.push(e),
+                }
+            }
+            refused = kept;
+        }
         let (mut chunk, mut entries) = (Vec::new(), Vec::new());
         placed.sort_by_key(|(e, _)| e.priority);
-        for (e, address) in &placed {
+        fights.sort_by_key(|(e, _)| e.priority);
+        let fight_start = placed.len();
+        for (i, (e, address)) in placed.iter().chain(&fights).enumerate() {
             let rate = rate_in(&rates, e.name).unwrap();
             let payload = clips.payload(e, rate)?;
             entries.push(Entry {
@@ -3944,6 +3996,7 @@ fn assemble(
                 offset: chunk.len(),
                 bytes: payload.len(),
                 rate,
+                fight: i >= fight_start,
             });
             chunk.extend_from_slice(&payload);
         }
@@ -3994,7 +4047,7 @@ fn frame_rows(banks: &mut BTreeMap<i64, Bank>) {
         for e in &bank.entries {
             let index = EVENTS.iter().position(|x| x.name == e.event).unwrap();
             framed.push(u8::try_from(index).expect("more than 256 scene events"));
-            framed.push(0);
+            framed.push(u8::from(e.fight));
             for field in [
                 packed(e.spu_address, 8),
                 packed(e.offset as i64, 16),
@@ -4062,6 +4115,24 @@ fn rust(
         "pub static BANKS:[(u32,u32,u8,u8);{}]=[{}];",
         banks.len(),
         rows.concat()
+    ));
+    lines.push("/// The most fight rows a bank carries, and per guest scene id that carries any: (scene id, FNV-1a of".into());
+    lines.push("/// the fight rows' bytes, which follow one another in the chunk).".into());
+    lines.push(format!(
+        "pub const MAX_FIGHT_ROWS:usize={};",
+        banks.values().map(|b| b.entries.iter().filter(|e| e.fight).count()).max().unwrap_or(0).max(1)
+    ));
+    lines.push(format!(
+        "pub static FIGHT_FNV:&[(u8,u32)]=&[{}];",
+        banks
+            .iter()
+            .filter_map(|(scene, b)| {
+                let f: Vec<&Entry> = b.entries.iter().filter(|e| e.fight).collect();
+                let lo = f.first()?.offset;
+                let hi = f.last().map(|e| e.offset + e.bytes)?;
+                Some(format!("({scene},{}),", fnv(&b.chunk[lo..hi])))
+            })
+            .collect::<String>()
     ));
     lines.push("/// Ordinary Breakables whose break clip is a scene-bank event: (scene * 128 + state, event), sorted.".into());
     lines.push(format!(
@@ -4610,6 +4681,7 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
                                 ("offset".into(), Json::Int(e.offset as i64)),
                                 ("bytes".into(), Json::Int(e.bytes as i64)),
                                 ("rate".into(), Json::Int(e.rate)),
+                                ("fight".into(), Json::Bool(e.fight)),
                             ])
                         })
                         .collect(),
@@ -5082,6 +5154,7 @@ mod tests {
                 offset: 0,
                 bytes: 32,
                 rate: 4000,
+                fight: false,
             }],
             refused: Vec::new(),
             free_before: 0,
