@@ -1,0 +1,24 @@
+# baldur-round.walk for the Mound's Elder Baldur (the Blocker at x 50.7 in Crossroads_ShamanTemple, 24.42 units west of Crossroads_11_alt's): the same round, its x thresholds moved with him.
+# Bit 1 of the dead set is this Blocker (data/blocker_terrain.rs SOURCES); the card may already hold Crossroads_11_alt's.
+def mdead (u32(HK_BLOCKERS_DEAD) & 2) != 0
+# One round of the Elder Baldur fight, played as many times as it takes (nothing is timed: every step is a reaction that takes no time when
+# there is nothing to do). Rollers are struck the moment they are in reach (a swing from further out only spends the cooldown they arrive in),
+# SOUL comes from roller hits (3 hits = one cast), a cast needs no roller near, Focus when masks are low and nothing is close.
+strike
+# No SOUL for a cast and no roller out: he spits only at a Knight out in his range, never at one beside the shell, so back off to
+# x 64.6 (where the rollers reach him) and give him time to open. Without it a fight that ran out of rollers at the shell stood
+# there until the loop's 400 rounds were spent (walk-baldur-spell on disc 51da5fa53cb8).
+if expr u32(HK_SOUL) < 66 && !$roller && !$mdead
+hold right until expr $mdead || $roller || i32(HK_PLAYER_X) >= 4232315 || (u32(HK_WALK_POLLS) & 127) == 0 timeout 200   # x 64.6
+wait until expr $mdead || $roller || (u32(HK_WALK_POLLS) & 255) == 0 timeout 300
+end
+hold right until expr !($rfar && u32(HK_SOUL) < 66 && !$mdead) timeout 400   # no SOUL: go to the roller
+hold right until expr $mdead || $rnear || i32(HK_PLAYER_X) >= 3773563 timeout 300   # keep outside his shell (x 57.5 .. 58.1)
+hold left until expr $mdead || $rnear || i32(HK_PLAYER_X) <= 3806331 timeout 300
+strike
+hold circle until expr !($focus && u32(HK_HEALTH) <= 4) timeout 240   # heal when low
+wait until HK_FOCUS_LOCKED == 0 timeout 120
+hold left until expr i32(HK_PLAYER_FACING) < 0 || $rnear timeout 40   # face him unless a roller is near
+hold circle until expr !$castable || (u32(HK_WALK_POLLS) & 7) == 0 timeout 30   # Vengeful Spirit fires on release inside the tap time: a tap of at most 8 ticks, only when wanted
+wait until HK_WALK_READY == 1 timeout 120
+wait 6

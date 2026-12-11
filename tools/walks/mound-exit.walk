@@ -1,77 +1,99 @@
-# The Ancestral Mound, from the floor where the Snail Shaman's cutscene wakes the Knight (x 46.3) back along the pits to the left gate and out
-# into Crossroads_06 (planned with hk-walkplan room on the disc, margin 0.4). The exit is waited for by the arrival: the door1 spawn
-# (28.41, 30.40) is on the top platform, where HeroController.FindGroundPoint puts a Knight entering by a door (docs/WORLD_LINKS.md, Gate arrivals).
-at 46.28 8.39
-walk 43.79
-walk 44.22   # run-up
-walk 43.79   # take-off
+# The Ancestral Mound after Vengeful Spirit, from where the Snail Shaman's cutscene wakes the Knight (x ~46) to Crossroads_06. The Bone Gate
+# (host/world_links.py SCRIPTED_GATES_ADMITTED) shut behind him, so the way out is the original's: east past the Zombie Runner, the spell
+# through Plank Solid Bunch 1, up the east climb through the plank floors, west along the upper rooms, down onto the corridor to the Elder
+# Baldur, his death (which moves `shaman` 2 -> 5), down the shaft to the floor behind the gate, and the Killed Blocker Shaman's talk that
+# opens it. The climbs were planned by hk-walkplan room with HK_WALKPLAN_LATE=1 (late-steered jumps): mound-escape-b1/b2/c.frag.
+# Ends as the Knight arrives on Crossroads_06's top platform by its door1 (28.41, 30.40), where HeroController.FindGroundPoint puts a Knight
+# entering by a door (docs/WORLD_LINKS.md, Gate arrivals).
+# East along the floor, past the Zombie Runner, the spell through Plank Solid Bunch 1.
+hold right until x ge 70 timeout 900
+fight 4 51 80.5
+walk 79.6 tol 0.3
+press right for 2 rest 10
+press r1 for 2 rest 60
+loop barricade until x ge 86.5 max 14 timeout 1500
+hold right for 6
+press square for 2 rest 20
+end
+check through-barricade x ge 86.5 ; HK_DEATHS == 0
+include mound-escape-b1.frag
+# Plank Solid Terrain 3 (x 135.3 .. 140.1, underside y 23.16) roofs the east climb: jump under it and strike up.
+walk 137.7 tol 0.3
+hold cross for 6
+press up+square for 2 rest 30
+wait until HK_WALK_READY == 1 timeout 300
+hold cross for 6
+press up+square for 2 rest 30
+wait until HK_WALK_READY == 1 timeout 300
+include mound-escape-b2.frag
+# Plank Solid Terrain 1 (y 39) and 2 (y 36) floor the middle room's east end: down-strike through both.
+walk 99.5 tol 0.3
+hold cross for 8
+wait 6
+press down+square for 2 rest 30
+wait until HK_WALK_READY == 1 timeout 300
+hold cross for 8
+wait 6
+press down+square for 2 rest 30
+wait until HK_WALK_READY == 1 timeout 300
+check planks-down y lt 32 ; HK_DEATHS == 0
+include mound-escape-c.frag
+# Plank Solid Terrain (x 66.8 .. 71.7, y 32) over the corridor that leads west to the Elder Baldur: down-strike through it.
+walk 69 tol 0.3
+hold cross for 8
+wait 6
+press down+square for 2 rest 30
+wait until y lt 22 timeout 300
+wait until HK_WALK_READY == 1 timeout 300
+check corridor y between 21.2 21.6 ; HK_DEATHS == 0
+# The Elder Baldur (the Blocker at x 50.7) shuts the corridor: his death drops his Terrain Block and moves `shaman` 2 -> 5.
+include baldur-defs.walk
+include mound-baldur-round.walk
+loop mound-baldur until expr (u32(HK_BLOCKERS_DEAD) & 2) != 0 max 400 timeout 12000
+include mound-baldur-round.walk
+end
+check baldur-dead expr (u32(HK_BLOCKERS_DEAD) & 2) != 0 ; HK_SHAMAN_UPDATES >= 1 ; HK_DEATHS == 0
+wait until HK_WALK_READY == 1 timeout 300
+walk 60 tol 0.3
+walk 59.72
+walk 60.15   # run-up
+walk 59.72   # take-off
+hold left+cross for 34
+hold left for 27
+wait until y between 21.24 21.54 timeout 240
+wait until HK_WALK_READY == 1 timeout 300
+walk 51.72   # run-up
+walk 51.29   # take-off
 hold left+cross for 12
-hold left for 19
-wait 6
+hold left for 22
+wait until y between 20.37 20.67 timeout 240
 wait until HK_WALK_READY == 1 timeout 300
-fight 4 0.30 50.62
-snipe
-guard 2
-retreat 0.30 50.62
-heal
-walk 39.93   # run-up
-walk 39.50   # take-off
-hold left+cross for 20
-hold left for 27
+# The shaft down to the Mound floor: Plank Solid Terrain 4, 5 and 6 (y 19, 15.5, 12.7, x 43 .. 49), one down-strike each.
+walk 46 tol 0.3
+loop shaft until y lt 9 max 6 timeout 1200
+hold cross for 8
 wait 6
+press down+square for 2 rest 30
 wait until HK_WALK_READY == 1 timeout 300
-fight 4 0.30 50.62
-snipe
-guard 2
-retreat 0.30 50.62
-heal
-walk 33.43   # run-up
-walk 33.00   # take-off
-hold left+cross for 34
-hold left for 27
-wait 6
-wait until HK_WALK_READY == 1 timeout 300
-fight 4 0.30 50.62
-snipe
-guard 2
-retreat 0.30 50.62
-heal
-walk 24.01
-walk 24.44   # run-up
-walk 24.01   # take-off
-hold left+cross for 34
-hold left for 27
-wait 6
-wait until HK_WALK_READY == 1 timeout 300
-fight 4 0.30 50.62
-snipe
-guard 2
-retreat 0.30 50.62
-heal
-walk 14.74
-walk 15.17   # run-up
-walk 14.74   # take-off
-hold left+cross for 34
-hold left for 27
-wait 6
-wait until HK_WALK_READY == 1 timeout 300
-fight 4 0.31 50.63
-snipe
-guard 2
-retreat 0.31 50.63
-heal
-walk 5.75
-walk 6.18   # run-up
-walk 5.75   # take-off
-hold left+cross for 12
-hold left for 18
-wait 6
-wait until HK_WALK_READY == 1 timeout 300
-fight 4 0.30 50.62
-snipe
-guard 2
-retreat 0.30 50.62
-heal
-walk 1.05
-hold left until expr abs(i32(HK_PLAYER_X) - 1861878) <= 327680 && abs(i32(HK_PLAYER_Y) - 1992335) <= 196608 timeout 900
+end
+check mound-floor y between 8.2 8.6 ; x between 43 49 ; HK_BONE_GATE_OPEN == 0 ; HK_DEATHS == 0
+# `Shaman Killed Blocker` stands behind the gate at 4 and 5; his talk's `Open gate` opens it.
+walk 45 tol 0.3
+wait 10
+press up
+wait until HK_SHAMAN_PHASE == 1 timeout 120
+loop killed-talk until HK_SHAMAN_PHASE != 1 max 8 timeout 1200
+press cross rest 30
+end
+wait until HK_BONE_GATE_OPEN == 1 timeout 600
+check gate-open HK_BONE_GATE_OPEN == 1 ; HK_BONE_GATE_OPENS == 1
+# `Open Gate Dial`: he remarks on the open gate; page it out.
+loop gate-talk until HK_SHAMAN_PHASE == 0 max 8 timeout 1200
+press cross rest 30
+end
+wait until HK_WALK_READY == 1 timeout 600
+# Out west through the gate to left1, the Mound's only way out.
+hold left until expr i32(HK_PLAYER_X) < 2621440 timeout 900   # x 40: through the gate
+check past-gate x lt 40 ; HK_DEATHS == 0
+hold left until expr abs(i32(HK_PLAYER_X) - 1861878) <= 327680 && abs(i32(HK_PLAYER_Y) - 1992335) <= 196608 timeout 1200   # door1 in Crossroads_06
 wait until HK_GAME_MODE == 1 timeout 1800

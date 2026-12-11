@@ -1,5 +1,5 @@
 name walk-mound-exit
-title the Snail Shaman's spell, then out of the Ancestral Mound by its left gate: the Knight arrives standing on Crossroads_06's top platform (not sealed in the pocket under it), walks down the room, hits the Gate Switch and leaves through the pillar into Crossroads_33
+title the Snail Shaman's spell, then out of the Ancestral Mound by its left gate once the Bone Gate is open (the climb, the Elder Baldur, the Killed Blocker Shaman's talk: mound-exit.walk): the Knight arrives standing on Crossroads_06's top platform (not sealed in the pocket under it), walks down the room, hits the Gate Switch and leaves through the pillar into Crossroads_33
 max_ticks 30000
 # From the seeded Mound card of walk-mound-spell (Vengeful Spirit not yet earned). The regression this holds: the door1 spawn used to be 0.73 inside the
 # top platform and the Knight dropped into a sealed pocket (x 19.25 to 31.75, y 25.39) from which nothing led out.

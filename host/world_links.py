@@ -74,12 +74,12 @@ SWITCH_FSMS = (SWITCH_FSM, 'toll switch')
 TOLL_MACHINE_FSM = 'Toll Machine'
 TOLL_GATE_FSM = 'Toll Gate'
 BONE_GATE_FSM = 'Bone Gate'
-# Scripted gates are read and checked (`scripted_gate_records`) but not admitted to the world yet. The Mound's Bone
-# Gate shuts the floor the Knight wakes on after the spell (x 46) off from the exit; the original's way out runs east
-# through the plank barricade, up the east side and back past the Elder Baldur, and hk-walkplan finds no such path on
-# the port's collision (12-05: from (46.28, 8.39) nothing above y 27, even with every plank and the Baldur's box open),
-# so admitting the gate would trap the Knight. Admit it once that climb is walkable.
-SCRIPTED_GATES_ADMITTED = False
+# Scripted gates (`scripted_gate_records`) are admitted to the world. The Mound's Bone Gate shuts the floor the Knight
+# wakes on after the spell (x 46) off from the exit; the original's way out runs east through the plank barricade (the
+# spell breaks it), up the east side, over the top and down through the plank floors to the Elder Baldur, and back to
+# the gate, where the Shaman opens it. Every collider on that way is cooked as in the scene: the climb up the east side
+# needs a jump that rises beside plat_float_05 and steers onto it near the top (hk-walkplan `HK_WALKPLAN_LATE=1`).
+SCRIPTED_GATES_ADMITTED = True
 GATE_FAMILIES = ('Pillar Control', 'Gate', 'Gate Control', 'Mantis Gate', 'Toll Gate', BONE_GATE_FSM)
 # A switch whose reload state destroys its gates sends them no event: this stands in the reload
 # events for that destroy, which is proof enough that the gate is gone on load.

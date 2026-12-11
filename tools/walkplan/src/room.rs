@@ -865,7 +865,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 if j == reads.len() && o.retry && hops[j].spec.is_some() && bans.len() < MAX_BANS {
                     let spec = hops[j].spec.expect("a jump");
                     if let Ok(from) = standing(&edges, spec.from.0, spec.from.1) {
-                        bans.push(Ban { cell: crate::cell(&from), dir: spec.dir, held: spec.held, steer: spec.steer });
+                        bans.push(Ban { cell: crate::cell(&from), dir: spec.dir, held: spec.held, steer: spec.steer, late: spec.late });
                         set_banned(bans.clone());
                         eprintln!("hop {} banned (the run stopped in it): {spec:?}", j + 1);
                         body.truncate(hops[j].start);
@@ -926,7 +926,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 // the room again from where the hop before it ended; the lines of the hop go.
                 let spec = jump.expect("a jump");
                 if let Ok(from) = standing(&edges, spec.from.0, spec.from.1) {
-                    bans.push(Ban { cell: crate::cell(&from), dir: spec.dir, held: spec.held, steer: spec.steer });
+                    bans.push(Ban { cell: crate::cell(&from), dir: spec.dir, held: spec.held, steer: spec.steer, late: spec.late });
                     set_banned(bans.clone());
                     eprintln!("hop {} banned: {spec:?}", j + 1);
                 }
@@ -1059,7 +1059,7 @@ mod tests {
         let edges = two_floors();
         let room = hop::Room { edges: &edges, checkpoints: &[], arrival: (0.0, 3.39) };
         let body = strings(&["walk 1.00", "hold right+cross for 8", "wait until HK_WALK_READY == 1 timeout 300"]);
-        let spec = JumpSpec { dir: 1, held: 8, steer: 8, from: (1.0, 3.39), tight: crate::Tight { edge: true, ..Default::default() } };
+        let spec = JumpSpec { dir: 1, held: 8, steer: 8, late: 0, from: (1.0, 3.39), tight: crate::Tight { edge: true, ..Default::default() } };
         let hops = vec![hop_of(0, 3, 10.0, 6.39, Some(spec))];
         let out = retrying(&body, &hops, "x-t", q, &room, Wrap::Ship);
         assert!(out.iter().any(|l| l.starts_with("loop x-t-h001 until") && l.ends_with("max 6 timeout 1800")), "{out:?}");

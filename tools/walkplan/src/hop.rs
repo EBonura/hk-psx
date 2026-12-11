@@ -28,6 +28,8 @@ pub struct JumpSpec {
     pub dir: i32,
     pub held: u32,
     pub steer: u32,
+    /// Ticks into the flight before the direction is pressed (`late N` after the flags; 0 when absent).
+    pub late: u32,
     /// Where the Knight stands before the jump (the take-off floor), world units.
     pub from: (f64, f64),
     pub tight: Tight,
@@ -47,6 +49,10 @@ impl JumpSpec {
             steer: steer.parse().ok()?,
             from: (fx.parse().ok()?, fy.parse().ok()?),
             tight: Tight::from_flags(flags),
+            late: match words.get(at + 9..at + 11) {
+                Some(["late", n]) => n.parse().ok()?,
+                _ => 0,
+            },
         })
     }
 }
@@ -110,7 +116,7 @@ pub fn marker_after(room: &Room, edges: &[Edge], spec: &JumpSpec, before: (f64, 
     let mut player = start;
     let mut marker = before;
     for tick in 0..260u32 {
-        let pad = if tick < spec.steer { spec.dir } else { 0 };
+        let pad = if tick >= spec.late && tick < spec.steer { spec.dir } else { 0 };
         step(&mut player, edges, pad, tick < spec.held);
         for c in room.checkpoints {
             if in_box(&player, &c.bounds, 0.25) {
@@ -154,7 +160,7 @@ pub fn misses(room: &Room, spec: &JumpSpec, target: Floor, markers: &[(f64, f64)
             continue;
         }
         for dx in [-recoil, recoil, -hit, hit] {
-            match fly(&from, edges, 0, 0, 0, Disturbance { shove: Some((0, dx)) }) {
+            match fly(&from, edges, 0, 0, 0, 0, Disturbance { shove: Some((0, dx)) }) {
                 Ending::Landed(flight) => note(Floor::of(edges, flight.player), &mut out),
                 Ending::Hazard => hazard = true,
                 Ending::Lost => {}
@@ -179,7 +185,7 @@ pub fn misses(room: &Room, spec: &JumpSpec, target: Floor, markers: &[(f64, f64)
                 }
             }
             for shove in shoves {
-                match fly(&from, edges, spec.dir, held, steer, Disturbance { shove }) {
+                match fly(&from, edges, spec.dir, held, steer, spec.late.min(held.saturating_sub(1)), Disturbance { shove }) {
                     Ending::Landed(flight) => note(Floor::of(edges, flight.player), &mut out),
                     Ending::Hazard => hazard = true,
                     Ending::Lost => {}
@@ -269,7 +275,7 @@ mod tests {
     }
 
     fn across() -> JumpSpec {
-        JumpSpec { dir: 1, held: 30, steer: 60, from: (3.6, 3.89), tight: Tight::default() }
+        JumpSpec { dir: 1, held: 30, steer: 60, late: 0, from: (3.6, 3.89), tight: Tight::default() }
     }
 
     /// The same hop with a jump that only just reaches the far ledge: a shove or a short pad drops it in the pit.
@@ -307,7 +313,7 @@ mod tests {
     fn a_hit_between_the_hops_can_throw_him_off_a_narrow_take_off_floor_and_the_way_back_is_planned() {
         let edges = platform();
         let room = Room { edges: &edges, checkpoints: &[], arrival: (0.0, 3.89) };
-        let spec = JumpSpec { dir: 1, held: 30, steer: 60, from: (0.5, 3.89), tight: Tight::default() };
+        let spec = JumpSpec { dir: 1, held: 30, steer: 60, late: 0, from: (0.5, 3.89), tight: Tight::default() };
         let target = Floor::of(&edges, standing(&edges, 10.0, 3.89).expect("far ledge"));
         let floors = misses(&room, &spec, target, &[]);
         assert!(floors.iter().any(|f| (f.y - 1.39).abs() < 0.1), "a body shoved off the platform ends on the long floor: {floors:?}");

@@ -1,0 +1,27 @@
+name walk-mound-escape
+title the Mound's Bone Gate: after Vengeful Spirit the gate shuts the way in, the Knight climbs out east through the plank floors, kills the Elder Baldur below, drops down the shaft, the Killed Blocker Shaman's talk opens the gate, out west by left1, and coming back finds it open
+max_ticks 90000
+sync poll
+# mound-spell.mcd: the Knight in the Mound before the spell. Every plank on the way is a cooked one-hit Breakable (Plank Solid Terrain*,
+# Plank Solid Bunch 1 breaks to the spell). The climbs were planned by hk-walkplan room with HK_WALKPLAN_LATE=1 (late-steered jumps):
+# mound-escape-b1/b2/c.frag.
+card mound-spell.mcd
+include title-continue.walk
+at 28 8.39
+include mound-spell.walk
+check gate-shut HK_SPELL_EARNED == 1 ; HK_BONE_GATE_OPEN == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold left for 150
+check gate-holds x ge 42.7 ; HK_BONE_GATE_OPEN == 0
+include mound-exit.walk
+wait until HK_WALK_READY == 1 timeout 300
+check out HK_SCENE_LOADS >= 2 ; HK_BONE_GATE_OPEN == 1 ; HK_DEATHS == 0
+# Back in through Crossroads_06's door1 (a `Door Control` door, UP where he came out): the gate is a persistent Breakable, so it stays open.
+# As crossroads-06.walk goes in, once the arrival's 90-tick gate cooldown (game/src/frame.rs) is over: a door takes no UP before it.
+walk 28.4
+wait 100
+press up
+hold up until HK_AMBIENCE_SCENE == 44 timeout 1500
+wait until HK_GAME_MODE == 1 timeout 1800
+wait until HK_WALK_READY == 1 timeout 300
+hold right until expr i32(HK_PLAYER_X) > 2949120 timeout 900   # x 45: through the gate again
+check reload-open HK_BONE_GATE_OPEN == 1 ; x gt 44 ; HK_DEATHS == 0 ; HK_CHEATS == 0

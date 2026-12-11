@@ -42,7 +42,8 @@ enum Act {
     Start,
     Walk { dir: i32 },
     Fall { dir: i32, hold: bool, ledge_x: i32 },
-    Jump { dir: i32, held: u32, steer: u32, from_x: i32, tight: Tight },
+    /// `late`: ticks into the flight before the direction is pressed (0: from the take-off; `HK_WALKPLAN_LATE`).
+    Jump { dir: i32, held: u32, steer: u32, late: u32, from_x: i32, tight: Tight },
 }
 
 /// A nail hit's recoil carries the Knight this far (world units; docs/ROUTES.md, 2026-11-15): a landing is wide when it
@@ -138,6 +139,7 @@ pub struct Ban {
     pub dir: i32,
     pub held: u32,
     pub steer: u32,
+    pub late: u32,
 }
 
 thread_local! {
@@ -150,12 +152,35 @@ thread_local! {
     static BANNED: std::cell::RefCell<Vec<Ban>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+thread_local! {
+    /// A test's own answer for `late_starts` (tests share the process environment).
+    static LATE_FOR_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
 fn set_banned(bans: Vec<Ban>) {
     BANNED.with(|b| *b.borrow_mut() = bans);
 }
 
-fn is_banned(player: &Player, dir: i32, held: u32, steer: u32) -> bool {
-    BANNED.with(|b| b.borrow().iter().any(|x| x.cell == cell(player) && x.dir == dir && x.held == held && x.steer == steer))
+fn is_banned(player: &Player, dir: i32, held: u32, steer: u32, late: u32) -> bool {
+    BANNED.with(|b| {
+        b.borrow().iter().any(|x| x.cell == cell(player) && x.dir == dir && x.held == held && x.steer == steer && x.late == late)
+    })
+}
+
+/// The ticks into a flight the direction may first be pressed at: only 0 unless `HK_WALKPLAN_LATE=1`, which adds jumps
+/// that go straight up first and steer near the top (onto a platform the Knight has to pass beside, as a player does;
+/// Crossroads_ShamanTemple's way up the east side). Each late start is shorter than the button hold it rides on, so the
+/// walk writes it as two holds and no rest. Off by default: it triples the search.
+fn late_starts() -> &'static [u32] {
+    static LATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let on = LATE_FOR_TEST.with(|t| t.get()).unwrap_or_else(|| {
+        *LATE.get_or_init(|| std::env::var("HK_WALKPLAN_LATE").is_ok_and(|v| v == "1"))
+    });
+    if on {
+        &[0, 6, 10, 14, 18, 24]
+    } else {
+        &[0]
+    }
 }
 
 thread_local! {
@@ -353,12 +378,12 @@ enum Ending {
     Lost,
 }
 
-fn fly(from: &Player, edges: &[Edge], dir: i32, held: u32, steer: u32, shove: Disturbance) -> Ending {
+fn fly(from: &Player, edges: &[Edge], dir: i32, held: u32, steer: u32, late: u32, shove: Disturbance) -> Ending {
     let mut player = *from;
     let (mut airborne, mut apex) = (false, player.y);
     clear_touch();
     for tick in 0..260u32 {
-        let pad = if tick < steer { dir } else { 0 };
+        let pad = if tick >= late && tick < steer { dir } else { 0 };
         if let Some((at, dx)) = shove.shove {
             if tick == at {
                 player.x += dx;
@@ -380,8 +405,8 @@ fn fly(from: &Player, edges: &[Edge], dir: i32, held: u32, steer: u32, shove: Di
     Ending::Lost
 }
 
-fn simulate_jump(from: &Player, edges: &[Edge], dir: i32, held: u32, steer: u32) -> Option<Flight> {
-    match fly(from, edges, dir, held, steer, Disturbance::default()) {
+fn simulate_jump(from: &Player, edges: &[Edge], dir: i32, held: u32, steer: u32, late: u32) -> Option<Flight> {
+    match fly(from, edges, dir, held, steer, late, Disturbance::default()) {
         Ending::Landed(flight) => Some(flight),
         _ => None,
     }
@@ -494,13 +519,15 @@ fn search(edges: &[Edge], start: Player, goal: (f64, f64), tolerance: f64, robus
         }
         for dir in [-1, 0, 1] {
             for held in HELD {
-                for steer in STEER {
-                    let senseless = (dir == 0 && steer != 0) || (dir != 0 && steer != 0 && steer < held);
+                for (steer, &late) in STEER.into_iter().flat_map(|steer| late_starts().iter().map(move |late| (steer, late))) {
+                    let senseless = (dir == 0 && (steer != 0 || late != 0))
+                        || (dir != 0 && steer != 0 && steer < held)
+                        || (late != 0 && (late >= held || steer == 0));
                     if senseless {
                         continue;
                     }
-                    let Some(Flight { player: landed, ticks, apex }) = simulate_jump(&player, edges, dir, held, steer) else { continue };
-                    if is_banned(&player, dir, held.min(ticks), steer.min(ticks)) {
+                    let Some(Flight { player: landed, ticks, apex }) = simulate_jump(&player, edges, dir, held, steer, late) else { continue };
+                    if late >= ticks || is_banned(&player, dir, held.min(ticks), steer.min(ticks), late) {
                         continue;
                     }
                     if (landed.x - player.x).abs() < ONE / 4 && (landed.y - player.y).abs() < ONE / 8 {
@@ -517,7 +544,7 @@ fn search(edges: &[Edge], start: Player, goal: (f64, f64), tolerance: f64, robus
                             if !early.grounded {
                                 return false;
                             }
-                            simulate_jump(&early, edges, dir, held, steer).is_some_and(|f| {
+                            simulate_jump(&early, edges, dir, held, steer, late).is_some_and(|f| {
                                 (f.player.y - landed.y).abs() < ONE / 3 && (f.player.x - landed.x).abs() < ONE
                             })
                         })
@@ -549,7 +576,7 @@ fn search(edges: &[Edge], start: Player, goal: (f64, f64), tolerance: f64, robus
                     }
                     // The pad is only held until the landing: a longer hold would walk on along the floor.
                     if steady {
-                        found.push((landed, cost + ticks + 1 + extra, Act::Jump { dir, held: held.min(ticks), steer: steer.min(ticks), from_x: player.x, tight }));
+                        found.push((landed, cost + ticks + 1 + extra, Act::Jump { dir, held: held.min(ticks), steer: steer.min(ticks), late, from_x: player.x, tight }));
                     }
                 }
             }
@@ -627,11 +654,11 @@ fn walk_lines(plan: &Plan, edges: &[Edge], start: &Player) -> Vec<String> {
                 let x = if hold { units(node.player.x) } else { units(ledge_x) + 0.35 * f64::from(dir) };
                 out.push(format!("drop {x:.2} {:.2}", units(node.player.y)));
             }
-            Act::Jump { dir, held, steer, from_x, tight } => {
+            Act::Jump { dir, held, steer, late, from_x, tight } => {
                 flush(&mut walking, &mut out);
                 let from = &plan.nodes[node.parent].player;
                 // Reversing at the take-off costs a jump its first ticks on the disc: come in moving the way it goes.
-                if dir != 0 {
+                if dir != 0 && late == 0 {
                     let run = run_up(from, edges, -dir);
                     // Stop the run-up 0.4 short of the edge or wall: the walk's positioning is a tenth to a fifth
                     // of a unit off, and a run-up that overshoots the floor walks the Knight off it.
@@ -642,6 +669,13 @@ fn walk_lines(plan: &Plan, edges: &[Edge], start: &Player) -> Vec<String> {
                 out.push(format!("walk {:.2}   # take-off", units(from_x)));
                 if dir == 0 {
                     out.push(format!("hold cross for {held}"));
+                } else if late > 0 {
+                    // Straight up first, then the direction with the button still held (`late` < `held`).
+                    out.push(format!("hold cross for {late}"));
+                    out.push(format!("hold {}+cross for {}", side(dir), held - late));
+                    if steer > held {
+                        out.push(format!("hold {} for {}", side(dir), steer - held));
+                    }
                 } else {
                     out.push(format!("hold {}+cross for {held}", side(dir)));
                     if steer > held {
@@ -653,13 +687,14 @@ fn walk_lines(plan: &Plan, edges: &[Edge], start: &Player) -> Vec<String> {
                 // starts from, its pad and what makes it tight. No tick count: the next line the walk waits for is the
                 // ground (`HK_WALK_READY`), not a rest.
                 out.push(format!(
-                    "wait until y between {:.2} {:.2} timeout 240   # land at x {:.2} jump {dir} {held} {steer} from {:.3} {:.3} tight {}",
+                    "wait until y between {:.2} {:.2} timeout 240   # land at x {:.2} jump {dir} {held} {steer} from {:.3} {:.3} tight {}{}",
                     y - 0.15,
                     y + 0.15,
                     units(node.player.x),
                     units(from_x),
                     units(from.y),
-                    tight.flags()
+                    tight.flags(),
+                    if late > 0 { format!(" late {late}") } else { String::new() }
                 ));
                 out.push("wait until HK_WALK_READY == 1 timeout 300".to_string());
             }
@@ -943,7 +978,7 @@ mod tests {
         // The highest a standing jump goes, then a ledge a tenth under it: any jump onto it clears it by less than the margin.
         let flat = block_room(5.0, 12.0, 4.0);
         let stand = standing(0.0, &flat);
-        let apex = match fly(&stand, &flat, 0, 42, 0, Disturbance::default()) {
+        let apex = match fly(&stand, &flat, 0, 42, 0, 0, Disturbance::default()) {
             Ending::Landed(flight) => units(flight.apex - stand.y),
             _ => panic!("a jump in the open lands"),
         };
@@ -958,15 +993,46 @@ mod tests {
     }
 
     #[test]
+    fn a_platform_passed_beside_is_reached_by_steering_near_the_top() {
+        // A floating slab 4 up, its left end 0.7 from the left wall and its right end 0.8 from the right wall: every jump
+        // that steers from the take-off meets its underside, so only a jump that goes straight up first and steers late
+        // gets on (Crossroads_ShamanTemple's plat_float_05 on the way up the east side).
+        let line = |a: (f64, f64), b: (f64, f64)| [q(a.0), q(a.1), q(b.0), q(b.1)];
+        let edges = vec![
+            line((10.0, 2.0), (-10.0, 2.0)),
+            line((0.0, 2.0), (0.0, 20.0)),
+            line((5.5, 20.0), (5.5, 2.0)),
+            line((0.7, 6.0), (4.7, 6.0)),
+            line((4.7, 6.0), (4.7, 5.6)),
+            line((4.7, 5.6), (0.7, 5.6)),
+            line((0.7, 5.6), (0.7, 6.0)),
+        ];
+        let edges: Vec<Edge> = edges.into_iter().chain([line((-10.0, 2.0), (-10.0, 30.0))]).collect();
+        let start = standing(0.4, &edges);
+        let goal = (2.7, 7.39);
+        LATE_FOR_TEST.with(|t| t.set(Some(false)));
+        let plain = search(&edges, start, goal, 0.6, true);
+        LATE_FOR_TEST.with(|t| t.set(Some(true)));
+        let late = search(&edges, start, goal, 0.6, true);
+        LATE_FOR_TEST.with(|t| t.set(None));
+        assert!(plain.is_none(), "a jump steered from the take-off got on");
+        let late = late.expect("a late-steered jump gets on");
+        assert!(jumps(&late).iter().any(|a| matches!(a, Act::Jump { late, .. } if *late > 0)));
+        let lines = walk_lines(&late, &edges, &start);
+        let late_steered = lines.iter().filter_map(|l| hop::JumpSpec::parse(l)).filter(|spec| spec.late > 0).count();
+        assert_eq!(late_steered, 1, "{lines:?}");
+    }
+
+    #[test]
     fn a_banned_jump_is_not_planned_again() {
         let block = block_room(5.0, 12.0, 4.0);
         let start = standing(0.0, &block);
         let first = search(&block, start, (8.5, 5.39), 3.6, true).expect("a path");
         let act = *jumps(&first).first().expect("a jump");
-        let Act::Jump { dir, held, steer, from_x, .. } = act else { unreachable!() };
+        let Act::Jump { dir, held, steer, late, from_x, .. } = act else { unreachable!() };
         let node = first.nodes.iter().find(|n| matches!(n.act, Act::Jump { from_x: f, .. } if f == from_x)).expect("the node");
         let from = first.nodes[node.parent].player;
-        set_banned(vec![Ban { cell: cell(&from), dir, held, steer }]);
+        set_banned(vec![Ban { cell: cell(&from), dir, held, steer, late }]);
         let second = search(&block, start, (8.5, 5.39), 3.6, true);
         set_banned(Vec::new());
         let came_back = second.is_some_and(|p| {
