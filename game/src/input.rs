@@ -204,6 +204,13 @@ pub fn lock_resume(clock: u32) -> u32 {
 /// that tick: every poll then sees the state of the tick before it, on any layout. The frame, the ticks
 /// it runs and the checkpoints' services are what they were; only the pad poll moves. Scene loads poll
 /// on the VBlank clock as ever. It lasts until the console is switched off.
+/// Lockstep polls taken (feature `walk-lockstep`, dev discs only): one per consumed gameplay tick once a
+/// walk has armed the lockstep; scene loads, which poll on the VBlank clock, are not counted. Walks count
+/// passes and cap waits on this word instead of `HK_INPUT_POLLS`, so a run takes the same steps on the same
+/// ticks on every layout. A walk with `lockstep off` never arms it, so this stays 0 there.
+#[cfg(feature = "walk-lockstep")]
+#[no_mangle]
+pub static mut HK_WALK_POLLS: u32 = 0;
 #[cfg(feature = "walk-lockstep")]
 const LOCKSTEP_ASK: u16 = psx_pad::button::L3 | psx_pad::button::R3;
 #[cfg(feature = "walk-lockstep")]
@@ -329,6 +336,7 @@ fn poll_slow(now: u32) {
             // The lockstep poll is stamped with the tick that takes it (`lockstep_poll`).
             #[cfg(feature = "walk-lockstep")]
             if LOCKSTEP_TAKING {
+                HK_WALK_POLLS = HK_WALK_POLLS.wrapping_add(1);
                 return (now, bits);
             }
             (psx_rt::interrupts::vblank_count(), bits)

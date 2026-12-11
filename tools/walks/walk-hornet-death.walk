@@ -21,8 +21,8 @@ wait until expr u8(HK_HERO_LOCK) == 0 timeout 900
 # Fungus1_04's gates are bits 16 and 17 of HK_ARENA_GATES (data/battle_gates.rs SCENE_GATES, scene 62; both open at placement).
 check sealed HK_HORNET_ENCOUNTERS == 1 ; HK_ARENA_GATE_CLOSES >= 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; expr (u32(HK_ARENA_GATES) & 196608) == 196608
 loop run-until-dead until expr u32(HK_DEATHS) > 0 max 400 timeout 20000
-hold left until expr u32(HK_DEATHS) > 0 || (u32(HK_INPUT_POLLS) & 63) == 0 timeout 90
-hold right until expr u32(HK_DEATHS) > 0 || (u32(HK_INPUT_POLLS) & 63) == 32 timeout 90
+hold left until expr u32(HK_DEATHS) > 0 || (u32(HK_WALK_POLLS) & 63) == 0 timeout 90
+hold right until expr u32(HK_DEATHS) > 0 || (u32(HK_WALK_POLLS) & 63) == 32 timeout 90
 end
 # Hero Death Anim's Start: the Music mixer goes to Silent over 1 s from the killing tick, and the run's footsteps stop on it.
 check killing-tick HK_DEATHS == 1 ; HK_MUSIC_SNAPSHOT == 254 ; HK_MUSIC_BOSS == 1 ; expr u8(MOVEMENT + 4) == 0 ; expr u8(BOSS_FADE) >= 110 && u8(BOSS_FADE) <= 128

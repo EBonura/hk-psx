@@ -96,6 +96,8 @@ const VOLLEY_WAITS: u32 = 6;
 /// polls), the box around the landing a foe must be out of (units either side in x and y), and a buried Moss Walker's
 /// `Wake Range` (shared/hk-sim moss_walker.rs `WAKE_RADIUS`, 8.27 units, taken as a box).
 const LANDING_WAITS: u32 = 4;
+/// Passes of `clear`'s wait for a foe closing in before the hop (each ends at a multiple of 128 gameplay polls).
+const CLOSE_WAITS: u32 = 3;
 const LANDING_X: f64 = 2.0;
 const LANDING_Y: f64 = 1.5;
 const WALKER_WAKE: i64 = 541_983;
@@ -182,15 +184,22 @@ fn value(text: &str, units: bool) -> Result<i64> {
 /// `HK_SIM_TICKS` is published once per simulated frame, and a frame can consume more than one
 /// input sample, so it can step by two or more between pad polls. A condition on its exact value
 /// or on a modulus of it (`== N`, `& 7`, `% 8`) can therefore be skipped for as long as a hold
-/// lasts (walk-new-game-to-hornet aborted on one). `HK_INPUT_POLLS` advances once per poll, and a
+/// lasts (walk-new-game-to-hornet aborted on one). `HK_WALK_POLLS` advances once per poll, and a
 /// threshold (`>=`) cannot be skipped.
+///
+/// `HK_INPUT_POLLS` counts scene-load polls too, which run on the VBlank clock, so a pass count or
+/// cap on it lands on another tick on every layout: walk conditions use `HK_WALK_POLLS` (gameplay
+/// polls only, dev discs) instead.
 fn refuse_exact_counter(expression: &str) -> Result<()> {
+    if expression.contains("HK_INPUT_POLLS") {
+        return Err("HK_INPUT_POLLS counts load polls, which differ per layout: use HK_WALK_POLLS in a walk condition".into());
+    }
     let mut rest = expression;
     while let Some(at) = rest.find("HK_SIM_TICKS") {
         rest = &rest[at + "HK_SIM_TICKS".len()..];
         let after = rest.trim_start_matches([' ', ')']).trim_start();
         if after.starts_with("==") || after.starts_with('%') || (after.starts_with('&') && !after.starts_with("&&")) {
-            return Err("HK_SIM_TICKS can step by more than one between polls: test a threshold (>=) or use HK_INPUT_POLLS, not == or a modulus".into());
+            return Err("HK_SIM_TICKS can step by more than one between polls: test a threshold (>=) or use HK_WALK_POLLS, not == or a modulus".into());
         }
     }
     Ok(())
@@ -400,6 +409,11 @@ pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<Strin
         };
         let label = if comment.is_empty() { code } else { comment };
         let lockstep = sync && lockstep_wanted;
+        // The guest counts HK_WALK_POLLS only in lockstep (game/src/input.rs): after `lockstep off` it stands still,
+        // and a cap on it would never come.
+        if !lockstep_wanted && code.contains("HK_WALK_POLLS") {
+            return Err(located("HK_WALK_POLLS counts lockstep polls only, and this walk said `lockstep off`".into()));
+        }
         let step = |out: &mut String| {
             let _ = writeln!(out, "\n[[step]]\nlabel = \"{}\"", escape(label));
         };
@@ -754,7 +768,7 @@ fn units(value: f64) -> String {
 fn cast_one(out: &mut String, label: &str, side: &str) {
     let toward = if side == "right" { "i32(HK_PLAYER_FACING) < 0" } else { "i32(HK_PLAYER_FACING) > 0" };
     let _ = writeln!(out, "hold {side} until expr !($cast_{side} && {toward}) timeout 10 # {label}: face the shield {side}");
-    let _ = writeln!(out, "hold circle until expr !$cast_{side} || (u32(HK_INPUT_POLLS) & 7) == 0 timeout 30 # {label}: cast {side}");
+    let _ = writeln!(out, "hold circle until expr !$cast_{side} || (u32(HK_WALK_POLLS) & 7) == 0 timeout 30 # {label}: cast {side}");
     let _ = writeln!(out, "wait until HK_NAIL_BUSY == 0 timeout 90");
 }
 
@@ -1175,7 +1189,7 @@ pub fn macros(text: &str) -> Result<String> {
             // hangs over the arc dives at a Knight who jumps into it, and a hit in the air drops him a floor that no retry
             // climbs back; waiting does not move it (it idles until he is close), so each pass is a round of `fight` (LO and
             // HI: the floor he stands on; without them a strike in place) and `snipe`, which lures it down and kills it.
-            // It always ends: at the next pass that starts on a multiple of 128 pad polls (`HK_INPUT_POLLS`) the hop goes
+            // It always ends: at the next pass that starts on a multiple of 128 gameplay pad polls (`HK_WALK_POLLS`) the hop goes
             // ahead, so an actor that never comes cannot hang the walk. The hop's own retry loop and the checks after it
             // remain the judge.
             ["clear", name, tx, ty, rest @ ..] => {
@@ -1209,7 +1223,18 @@ pub fn macros(text: &str) -> Result<String> {
                 let mut clearing = String::new();
                 for pass in 1..=LANDING_WAITS {
                     let _ = writeln!(clearing, "if expr {landing} # {name}: a foe on the landing, pass {pass}");
-                    let _ = writeln!(clearing, "wait until expr !({landing}) || (u32(HK_INPUT_POLLS) & 127) == 0 timeout 300");
+                    let _ = writeln!(clearing, "wait until expr !({landing}) || (u32(HK_WALK_POLLS) & 127) == 0 timeout 300");
+                    let _ = writeln!(clearing, "end");
+                }
+                // A foe closing in (within 5 units at his height, `chaser_*`) is met on the ground before the hop: a Mosquito
+                // that hung out of every round's reach dived while the landing passes waited, and the hop walked into it
+                // (hornet-sightings d06b2-h002 on lib-q1h, 12-06: hit, thrown off the ledge to y 4.39). He waits for it to
+                // come into a swing's reach and strikes; each wait ends at a multiple of 128 gameplay polls, so a foe that
+                // stays off is left to the hop.
+                for pass in 1..=CLOSE_WAITS {
+                    let _ = writeln!(clearing, "if expr $chaser_left || $chaser_right # {name}: a foe closing in, pass {pass}");
+                    let _ = writeln!(clearing, "wait until expr !($chaser_left || $chaser_right) || $strike_left || $strike_right || $strike_up || (u32(HK_WALK_POLLS) & 127) == 0 timeout 300");
+                    strike_both(&mut clearing, name);
                     let _ = writeln!(clearing, "end");
                 }
                 let mut again = String::new();
@@ -1243,7 +1268,7 @@ pub fn macros(text: &str) -> Result<String> {
                 for pass in 1..=VOLLEY_WAITS {
                     let _ = writeln!(out, "if expr {near} # {name}: wait out a volley, pass {pass}");
                     dodge(&mut out, name, roomy);
-                    let _ = writeln!(out, "wait until expr !({near}){fire} || (u32(HK_INPUT_POLLS) & 127) == 0 timeout 300");
+                    let _ = writeln!(out, "wait until expr !({near}){fire} || (u32(HK_WALK_POLLS) & 127) == 0 timeout 300");
                     let _ = writeln!(out, "end");
                 }
                 // A shot already in flight that is in the hop's box (the arc, 1.5 units either side and below, 4 above) or
@@ -1412,10 +1437,12 @@ mod tests {
             let error = compile_text(&format!("name t\n{bad}\n")).unwrap_err();
             assert!(error.contains("HK_SIM_TICKS"), "{bad}: {error}");
         }
+        let error = compile_text("name t\nwait until expr (u32(HK_INPUT_POLLS) & 7) == 0 timeout 30\n").unwrap_err();
+        assert!(error.contains("HK_WALK_POLLS"), "{error}");
         for good in [
             "wait until expr u32(HK_SIM_TICKS) >= 100 timeout 30",
             "wait until expr u32(HK_SOUL) > 3 && u32(HK_SIM_TICKS) > 5 timeout 30",
-            "hold circle until expr (u32(HK_INPUT_POLLS) & 7) == 0 timeout 30",
+            "hold circle until expr (u32(HK_WALK_POLLS) & 7) == 0 timeout 30",
         ] {
             assert!(compile_text(&format!("name t\n{good}\n")).is_ok(), "{good}");
         }
@@ -1555,7 +1582,7 @@ mod tests {
     fn a_clear_reacts_while_the_hop_box_is_occupied_and_always_ends() {
         let toml = compile_text("name t\nat 10 5.39\nclear d1-arc 21.5 9.75 8.5 14.5\nwalk 12\n").unwrap();
         // Rounds behind guards, not a loop: it ends after its last round whatever the foe does.
-        assert_eq!(toml.matches("[step.when]").count(), (CLEAR_ROUNDS + LANDING_WAITS + VOLLEY_WAITS) as usize, "{toml}");
+        assert_eq!(toml.matches("[step.when]").count(), (CLEAR_ROUNDS + LANDING_WAITS + CLOSE_WAITS + VOLLEY_WAITS) as usize, "{toml}");
         // The landing waits test the box around the hop's target (21.5, 9.75), standing foes and buried walkers alike.
         assert!(toml.contains("abs(ax - 1409024) <= 131072 && abs(ay - 638976) <= 98304"), "{toml}");
         assert!(toml.contains("HK_ACT_BURIED") && toml.contains("abs(bx - i32(HK_PLAYER_X)) <= 541983"), "{toml}");
@@ -1628,6 +1655,8 @@ mod tests {
         assert!(toml.contains("press = [\"left\"]\nhold = 7\n"), "{toml}");
         assert!(toml.contains("wait = 8\n"), "{toml}");
         assert!(compile_text("name t\nlockstep maybe\n").unwrap_err().contains("lockstep"));
+        let error = compile_text("name t\nlockstep off\nwait until expr (u32(HK_WALK_POLLS) & 7) == 0 timeout 30\n").unwrap_err();
+        assert!(error.contains("lockstep off"), "{error}");
     }
 
     #[test]

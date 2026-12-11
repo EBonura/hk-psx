@@ -14,8 +14,29 @@ def adx abs($hdx)
 def g_dash $hs == 3
 def sphere ($hs == 25 || $hs == 26 || $hs == 30 || $hs == 31)
 def airborne ($hs == 9 || $hs == 10 || $hs == 15 || $hs == 17)
+# The needle: measured on lib-q2a (hf2b, 12-06) it flies out from her hand at 0.76 a tick, slows to a hover about 13.8 units from her by
+# Thrown tick 30, hovers to tick 40 and comes back with growing speed (0.38 a tick by tick 48); its hit box reaches about 2.4 units either
+# side of the Needle object at the Knight's chest and still caught a Knight 1 unit up. So a Knight between her and the hover point is
+# crossed twice. $nrel is the needle's place on her outward line measured from the Knight: below 0 it has not reached him yet.
 def needle_out i32(HK_HORNET_NEEDLE) != 2147483647
-def needle_near $needle_out && abs(i32(HK_HORNET_NEEDLE) - $px) <= 327680 && abs(i32(HK_HORNET_NEEDLE + 4) - $py) <= 131072
+def nrel ($hdx < 0 ? i32(HK_HORNET_NEEDLE) - $px : $px - i32(HK_HORNET_NEEDLE))
+# Outward leg: a jump (0.26 a tick up, above 1.3 units from its 5th tick to its 19th) from 8 units ahead of it has him high as it passes.
+# Past 16.3 units the needle stops short of him (13.8 and 2.4): no jump, which drifting in would only carry under the hover (b2h14, 12-06).
+def needle_jump_out $hlive && $needle_out && ($hs == 36 || ($hs == 37 && $age < 34)) && $nrel > -524288 && $nrel < 157286 && $adx < 1068237
+# Way back: it starts slowly, so the jump waits until it is near in time, not in space (the hover at 2.5 units past him wants a jump at
+# tick 36, the hover at 4 one at tick 41).
+def needle_jump_back $hlive && $needle_out && $hs == 37 && $age >= 34 && $nrel > -157286 && (($age >= 36 && $nrel < 196608) || ($age >= 41 && $nrel < 301466) || ($age >= 44 && $nrel < 458752))
+# From close in the outward leg arrives before a jump begun in Thrown is high. The wind-up is 47 ticks and Throw as short as 1, and a full
+# jump is above 1.3 units from its 5th tick to about its 33rd, so a jump from wind-up tick 37 is high as the needle crosses any Knight 2.4 to
+# 13 units from her (hf3c/hf3d, 12-06: a jump the round got to at tick 46 was struck at Thrown 1 to 3).
+def needle_jump_antic $hlive && (($hs == 35 && $age >= 37) || $hs == 36) && $adx > 157286 && $adx < 537395
+# The last ticks before that jump start no slash, which would put it off.
+def throw_soon $hlive && $hs == 35 && $age >= 24 && $adx < 537395
+def needle_jump u32(HK_WALK_READY) == 1 && ($needle_jump_antic || $needle_jump_out || $needle_jump_back)
+# A needle jump from more than 9.5 units drifts toward her, out from under the hover point (a jump lasts about 40 ticks, 4.5 units).
+def drift_right $needle_jump && $hdx > 622592
+def drift_left $needle_jump && $hdx < -622592
+def needle_near $needle_out && $nrel > -524288 && $nrel < 458752 && abs(i32(HK_HORNET_NEEDLE + 4) - $py) <= 131072
 # States in which no hit box of hers is out (idle, recovering, running, stunned): bit per state.
 def hcalm $hs < 64 && ((4566826223321225330 >> $hs) & 1) == 1
 # In a swing's reach (the Knight's origin to her centre: 3.2 and her half width), at his height.
@@ -25,8 +46,15 @@ def hreach_right $hlive && $level && $hdx >= 0 && $adx <= 229376
 def dash_coming $hlive && (($hs == 2 && $age >= 19) || $hs == 3) && $adx < 524288
 # Where her dash ends (it covers 5.7 units toward the Knight): the jump drifts away from that.
 def dash_end ($hdx < 0 ? $hx + 373555 : $hx - 373555)
-# She is winding up the needle (48 ticks) and the Knight is inside its reach (7.7 units out and back, a little more with the needle's length).
-def throw_near $hlive && $hs == 35 && $adx < 622592
+# She is winding up the needle (47 ticks) and the Knight is inside its reach: 13.8 units to the hover and 2.4 past it, so 16.5 counts as
+# near. A Knight 11 to 16.5 units off has the hovering needle sitting on him: he backs out past 16.5 when the arena has room for it
+# (17 to 36) and closes to 7.5 units otherwise, from where both legs are jumped.
+def throw_near $hlive && $hs == 35 && $adx < 1081344
+# Backing out is only taken while the wind-up's ticks left cover the way at his walk (0.11 a tick with the round's pauses: hf3b, 12-06,
+# backed out all wind-up from 10.1 to 14.5 units and the hovering needle struck him there).
+def retreat_left $throw_near && $hdx > 0 && $hx - 1081344 > 1146880 && $px > 1146880 && 1081344 - $adx <= (46 - $age) * 7209
+def retreat_right $throw_near && $hdx <= 0 && $hx + 1081344 < 2326528 && $px < 2326528 && 1081344 - $adx <= (46 - $age) * 7209
+def close_in $throw_near && !$retreat_left && !$retreat_right && $adx > 491520
 # Her air dash: ADash Antic (14, about 26 ticks hovering) takes its aim at the Knight as it starts and keeps it (a Knight who moves during
 # it is not followed), then Fire (17), Firing L/R (18, 19) and A Dash (15, about 19 ticks) run down that line to where he stood; its hit
 # box reaches about 2.7 units from her where she comes down. Standing through it, or leaving at Fire, loses a mask nearly every time.
@@ -42,13 +70,13 @@ def flee_right $air_threat && $hdx <= 0 && $px < 2326528 && !$hunder_left
 # Focus: masks missing, SOUL for it (or one under way), on the ground, and a window long enough for a heal to finish (a Focus let go
 # before its heal keeps none of the SOUL it drained): the Knight is still invulnerable from a hit and she is not near, she is throwing
 # from beyond the needle's reach (the throw is 100 ticks in which she stays put), or she is far; with 3 masks or fewer, also when she is
-# calm and more than 9 units off (a short window, worth the risk only then: at 5 units her dash wind-up (33 ticks) cut three Focus starts
+# calm and more than 12.5 units off, past her needle's reach (a short window, worth the risk only then: at 5 units her dash wind-up (33 ticks) cut three Focus starts
 # short in one run, each throwing away the SOUL it had drained). Not gated on the mask count otherwise: a boot that came in
 # with 4 of 5 masks never healed and died with SOUL drained (hk-fix NOTES "Hornet walks 11-25").
-def hheal $focus && !$g_dash && !$dash_coming && !$air_threat && (($adx > 294912 && u16(HK_HORNET_INVULN) >= 45) || ($adx > 622592 && ($hs == 35 || $hs == 36 || $hs == 37 || $hs == 38)) || $adx > 917504 || (u32(HK_HEALTH) <= 3 && $adx > 589824 && $hcalm))
-# A Focus once started is held while no hit is coming (her dashes, her air dash, a needle on its way, or an attack within 4 units at his
-# height): letting go when the start window merely closes (his invulnerability running down) threw the drained SOUL away.
-def hkeep $focus && !$g_dash && !$dash_coming && !$air_threat && !($hlive && $needle_near) && !($hlive && !$hcalm && $level && $adx < 262144)
+def hheal $focus && !($needle_out && $adx < 1081344) && !$g_dash && !$dash_coming && !$air_threat && (($adx > 294912 && u16(HK_HORNET_INVULN) >= 45) || ($adx > 1081344 && ($hs == 35 || $hs == 36 || $hs == 37 || $hs == 38)) || ($adx > 1081344 && $hs != 35) || (u32(HK_HEALTH) <= 3 && $adx > 819200 && $hcalm))
+# A Focus once started is held while no hit is coming (her dashes, her air dash, a needle wound up with him in its reach or on its way, or an
+# attack within 4 units at his height; a Focus held at 9 units through her 48-tick throw wind-up took the needle at one mask, b2h9 12-06): letting go when the start window merely closes (his invulnerability running down) threw the drained SOUL away.
+def hkeep $focus && !$g_dash && !$dash_coming && !$air_threat && !$throw_near && !($hlive && $needle_near) && !($hlive && !$hcalm && $level && $adx < 262144)
 
 # Vengeful Spirit at her when SOUL is spare (a Focus for every missing mask stays paid for, and one more), she is calm and 5 to 12 units
 # off at his height, and he faces her: a cast owns him for about 24 ticks.

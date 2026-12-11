@@ -771,6 +771,8 @@ mod presentation {
     }
     /// An icon drawn `size` texels square from the same 16 texel frame: twice the size is the
     /// chosen charm's picture, a nearest-neighbour doubling as the PS1 draws any scaled quad.
+    // At size (dev 8 MiB fit, 12-06): drawn only while the board is up.
+    #[cfg_attr(not(test), optimize(size))]
     fn icon_sized(index: usize, x: i16, y: i16, size: i16, gain: u8) {
         let key = KEY_BASE + (index / PER_SHEET) as u16;
         let k = index % PER_SHEET;

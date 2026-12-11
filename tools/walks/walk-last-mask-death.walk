@@ -19,8 +19,8 @@ wait 45
 end
 wait until expr u8(HK_HERO_LOCK) == 0 timeout 900
 loop run-until-hit until expr u32(HK_HEALTH) <= 4 max 400 timeout 20000
-hold left until expr u32(HK_HEALTH) <= 4 || (u32(HK_INPUT_POLLS) & 63) == 0 timeout 90
-hold right until expr u32(HK_HEALTH) <= 4 || (u32(HK_INPUT_POLLS) & 63) == 32 timeout 90
+hold left until expr u32(HK_HEALTH) <= 4 || (u32(HK_WALK_POLLS) & 63) == 0 timeout 90
+hold right until expr u32(HK_HEALTH) <= 4 || (u32(HK_WALK_POLLS) & 63) == 32 timeout 90
 end
 # The HUD's Health Break: the lost mask's quarters fly apart over its empty pose for 18 ticks.
 wait 3
@@ -28,8 +28,8 @@ check hud-mask-break HK_HEALTH == 4
 wait 6
 check hud-mask-break-late HK_HEALTH == 4
 loop run-until-low until expr u32(HK_HEALTH) <= 1 || u32(HK_DEATHS) > 0 max 400 timeout 20000
-hold left until expr u32(HK_HEALTH) <= 1 || u32(HK_DEATHS) > 0 || (u32(HK_INPUT_POLLS) & 63) == 0 timeout 90
-hold right until expr u32(HK_HEALTH) <= 1 || u32(HK_DEATHS) > 0 || (u32(HK_INPUT_POLLS) & 63) == 32 timeout 90
+hold left until expr u32(HK_HEALTH) <= 1 || u32(HK_DEATHS) > 0 || (u32(HK_WALK_POLLS) & 63) == 0 timeout 90
+hold right until expr u32(HK_HEALTH) <= 1 || u32(HK_DEATHS) > 0 || (u32(HK_WALK_POLLS) & 63) == 32 timeout 90
 end
 # Last HP?: one mask, alive (with the last-mask-fx feature, hurt_fx.rs's burst starts here).
 check last-mask-burst HK_HEALTH == 1 ; HK_DEATHS == 0
@@ -38,8 +38,8 @@ check last-mask-burst-late HK_HEALTH == 1
 wait 50
 check last-mask-steam HK_HEALTH == 1
 loop run-until-dead until expr u32(HK_DEATHS) > 0 max 400 timeout 20000
-hold left until expr u32(HK_DEATHS) > 0 || (u32(HK_INPUT_POLLS) & 63) == 0 timeout 90
-hold right until expr u32(HK_DEATHS) > 0 || (u32(HK_INPUT_POLLS) & 63) == 32 timeout 90
+hold left until expr u32(HK_DEATHS) > 0 || (u32(HK_WALK_POLLS) & 63) == 0 timeout 90
+hold right until expr u32(HK_DEATHS) > 0 || (u32(HK_WALK_POLLS) & 63) == 32 timeout 90
 end
 check killing-tick HK_DEATHS == 1
 wait 6

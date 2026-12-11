@@ -117,6 +117,8 @@ pub fn record(pd: &mut PlayerData, slot: usize) {
 /// A death the bank or a fight names by its journal byte (`EnemyWorld::take_journal_deaths`, Hornet's fight).
 #[inline(never)]
 #[cfg(not(test))]
+// At size (dev 8 MiB fit, 12-06): on a kill.
+#[cfg_attr(not(test), optimize(size))]
 pub fn record_kill(original: u8) {
     if let Some(slot) = slot_of(original) {
         record(pd::store(), slot);

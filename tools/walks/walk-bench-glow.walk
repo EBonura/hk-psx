@@ -1,0 +1,19 @@
+name walk-bench-glow
+title Dirtmouth bench glow: its Detect Range eases the Light up while the Knight is near and down to its Idle gain when he walks off (KD-10)
+max_ticks 6000
+sync poll
+# town-elderbug-news.mcd: the Knight at the Dirtmouth bench, inside its Detect Range (x 127.7 to 137.0, data/scene_triggers.rs
+# BENCH_GLOWS scene 1). The Light member's gains are 128 at load, 47 away (Idle) and 128 close (Close), each eased over 30 ticks.
+# HK_BENCH_GLOW: that gain in the low byte, the times the Knight came into the range above (the first tick of a visit counts one).
+card town-elderbug-news.mcd
+include title-continue.walk
+check start HK_REGION_ID == 100
+wait 40
+check near expr (u32(HK_BENCH_GLOW) & 255) == 128 && (u32(HK_BENCH_GLOW) >> 8) == 1
+walk 140.0
+wait 40
+check away expr (u32(HK_BENCH_GLOW) & 255) == 47 && (u32(HK_BENCH_GLOW) >> 8) == 1
+walk 131.0
+wait 40
+check back expr (u32(HK_BENCH_GLOW) & 255) == 128 && (u32(HK_BENCH_GLOW) >> 8) == 2
+check end HK_DEATHS == 0 ; HK_CHEATS == 0

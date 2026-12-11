@@ -993,6 +993,8 @@ pub(crate) fn board_art_rgb(piece: (usize, usize, u16, u16), x: i16, y: i16, (r,
 }
 /// `add`: the piece is added to what is behind it (semi-transparency mode 1, B+F) instead of drawn
 /// over it, as the soul vessel's glow is.
+// At size (dev 8 MiB fit, 12-06): drawn only while a conversation box is up.
+#[cfg_attr(not(test), optimize(size))]
 fn ornament_color(
     piece: (usize, usize, u16, u16),
     x: i16,
@@ -1143,6 +1145,8 @@ fn ornate(lines: &[&str], more: bool) {
     ornate_keyed(lines, more, lines.as_ptr() as usize);
 }
 /// `ornate`, with the typewriter keyed on `page` rather than on where the lines are.
+// At size (dev 8 MiB fit, 12-06): drawn only while a conversation box is up.
+#[cfg_attr(not(test), optimize(size))]
 fn ornate_keyed(lines: &[&str], more: bool, page: usize) {
     let rows = lines.len().max(1) as i16;
     // The typewriter: 65 characters a second (`DialogueBox.revealSpeed`), a page from its first
@@ -1284,7 +1288,9 @@ pub fn card_tick(bits: u16) {
     }
 }
 /// The card for this frame, composed after the rest of the panel; true while it is up.
+// At size (dev 8 MiB fit, 12-06): its body runs only while an item's card is up.
 #[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn card_prepare() -> bool {
     const ROW: i16 = 16;
     let (name, lines) = unsafe { (CARD_NAME, CARD_LINES) };

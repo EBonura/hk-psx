@@ -21,6 +21,7 @@ wait 10
 press up rest 20
 # `Shop Region`'s `Intro Msg`: metSlyShop is unset on this card, so the counter speaks SLY_SHOP_INTRO under his NPC title first.
 check intro HK_SHOP_OPEN == 1 ; HK_SHOP_OPENED == 1 ; HK_SHOP_TALK == 5 ; HK_SHOP_TALK_PAGE == 1 ; HK_NPC_TITLE == 46
+show sly-convo HK_NPC_SOURCE HK_NPC_CONVERSATION HK_NPC_OPENED   # MS-8: his Conversation Control (Meet, then To Shop)
 loop intro-pages until HK_SHOP_TALK == 0 max 4 timeout 800
 press cross rest 30
 end

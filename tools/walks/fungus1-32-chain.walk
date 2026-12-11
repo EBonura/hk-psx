@@ -86,10 +86,10 @@ wait until expr (u32(HK_ARENA_GATES) & 786432) == 786432 timeout 300
 loop c32-moss-knight until expr (u32(HK_ARENA_GATES) & 786432) == 0 || u32(HK_DEATHS) > 0 max 400 timeout 18000
 # Low on masks with the Knight near him: walk off him (or jump over him from a floor's end), then Focus once he is 9 units away.
 if expr $mk_low && $mk_r9 && i32(HK_PLAYER_X) - 1245184 > 196608
-hold left until expr !$mk_r9 || i32(HK_PLAYER_X) <= 1310720 || (u32(HK_INPUT_POLLS) & 127) == 0 timeout 200
+hold left until expr !$mk_r9 || i32(HK_PLAYER_X) <= 1310720 || (u32(HK_WALK_POLLS) & 127) == 0 timeout 200
 end
 if expr $mk_low && $mk_l9 && 3538944 - i32(HK_PLAYER_X) > 196608
-hold right until expr !$mk_l9 || i32(HK_PLAYER_X) >= 3473408 || (u32(HK_INPUT_POLLS) & 127) == 0 timeout 200
+hold right until expr !$mk_l9 || i32(HK_PLAYER_X) >= 3473408 || (u32(HK_WALK_POLLS) & 127) == 0 timeout 200
 end
 if expr $mk_low && $mk_r9 && i32(HK_PLAYER_X) - 1245184 <= 196608
 hold left+cross for 24

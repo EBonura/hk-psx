@@ -3,15 +3,48 @@
 # (data/params.rs, hk-sim focus.rs and spell.rs): FIREBALL tap_ticks 15 + FOCUS hold_ticks 15 - 1 before the lock, start_ticks 15,
 # then floor(max_soul 99 / cost 33) = 3 heals of ceil(33 x drain_interval_us 27000 x 60 / 1e6) = 54 drain + heal_ticks 12, then
 # finish_ticks 14: 29 + 15 + 3 x 66 + 14 = 256 ticks from the press (measured 256 on real and mister). 300 leaves 44 ticks of margin.
+if expr $drift_right                                 # the needle, on either leg: a full jump (it rises for 8 ticks), toward her from afar
+hold cross+right for 10
+hold right until expr u32(HK_WALK_READY) == 1 || $adx < 589824 || u32(HK_HEALTH) == 0 timeout 120
+end
+if expr $drift_left
+hold cross+left for 10
+hold left until expr u32(HK_WALK_READY) == 1 || $adx < 589824 || u32(HK_HEALTH) == 0 timeout 120
+end
+if expr $needle_jump
+hold cross for 10
+end
 if expr $hheal                                       # Focus when nothing can reach him for a heal's length
 hold circle until expr !$hkeep timeout 300           # and hold it while no hit is coming
 end
 wait until HK_FOCUS_LOCKED == 0 timeout 120
+if expr $drift_right                                 # the needle, on either leg: a full jump (it rises for 8 ticks), toward her from afar
+hold cross+right for 10
+hold right until expr u32(HK_WALK_READY) == 1 || $adx < 589824 || u32(HK_HEALTH) == 0 timeout 120
+end
+if expr $drift_left
+hold cross+left for 10
+hold left until expr u32(HK_WALK_READY) == 1 || $adx < 589824 || u32(HK_HEALTH) == 0 timeout 120
+end
+if expr $needle_jump
+hold cross for 10
+end
 hold right until expr !$hunder_right timeout 90                              # off the point her air dash aims at
 hold left until expr !$hunder_left timeout 90
 hold left until expr !$flee_left timeout 90
 hold right until expr !$flee_right timeout 90
-hold circle until expr !$hcast || (u32(HK_INPUT_POLLS) & 7) == 0 || $dash_coming || $back_left || $back_right || $air_threat timeout 30   # a tap of at most 8 ticks casts
+hold circle until expr !$hcast || (u32(HK_WALK_POLLS) & 7) == 0 || $needle_jump || $dash_coming || $back_left || $back_right || $air_threat timeout 30   # a tap of at most 8 ticks casts
+if expr $drift_right                                 # the needle, on either leg: a full jump (it rises for 8 ticks), toward her from afar
+hold cross+right for 10
+hold right until expr u32(HK_WALK_READY) == 1 || $adx < 589824 || u32(HK_HEALTH) == 0 timeout 120
+end
+if expr $drift_left
+hold cross+left for 10
+hold left until expr u32(HK_WALK_READY) == 1 || $adx < 589824 || u32(HK_HEALTH) == 0 timeout 120
+end
+if expr $needle_jump
+hold cross for 10
+end
 hold right until expr !$hunder_right timeout 90                              # off the point her air dash aims at
 hold left until expr !$hunder_left timeout 90
 hold left until expr !$flee_left timeout 90
@@ -21,15 +54,27 @@ hold right until expr !$back_right timeout 60
 hold cross+left until expr !($dash_coming && $px < $dash_end && $px > 1114112) timeout 90      # jump her ground dash, drifting away from where it ends
 hold cross+right until expr !($dash_coming && $px >= $dash_end && $px < 2359296) timeout 90
 hold cross until expr !$dash_coming timeout 90
-hold left until expr !($throw_near && $hdx > 0 && $px > 1114112) || (u32(HK_INPUT_POLLS) & 15) == 0 || $dash_coming || $back_left || $back_right || $air_threat timeout 200            # out of the needle's reach while she winds up
-hold right until expr !($throw_near && $hdx <= 0 && $px < 2359296) || (u32(HK_INPUT_POLLS) & 15) == 0 || $dash_coming || $back_left || $back_right || $air_threat timeout 200
-hold cross until expr !($hlive && $needle_near && $py < 2031616) || (u32(HK_INPUT_POLLS) & 31) == 0 || $dash_coming || $back_left || $back_right || $air_threat timeout 200                  # jump the needle
-hold left until expr !($hlive && ($sphere || $airborne) && $hdx > 0 && $adx < 393216 && $px > 1114112) || (u32(HK_INPUT_POLLS) & 15) == 0 || $dash_coming || $back_left || $back_right || $air_threat timeout 200   # give ground from a sphere or a leap
-hold right until expr !($hlive && ($sphere || $airborne) && $hdx < 0 && $adx < 393216 && $px < 2359296) || (u32(HK_INPUT_POLLS) & 15) == 0 || $dash_coming || $back_left || $back_right || $air_threat timeout 200
-hold right until expr !($hlive && $hcalm && $level && $hdx > 262144 && $adx > 229376 && $hx < 2293760) || (u32(HK_INPUT_POLLS) & 15) == 0 || $dash_coming || $back_left || $back_right || $air_threat timeout 200            # close on her when she is calm
-hold left until expr !($hlive && $hcalm && $level && $hdx < -262144 && $adx > 229376 && $hx > 1179648) || (u32(HK_INPUT_POLLS) & 15) == 0 || $dash_coming || $back_left || $back_right || $air_threat timeout 200
-hold right until expr !($hlive && $hcalm && !$dash_coming && $px < 1441792 && ($hdx < -196608 || $hdx > 458752)) || (u32(HK_INPUT_POLLS) & 15) == 0 || $air_threat timeout 200   # back to the middle of the arena from the left wall (her dashes and leaps pin him there)
-hold left until expr !($hlive && $hcalm && !$dash_coming && $px > 2031616 && ($hdx > 196608 || $hdx < -458752)) || (u32(HK_INPUT_POLLS) & 15) == 0 || $air_threat timeout 200   # and from the right wall
+hold left until expr !$retreat_left || (u32(HK_WALK_POLLS) & 15) == 0 || $needle_jump || $dash_coming || $back_left || $back_right || $air_threat timeout 200       # out of the needle's reach while she winds up, or
+hold right until expr !$retreat_right || (u32(HK_WALK_POLLS) & 15) == 0 || $needle_jump || $dash_coming || $back_left || $back_right || $air_threat timeout 200
+hold right until expr !($close_in && $hdx > 0) || (u32(HK_WALK_POLLS) & 15) == 0 || $needle_jump || $dash_coming || $back_left || $back_right || $air_threat timeout 200   # in to where both legs can be jumped
+hold left until expr !($close_in && $hdx <= 0) || (u32(HK_WALK_POLLS) & 15) == 0 || $needle_jump || $dash_coming || $back_left || $back_right || $air_threat timeout 200
+hold left until expr !($hlive && ($sphere || $airborne) && $hdx > 0 && $adx < 393216 && $px > 1114112) || (u32(HK_WALK_POLLS) & 15) == 0 || $needle_jump || $dash_coming || $back_left || $back_right || $air_threat timeout 200   # give ground from a sphere or a leap
+hold right until expr !($hlive && ($sphere || $airborne) && $hdx < 0 && $adx < 393216 && $px < 2359296) || (u32(HK_WALK_POLLS) & 15) == 0 || $needle_jump || $dash_coming || $back_left || $back_right || $air_threat timeout 200
+hold right until expr !($hlive && $hcalm && $level && $hdx > 262144 && $adx > 229376 && $hx < 2293760) || (u32(HK_WALK_POLLS) & 15) == 0 || $needle_jump || $dash_coming || $back_left || $back_right || $air_threat timeout 200            # close on her when she is calm
+hold left until expr !($hlive && $hcalm && $level && $hdx < -262144 && $adx > 229376 && $hx > 1179648) || (u32(HK_WALK_POLLS) & 15) == 0 || $needle_jump || $dash_coming || $back_left || $back_right || $air_threat timeout 200
+hold right until expr !($hlive && $hcalm && !$dash_coming && $px < 1441792 && ($hdx < -196608 || $hdx > 458752)) || (u32(HK_WALK_POLLS) & 15) == 0 || $air_threat timeout 200   # back to the middle of the arena from the left wall (her dashes and leaps pin him there)
+hold left until expr !($hlive && $hcalm && !$dash_coming && $px > 2031616 && ($hdx > 196608 || $hdx < -458752)) || (u32(HK_WALK_POLLS) & 15) == 0 || $air_threat timeout 200   # and from the right wall
+if expr $drift_right                                 # the needle, on either leg: a full jump (it rises for 8 ticks), toward her from afar
+hold cross+right for 10
+hold right until expr u32(HK_WALK_READY) == 1 || $adx < 589824 || u32(HK_HEALTH) == 0 timeout 120
+end
+if expr $drift_left
+hold cross+left for 10
+hold left until expr u32(HK_WALK_READY) == 1 || $adx < 589824 || u32(HK_HEALTH) == 0 timeout 120
+end
+if expr $needle_jump
+hold cross for 10
+end
 hold right until expr !$hunder_right timeout 90                              # off the point her air dash aims at
 hold left until expr !$hunder_left timeout 90
 hold left until expr !$flee_left timeout 90
@@ -39,9 +84,20 @@ hold right until expr !$back_right timeout 60
 hold cross+left until expr !($dash_coming && $px < $dash_end && $px > 1114112) timeout 90
 hold cross+right until expr !($dash_coming && $px >= $dash_end && $px < 2359296) timeout 90
 hold cross until expr !$dash_coming timeout 90
-hold right until expr !($ready && $hreach_right && i32(HK_PLAYER_FACING) < 0) || (u32(HK_INPUT_POLLS) & 15) == 0 || $dash_coming || $back_left || $back_right || $air_threat timeout 200
-hold square until expr !($ready && $hreach_right) || (u32(HK_INPUT_POLLS) & 7) == 0 || $dash_coming || $back_left || $back_right || $air_threat timeout 200   # a Square held since a recoil is no new press: let go within 16 ticks
-wait until expr u32(HK_NAIL_BUSY) == 0 || $dash_coming || $air_threat || u32(HK_HEALTH) == 0 timeout 90
+hold right until expr !($ready && !$throw_soon && $hreach_right && i32(HK_PLAYER_FACING) < 0) || (u32(HK_WALK_POLLS) & 15) == 0 || $needle_jump || $dash_coming || $back_left || $back_right || $air_threat timeout 200
+hold square until expr !($ready && !$throw_soon && $hreach_right) || (u32(HK_WALK_POLLS) & 7) == 0 || $needle_jump || $dash_coming || $back_left || $back_right || $air_threat timeout 200   # a Square held since a recoil is no new press: let go within 16 ticks
+wait until expr u32(HK_NAIL_BUSY) == 0 || $needle_jump || $dash_coming || $air_threat || u32(HK_HEALTH) == 0 timeout 90
+if expr $drift_right                                 # the needle, on either leg: a full jump (it rises for 8 ticks), toward her from afar
+hold cross+right for 10
+hold right until expr u32(HK_WALK_READY) == 1 || $adx < 589824 || u32(HK_HEALTH) == 0 timeout 120
+end
+if expr $drift_left
+hold cross+left for 10
+hold left until expr u32(HK_WALK_READY) == 1 || $adx < 589824 || u32(HK_HEALTH) == 0 timeout 120
+end
+if expr $needle_jump
+hold cross for 10
+end
 hold right until expr !$hunder_right timeout 90                              # off the point her air dash aims at
 hold left until expr !$hunder_left timeout 90
 hold left until expr !$flee_left timeout 90
@@ -51,9 +107,20 @@ hold right until expr !$back_right timeout 60
 hold cross+left until expr !($dash_coming && $px < $dash_end && $px > 1114112) timeout 90
 hold cross+right until expr !($dash_coming && $px >= $dash_end && $px < 2359296) timeout 90
 hold cross until expr !$dash_coming timeout 90
-hold left until expr !($ready && $hreach_left && i32(HK_PLAYER_FACING) > 0) || (u32(HK_INPUT_POLLS) & 15) == 0 || $dash_coming || $back_left || $back_right || $air_threat timeout 200
-hold square until expr !($ready && $hreach_left) || (u32(HK_INPUT_POLLS) & 7) == 0 || $dash_coming || $back_left || $back_right || $air_threat timeout 200
-wait until expr u32(HK_NAIL_BUSY) == 0 || $dash_coming || $air_threat || u32(HK_HEALTH) == 0 timeout 90
+hold left until expr !($ready && !$throw_soon && $hreach_left && i32(HK_PLAYER_FACING) > 0) || (u32(HK_WALK_POLLS) & 15) == 0 || $needle_jump || $dash_coming || $back_left || $back_right || $air_threat timeout 200
+hold square until expr !($ready && !$throw_soon && $hreach_left) || (u32(HK_WALK_POLLS) & 7) == 0 || $needle_jump || $dash_coming || $back_left || $back_right || $air_threat timeout 200
+wait until expr u32(HK_NAIL_BUSY) == 0 || $needle_jump || $dash_coming || $air_threat || u32(HK_HEALTH) == 0 timeout 90
+if expr $drift_right                                 # the needle, on either leg: a full jump (it rises for 8 ticks), toward her from afar
+hold cross+right for 10
+hold right until expr u32(HK_WALK_READY) == 1 || $adx < 589824 || u32(HK_HEALTH) == 0 timeout 120
+end
+if expr $drift_left
+hold cross+left for 10
+hold left until expr u32(HK_WALK_READY) == 1 || $adx < 589824 || u32(HK_HEALTH) == 0 timeout 120
+end
+if expr $needle_jump
+hold cross for 10
+end
 hold right until expr !$hunder_right timeout 90                              # off the point her air dash aims at
 hold left until expr !$hunder_left timeout 90
 hold left until expr !$flee_left timeout 90

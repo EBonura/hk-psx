@@ -146,6 +146,14 @@ pub static mut HK_RESPAWN_TRIGGERS: u32 = 0;
 pub static mut HK_ELDERBUG_CALLS: u32 = 0;
 #[no_mangle]
 pub static mut HK_CREDITS_TICK: u32 = 0;
+/// The clip slot a `Turn Range` last played on its NPC (3 `Turn Left`, 4 `Turn Right`, 0 `Idle`) in the low byte,
+/// and how many it has played in the bits above (walk-elderbug-turn).
+#[no_mangle]
+pub static mut HK_NPC_TURN: u32 = 0;
+/// The first member's (`Light`'s) gain of the last bench glow the scene ticked, in the low byte; the times the Knight
+/// came into a `Detect Range`, in the bits above (walk-bench-glow).
+#[no_mangle]
+pub static mut HK_BENCH_GLOW: u32 = 0;
 
 /// A new session: the next tick starts its scene afresh.
 pub fn reset() {
@@ -291,13 +299,16 @@ pub fn tick(i: &Inputs) -> Option<Respawn> {
         let b = spec.bounds;
         let inside = b[0] <= body[2] && b[2] >= body[0] && b[1] <= body[3] && b[3] >= body[1];
         let glow = &mut s.glows[n];
+        let mut enters = unsafe { HK_BENCH_GLOW } >> 8;
         if inside != glow.inside {
             glow.from = core::array::from_fn(|m| glow_gain(glow, spec, m));
             glow.inside = inside;
             glow.elapsed = 0;
+            enters += u32::from(inside);
         } else {
             glow.elapsed = glow.elapsed.saturating_add(1).min(spec.fade_ticks);
         }
+        unsafe { HK_BENCH_GLOW = enters << 8 | u32::from(glow_gain(glow, spec, 0)) };
     }
     let mut respawn = None;
     for (n, t) in TRIGGERS.iter().enumerate() {
@@ -373,6 +384,7 @@ pub fn tick(i: &Inputs) -> Option<Respawn> {
                 };
                 s.turn_spoke = speaking;
                 if let Some((slot, held)) = pose {
+                    unsafe { HK_NPC_TURN = ((HK_NPC_TURN >> 8) + 1) << 8 | u32::from(slot) };
                     s.turn = slot;
                     s.turn_age = 0;
                     s.turn_held = held;

@@ -29,8 +29,8 @@ check sealed HK_HORNET_ENCOUNTERS == 1 ; HK_ARENA_GATE_CLOSES >= 1 ; HK_DEATHS =
 wait until expr u32(HK_TITLE_CARD) == 9 timeout 900
 check first-card HK_TITLE_CARD == 9 ; HK_DEATHS == 0
 loop run-until-dead until expr u32(HK_DEATHS) > 0 max 400 timeout 20000
-hold left until expr u32(HK_DEATHS) > 0 || (u32(HK_INPUT_POLLS) & 63) == 0 timeout 90
-hold right until expr u32(HK_DEATHS) > 0 || (u32(HK_INPUT_POLLS) & 63) == 32 timeout 90
+hold left until expr u32(HK_DEATHS) > 0 || (u32(HK_WALK_POLLS) & 63) == 0 timeout 90
+hold right until expr u32(HK_DEATHS) > 0 || (u32(HK_WALK_POLLS) & 63) == 32 timeout 90
 end
 wait 600
 wait until HK_WALK_READY == 1 timeout 3000

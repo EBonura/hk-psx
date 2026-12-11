@@ -22,7 +22,7 @@ hold left for 12
 wait until y between 9.24 9.54 timeout 240   # land at x 37.53
 wait until HK_WALK_READY == 1 timeout 300
 show down HK_MC_TREE_EMERGES HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS
-loop charger-round until expr u32(HK_ENEMY_KILLS) >= 1 || u32(HK_HEALTH) <= 2 || u32(HK_INPUT_POLLS) >= 2400 max 600 timeout 8000
+loop charger-round until expr u32(HK_ENEMY_KILLS) >= 1 || u32(HK_HEALTH) <= 2 || u32(HK_WALK_POLLS) >= 2400 max 600 timeout 8000
   fight 4
   guard 2
   wait until HK_WALK_READY == 1 timeout 300

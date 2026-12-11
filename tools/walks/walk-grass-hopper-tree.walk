@@ -14,7 +14,7 @@ wait until HK_WALK_READY == 1 timeout 600
 check seated HK_DEATHS == 0 ; HK_CHEATS == 0
 wait 600
 show idle HK_FSM_ACTOR_CONTACTS HK_FSM_ACTOR_PLAY HK_HEALTH HK_ENEMY_HITS
-loop hopper-round until expr u32(HK_ENEMY_HITS) >= 2 || u32(HK_HEALTH) <= 1 || u32(HK_INPUT_POLLS) >= 2000 max 600 timeout 6000
+loop hopper-round until expr u32(HK_ENEMY_HITS) >= 2 || u32(HK_HEALTH) <= 1 || u32(HK_WALK_POLLS) >= 2000 max 600 timeout 6000
   fight 4
   guard 2
   wait until HK_WALK_READY == 1 timeout 300

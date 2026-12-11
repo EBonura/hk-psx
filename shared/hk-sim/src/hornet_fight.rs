@@ -93,6 +93,11 @@ pub mod field {
     pub const EQUIPPED_CHARM_15: u8 = 5;
 }
 
+/// HealthManager.NonFatalHit's evasionByHitRemaining, the IL literal 0.2 s, as for every other HealthManager
+/// (false_knight.rs, gruz_mother.rs). Her serialized `invulnerableTime` (0, `fight::INVULNERABLE_TIME`) is read by nothing:
+/// with it as the window one slash struck her on every tick it overlapped her, up to four hits a swing.
+pub const INVULNERABLE_TICKS: u16 = 12;
+
 /// A strike this tick: the hit's polygon and the direction (0 horizontal, 2 up, 3 down), with the damage it deals and
 /// its `damages_enemy` `magnitudeMult` (Q16; `Recoil.RecoilByDirection` scales the recoil speed by it).
 #[derive(Clone, Copy)]
@@ -190,7 +195,7 @@ impl Fight {
         self.params = EnemyParams {
             health: fight::HEALTH as i16,
             contact_damage: 0,
-            evasion_ticks: psx_math::int32::mul_shr_i32(fight::INVULNERABLE_TIME, 60, 16) as u16,
+            evasion_ticks: INVULNERABLE_TICKS,
             invincible: false,
             damage_override: false,
         };

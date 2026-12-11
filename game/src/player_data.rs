@@ -506,6 +506,8 @@ impl PlayerData {
         Some(len)
     }
     /// A section `check` accepted, onto a new game's values.
+    // At size (dev 8 MiB fit, 12-06): once a save is loaded.
+    #[cfg_attr(not(test), optimize(size))]
     pub fn decode(&mut self, bytes: &[u8]) {
         self.reset();
         let count = u16::from_le_bytes([bytes[0], bytes[1]]) as usize;

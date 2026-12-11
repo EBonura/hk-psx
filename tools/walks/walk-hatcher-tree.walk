@@ -23,3 +23,6 @@ end
 wait 60
 show fought HK_WALKER_TREE_TICKS HK_HEALTH HK_ENEMY_HITS HK_ENEMY_KILLS HK_INPUT_POLLS
 check hatcher-tree HK_WALKER_TREE_TICKS ge 300 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ENEMY_HITS ge 1
+# CR-E5: the tree's `Fire` plays its own AudioPlayerOneShot (hatcher_give_birth, scene sound 123, data/scene_sfx.rs), from the
+# resident bank (HK_SCENE_SFX counts plays per event; a clip the bank lacks counts in HK_SCENE_SFX_MISSED instead).
+check birth-sound expr u32(HK_SCENE_SFX + 492) >= 1

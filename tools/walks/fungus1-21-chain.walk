@@ -39,10 +39,10 @@ include moss-knight-defs.walk
 loop c21-moss-knight until expr !any(i in 0..33: let ax = i32($row), ay = i32($row + 4) in $live && ax != 2147483647 && ax >= 1048576 && ax <= 2899968 && ay >= 1572864 && ay <= 1966080) || u32(HK_DEATHS) > 0 max 400 timeout 18000
 # Low on masks with the Knight near him: walk off him (or jump over him from a floor's end), then Focus once he is 9 units away.
 if expr $mk_low && $mk_r9 && i32(HK_PLAYER_X) - 1048576 > 196608
-hold left until expr !$mk_r9 || i32(HK_PLAYER_X) <= 1114112 || (u32(HK_INPUT_POLLS) & 127) == 0 timeout 200
+hold left until expr !$mk_r9 || i32(HK_PLAYER_X) <= 1114112 || (u32(HK_WALK_POLLS) & 127) == 0 timeout 200
 end
 if expr $mk_low && $mk_l9 && 2899968 - i32(HK_PLAYER_X) > 196608
-hold right until expr !$mk_l9 || i32(HK_PLAYER_X) >= 2834432 || (u32(HK_INPUT_POLLS) & 127) == 0 timeout 200
+hold right until expr !$mk_l9 || i32(HK_PLAYER_X) >= 2834432 || (u32(HK_WALK_POLLS) & 127) == 0 timeout 200
 end
 if expr $mk_low && $mk_r9 && i32(HK_PLAYER_X) - 1048576 <= 196608
 hold left+cross for 24

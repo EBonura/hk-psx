@@ -370,3 +370,21 @@ fn enough_hits_stagger_her_with_the_stun_effect() {
     }
     assert!(stunned, "no Stun Effect in four minutes of hits");
 }
+
+#[test]
+fn a_slash_that_overlaps_her_for_several_ticks_lands_once() {
+    // HealthManager.NonFatalHit opens the 0.2 s evasion window on every hit: the nail's slash stays out for several
+    // ticks, and it may take her points only on the first of them.
+    let mut r = Run::new();
+    r.hero = [27 * ONE, 27 * ONE + 3000];
+    r.run(900);
+    let hp = r.f.health.hp;
+    for _ in 0..4 {
+        let at = r.f.boss.world.world_of(0).0;
+        let poly = [[at[0] - ONE, at[1] - 2 * ONE], [at[0] + ONE, at[1] - 2 * ONE], [at[0] + ONE, at[1] + ONE], [at[0] - ONE, at[1] + ONE]];
+        r.tick(Some(Strike { polygon: &poly, kind: 0, damage: 5, facing: 1, magnitude: ONE }));
+    }
+    assert_eq!(r.f.health.hp, hp - 5, "one slash over four ticks");
+    let struck = r.effects.iter().filter(|e| matches!(e, Effect::Struck { .. })).count();
+    assert_eq!(struck, 1);
+}

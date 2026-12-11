@@ -1,0 +1,17 @@
+name walk-elderbug-turn
+title Dirtmouth: Elderbug's Turn Range turns him to the Knight, Turn Left as the Knight comes in and Turn Right as he leaves (KD-07)
+max_ticks 6000
+sync poll
+# town-elderbug-news.mcd, as walk-elderbug-walked-past: a new-game save at the Dirtmouth bench (x about 130), outside the Turn Range
+# (x 119.8 to 127.2). The range's `In` plays `Turn Left` (clip slot 3), `Out` `Turn Right` (slot 4): HK_NPC_TURN holds the slot last
+# played in its low byte and the count above (game/src/scene_triggers.rs).
+card town-elderbug-news.mcd
+include title-continue.walk
+check start HK_REGION_ID == 100 ; HK_NPC_TURN == 0
+walk 124.0
+wait 10
+check turned-in expr (u32(HK_NPC_TURN) & 255) == 3 && (u32(HK_NPC_TURN) >> 8) == 1
+walk 131.0
+wait 10
+check turned-out expr (u32(HK_NPC_TURN) & 255) == 4 && (u32(HK_NPC_TURN) >> 8) == 2
+check end HK_DEATHS == 0 ; HK_CHEATS == 0
