@@ -181,6 +181,11 @@
   ],
   [
     "hk_psx::enemies::Actor::advance_body::world::terrain::EnemyWorld::tick::runner_event::frame::simulate",
+    "mega_moss_charger",
+    "hk_psx::enemies::mega_moss_charger::advance::world::terrain"
+  ],
+  [
+    "hk_psx::enemies::Actor::advance_body::world::terrain::EnemyWorld::tick::runner_event::frame::simulate",
     "mosquito",
     "hk_psx::enemies::Actor::advance_acid_flyer"
   ],
@@ -196,23 +201,18 @@
   ],
   [
     "hk_psx::enemies::Actor::advance_body::world::terrain::EnemyWorld::tick::runner_event::frame::simulate",
-    "moss_charger",
-    "hk_psx::enemies::mega_moss_charger::advance::world::terrain"
+    "moss_knight",
+    "hk_psx::enemies::moss_knight::advance::world::terrain::EnemyWorld::tick::runner_event::frame::simulate"
+  ],
+  [
+    "hk_psx::enemies::Actor::advance_body::world::terrain::EnemyWorld::tick::runner_event::frame::simulate",
+    "moss_knight",
+    "hk_psx::enemies::moss_knight::dead_tick"
   ],
   [
     "hk_psx::enemies::Actor::advance_body::world::terrain::EnemyWorld::tick::runner_event::frame::simulate",
     "moss_walker",
     "hk_psx::enemies::Actor::advance_moss_walker::world::terrain"
-  ],
-  [
-    "hk_psx::enemies::Actor::advance_body::world::terrain::EnemyWorld::tick::runner_event::frame::simulate",
-    "moss_walker",
-    "hk_psx::enemies::moss_knight::advance::world::terrain::EnemyWorld::tick::runner_event::frame::simulate"
-  ],
-  [
-    "hk_psx::enemies::Actor::advance_body::world::terrain::EnemyWorld::tick::runner_event::frame::simulate",
-    "moss_walker",
-    "hk_psx::enemies::moss_knight::dead_tick"
   ],
   [
     "hk_psx::enemies::Actor::advance_body::world::terrain::EnemyWorld::tick::runner_event::frame::simulate",
@@ -371,23 +371,8 @@
   ],
   [
     "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
-    "moss_charger",
-    "hk_psx::enemies::mega_moss_charger::advance::world::terrain"
-  ],
-  [
-    "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
     "moss_walker",
     "hk_psx::enemies::Actor::advance_moss_walker::world::terrain"
-  ],
-  [
-    "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
-    "moss_walker",
-    "hk_psx::enemies::moss_knight::advance::world::terrain::EnemyWorld::tick::runner_event::frame::simulate"
-  ],
-  [
-    "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
-    "moss_walker",
-    "hk_psx::enemies::moss_knight::dead_tick"
   ],
   [
     "hk_psx::enemies::Actor::advance_in_view::EnemyWorld::tick::runner_event::frame::simulate",
@@ -466,7 +451,7 @@
   ],
   [
     "hk_psx::enemies::Actor::local_bounds",
-    "moss_charger",
+    "mega_moss_charger",
     "hk_psx::enemies::mega_moss_charger::frame_box"
   ],
   [
@@ -546,6 +531,11 @@
   ],
   [
     "hk_psx::enemies::Actor::new",
+    "mega_moss_charger",
+    "hk_psx::enemies::mega_moss_charger::seat"
+  ],
+  [
+    "hk_psx::enemies::Actor::new",
     "mosquito",
     "hk_psx::enemies::acid_flyer_tree_new"
   ],
@@ -557,16 +547,11 @@
   [
     "hk_psx::enemies::Actor::new",
     "moss_charger",
-    "hk_psx::enemies::mega_moss_charger::seat"
-  ],
-  [
-    "hk_psx::enemies::Actor::new",
-    "moss_charger",
     "hk_psx::enemies::moss_charger_tree_new"
   ],
   [
     "hk_psx::enemies::Actor::new",
-    "moss_walker",
+    "moss_knight",
     "hk_psx::enemies::moss_knight::seat"
   ],
   [
@@ -641,22 +626,22 @@
   ],
   [
     "hk_psx::enemies::EnemyWorld::prepare_draws",
+    "mega_moss_charger",
+    "hk_psx::enemies::mega_moss_charger::draw"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::prepare_draws",
     "mosquito",
     "hk_sim::mosquito_fsm::MosquitoFsm::rotation"
   ],
   [
     "hk_psx::enemies::EnemyWorld::prepare_draws",
-    "moss_charger",
-    "hk_psx::enemies::mega_moss_charger::draw"
-  ],
-  [
-    "hk_psx::enemies::EnemyWorld::prepare_draws",
-    "moss_walker",
+    "moss_knight",
     "hk_psx::enemies::moss_knight::draw"
   ],
   [
     "hk_psx::enemies::EnemyWorld::prepare_draws",
-    "moss_walker",
+    "moss_knight",
     "hk_psx::enemies::moss_knight::draw_ball"
   ],
   [
@@ -761,12 +746,12 @@
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
-    "moss_charger",
+    "mega_moss_charger",
     "hk_psx::enemies::mega_moss_charger::died"
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
-    "moss_charger",
+    "mega_moss_charger",
     "hk_psx::enemies::mega_moss_charger::struck"
   ],
   [
@@ -786,23 +771,18 @@
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
-    "moss_walker",
+    "moss_knight",
     "hk_psx::enemies::moss_knight::hurt_box"
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
-    "moss_walker",
+    "moss_knight",
     "hk_psx::enemies::moss_knight::slash_hits"
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
-    "moss_walker",
+    "moss_knight",
     "hk_psx::enemies::moss_knight::strike_asleep"
-  ],
-  [
-    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
-    "moss_walker",
-    "hk_sim::moss_knight::MossKnight::blocks"
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
@@ -1008,21 +988,6 @@
     "hk_psx::frame::render",
     "mosquito",
     "hk_sim::mosquito_fsm::MosquitoFsm::rotation"
-  ],
-  [
-    "hk_psx::frame::render",
-    "moss_charger",
-    "hk_psx::enemies::mega_moss_charger::draw"
-  ],
-  [
-    "hk_psx::frame::render",
-    "moss_walker",
-    "hk_psx::enemies::moss_knight::draw"
-  ],
-  [
-    "hk_psx::frame::render",
-    "moss_walker",
-    "hk_psx::enemies::moss_knight::draw_ball"
   ],
   [
     "hk_psx::frame::render",
