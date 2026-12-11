@@ -13,6 +13,8 @@ card-diag = []
 # The per-tick HK_TRACE block (trace.rs) for the replay harness: 512 bytes of RAM and
 # 1,260 of code that the shipped disc has no use for. No in-tree tool reads it yet.
 trace = []
+# Measurement builds only: the frame's packet use (render.rs HK_PACKET_*), to size render::PACKETS.
+buf-peaks = []
 # Measurement builds only: pin the scenery trimming on or off (render::begin_frame), to cost both states of `trim_policy`.
 trim-force-on = []
 trim-force-off = []
