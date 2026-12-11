@@ -34,6 +34,9 @@ press cross rest 30
 check asked HK_SHOP_CONFIRM == 1 ; HK_SHOP_PURCHASES == 0
 press cross rest 30
 check quill HK_SHOP_PURCHASES == 1 ; HK_GEO_WALLET == 880 ; expr (u32(HK_WORLD_PLAYER) & 0x840000) == 0x840000
+# `Confirm Control`'s thank-you (`Bob`, `Thankyou`, `Particles`, `Thank Fade`) holds the window before `Special Type?`.
+check quill-thanks HK_SHOP_OPEN == 1 ; expr u32(HK_SHOP_THANKS) > 20 && u32(HK_SHOP_THANKS) < 84
+wait until HK_SHOP_THANKS == 0 timeout 200
 press down rest 20
 press cross rest 30
 # Cancel: down to it, X; nothing moves.
@@ -43,6 +46,9 @@ check cancelled HK_SHOP_CONFIRM == 0 ; HK_SHOP_PURCHASES == 1 ; HK_GEO_WALLET ==
 press cross rest 30
 press cross rest 30
 check bench-pin HK_SHOP_PURCHASES == 2 ; HK_GEO_WALLET == 780 ; expr (u32(HK_WORLD_PLAYER) & 0x80000) != 0
+# `Confirm Control`'s thank-you (`Bob`, `Thankyou`, `Particles`, `Thank Fade`) holds the window before `Special Type?`.
+check bench-pin-thanks HK_SHOP_OPEN == 1 ; expr u32(HK_SHOP_THANKS) > 20 && u32(HK_SHOP_THANKS) < 84
+wait until HK_SHOP_THANKS == 0 timeout 200
 press circle rest 30
 check closed HK_SHOP_OPEN == 0 ; HK_SHOP_CLOSED == 1
 # Met at the counter, her own talk is no longer `Meet`.

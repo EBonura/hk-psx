@@ -737,6 +737,9 @@ pub static mut HK_SHOP_FIRST_MAP: u32 = 0;
 /// The purchase question is up (`Confirm Control`).
 #[no_mangle]
 pub static mut HK_SHOP_CONFIRM: u32 = 0;
+/// Ticks into `Confirm Control`'s thank-you after a purchase (`Bob` to `Thank Fade`); 0 when none runs.
+#[no_mangle]
+pub static mut HK_SHOP_THANKS: u32 = 0;
 /// A counter conversation is up: its `TALKS` index plus one, and its page.
 #[no_mangle]
 pub static mut HK_SHOP_TALK: u32 = 0;
@@ -768,6 +771,11 @@ pub struct Screen {
     /// A conversation over the counter and its page; `talk_shelf` opens the shelf when it ends.
     pub talk: Option<(u8, u8)>,
     talk_shelf: bool,
+    /// Ticks since a purchase while `Confirm Control`'s thank-you runs (`Bob` to `Thank Fade`, THANKS_TICKS); 0 when none.
+    pub thanks: u8,
+    /// What `Special Type?` does once the thank-you is over: a piece's screen or the charm tutorial, the first map's prompt.
+    held_card: Option<Card>,
+    held_first_map: bool,
     previous: u16,
     release: bool,
 }
@@ -796,6 +804,9 @@ impl Screen {
             confirm_yes: true,
             talk: None,
             talk_shelf: false,
+            thanks: 0,
+            held_card: None,
+            held_first_map: false,
             previous: 0,
             release: false,
         }
@@ -814,6 +825,9 @@ impl Screen {
         self.talk = None;
         self.prompt = false;
         self.message = None;
+        self.thanks = 0;
+        self.held_card = None;
+        self.held_first_map = false;
         self.release = self.previous & ACTIONS != 0;
     }
     /// One tick of `Shop Region`. `in_region` is the hero body inside the
@@ -843,6 +857,7 @@ impl Screen {
             };
             HK_SHOP_FIRST_MAP = u32::from(self.first_map);
             HK_SHOP_CONFIRM = u32::from(self.confirm.is_some());
+            HK_SHOP_THANKS = u32::from(self.thanks);
             HK_SHOP_TALK = self.talk.map_or(0, |(t, _)| u32::from(t) + 1);
             HK_SHOP_TALK_PAGE = self.talk.map_or(0, |(_, p)| u32::from(p) + 1);
             HK_SHOP_ITEM = if self.open && self.talk.is_none() {
@@ -941,6 +956,25 @@ impl Screen {
             }
             return event;
         }
+        // `Bob`, `Thankyou`, `Particles` and `Thank Fade` run between a purchase and `Special Type?`, and nothing
+        // listens to the pad meanwhile; then the branch the purchase took.
+        if self.thanks > 0 {
+            self.thanks += 1;
+            if self.thanks <= THANKS_TICKS {
+                return event;
+            }
+            self.thanks = 0;
+            self.first_map = core::mem::take(&mut self.held_first_map);
+            event.card = self.held_card.take();
+            if event.card.is_some() {
+                self.cancel();
+                event.closed = true;
+                unsafe {
+                    HK_SHOP_CLOSED += 1;
+                }
+                return event;
+            }
+        }
         let rows = state.shelf(counter, charms).count();
         // `BuildItemList` spawns no row when nothing is listed, so a shelf the
         // player has emptied closes rather than standing there blank. Leaving
@@ -972,7 +1006,8 @@ impl Screen {
                         self.last = Some(receipt);
                         self.message = None;
                         event.bought = Some(receipt);
-                        self.first_map = receipt.delivered.first_map;
+                        self.held_first_map = receipt.delivered.first_map;
+                        self.thanks = 1;
                         unsafe {
                             HK_SHOP_PURCHASES += 1;
                             HK_SHOP_GEO_SPENT += u32::from(receipt.paid);
@@ -982,7 +1017,7 @@ impl Screen {
                         self.row = self.row.saturating_sub(1);
                         // `Heart Piece`, `Vessel Fragment` and the first `Charm`: `Close Shop Window`, then the
                         // piece's screen or the charm tutorial.
-                        event.card = match State::item(index).delivery {
+                        self.held_card = match State::item(index).delivery {
                             Delivery::MaskShard => Some(Card::Shard(state.mask_shards, receipt.delivered.masks > 0)),
                             Delivery::VesselFragment => {
                                 Some(Card::Vessel(state.vessel_fragments, receipt.delivered.soul_reserve > 0))
@@ -990,13 +1025,6 @@ impl Screen {
                             Delivery::Charm(_) if first_charm => Some(Card::CharmTute),
                             _ => None,
                         };
-                        if event.card.is_some() {
-                            self.cancel();
-                            event.closed = true;
-                            unsafe {
-                                HK_SHOP_CLOSED += 1;
-                            }
-                        }
                     }
                     Err(refusal) => {
                         self.message = Some(refusal);
@@ -1231,12 +1259,17 @@ mod presentation {
             }
             return;
         }
+        // `Bob` lifts the window for its first ticks of the thank-you.
+        let lift = THANKS_BOB.get(usize::from(screen.thanks).wrapping_sub(1)).copied().unwrap_or(0);
+        crate::dialogue::set_panel_lift(i16::from(lift));
         // The charm board's box, because the shelf is the same shape of list
         // and the HUD it has to share the screen with has not moved.
         panel_frame(14, 28, 292, 204);
         panel_text(160 - panel_width(counter.prompt) / 2, 36, counter.prompt);
         let selected = rows(state, charms, counter, screen.row);
-        if let Some(index) = selected {
+        if screen.thanks > 0 {
+            thanks(screen.thanks);
+        } else if let Some(index) = selected {
             let item = State::item(index);
             let owned = charms_owned(charms);
             let short = u32::from(item.charms_required).saturating_sub(owned);
@@ -1255,6 +1288,21 @@ mod presentation {
             None => FOOTER,
         };
         panel_text(160 - panel_width(footer) / 2, 216, footer);
+        crate::dialogue::set_panel_lift(0);
+    }
+    /// `Thankyou`'s text where the item's description stands: `Up Delay` after UP it eases in over `Up Time`, and
+    /// `Thank Fade`'s DOWN eases it out over `Down Time` (linear colour eases, drawn as the text's gain).
+    #[inline(never)]
+    fn thanks(tick: u8) {
+        let ramp = |from: u8, span: u8| u32::from(tick.saturating_sub(from).min(span)) * 0x80 / u32::from(span.max(1));
+        let gain = if tick < THANKS_TEXT_AT {
+            0
+        } else {
+            ramp(THANKS_TEXT_AT, THANKS_TEXT_IN).saturating_sub(ramp(THANKS_TEXT_OUT_AT, THANKS_TEXT_OUT))
+        };
+        if gain > 0 {
+            crate::dialogue::panel_text_gain(160 - panel_width(THANKS_TEXT) / 2, 150, THANKS_TEXT, gain as u8);
+        }
     }
     /// The page of the shelf under the cursor, and the item the cursor is on. Its own call, given the state rather
     /// than reading the static, for the reason `row` gives.
@@ -1521,7 +1569,14 @@ mod tests {
             return asked;
         }
         tick(screen, 0, geo, state, charms);
-        tick(screen, CONFIRM, geo, state, charms)
+        let mut sale = tick(screen, CONFIRM, geo, state, charms);
+        // `Confirm Control`'s thank-you, then `Special Type?`'s branch, which is what a sale ends in.
+        while screen.thanks > 0 {
+            let after = tick(screen, 0, geo, state, charms);
+            sale.closed |= after.closed;
+            sale.card = sale.card.or(after.card);
+        }
+        sale
     }
     /// Standing in the trigger and pressing UP, which is the whole way in.
     fn open(screen: &mut Screen, geo: &mut u32, state: &mut State, charms: &mut Charms) -> Event {
@@ -1907,6 +1962,33 @@ mod tests {
         assert!(receipt.delivered.update_map && !receipt.delivered.first_map);
     }
 
+    #[test]
+    fn a_purchase_bobs_the_window_and_thanks_before_the_shelf_listens_again() {
+        let (mut geo, mut state, mut charms) = rich();
+        let mut screen = Screen::new();
+        open(&mut screen, &mut geo, &mut state, &mut charms);
+        screen.row = 0;
+        tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
+        tick(&mut screen, CONFIRM, &mut geo, &mut state, &mut charms);
+        tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
+        let sale = tick(&mut screen, CONFIRM, &mut geo, &mut state, &mut charms);
+        // The first row is a mask shard, whose screen waits for the thank-you to finish.
+        assert!(sale.bought.is_some() && sale.card.is_none() && screen.open && screen.thanks == 1);
+        let mut ticks = 1;
+        while screen.thanks > 0 {
+            let row = screen.row;
+            let event = tick(&mut screen, if ticks % 2 == 0 { DOWN } else { 0 }, &mut geo, &mut state, &mut charms);
+            assert!(screen.row == row && !event.moved, "nothing listens to the pad during the thank-you");
+            if screen.thanks == 0 {
+                assert!(event.closed && matches!(event.card, Some(Card::Shard(1, false))));
+            }
+            ticks += 1;
+        }
+        assert_eq!(ticks, usize::from(THANKS_TICKS) + 1);
+        // `Bob`: up by half a unit and back, starting and ending at rest.
+        assert!(THANKS_BOB.iter().max() > Some(&0) && THANKS_BOB.last() == Some(&0));
+        assert!(THANKS_TEXT_AT + THANKS_TEXT_IN <= THANKS_TEXT_OUT_AT && THANKS_TEXT_OUT_AT + THANKS_TEXT_OUT <= THANKS_TICKS);
+    }
     #[test]
     fn the_first_map_prompt_holds_the_shelf_until_confirm_or_cancel() {
         fields::clear();

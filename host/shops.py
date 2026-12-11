@@ -32,6 +32,7 @@ The other five shop scenes, the relic dealer, the charm smith, the mapper and
 Sly's storeroom among them, are not. See `out_of_reach` in the report.
 """
 import json
+import math
 import mmap
 import re
 import language
@@ -269,7 +270,103 @@ def shop_transaction(catalog, scene):
             'sets': 'PlayerData bool named by the item (ShopItemStats.playerDataBoolName)',
             'order': ['set the item bool', 'take the Geo', 'thank-you animation',
                       'special type branch'],
-            'special_types': types}
+            'special_types': types,
+            'presentation': purchase_presentation(scene, states, actions)}
+
+
+# iTween.EaseType values as both installed assemblies declare them (host/breakables.py reads linear the same way).
+EASE_LINEAR, EASE_OUT_SINE = 21, 13
+# The HUD camera of the `_GameCameras` prefab (resources.assets): the shop window is a HUD object, so a move of the
+# window in world units is this camera's orthographic size per half screen.
+HUD_CAMERA = ('resources.assets', 11812, 'HudCamera')
+SCREEN_HALF_HEIGHT = 120
+PURCHASE_TEXT = ('UI', 'SHOP_PURCHASE_COMPLETE')
+
+
+def _ease(kind, t):
+    """iTween's linear and easeOutSine over t in 0..1."""
+    if kind == EASE_LINEAR:
+        return t
+    if kind == EASE_OUT_SINE:
+        return math.sin(t * math.pi / 2)
+    raise ValueError(f'iTween ease {kind} is not read here')
+
+
+def purchase_presentation(scene, states, actions):
+    """`Confirm Control`'s thank-you, between the purchase and `Special Type?`, as ticks and pixels.
+
+    `Bob` moves the `Shop Window` up by its first iTweenMoveBy and back by its second (the second delayed by the
+    first's time), and waits; `Thankyou` sends UP to the window's `Thankyou` text (its FSM waits `Up Delay`, then eases
+    its colour in over `Up Time`) and waits; `Particles` plays `Purchase Prt 1` and `Purchase Prt 2` and waits; `Thank
+    Fade` sends DOWN (the text eases out over `Down Time`) and waits. Returns the window's offset each tick of `Bob`'s
+    tweens (pixels, up positive), the tick each state starts at, the text's fade ticks and its words.
+    """
+    def wait(state):
+        found = actions(state, 'Wait')
+        if len(found) != 1 or found[0]['realTime']:
+            raise ValueError(f'{state} no longer waits once')
+        return found[0]['time']['value']
+    data = states['Bob']['actionData']
+    tweens = [action_fields(data, i, vectors=True) for i, n in enumerate(data['actionNames'])
+              if n.rsplit('.', 1)[-1] == 'iTweenMoveBy' and data['actionEnabled'][i]]
+    if len(tweens) != 2 or any(t['gameObject']['gameObject']['name'] != 'Shop Window' for t in tweens):
+        raise ValueError('Bob no longer moves the Shop Window twice')
+    for t in tweens:
+        if t['vector']['useVariable'] or t['loopType'] != 0 or t['space'] != 0 or t['vector']['value'][0] != 0:
+            raise ValueError(f'Bob tween {t} is not a plain vertical move')
+    up, down = tweens
+    if up['delay']['value'] != 0 or abs(down['delay']['value'] - up['time']['value']) > 1e-6:
+        raise ValueError('the Bob tweens no longer run one after the other')
+    if abs(up['vector']['value'][1] + down['vector']['value'][1]) > 1e-6:
+        raise ValueError('Bob no longer brings the window back where it was')
+    from source import Source
+    source = Source()
+    file, path_id, name = HUD_CAMERA
+    hud_file = source.file(file)
+    camera = source.read(hud_file.objects[path_id])
+    if (not camera['orthographic'] or
+            source.read(hud_file.objects[camera['m_GameObject']['m_PathID']])['m_Name'] != name):
+        raise ValueError('the HUD camera moved')
+    pixels = SCREEN_HALF_HEIGHT / camera['orthographic size']
+    offsets, base = [], 0.0
+    for tween in (up, down):
+        ticks = round(tween['time']['value'] * 60)
+        rise = tween['vector']['value'][1]
+        offsets += [round((base + rise * _ease(tween['easeType'], k / ticks)) * pixels) for k in range(1, ticks + 1)]
+        base += rise
+    if offsets[-1] != 0:
+        raise ValueError('the window does not come back to rest')
+    finds = {a['childName']['value']: a['storeResult']['name'] for a in actions('Thankyou', 'FindChild', True)}
+    if finds != {'Thankyou': 'Thankyou', 'Purchase Prt 1': 'Prt 1', 'Purchase Prt 2': 'Prt 2'}:
+        raise ValueError(f'Thankyou finds {finds}')
+    sends = [(a['eventTarget']['gameObject']['gameObject']['name'], a['sendEvent']['value'])
+             for state in ('Thankyou', 'Thank Fade') for a in actions(state, 'SendEventByName')]
+    if sends != [('Thankyou', 'UP'), ('Thankyou', 'DOWN')]:
+        raise ValueError(f'the thank-you text is sent {sends}')
+    emitters = [a['gameObject']['gameObject']['name'] for a in actions('Particles', 'PlayParticleEmitter')]
+    if emitters != ['Prt 1', 'Prt 2']:
+        raise ValueError(f'Particles plays {emitters}')
+    text_gid = next(g for g, go in scene.gos.items() if go['m_Name'] == 'Thankyou')
+    text_fsm = next(t['fsm'] for k, t in scene.objects.values()
+                    if k == 'PlayMakerFSM' and t['m_GameObject']['m_PathID'] == text_gid)
+    _, text_vars, _, _, text_to = _reader(text_fsm)
+    if (text_to('Init', 'UP'), text_to('Delay', 'FINISHED'), text_to('Up', 'FINISHED')) != ('Delay', 'Up', 'Upped'):
+        raise ValueError('the thank-you text no longer waits, then eases up')
+    words = next(t for k, t in scene.objects.values()
+                 if k == 'SetTextMeshProGameText' and t['m_GameObject']['m_PathID'] == text_gid)
+    if (words['sheetName'], words['convName']) != PURCHASE_TEXT:
+        raise ValueError(f"the thank-you says {words['sheetName']}/{words['convName']}")
+    ticks = lambda seconds: round(seconds * 60)
+    starts, at = {}, 0
+    for state in ('Bob', 'Thankyou', 'Particles', 'Thank Fade'):
+        starts[state] = at
+        at += ticks(wait(state))
+    if len(offsets) > starts['Thankyou'] + ticks(wait('Thankyou')) + ticks(wait('Particles')):
+        raise ValueError('the window still bobs when the thank-you fades')
+    return {'bob_pixels': offsets, 'starts': starts, 'ticks': at,
+            'text_delay': ticks(text_vars['Up Delay']), 'text_up': ticks(text_vars['Up Time']),
+            'text_down': ticks(text_vars['Down Time']), 'text': PURCHASE_TEXT, 'emitters': emitters,
+            'hud_pixels_per_unit': pixels}
 
 
 def shop_stock(catalog, scene, prices, special_types):
@@ -965,7 +1062,7 @@ def _q16(value):
     return round(value * 65536)
 
 
-def generated_shop_rs(table, rules):
+def generated_shop_rs(table, rules, thanks=None):
     """The guest table. `Item`, `Flag` and `Delivery` live in game/src/shop.rs."""
     def quoted(value):
         # Salubra's Quick Focus description quotes "focus": escaped, not refused.
@@ -1029,7 +1126,18 @@ def generated_shop_rs(table, rules):
         f"pub const FRAGMENTS_PER_VESSEL:u8={table['vessel_fragments_per_vessel']};",
         f"pub const SOUL_PER_VESSEL:u16={table['soul_per_vessel']};",
         f'pub const ITEMS:[Item;ITEM_COUNT]=[' + ','.join(entries) + '];',
-    ]) + '\n'
+    ] + ([] if thanks is None else [
+        "/// `Confirm Control`'s thank-you between a purchase and `Special Type?` (host/shops.py purchase_presentation),",
+        '/// in ticks from the purchase: the window\'s lift each tick of `Bob` (pixels), when the text starts easing in',
+        '/// and for how long, when `Thank Fade` eases it out and for how long, and when `Special Type?` runs.',
+        f"pub const THANKS_BOB:[u8;{len(thanks['bob_pixels'])}]=" + array(thanks['bob_pixels']) [1:] + ';',
+        f"pub const THANKS_TEXT_AT:u8={thanks['starts']['Thankyou'] + thanks['text_delay']};",
+        f"pub const THANKS_TEXT_IN:u8={thanks['text_up']};",
+        f"pub const THANKS_TEXT_OUT_AT:u8={thanks['starts']['Thank Fade']};",
+        f"pub const THANKS_TEXT_OUT:u8={thanks['text_down']};",
+        f"pub const THANKS_TICKS:u8={thanks['ticks']};",
+        f"pub const THANKS_TEXT:&str={quoted(thanks['words'])};",
+    ])) + '\n'
 
 
 def cook():
@@ -1043,7 +1151,13 @@ def cook():
     rules = purchase_rules()
     ui = language.sheet(Source(), 'UI')
     table = shop_rows(report, ui, advances())
-    SHOP_TABLE.write_text(generated_shop_rs(table, rules))
+    # Every counter runs the same `Confirm Control` thank-you; the guest has one.
+    shown = [report[key]['transaction']['presentation'] for key in COUNTER_SHOPS]
+    if any(p != shown[0] for p in shown):
+        raise ValueError('the counters thank a purchase differently')
+    sheet, key = shown[0]['text']
+    thanks = dict(shown[0], words=language.sheet(Source(), sheet)[key])
+    SHOP_TABLE.write_text(generated_shop_rs(table, rules, thanks))
     dump(ROOT / '.hkpsx/shop-table.json', {'format': 'HKSHOPTABLE01', 'rules': rules, **table})
     return table, rules
 

@@ -34,10 +34,16 @@ press cross rest 30
 check asked HK_SHOP_CONFIRM == 1 ; HK_SHOP_PURCHASES == 0
 press cross rest 30
 check lifeblood-heart HK_SHOP_PURCHASES == 1 ; HK_GEO_WALLET == 1750 ; HK_CHARMS_OWNED == 6
+# `Confirm Control`'s thank-you (`Bob`, `Thankyou`, `Particles`, `Thank Fade`) holds the window before `Special Type?`.
+check lifeblood-heart-thanks HK_SHOP_OPEN == 1 ; expr u32(HK_SHOP_THANKS) > 20 && u32(HK_SHOP_THANKS) < 84
+wait until HK_SHOP_THANKS == 0 timeout 200
 repeat 4 press down rest 20
 press cross rest 30
 press cross rest 30
 check notch HK_SHOP_PURCHASES == 2 ; HK_GEO_WALLET == 1630 ; expr (u32(HK_CHARM_NOTCHES) >> 8) == 4
+# `Confirm Control`'s thank-you (`Bob`, `Thankyou`, `Particles`, `Thank Fade`) holds the window before `Special Type?`.
+check notch-thanks HK_SHOP_OPEN == 1 ; expr u32(HK_SHOP_THANKS) > 20 && u32(HK_SHOP_THANKS) < 84
+wait until HK_SHOP_THANKS == 0 timeout 200
 press down rest 20
 press cross rest 30
 # `Check Can Buy` refuses before the question: 6 charms of the 10 it needs.

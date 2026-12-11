@@ -604,11 +604,20 @@ fn number(x: i16, y: i16, value: u32) {
 }
 // The charm board composes into this same glyph and box budget, so it borrows
 // the panel primitives rather than keeping a second copy of the font strip.
+/// Pixels the panel primitives below draw higher than asked: the shop window while `Confirm Control`'s `Bob` lifts
+/// it (game/src/shop.rs sets it around its shelf and puts it back to 0).
+static mut PANEL_LIFT: i16 = 0;
+pub(crate) fn set_panel_lift(pixels: i16) {
+    unsafe { PANEL_LIFT = pixels };
+}
+fn lifted(y: i16) -> i16 {
+    y - unsafe { PANEL_LIFT }
+}
 pub(crate) fn panel_text(x: i16, y: i16, value: &str) {
-    text(x, y, value);
+    text(x, lifted(y), value);
 }
 pub(crate) fn panel_number(x: i16, y: i16, value: u32) {
-    number(x, y, value);
+    number(x, lifted(y), value);
 }
 /// The box's Geo price as the source lays it out (`Geo Text` with its `Geo Sprite` in Text YN, level1):
 /// the number starts 0.47 units left of the box's centre (7 px at the HUD's 14 px a unit) and the
@@ -616,6 +625,7 @@ pub(crate) fn panel_number(x: i16, y: i16, value: u32) {
 /// grows to the right.
 pub(crate) fn panel_price(y: i16, value: u32) {
     const NUMBER_X: i16 = 153;
+    let y = lifted(y);
     number(NUMBER_X, y, value);
     coin(NUMBER_X - 15, y - 1);
 }
@@ -638,6 +648,7 @@ pub(crate) fn panel_lines(lines: &[&str], more: bool) {
     ornate_keyed(lines, more, lines.first().map_or(0, |l| l.as_ptr() as usize));
 }
 pub(crate) fn panel_frame(x: i16, y: i16, w: u16, h: u16) {
+    let y = lifted(y);
     unsafe {
         BOXES[0] = RectFlat::new(x, y, w, h, 150, 150, 150);
         BOXES[1] = RectFlat::new(x + 2, y + 2, w - 4, h - 4, 0, 0, 0);
@@ -1401,7 +1412,7 @@ pub(crate) fn board_glow_art(piece: (usize, usize, u16, u16), x: i16, y: i16, (r
     ornament_color(piece, x, y, u32::from(b) << 16 | u32::from(g) << 8 | u32::from(r), true, 128);
 }
 pub(crate) fn panel_text_gain(x: i16, y: i16, value: &str, gain: u8) {
-    text_gain(x, y, value, gain);
+    text_gain(x, lifted(y), value, gain);
 }
 /// The prompt marker last drawn: its world point, label, the vblank it first appeared at and the
 /// vblank of the last frame that drew it.

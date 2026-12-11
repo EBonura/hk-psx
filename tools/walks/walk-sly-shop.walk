@@ -31,6 +31,9 @@ press cross rest 30
 check asked HK_SHOP_CONFIRM == 1 ; HK_SHOP_PURCHASES == 0 ; HK_GEO_WALLET == 1000
 press cross rest 30
 check bought HK_SHOP_PURCHASES == 1 ; HK_SHOP_CONFIRM == 0 ; expr u32(HK_SHOP_GEO_SPENT) > 0 && u32(HK_GEO_WALLET) + u32(HK_SHOP_GEO_SPENT) == 1000
+# `Confirm Control`'s thank-you (`Bob`, `Thankyou`, `Particles`, `Thank Fade`) holds the window before `Special Type?`.
+check bought-thanks HK_SHOP_OPEN == 1 ; expr u32(HK_SHOP_THANKS) > 20 && u32(HK_SHOP_THANKS) < 84
+wait until HK_SHOP_THANKS == 0 timeout 200
 # `Close Shop Window`, then the shard screen, which holds the Knight until a press.
 check shard-screen HK_SHOP_OPEN == 0 ; HK_SHOP_CLOSED == 1 ; HK_CARD_HELD == 1 ; HK_SHOP_SHARDS == 1
 wait 40

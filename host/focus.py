@@ -47,8 +47,13 @@ def action_parameters(data,index,objects=False):
             out.append((name or None,fields[key]))
     return out
 
-def action_fields(data,index,objects=False):
-    """Read compact scalar fields used by this observed PlayMaker version."""
+def action_fields(data,index,objects=False,vectors=False):
+    """Read compact scalar fields used by this observed PlayMaker version.
+
+    `vectors` also reads an FsmVector3 (type 28: three floats, the UseVariable byte, the variable's name) as
+    {value: (x, y, z), useVariable, name} and an enum (type 7, four bytes) as its int: what an iTween action
+    (iTweenMoveBy's vector, easeType, loopType, space) is made of. Off by default for the reason `objects` is.
+    """
     start=data['actionStartIndex'][index]
     end=data['actionStartIndex'][index+1] if index+1<len(data['actionNames']) else len(data['paramName'])
     fields={}
@@ -71,6 +76,12 @@ def action_fields(data,index,objects=False):
         elif kind in (18,20,21,31,39):
             value=data[{18:'fsmStringParams',20:'fsmOwnerDefaultParams',21:'functionCallParams',31:'fsmEventTargetParams',39:'fsmVarParams'}[kind]][pos]
         elif kind==1 and size==1:value=bool(raw[0])
+        elif kind==28 and vectors:
+            if size<13:raise ValueError('truncated compact FSM vector')
+            value={'value':struct.unpack('<3f',raw[:12]),'useVariable':bool(raw[12]),'name':raw[13:].decode('utf8')}
+        elif kind==7 and vectors:
+            if size!=4:raise ValueError('compact FSM enum is not four bytes')
+            value=struct.unpack('<i',raw)[0]
         else:continue
         fields[name]=value
     return fields
