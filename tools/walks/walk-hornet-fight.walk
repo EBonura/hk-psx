@@ -35,7 +35,7 @@ repeat 3 press up rest 45
 wait 120
 check cloak HK_WORLD_PLAYER == 67108868 ; HK_DEATHS == 0
 press cross
-check pack-resident expr (u8(HK_MODULE_RESIDENT + 5) & 2) == 2   # art_fx (module 41, data/modules.rs ART_FX) was read while the panel was up
+check pack-resident expr (u8(HK_MODULE_RESIDENT + 5) & 16) == 16   # art_fx (module 44, data/modules.rs ART_FX) was read while the panel was up
 wait 60
 loop dash until expr u32(HK_ABILITY_DRAWN) >= 5 max 4 timeout 900
 hold right+r2 for 20
