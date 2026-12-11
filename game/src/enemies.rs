@@ -6489,7 +6489,11 @@ impl Actor {
                     };
                     unsafe { HK_GZ_LOOP = u32::from(boss.body_loop) }
                 }
-                Action::Title => crate::title_card::show_boss(crate::title_card::BIGFLY, 0),
+                Action::Title => {
+                    crate::title_card::show_boss(crate::title_card::BIGFLY, 0);
+                    // The gates close: the body loops take the neighbours' stems' bytes for the fight.
+                    crate::scene_sfx::fight_begin();
+                }
                 Action::StartBattle => {
                     unsafe { HK_GZ_WOKEN = HK_GZ_WOKEN.saturating_add(1) }
                     let started = boss.arena.hero_entered();
@@ -6521,6 +6525,8 @@ impl Actor {
                 // `Init`, which writes the arena's `Activated` at once.
                 Action::Died => {
                     crate::music::boss_silence(120);
+                    // The body loops are done: the neighbours' stems may load again.
+                    crate::scene_sfx::fight_end();
                     crate::persist::set(crate::persist::Kind::BattleScene, self.scene, 0, 1);
                     unsafe {
                         HK_GZ_DEATHS = HK_GZ_DEATHS.saturating_add(1);

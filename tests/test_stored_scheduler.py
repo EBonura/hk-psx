@@ -595,8 +595,9 @@ struct WorldMetaDesc{raw_len:usize}
 const WORLD_META_MANIFEST:&[WorldMetaDesc]=&[WorldMetaDesc{raw_len:160},WorldMetaDesc{raw_len:160}];
 static mut HK_COVERAGE_SCENE:u32=0;
 static mut HK_COVERAGE_BYTES:u32=0;
-struct Drive{music:bool,clip:bool,pool:bool}
-static mut DRIVE:Drive=Drive{music:false,clip:false,pool:false};
+struct Drive{music:bool,clip:bool,pool:bool,fight:bool}
+static mut DRIVE:Drive=Drive{music:false,clip:false,pool:false,fight:false};
+mod scene_sfx{pub fn fight_done(ok:bool){assert!(!ok);}}
 // A pool read in flight is dropped with the transport, like the clip.
 mod modules{pub fn pool_landed(ok:bool){assert!(!ok);}}
 // A background ambience clip read in flight is dropped with the transport.

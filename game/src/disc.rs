@@ -2293,6 +2293,8 @@ impl Cache {
             return Err(LoadError::Checksum);
         }
         crate::scene_sfx::upload(id, bytes);
+        let code = crate::modules::code_chunk(scene).map_or(0, |k| crate::modules::chunk_len(k).div_ceil(SECTOR_BYTES));
+        crate::scene_sfx::set_chunk_lba(self.group_lba(scene) + code as u32);
         Ok(())
     }
     /// The scene's enemy types (spec_pool.rs), the group's chunk before the scene: decoded into the pool
@@ -2728,6 +2730,12 @@ impl Cache {
             }
             crate::ambience::abort_prefetch();
             crate::ambience::prefetch_done(false);
+        }
+        if unsafe { DRIVE.fight } {
+            unsafe {
+                DRIVE.fight = false;
+            }
+            crate::scene_sfx::fight_done(false);
         }
         if unsafe { DRIVE.pool } {
             unsafe {
@@ -4504,6 +4512,7 @@ struct Drive {
     clip: bool,
     pool: bool,
     tail: bool,
+    fight: bool,
 }
 static mut DRIVE: Drive = Drive {
     installed: false,
@@ -4514,6 +4523,7 @@ static mut DRIVE: Drive = Drive {
     clip: false,
     pool: false,
     tail: false,
+    fight: false,
 };
 /// WORLD.PAK-relative LBA of each package chunk (modules.rs), from the checked directory.
 static mut PACKAGE_LBA: [u32; crate::modules::PACKAGE_CHUNKS] = [0; crate::modules::PACKAGE_CHUNKS];
@@ -4925,6 +4935,23 @@ pub fn pump() {
         land_tail();
         return;
     }
+    if d.fight {
+        match cd_stream::status() {
+            cd_stream::Status::Done => {
+                d.fight = false;
+                crate::scene_sfx::fight_done(true);
+            }
+            cd_stream::Status::Failed(diag) => {
+                d.fight = false;
+                unsafe {
+                    HK_CD_DIAG = diag;
+                }
+                crate::scene_sfx::fight_done(false);
+            }
+            cd_stream::Status::Idle | cd_stream::Status::Busy => {}
+        }
+        return;
+    }
     if d.clip {
         match cd_stream::status() {
             cd_stream::Status::Done => {
@@ -4972,6 +4999,21 @@ pub fn pump() {
         return;
     }
     if start_spill() {
+        return;
+    }
+    // A fight's clips (scene_sfx.rs `fight_begin`): a few sectors, wanted while it lasts.
+    if let Some((destination, room)) = crate::scene_sfx::fight_wanted().then(|| crate::music::stage(2)).flatten() {
+        let (sectors, lba) = crate::scene_sfx::fight_piece(destination, room);
+        // Safety: the stage buffer is the fight read's until fight_done.
+        match unsafe { cd_stream::start(destination, sectors, lba) } {
+            Ok(()) => d.fight = true,
+            Err(diag) => {
+                unsafe {
+                    HK_CD_DIAG = diag;
+                }
+                crate::scene_sfx::fight_done(false);
+            }
+        }
         return;
     }
     if start_prefetch() {
@@ -5115,7 +5157,7 @@ pub fn end_load() {
 pub fn cdda_acquire() -> bool {
     let d = unsafe { &mut *(&raw mut DRIVE) };
     // A pool fetch still to start (the Shade's art ahead of a fight) goes first.
-    if d.music || d.loading || d.prefetch || d.clip || d.pool || d.tail || crate::modules::fetch_pending() {
+    if d.music || d.loading || d.prefetch || d.clip || d.fight || d.pool || d.tail || crate::modules::fetch_pending() {
         return false;
     }
     if d.installed && !cd_stream::idle() {

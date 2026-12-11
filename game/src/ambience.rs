@@ -68,7 +68,15 @@ pub fn want_prefetch() -> Option<(*mut u32, usize, u32)> {
         return None;
     }
     if p.clip == NO_CLIP {
-        let candidates = p.want & !unsafe { MIXER.loaded } & !p.skip & state::ALL;
+        // A stem whose bytes a fight holds waits for its end (scene_sfx.rs `fight_begin`).
+        let mut held = 0;
+        for i in 0..CLIPS.len() {
+            let (lo, hi) = spu_range(i);
+            if crate::scene_sfx::fight_overlaps(lo, hi) {
+                held |= 1 << i;
+            }
+        }
+        let candidates = p.want & !unsafe { MIXER.loaded } & !p.skip & state::ALL & !held;
         if candidates == 0 {
             return None;
         }
