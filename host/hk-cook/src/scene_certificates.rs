@@ -4,8 +4,9 @@
 //! No rasterization, new group selection, geometry changes or disc writes. The
 //! generated tables (data/opaque_tiles.rs, data/opaque_groups.rs) stay a
 //! hash-bound oracle: they are parsed back and checked against their reports
-//! before any proof moves. The outputs match the Python's byte for byte except
-//! the report's `code_sha256`, which hashed the Python.
+//! before any proof moves. The outputs matched the Python's byte for byte except
+//! the report's `code_sha256`, which hashed the Python, until the proofs' bits
+//! were packed so that proofs share them (`pack_bits`).
 
 use crate::break_effects::{compressed, fnv};
 use crate::common::{err, Result};
@@ -265,6 +266,9 @@ fn read_legacy(report: &J, text: &str, groups: bool) -> Result<Legacy> {
 }
 
 type Shape = ((i64, i64, i64, i64), Vec<u32>);
+/// A certificate's dimensions and its `width * height` bits, read from any bit
+/// offset of the table and returned in whole words with the unused high bits
+/// zero, so two certificates compare equal exactly when their proofs do.
 fn shape(cert: &Desc, bits: &[u32]) -> Result<Shape> {
     let Desc {
         gx,
@@ -277,23 +281,97 @@ fn shape(cert: &Desc, bits: &[u32]) -> Result<Shape> {
         && (-32768..=32767).contains(&gy)
         && (1..=65535).contains(&w)
         && (1..=65535).contains(&h))
-        || offset % 32 != 0
+        || !(0..=u32::MAX as i64).contains(&offset)
     {
         return err("Invalid certificate descriptor");
     }
-    let n = ((w * h + 31) / 32) as usize;
-    let start = (offset / 32) as usize;
-    if start + n > bits.len() {
+    let (start, n) = (offset as usize, (w * h) as usize);
+    if start + n > bits.len() * 32 {
         return err("Certificate bitmap outside table");
     }
-    let words = bits[start..start + n].to_vec();
+    let mut words = vec![0u32; n.div_ceil(32)];
+    for k in 0..n {
+        let bit = start + k;
+        if bits[bit / 32] >> (bit % 32) & 1 != 0 {
+            words[k / 32] |= 1 << (k % 32);
+        }
+    }
     if words.iter().all(|&v| v == 0) {
         return err("Empty/invalid certificate bitmap");
     }
-    if (w * h) % 32 != 0 && words[n - 1] >> ((w * h) % 32) != 0 {
+    Ok(((gx, gy, w, h), words))
+}
+/// `shape` of a generated (legacy) table row, which keeps each proof word
+/// aligned with its unused bits zero.
+fn legacy_shape(cert: &Desc, bits: &[u32]) -> Result<Shape> {
+    let n = (cert.width * cert.height) as usize;
+    if cert.offset % 32 != 0 {
+        return err("Invalid certificate descriptor");
+    }
+    let last = (cert.offset as usize + n).div_ceil(32);
+    if n % 32 != 0 && last <= bits.len() && bits[last - 1] >> (n % 32) != 0 {
         return err("Nonzero unused certificate bits");
     }
-    Ok(((gx, gy, w, h), words))
+    shape(cert, bits)
+}
+/// Bit offsets that hold every proof in a shortest-first-fit stream: proofs go
+/// in largest first, and each is placed where its bits already occur in the
+/// stream (a fully opaque tile inside any run of opaque cells, a repeated tile
+/// on its twin), else appended over the longest stream suffix that matches its
+/// head. The guest reads a proof at any bit offset (tile_coverage.rs `claim`),
+/// so the placement is free at run time; the bits it reads are unchanged.
+fn pack_bits(proofs: &[Vec<u8>]) -> (Vec<usize>, Vec<u32>) {
+    let mut order: Vec<usize> = (0..proofs.len()).collect();
+    order.sort_by_key(|&i| (std::cmp::Reverse(proofs[i].len()), i));
+    let mut stream: Vec<u8> = Vec::new();
+    let mut offsets = vec![0; proofs.len()];
+    for i in order {
+        let proof = &proofs[i];
+        offsets[i] = match find_bits(&stream, proof) {
+            Some(at) => at,
+            None => {
+                let overlap = (1..proof.len().min(stream.len()))
+                    .rev()
+                    .find(|&k| stream[stream.len() - k..] == proof[..k])
+                    .unwrap_or(0);
+                let at = stream.len() - overlap;
+                stream.extend_from_slice(&proof[overlap..]);
+                at
+            }
+        };
+    }
+    let mut words = vec![0u32; stream.len().div_ceil(32)];
+    for (k, &bit) in stream.iter().enumerate() {
+        words[k / 32] |= u32::from(bit) << (k % 32);
+    }
+    (offsets, words)
+}
+/// First position of `needle` in `haystack` (both one bit per byte): a rolling
+/// window of the next 32 bits rejects most positions before a slice compare.
+fn find_bits(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    let n = needle.len();
+    if n == 0 || n > haystack.len() {
+        return None;
+    }
+    let width = n.min(32);
+    let mask = if width == 32 { u32::MAX } else { (1u32 << width) - 1 };
+    let key = needle[..width]
+        .iter()
+        .enumerate()
+        .fold(0u32, |k, (j, &b)| k | u32::from(b) << j);
+    let mut window = haystack[..width]
+        .iter()
+        .enumerate()
+        .fold(0u32, |k, (j, &b)| k | u32::from(b) << j);
+    for at in 0..=haystack.len() - n {
+        if at > 0 {
+            window = window >> 1 | u32::from(haystack[at + width - 1]) << (width - 1);
+        }
+        if window & mask == key && haystack[at..at + n] == *needle {
+            return Some(at);
+        }
+    }
+    None
 }
 /// Relocated descriptors and bit words, and the old-to-new id map.
 type Relocated = (Vec<Desc>, Vec<u32>, HashMap<usize, usize>);
@@ -311,19 +389,26 @@ fn relocate(
     if ids.len() > NO_CERT || ids.iter().any(|&c| c >= certificates.len()) {
         return err("Invalid legacy certificate ID");
     }
-    let mut descriptors = Vec::new();
-    let mut out = Vec::new();
+    let mut shapes = Vec::new();
+    let mut proofs = Vec::new();
     for &old in &ids {
-        let ((gx, gy, width, height), words) = shape(&certificates[old], bits)?;
-        descriptors.push(Desc {
+        let ((gx, gy, width, height), words) = legacy_shape(&certificates[old], bits)?;
+        let n = (width * height) as usize;
+        proofs.push((0..n).map(|k| (words[k / 32] >> (k % 32) & 1) as u8).collect());
+        shapes.push((gx, gy, width, height));
+    }
+    let (offsets, out) = pack_bits(&proofs);
+    let descriptors = shapes
+        .into_iter()
+        .zip(offsets)
+        .map(|((gx, gy, width, height), offset)| Desc {
             gx,
             gy,
             width,
             height,
-            offset: (out.len() * 32) as i64,
-        });
-        out.extend(words);
-    }
+            offset: offset as i64,
+        })
+        .collect();
     Ok((
         descriptors,
         out,
@@ -508,16 +593,18 @@ fn parse_bundle(raw: &[u8]) -> Result<Parsed> {
         (&p.tile_certs, &p.tile_bits),
         (&p.group_certs, &p.group_bits),
     ] {
-        let mut next_bit = 0;
+        // Proofs may share bits; each lies inside the table and the table
+        // ends with the last bit any of them reads.
+        let mut end = 0;
         for c in descriptors {
-            let (_, words) = shape(c, bits)?;
-            if c.offset != next_bit {
-                return err("Noncontiguous certificate bitmap records");
-            }
-            next_bit += (words.len() * 32) as i64;
+            shape(c, bits)?;
+            end = end.max(c.offset + c.width * c.height);
         }
-        if next_bit != (bits.len() * 32) as i64 {
+        if (end as usize).div_ceil(32) != bits.len() {
             return err("Unused certificate bitmap records");
+        }
+        if end % 32 != 0 && bits[end as usize / 32] >> (end % 32) != 0 {
+            return err("Nonzero unused certificate bits");
         }
     }
     if p.map
@@ -1157,11 +1244,12 @@ mod tests {
         let p = parse_bundle(&raw).unwrap();
         assert_eq!(p.map, vec![1, NO_CERT, 0, 1, 0]);
         assert_eq!(p.tile_certs.len(), 2);
+        // The one-cell proof reads the first bit of the six-cell one.
         assert_eq!(
             p.tile_certs.iter().map(|c| c.offset).collect::<Vec<_>>(),
-            vec![0, 32]
+            vec![0, 0]
         );
-        assert_eq!(p.tile_bits, vec![0b101101, 1]);
+        assert_eq!(p.tile_bits, vec![0b101101]);
         assert_eq!(p.groups, f.groups);
         assert_eq!(
             (
@@ -1244,10 +1332,11 @@ mod tests {
         let word = |v: u32| v.to_le_bytes().to_vec();
         let half = |v: u16| v.to_le_bytes().to_vec();
         let mutations = [
-            (tc + 8, word(1)),
+            (tc + 8, word(27)),
+            (tc + 20, word(32)),
             (tc + 4, half(0)),
             (tb, word(0)),
-            (tb, word(0xffffffff)),
+            (tb, word(0xffffffc0 | 0b101101)),
             (mp, half(99)),
             (gr, half(99)),
             (gr + 2, half(1)),

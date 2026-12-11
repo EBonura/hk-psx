@@ -210,6 +210,71 @@ def encode_scene(scene, rows):
                 raise ValueError("fragment geometry differs between regions: " + piece["source"])
     fragment_order = sorted(fragments.values(), key=lambda p: (p["door_state"], source_id(p["source"])))
     fragment_index = {piece["source"]: n for n, piece in enumerate(fragment_order)}
+
+    def actor_fields(record):
+        """(state, flags, payload words) of one actor placement record."""
+        # A supported actor is a placement of one of the scene's linked
+        # types: flag 64, the type's SCENE_ACTORS[scene] index in the first
+        # payload word, and the placement itself in `state` (the
+        # scene-unique source id, which is not the object's own for an
+        # object merged in from an additive scene), the other two payload
+        # words and the flag bits below. An unsupported one stays a
+        # recorded object with no guest spec.
+        placed = scene_placements.get(record["source"])
+        if placed is None:
+            return 0xFFFFFFFF, 32, (0, 0, 0)
+        index, place = placed
+        flags = (32 | 64
+                 | (1 if place["initial_direction"] > 0 else 0)
+                 | (2 if place["random_start_direction"] else 0)
+                 | (4 if place["start_alert"] else 0)
+                 | (8 if place["start_right"] else 0)
+                 | bounded(place["rotation_quarter"], 4, "climber rotation quarter") << 8)
+        if any(abs(place[axis]) > MAX_Q16 for axis in "xy"):
+            raise ValueError("actor placement outside Q16 world bounds: " + record["source"])
+        # Word 0's second byte: the journal name its death records plus one (host/journal.py
+        # `name_index`; 0 for none, so a bank without the byte records nothing); its high half: the family
+        # actor's state offset in words (the flags' 16 bits could not hold it past 252 bytes: Fungus1_11's
+        # Plant Turrets). game/src/world.rs `actor_placement` reads both back.
+        journal = (name_index(record.get("journal_name")) + 1) & 0xFF
+        state_words = bounded(place.get("state_offset", 0) // 4, 1 << 16, "family actor state offset")
+        return (bounded(place["source_id"], 1 << 32, "actor source id"), flags,
+                (bounded(index, MAX_SCENE_ACTORS, "scene actor index") | bounded(journal, 256, "journal name") << 8
+                 | state_words << 16, place["x"], place["y"]))
+
+    # Every view of a scene used to carry its own copy of each placement it lists (Tutorial_01: 86 views, six
+    # placements, 516 copies). The table holds each distinct placement once, the first region's own first, in
+    # listing order; a placement's bounds are its record's own, else the first listing view's activation bounds
+    # (no reader uses them: the guest takes the placement from `state`, the flags and the payload).
+    actor_table = {}
+    actor_order = []
+    view_actors = []
+    for row in ordered:
+        keys = []
+        for record in row.get("actors", []):
+            fields = actor_fields(record)
+            key = (source_id(record["source"]), fields, tuple(record["bounds"]) if "bounds" in record else None)
+            if key not in actor_table:
+                actor_table[key] = (record, record.get("bounds", row["activation_bounds"]), fields)
+                actor_order.append(key)
+            if key in keys:
+                raise ValueError("a view lists one actor placement twice: " + record["source"])
+            keys.append(key)
+        view_actors.append(keys)
+    actor_lists = {}
+
+    def actor_list(row_index):
+        """The view's actor list span word: indices of its placements in the first region's objects."""
+        keys = view_actors[row_index]
+        if not keys:
+            return 0
+        if actor_base is None:
+            raise ValueError("a view's actor list precedes the first region's actor table")
+        values = tuple(actor_base + actor_order.index(key) for key in keys)
+        if values not in actor_lists:
+            actor_lists[values] = index_list(values, 65536, "actor placement object")
+        return actor_lists[values]
+    actor_base = None
     for row_index, row in enumerate(ordered):
         object_first = len(objects)
         region_polygon_first = len(polygons)
@@ -410,39 +475,15 @@ def encode_scene(scene, rows):
                 raise ValueError("checkpoint outside guest bounds")
             add_object("checkpoint", record, 0xFFFFFFFF, 16, record["bounds"], "world_polygons",
                        (q(record["spawn"][0]), q(record["spawn"][1]), 1 if record["respawn_facing_right"] else -1))
-        for record in row.get("actors", []):
-            bounds = record.get("bounds", row["activation_bounds"])
-            # A supported actor is a placement of one of the scene's linked
-            # types: flag 64, the type's SCENE_ACTORS[scene] index in the first
-            # payload word, and the placement itself in `state` (the
-            # scene-unique source id, which is not the object's own for an
-            # object merged in from an additive scene), the other two payload
-            # words and the flag bits below. An unsupported one stays a
-            # recorded object with no guest spec.
-            placed = scene_placements.get(record["source"])
-            if placed is not None:
-                index, place = placed
-                flags = (32 | 64
-                         | (1 if place["initial_direction"] > 0 else 0)
-                         | (2 if place["random_start_direction"] else 0)
-                         | (4 if place["start_alert"] else 0)
-                         | (8 if place["start_right"] else 0)
-                         | bounded(place["rotation_quarter"], 4, "climber rotation quarter") << 8)
-                if any(abs(place[axis]) > MAX_Q16 for axis in "xy"):
-                    raise ValueError("actor placement outside Q16 world bounds: " + record["source"])
-                # Word 0's second byte: the journal name its death records plus one (host/journal.py
-                # `name_index`; 0 for none, so a bank without the byte records nothing); its high half: the family
-                # actor's state offset in words (the flags' 16 bits could not hold it past 252 bytes: Fungus1_11's
-                # Plant Turrets). game/src/world.rs `actor_placement` reads both back.
-                journal = (name_index(record.get("journal_name")) + 1) & 0xFF
-                state_words = bounded(place.get("state_offset", 0) // 4, 1 << 16, "family actor state offset")
-                add_object("actor", record, bounded(place["source_id"], 1 << 32, "actor source id"),
-                           flags, bounds, None,
-                           (bounded(index, MAX_SCENE_ACTORS, "scene actor index") | bounded(journal, 256, "journal name") << 8
-                            | state_words << 16,
-                            place["x"], place["y"]))
-            else:
-                add_object("actor", record, 0xFFFFFFFF, 32, bounds)
+        if row_index == 0:
+            # The scene's actor placements, once, in the first region: each
+            # region lists the ones it holds by object index here (the u16 list
+            # its statics object's `state` spans), so a placement that every view
+            # of a scene lists is stored once rather than once per view.
+            actor_base = len(objects) - object_first
+            for key in actor_order:
+                record, bounds, (state, flags, extra) = actor_table[key]
+                add_object("actor", record, state, flags, bounds, None, extra)
         bindings = row.get("reveal_mask_bindings", [])
         if bindings:
             controllers = scene.get("reveal_controllers", MAX_REVEAL_CONTROLLERS)
@@ -510,12 +551,15 @@ def encode_scene(scene, rows):
                        record["bounds"], "limit_points",
                        (bounded(record.get("expires_ticks") or 0, 65536, "camera lock lifetime"), 0, 0))
         statics = row.get("statics")
+        if statics is None and row.get("actors"):
+            raise ValueError("a view with actors needs its statics object, which carries its actor list")
         if statics is not None:
             # Variant catalogue indices the runtime Region value resolves:
             # word 0 the view's scenery packet budget (host/scenery_geometry.py `mandatory_packets`; it was the door
             # debris variant, whose pieces ride in the bank now),
             # particle bank (-1 none), grass impact (-1 none).
-            add_object("region_statics", {"source": f"{scene['file']}:0"}, 0xFFFFFFFF, 0, row["activation_bounds"], None,
+            # `state`: the span of the view's actor list (object indices in the first region).
+            add_object("region_statics", {"source": f"{scene['file']}:0"}, actor_list(row_index), 0, row["activation_bounds"], None,
                        (bounded(statics["packet_budget"], 65536, "scenery packet budget"),
                         statics["particle_bank"] if statics["particle_bank"] < 0 else bounded(statics["particle_bank"], 8, "particle bank variant"),
                         statics["grass_impact"] if statics["grass_impact"] < 0 else bounded(statics["grass_impact"], 32, "impact variant")))

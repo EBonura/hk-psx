@@ -506,8 +506,27 @@ const fn parse_usize(s: &str) -> usize {
     }
     v
 }
-/// The arena a scene group is staged in: the scene arena plus that extra.
-const ARENA_TOTAL: usize = (SCENE_ARENA_BYTES + PREFETCH_EXTRA) & !(SECTOR_BYTES - 1);
+/// The opening movies' player buffers (intro.rs) are lent the arena before the first scene loads, so the
+/// arena is never smaller than they are.
+const INTRO_FLOOR: usize = crate::boot_art::INTRO_PLAYER_BYTES.next_multiple_of(SECTOR_BYTES);
+/// The arena is also never smaller than the room the gates' prefetches were measured with. Each scene's
+/// prefetch takes what the arena leaves past the resident scene and its bank, and a prefix that no longer
+/// fits that slack is read at the gate instead: when the largest bank shrank and the arena with it, the
+/// slack of every other scene went down too and the new-game-to-crest walk's 14 loads took 141 more ticks
+/// (12%). With 207 sectors they take what they took with the 208 the scenes set before.
+const STAGING_FLOOR: usize = 207 * SECTOR_BYTES;
+const fn max(a: usize, b: usize) -> usize {
+    if a > b {
+        a
+    } else {
+        b
+    }
+}
+/// The arena a scene group is staged in: the scene arena plus that extra, at least both floors.
+const ARENA_TOTAL: usize = max(
+    (SCENE_ARENA_BYTES + PREFETCH_EXTRA) & !(SECTOR_BYTES - 1),
+    max(INTRO_FLOOR, STAGING_FLOOR),
+);
 const _: () = assert!(ARENA_TOTAL >= SCENE_ARENA_BYTES & !(SECTOR_BYTES - 1));
 const BUFFER_BYTES: usize = if ARENA_TOTAL > SCENE_ARENA_BYTES {
     ARENA_TOTAL

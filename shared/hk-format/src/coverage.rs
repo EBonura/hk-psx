@@ -249,8 +249,19 @@ impl<'a> CoverageValidation<'a> {
             Phase::Tiles | Phase::GroupCerts => {
                 let section = if self.phase == Phase::Tiles { 0 } else { 3 };
                 if self.index == self.view.count(section) {
-                    if self.next_bit as usize / 32 != self.view.count(section + 1) {
+                    // No table word lies past the last bit a record reads,
+                    // and the bits after it in its word are zero.
+                    if self.next_bit.div_ceil(32) as usize != self.view.count(section + 1) {
                         return Err(Error::Reference);
+                    }
+                    if self.next_bit & 31 != 0 {
+                        let last = u32_at(
+                            self.view.bytes,
+                            self.view.offset(section + 1) + (self.next_bit as usize / 32) * 4,
+                        );
+                        if last >> (self.next_bit & 31) != 0 {
+                            return Err(Error::Geometry);
+                        }
                     }
                     self.phase = if section == 0 {
                         Phase::PoolMap
@@ -269,26 +280,16 @@ impl<'a> CoverageValidation<'a> {
                     if w == 0 || h == 0 {
                         return Err(Error::Geometry);
                     }
-                    if bit != self.next_bit {
-                        return Err(Error::Reference);
-                    }
+                    // Proofs may share bits (the cook packs them so), so a
+                    // record only has to lie inside the table; `next_bit`
+                    // tracks the furthest bit any record reads.
                     let end = bit
                         .checked_add(w.checked_mul(h).ok_or(Error::Limit)?)
                         .ok_or(Error::Limit)?;
-                    let aligned = end.checked_add(31).ok_or(Error::Limit)? & !31;
-                    if aligned as usize / 32 > self.view.count(section + 1) {
+                    if end.div_ceil(32) as usize > self.view.count(section + 1) {
                         return Err(Error::Truncated);
                     }
-                    if end & 31 != 0 {
-                        let last = u32_at(
-                            self.view.bytes,
-                            self.view.offset(section + 1) + (end as usize / 32) * 4,
-                        );
-                        if last >> (end & 31) != 0 {
-                            return Err(Error::Geometry);
-                        }
-                    }
-                    self.next_bit = aligned;
+                    self.next_bit = self.next_bit.max(end);
                     self.index += 1;
                 }
             }

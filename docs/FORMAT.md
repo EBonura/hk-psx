@@ -46,7 +46,10 @@ in canonical order: tile certificates, tile bitmap words, pool-to-certificate
 IDs, group certificates, group bitmap words, groups. A certificate is12 bytes:
 gx i16, gy i16, width u16, height u16, bitmap BIT offset u32. A group is10 bytes:
 certificate u16, four ordered draw-pool member IDs u16.65535 is the empty ID.
-Map IDs and bitmap offsets relocate; source geometry and bitmap words do not.
+Map IDs and bitmap offsets relocate; source geometry and each proof's bits do not.
+A proof's bits may start at any bit and may overlap other proofs' bits (the cook
+packs them: a fully opaque proof reads a run of ones inside a larger one); each
+lies inside its bitmap section, which ends with the last bit any proof reads.
 
 Atlas FNV-1a consumes each owner's ordered tuple of LE u32 values: kind, first,
 count, raw byte length, raw FNV. Stored/raw chunk checksums and header identities
