@@ -318,10 +318,14 @@ DATA_MODULES = ('art_grub', 'art_stalactite', 'art_goam') + (('art_hornet',) if 
 # CARRY_SLOTS).
 CARRIED = {'art_shade': 'data/shade.hk', 'art_death': 'data/art-death.hk', 'art_wake': 'data/art-wake.hk',
            'art_fx': 'data/art-fx.hk', 'art_fx_spell': 'data/art-fx-spell.hk', 'art_spell': 'data/art-spell.hk',
-           'art_thorns': 'data/art-thorns.hk', 'art_womb': 'data/art-womb.hk'}
+           'art_thorns': 'data/art-thorns.hk', 'art_womb': 'data/art-womb.hk',
+           'art_move': 'data/art-move.hk', 'art_late': 'data/art-late.hk'}
 # Carried packages the pool-fit guarantee leaves out: the guest asks for one only where it fits beside the room's own
-# modules and whatever else is wanted (game/src/modules.rs `fx_fit`), and does without it where it does not.
-OPTIONAL = ('art_fx', 'art_fx_spell', 'art_spell', 'art_thorns', 'art_womb')
+# modules and whatever else is wanted (game/src/modules.rs `fx_fit`), and does without it where it does not. Granted in
+# this order (frame.rs `carry_ability_art`): the Knight's movement poses (`art_move`, the Cloak's dash, the Claw's wall
+# slide and jump, the Wings' double jump) first, then the effects, and last the Dream Nail's and the Crystal Heart's
+# poses (`art_late`). A Knight who owns none of those abilities (the new game to Hornet's Cloak) never asks for them.
+OPTIONAL = ('art_move', 'art_fx', 'art_fx_spell', 'art_spell', 'art_thorns', 'art_womb', 'art_late')
 # Modules the room's boss no longer needs once she has nothing left to do (game/src/modules.rs `retire_boss`): Hornet's fight code,
 # which is half of her room's pool, is dead weight from the moment the Cloak is picked up, so the optional packs are asked for
 # against the room less these (the third row of `HK_FX_FIT`) and the pool takes the Knight's ability art in her place.

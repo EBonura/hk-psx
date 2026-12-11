@@ -15,7 +15,7 @@ repeat 4 press down rest 3                     # the Cloak row
 press right rest 3
 repeat 2 press circle rest 3                   # leave the page and the pause menu
 check cloak HK_CHEATS == 16
-wait until expr (u8(HK_MODULE_RESIDENT + 5) & 2) == 2 timeout 1800   # art_fx (module 41, data/modules.rs ART_FX): carried, read in the background
+wait until expr (u8(HK_MODULE_RESIDENT + 5) & 66) == 66 timeout 1800   # art_fx and art_move (modules 41 and 46, data/modules.rs ART_FX, ART_MOVE): carried, read in the background
 wait until HK_WALK_READY == 1 timeout 300
 hold right for 20
 hold right+r2 for 2
@@ -25,4 +25,4 @@ hold left for 20
 hold left+r2 for 2
 hold left for 28
 wait 40
-check dashed HK_CHEATS == 16 ; HK_FX_RAISED >= 2 ; HK_FX_LATE == 0 ; HK_PARTICLES_SPAWNED >= 32 ; HK_DEATHS == 0
+check dashed HK_CHEATS == 16 ; HK_FX_RAISED >= 2 ; HK_FX_LATE == 0 ; HK_POSE_ART_LATE == 0 ; HK_PARTICLES_SPAWNED >= 32 ; HK_DEATHS == 0

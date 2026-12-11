@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 mod disc;
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 /// Optional carried packs `HK_FX_PACK_SECTORS` sizes (game/src/modules.rs `fx_fit`).
-const FX_FIT_PACKS: usize = 5;
+const FX_FIT_PACKS: usize = 7;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn owner<'a>(symbols: &[Symbol<'a>], section: usize, site: u32) -> Result<Symbol<'a>> {
@@ -742,7 +742,7 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
             })
             .collect::<std::result::Result<_, Box<dyn std::error::Error>>>()?;
         if optional.len() > FX_FIT_PACKS {
-            return Err("HK_FX_PACK_SECTORS holds five optional packs".into());
+            return Err("HK_FX_PACK_SECTORS holds seven optional packs".into());
         }
         let retire: Vec<u64> = config["retire"]
             .as_array()

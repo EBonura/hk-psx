@@ -220,10 +220,10 @@ pub fn retire_boss() {
 /// Carried data: (module, manifest scene) pairs gameplay asked for, which the
 /// scene's gate loads like its own art (`carry`).
 /// Every package host/code_modules.py `CARRIED` names can be asked for at once.
-const CARRY_SLOTS: usize = 8;
+const CARRY_SLOTS: usize = 10;
 static mut CARRIED: [(u8, u16); CARRY_SLOTS] = [(u8::MAX, u16::MAX); CARRY_SLOTS];
-/// Per manifest scene, the pool sectors the optional carried packs (the Knight's ability art, `art_fx`, `art_fx_spell`,
-/// `art_spell`, `art_thorns` then `art_womb`) may take beside the scene's own modules: byte 0 beside the Death and
+/// Per manifest scene, the pool sectors the optional carried packs (the Knight's ability art, `art_move`, `art_fx`,
+/// `art_fx_spell`, `art_spell`, `art_thorns`, `art_womb` then `art_late`) may take beside the scene's own modules: byte 0 beside the Death and
 /// respawn clips, byte 1 beside those and the Shade's art as well (the build's guarantee), byte 2 beside the Death and
 /// respawn clips and the room less what its boss has given back (`retire_boss`). The build writes it into the image
 /// (host/hk-build/module_publish.rs); until then every pack fits.
@@ -234,7 +234,7 @@ pub static mut HK_FX_FIT: [u32; SCENE_MODULES.len()] = [0x00ff_ffff; SCENE_MODUL
 /// boot code linked over `.bss`'s load range, and `_start` clears `.bss` anyway).
 #[no_mangle]
 #[cfg_attr(target_arch = "mips", link_section = ".data.HK_FX_PACK_SECTORS")]
-pub static mut HK_FX_PACK_SECTORS: [u8; 5] = [0; 5];
+pub static mut HK_FX_PACK_SECTORS: [u8; 7] = [0; 7];
 /// Of the optional packs `wants` asks for (bit k for pack k), the ones granted in `scene` now: taken in pack order while
 /// they fit `HK_FX_FIT`'s light row, or its full row while the Shade's art is wanted there (`shade`), so a pack that
 /// is not wanted never takes the room of one that is.

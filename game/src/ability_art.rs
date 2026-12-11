@@ -7,9 +7,10 @@
 //!
 //! The last frames are not linked: the death clip and the respawn clips are
 //! packs on the disc (`STREAMS`), carried into the room pool only while a moment
-//! needs them (`ready`, frame.rs `carry_streamed_art`). Their keys, table rows and
-//! palettes are where they always were; only the texels and the frame records
-//! travel. Frames of a pack that is not resident must not be requested.
+//! needs them (`ready`, frame.rs `carry_streamed_art`), and so are the effects and
+//! the poses of the abilities, while the Knight owns one (frame.rs `carry_ability_art`).
+//! Their keys and palettes are where they always were; only the texels and the
+//! frame records travel. Frames of a pack that is not resident must not be requested.
 pub use crate::shade::{Clip, Frame};
 include!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -21,9 +22,10 @@ static DATA: &[u8] = include_bytes!(concat!(
 ));
 /// The carried module of each streamed pack, in `STREAM_PACKS` order
 /// (host/ability_art.py): the Death clip, the respawn clips, the ability effects, Desolate Dive's
-/// and Howling Wraiths' art, Thorns of Agony's counter, then Glowing Womb's hatchlings.
+/// and Howling Wraiths' art, Thorns of Agony's counter, Glowing Womb's hatchlings, the movement
+/// abilities' poses, then the Dream Nail's and the Crystal Heart's.
 #[cfg(not(test))]
-const STREAMS: [usize; 7] = [
+const STREAMS: [usize; 9] = [
     crate::modules::ART_DEATH,
     crate::modules::ART_WAKE,
     crate::modules::ART_FX,
@@ -31,12 +33,16 @@ const STREAMS: [usize; 7] = [
     crate::modules::ART_SPELL,
     crate::modules::ART_THORNS,
     crate::modules::ART_WOMB,
+    crate::modules::ART_MOVE,
+    crate::modules::ART_LATE,
 ];
 /// Bytes of one streamed frame record at the head of a pack: the guest `Frame` field for field
 /// (offset u32, width and height u16, palette u32, four bounds i32).
 const RECORD_BYTES: usize = 28;
 
-/// Clip indices, in the order `host/ability_art.py::ORDER` cooks them.
+/// Clip indices, in the order `host/ability_art.py::ORDER` cooks them. The movement poses (`DASH` to
+/// `DOUBLE_JUMP`) are the `art_move` pack, the Dream Nail's and the Crystal Heart's (`DN_START` to
+/// `DN_START + 3`, `SD_CHARGE_GROUND` to `SD_HIT_WALL`) the `art_late` pack.
 pub const DASH: usize = 0;
 pub const WALL_SLIDE: usize = 1;
 pub const WALLJUMP: usize = 2;
@@ -123,7 +129,7 @@ pub const THORN_ATTACK: usize = 53;
 /// Glowing Womb's hatchling (the `art_womb` pack): every distinct sprite of its clips once, which `WOMB_CLIPS` and
 /// `WOMB_SEQUENCE` play (game/src/womb.rs).
 pub const KNIGHT_HATCHLING: usize = 54;
-const _: () = assert!(ABILITY_CLIPS.len() == KNIGHT_HATCHLING + 1 && STREAM_PACKS.len() == 7);
+const _: () = assert!(ABILITY_CLIPS.len() == KNIGHT_HATCHLING + 1 && STREAM_PACKS.len() == 9);
 
 /// Above every Shade key, which are themselves above every room texture table.
 pub const KEY_BASE: u16 = crate::shade::KEY_BASE + crate::shade::SHADE_FRAMES.len() as u16;
@@ -202,6 +208,8 @@ fn pack(k: usize) -> Option<&'static [u8]> {
             &include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/art-spell.hk"))[..],
             &include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/art-thorns.hk"))[..],
             &include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/art-womb.hk"))[..],
+            &include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/art-move.hk"))[..],
+            &include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/art-late.hk"))[..],
         ]
         .get(k)
         .copied()
