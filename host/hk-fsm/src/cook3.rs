@@ -337,17 +337,22 @@ pub fn write_families_pub(root: &std::path::Path, label: &str, banks: &[&Cooked]
 
 fn write_families(root: &std::path::Path, label: &str, banks: &[&Cooked]) -> Result<()> {
     let mut used = std::collections::BTreeSet::new();
+    let mut ops = std::collections::BTreeSet::new();
     for c in banks {
         for ir in &c.irs {
             for st in &ir.states {
                 for a in &st.actions {
                     used.insert(a.family);
+                    ops.insert((a.family, a.op));
                 }
             }
         }
     }
     let line: Vec<String> = used.iter().map(|f| f.to_string()).collect();
     std::fs::write(root.join(format!("data/{label}_families.txt")), line.join(" ") + "\n")?;
+    // The same, action by action (`family:op`): which of a family's actions the trees reach.
+    let line: Vec<String> = ops.iter().map(|(f, o)| format!("{f}:{o}")).collect();
+    std::fs::write(root.join(format!("data/{label}_ops.txt")), line.join(" ") + "\n")?;
     Ok(())
 }
 

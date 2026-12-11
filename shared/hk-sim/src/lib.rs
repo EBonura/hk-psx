@@ -39,6 +39,8 @@ pub mod fsm3_object;
 pub mod fsm3_playerdata;
 pub mod fsm3_raycast;
 pub mod fsm3_timers;
+pub mod fsm3_aim;
+pub mod fsm3_steer;
 pub mod fsm3_transform;
 pub mod gruz_mother;
 pub mod gruzzer;

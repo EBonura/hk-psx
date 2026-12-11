@@ -69,6 +69,22 @@ class SceneTableTest(unittest.TestCase):
         self.assertLessEqual(len(cm.all_names()), 64)
 
 
+class SplitOpsTest(unittest.TestCase):
+    def test_split_modules_hold_ops_of_families_4_and_5_only_once(self):
+        split = cm.split_ops()
+        self.assertEqual(set(split.values()), set(cm.SPLIT_MODULES))
+        self.assertTrue(all(family in (4, 5) and op < 64 for family, op in split))
+        for module in cm.SPLIT_MODULES:
+            self.assertIn(module, cm.MODULES)
+
+    def test_a_tree_carries_the_split_module_of_each_op_it_uses(self):
+        split = cm.split_ops()
+        (family, op), module = next(iter(split.items()))
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'probe3_ops.txt').write_text(f'0:3 {family}:{op}\n')
+            self.assertEqual(cm.fsm3_modules('probe3', tmp), {'fsm3_logic', module})
+
+
 class MapFilterTest(unittest.TestCase):
     MAP = ''.join([
         '     VMA      LMA     Size Align Out     In      Symbol\n',
