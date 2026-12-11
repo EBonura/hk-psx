@@ -77,6 +77,8 @@ const EDGE_BAND: f64 = 0.15;
 /// 2026-12-04: let go at x 25.80 against a bound of 25.57, he stopped at 26.35, off the ledge that ends at 26.27, and fell
 /// eleven units). The same room a step off a volley's line keeps (`DODGE_BAND`).
 const CLOSE_BAND: f64 = 0.5;
+/// Room kept behind the Knight before a swing on a known floor: a nail hit's recoil carries him about 0.7 units.
+const RECOIL_ROOM: f64 = 0.8;
 /// How far short of a floor's end a step off a volley's line stops (a held walk overshoots by up to 0.41).
 const DODGE_BAND: f64 = 0.5;
 /// `stand X` walks in to this far short of X before it taps: a held walk's overshoot (a poll late, plus a catch-up step) is
@@ -775,7 +777,21 @@ fn cast_one(out: &mut String, label: &str, side: &str) {
     let _ = writeln!(out, "wait until HK_NAIL_BUSY == 0 timeout 90");
 }
 
-fn strike_one(out: &mut String, label: &str, side: &str) {
+fn strike_one(out: &mut String, label: &str, side: &str, floor: Option<(f64, f64)>) {
+    // On a known floor, a hit's recoil (about 0.7 units, away from the foe) must not carry him off the
+    // edge behind him (12-11: a strike left at x 117.9 on the 114.91..118.06 vine platform recoiled him
+    // to 118.6 and off, Fungus1_06 d06v-swing). With a foe in reach he first steps toward it until the
+    // edge behind is RECOIL_ROOM away; with none in reach he does not move.
+    if let Some((lo, hi)) = floor {
+        if hi - lo >= 2.0 * RECOIL_ROOM {
+            let (cmp, edge) = match side {
+                "left" => ("<=", hi - RECOIL_ROOM),
+                _ => (">=", lo + RECOIL_ROOM),
+            };
+            let edge = (edge * ONE as f64).round() as i64;
+            let _ = writeln!(out, "hold {side} until expr !$strike_{side} || i32(HK_PLAYER_X) {cmp} {edge} timeout 30 # {label}: room for the recoil");
+        }
+    }
     // A tick of the pad turns him to face the foe, and none at all when he already does (a ledge a unit
     // wide has no room for a step); the swing is then the button alone, so the wait for the nail to
     // start (a Knight in recoil cannot swing for a few ticks) never walks him anywhere.
@@ -784,22 +800,22 @@ fn strike_one(out: &mut String, label: &str, side: &str) {
     let _ = writeln!(out, "wait until HK_NAIL_BUSY == 0 timeout 90");
 }
 
-fn strike_both(out: &mut String, label: &str) {
+fn strike_both(out: &mut String, label: &str, floor: Option<(f64, f64)>) {
     // Overhead first: a hit above gives no sideways recoil, which on a small platform is the difference.
     let _ = writeln!(out, "hold up+square until expr !$strike_up timeout 90 # {label}: strike up");
     let _ = writeln!(out, "wait until HK_NAIL_BUSY == 0 timeout 90");
-    strike_one(out, label, "right");
-    strike_one(out, label, "left");
+    strike_one(out, label, "right", floor);
+    strike_one(out, label, "left", floor);
 }
 
 /// Jump at a foe that hangs above the swing's reach (a Vengefly over a ledge): hold jump until the `jumpstrike`
 /// expression is false (the top of the rise, or the foe gone; no time at all when no foe is above), swing there,
 /// and wait for the ground.
-fn snipe(out: &mut String, label: &str) {
+fn snipe(out: &mut String, label: &str, floor: Option<(f64, f64)>) {
     // Not into a volley: a jump cannot step off a shot's line, so none starts (and a rise ends) while a thrower near him
     // is due within 90 ticks or a volley shot is within 8 units (a jump at an Obble right after its volley is the safe one).
     let _ = writeln!(out, "hold cross until expr !$jumpstrike || $volley_near || $shot_near timeout 60 # {label}: jump at a foe above");
-    strike_both(out, label);
+    strike_both(out, label, floor);
     let _ = writeln!(out, "wait until HK_WALK_READY == 1 timeout 300 # {label}: back on the ground");
 }
 
@@ -1239,7 +1255,7 @@ pub fn macros(text: &str) -> Result<String> {
                     let _ = writeln!(clearing, "if expr $chaser_left || $chaser_right # {name}: a foe closing in, pass {pass}");
                     let _ = writeln!(clearing, "{OFF_BOUNDARY}");
                     let _ = writeln!(clearing, "wait until expr !($chaser_left || $chaser_right) || $strike_left || $strike_right || $strike_up || (u32(HK_WALK_POLLS) & 127) == 0 timeout 300");
-                    strike_both(&mut clearing, name);
+                    strike_both(&mut clearing, name, floor);
                     let _ = writeln!(clearing, "end");
                 }
                 let mut again = String::new();
@@ -1289,8 +1305,8 @@ pub fn macros(text: &str) -> Result<String> {
                     shot_across(tx, ty)
                 );
             }
-            ["strike"] => strike_both(&mut out, label),
-            ["snipe"] => snipe(&mut out, label),
+            ["strike"] => strike_both(&mut out, label, floor),
+            ["snipe"] => snipe(&mut out, label, floor),
             ["heal"] => heal(&mut out, label, floor),
             ["guard", rest @ ..] => {
                 let rounds = if rest.is_empty() { 2 } else { number(rest.first())? as u64 };
@@ -1305,7 +1321,7 @@ pub fn macros(text: &str) -> Result<String> {
                 // under his feet.
                 for _ in 0..rounds {
                     dodge(&mut out, label, floor);
-                    strike_both(&mut out, label);
+                    strike_both(&mut out, label, floor);
                     heal(&mut out, label, floor);
                     // Time to pass: a foe that is not here yet arrives while the rounds run.
                     let _ = writeln!(out, "wait 4");
@@ -1351,11 +1367,11 @@ pub fn macros(text: &str) -> Result<String> {
                     let _ = writeln!(out, "hold right until expr $gap_right == 0{stop_right}{fire} timeout 300 # {label}: round {round}, close on the right");
                     dodge(&mut out, label, bounds);
                     cast_one(&mut out, label, "right");
-                    strike_one(&mut out, label, "right");
+                    strike_one(&mut out, label, "right", bounds);
                     let _ = writeln!(out, "hold left until expr $gap_left == 0{stop_left}{fire} timeout 300 # {label}: round {round}, close on the left");
                     dodge(&mut out, label, bounds);
                     cast_one(&mut out, label, "left");
-                    strike_one(&mut out, label, "left");
+                    strike_one(&mut out, label, "left", bounds);
                     if heals {
                         heal(&mut out, label, bounds);
                     }

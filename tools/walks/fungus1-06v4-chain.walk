@@ -22,5 +22,9 @@ walk 115.79
 hold right for 2
 press square for 3 rest 40
 end
-wait until expr abs(i32(HK_PLAYER_X) - 7588413) <= 98304 && abs(i32(HK_PLAYER_Y) - 285082) <= 52429 timeout 400
+# 12-11: a swing during the clear rounds can cut the vine while he stands anywhere on its platform (lib-q3a: at x 117.8, after
+# the recoil room step), and the platform carries him down where he stands. Accept the whole platform at the acid, then walk to 115.79.
+wait until expr i32(HK_PLAYER_X) >= 7477166 && i32(HK_PLAYER_X) <= 7740211 && abs(i32(HK_PLAYER_Y) - 285082) <= 52429 timeout 400
+wait until HK_WALK_READY == 1 timeout 300
+walk 115.79
 wait until HK_GAME_MODE == 1 timeout 1800
