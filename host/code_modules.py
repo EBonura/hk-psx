@@ -141,18 +141,21 @@ MODULES = {
     'mosquito': _sim('mosquito', 'acid_flyer', 'acid_flyer_fsm', 'mosquito_fsm') + _actor('advance_mosquito', 'advance_acid_flyer')
                 + ('*7enemies20acid_flyer_tree_tick*', '*7enemies19acid_flyer_tree_new*', '*7enemies18mosquito_tree_tick*',
                    '*7enemies17mosquito_tree_new*'),
-    # The Moss Walker's module also holds the Moss Knight (game/src/enemies/moss_knight.rs, its controller and its
-    # bank's tables): Fungus1_21 and Fungus1_32 carry it for their knights, and the resident set has no code id to
-    # spare for a module of its own (31 of 31).
-    'moss_walker': _sim('moss_walker', 'moss_knight', 'moss_walker_fsm') + _actor('advance_moss_walker') + ('*7enemies11moss_knight*',)
+    'moss_walker': _sim('moss_walker', 'moss_walker_fsm') + _actor('advance_moss_walker')
                    + ('*7enemies21moss_walker_tree_tick*', '*7enemies20moss_walker_tree_new*'),
+    # The Moss Knight (game/src/enemies/moss_knight.rs, its controller and its bank's tables): Fungus1_21 and Fungus1_32
+    # carry it for their knights. Its own module since the mask grew to 64 bits: inside `moss_walker` it rode every Moss
+    # Walker room (Fungus1_10's pool, the worst, carried its 11 KB for nothing).
+    'moss_knight': _sim('moss_knight') + ('*7enemies11moss_knight*',),
     'fat_fly': _sim('fat_fly', 'fat_fly_fsm') + _actor('advance_fat_fly') + ('*7enemies17fat_fly_tree_tick*',),
-    # The Moss Charger's module also holds the Massive Moss Charger (game/src/enemies/mega_moss_charger.rs, its
-    # controller and its bank's tables): Fungus1_29 carries it for the boss, and the code-id space is full (32).
-    'moss_charger': _sim('moss_charger', 'mega_moss_charger', 'moss_charger_fsm')
+    'moss_charger': _sim('moss_charger', 'moss_charger_fsm')
                     + _actor('advance_moss_charger', 'step_moss_charger', 'finish_moss_charger')
-                    + ('*7enemies17mega_moss_charger*', '*7enemies22moss_charger_tree_tick*',
-                       '*7enemies21moss_charger_tree_new*', '*7enemies25moss_charger_tree_blocked*'),
+                    + ('*7enemies22moss_charger_tree_tick*', '*7enemies21moss_charger_tree_new*',
+                       '*7enemies25moss_charger_tree_blocked*'),
+    # The Massive Moss Charger (game/src/enemies/mega_moss_charger.rs, its controller and its bank's tables): Fungus1_29
+    # carries it for the boss. Its own module for the same reason as the Moss Knight's: the Moss Charger rooms no longer
+    # carry the boss.
+    'mega_moss_charger': _sim('mega_moss_charger') + ('*7enemies17mega_moss_charger*',),
     # The Baldur's module also holds the Elder Baldur's Blocker (its rooms carry both modules, so the merge costs no pool
     # bytes anywhere): a resident mask bit for the Knight's second optional effects pack.
     'baldur': _sim('baldur', 'blocker', 'baldur_fsm') + _actor('advance_baldur', 'advance_blocker')
@@ -342,7 +345,7 @@ BOOT_MODULES = tuple(m for m in ('title',) if m not in ALWAYS_RESIDENT)
 KIND_MODULE = {'Crawler': 'crawler', 'FalseKnight': 'false_knight', 'Mawlek': 'mawlek', 'HuskGuard': 'husks', 'ZombieShield': 'husks',
                'Vengefly': 'vengefly', 'Gruzzer': 'gruzzer', 'Baldur': 'baldur', 'Aspid': 'aspid',
                'Hatcher': 'hatcher', 'HatcherBaby': 'hatcher', 'Pigeon': 'pigeon', 'HornetEncounter': 'pigeon', 'Climber': 'climber',
-               'GruzMother': ('gruz_mother', 'gruzzer'), 'GruzzerReserve': 'gruzzer', 'AcidFlyer': 'mosquito', 'Mosquito': 'mosquito', 'MossWalker': 'moss_walker', 'MossKnight': 'moss_walker', 'VengeflyKing': 'gruz_mother', 'MossCharger': 'moss_charger', 'MegaMossCharger': 'moss_charger', 'FatFly': 'fat_fly',
+               'GruzMother': ('gruz_mother', 'gruzzer'), 'GruzzerReserve': 'gruzzer', 'AcidFlyer': 'mosquito', 'Mosquito': 'mosquito', 'MossWalker': 'moss_walker', 'MossKnight': 'moss_knight', 'VengeflyKing': 'gruz_mother', 'MossCharger': 'moss_charger', 'MegaMossCharger': 'mega_moss_charger', 'FatFly': 'fat_fly',
                # The Elder Baldur spits Rollers, which run the Baldur's FSM
                # (blocker_roller.rs); both live in the `baldur` module.
                'Blocker': 'baldur', 'FsmActor': 'actor_fsm'}

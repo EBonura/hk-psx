@@ -3160,20 +3160,20 @@ impl Actor {
             _ => None,
         }
     }
-    /// The Moss Knight, while its module (`moss_walker`) is in. Out of line: the module test is
+    /// The Moss Knight, while its module (`moss_knight`) is in. Out of line: the module test is
     /// resident code at each of its dozen sites otherwise.
     #[inline(never)]
     fn moss_knight(&self) -> Option<&moss_knight::Knight> {
         match &self.runtime {
-            Runtime::MossKnight(k) if crate::modules::require(crate::modules::MOSS_WALKER) => Some(k),
+            Runtime::MossKnight(k) if crate::modules::require(crate::modules::MOSS_KNIGHT) => Some(k),
             _ => None,
         }
     }
-    /// The Massive Moss Charger, while its module (`moss_charger`) is in.
+    /// The Massive Moss Charger, while its module (`mega_moss_charger`) is in.
     #[inline(never)]
     fn mega_moss_charger(&self) -> Option<&mega_moss_charger::Mega> {
         match &self.runtime {
-            Runtime::MegaMossCharger(m) if crate::modules::require(crate::modules::MOSS_CHARGER) => Some(m),
+            Runtime::MegaMossCharger(m) if crate::modules::require(crate::modules::MEGA_MOSS_CHARGER) => Some(m),
             _ => None,
         }
     }
@@ -4208,7 +4208,7 @@ impl Actor {
             // A Moss Knight's own arena counts its death and opens the gates after it.
             let scene = self.scene;
             if let (Runtime::MossKnight(k), true) =
-                (&mut self.runtime, crate::modules::require(crate::modules::MOSS_WALKER))
+                (&mut self.runtime, crate::modules::require(crate::modules::MOSS_KNIGHT))
             {
                 moss_knight::dead_tick(scene, k);
             }
@@ -10330,7 +10330,7 @@ impl EnemyWorld {
             .filter(|s| s.scene as usize == region.scene)
         {
             if shot.kind == ShotKind::GrassBall {
-                if crate::modules::require(crate::modules::MOSS_WALKER) {
+                if crate::modules::require(crate::modules::MOSS_KNIGHT) {
                     moss_knight::draw_ball(&mut draws, room, shot.shot_clip, (shot.x, shot.y), camera);
                 }
                 continue;
