@@ -70,6 +70,14 @@ def _install(trace_dir):
     writes_log = os.path.join(trace_dir, 'writes.log')
     shared = {'offset': 0, 'paths': set()}
 
+    def from_popen():
+        frame = sys._getframe(1)
+        while frame is not None:
+            if frame.f_code.co_name == '_execute_child' and frame.f_globals.get('__name__') == 'subprocess':
+                return True
+            frame = frame.f_back
+        return False
+
     def skip(path):
         return (path.startswith(ignored) or path.startswith(source) or '__pycache__' in path
                 or path.endswith('.pyc') or path.endswith(ignored_names))
@@ -358,6 +366,10 @@ def _install(trace_dir):
                     spawn['cwd'] = norm(cwd) if cwd else os.getcwd()
                     spawn['target_dir'] = environment.get('CARGO_TARGET_DIR')
                     spawns.append(spawn)
+            elif event == 'os.posix_spawn' and from_popen():
+                # subprocess.Popen launching through posix_spawn (Linux with glibc 2.34+; macOS
+                # forks instead): the launch was already recorded whole by its subprocess.Popen event.
+                pass
             elif event in ('os.system', 'os.exec', 'os.posix_spawn', 'os.spawn', 'os.fork', 'os.forkpty'):
                 unskippable.append(f'{event} {args!r}'[:300])
         except Exception as error:

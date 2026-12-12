@@ -39,6 +39,9 @@ const PRE_COOK: &[&str] = &[
     ".hkpsx/sdk.json",
     ".hkpsx/sdk-archive.tar",
     ".hkpsx/host-tests",
+    // The cook memos' default home (HK_COOK_MEMO, else here): regenerable answers that never change
+    // one (host/quantize.py memo_root), which the step tracer's own policy leaves out too.
+    ".hkpsx/cook-memo",
 ];
 
 /// The directories the cook and the guest build write into.
