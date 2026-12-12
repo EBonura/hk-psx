@@ -20,9 +20,11 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(target_os = "macos")]
 use std::ffi::CString;
 use std::fs::File;
 use std::io::Read;
+#[cfg(target_os = "macos")]
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -255,6 +257,16 @@ fn temp_sibling(path: &Path) -> PathBuf {
 }
 
 /// Copy `src` to the new path `dst` without writing data blocks where the volume allows it.
+/// Off macOS there is no clonefile: std::fs::copy already reflinks where Linux can (copy_file_range
+/// on btrfs or XFS) and copies otherwise, which is correct, just not free.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn clone_file(src: &Path, dst: &Path) -> Result<()> {
+    std::fs::copy(src, dst)?;
+    Ok(())
+}
+
+/// Copy `src` to the new path `dst` without writing data blocks where the volume allows it.
+#[cfg(target_os = "macos")]
 pub(crate) fn clone_file(src: &Path, dst: &Path) -> Result<()> {
     let from = CString::new(src.as_os_str().as_bytes())?;
     let to = CString::new(dst.as_os_str().as_bytes())?;
@@ -300,6 +312,14 @@ fn lane_mode(executable: bool) -> u32 {
 
 /// The (device offset, length) extents of a file, or `None` where the filesystem will not say
 /// (very small files stored inline, or a filesystem that is not APFS).
+#[cfg(not(target_os = "macos"))]
+pub fn extents(_path: &Path) -> Option<Vec<(i64, i64)>> {
+    None
+}
+
+/// The (device offset, length) extents of a file, or `None` where the filesystem will not say
+/// (very small files stored inline, or a filesystem that is not APFS).
+#[cfg(target_os = "macos")]
 pub fn extents(path: &Path) -> Option<Vec<(i64, i64)>> {
     use std::os::unix::io::AsRawFd;
     let file = File::open(path).ok()?;
@@ -819,6 +839,8 @@ mod tests {
     }
 
     #[test]
+    // Block sharing needs APFS clones and the extent query, which exist on macOS only.
+    #[cfg(target_os = "macos")]
     fn dedupe_gives_rewritten_identical_bytes_back_to_the_store() {
         let root = lane("dedupe");
         let store_dir = scratch("dedupe-store");

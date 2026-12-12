@@ -81,6 +81,9 @@ fn filesystem(path: &Path) -> (String, bool) {
     const EXT4: i64 = 0xEF53;
     const XFS: i64 = 0x5846_5342;
     const BTRFS: i64 = 0x9123_683E;
+    // In memory and local, so its ctimes are the kernel's own: /tmp on Debian and Fedora, where the
+    // tests below make their files.
+    const TMPFS: i64 = 0x0102_1994;
     let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
         return ("unknown".into(), false);
     };
@@ -89,7 +92,7 @@ fn filesystem(path: &Path) -> (String, bool) {
         return ("unknown".into(), false);
     }
     let magic = fs.f_type as i64;
-    let trusted = matches!(magic, EXT4 | XFS | BTRFS);
+    let trusted = matches!(magic, EXT4 | XFS | BTRFS | TMPFS);
     (format!("{magic:#x}"), trusted)
 }
 

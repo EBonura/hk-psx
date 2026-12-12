@@ -190,7 +190,15 @@ pub(crate) fn skip_reason(root: &Path) -> Option<&'static str> {
 }
 
 /// Whether the volume holding `path` is APFS, which clones files: elsewhere the snapshot would be a
+/// full copy (gigabytes), so the prelink stays off. Only macOS has APFS.
+#[cfg(not(target_os = "macos"))]
+fn clones(_path: &Path) -> bool {
+    false
+}
+
+/// Whether the volume holding `path` is APFS, which clones files: elsewhere the snapshot would be a
 /// full copy (gigabytes), so the prelink stays off.
+#[cfg(target_os = "macos")]
 fn clones(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
@@ -708,18 +716,31 @@ fn drain(group: i32, own: bool) -> bool {
 /// hand to another of this process's children, is never waited on again (the tracked group is
 /// marked reaped for a signal handler). Only ESRCH counts as empty: a group that refuses the probe
 /// (EPERM) still exists. Async-signal-safe.
+/// This thread's errno, read without allocating (async-signal-safe).
+fn errno() -> libc::c_int {
+    // SAFETY: the C library returns a valid pointer to the calling thread's errno.
+    #[cfg(target_os = "macos")]
+    unsafe {
+        *libc::__error()
+    }
+    #[cfg(not(target_os = "macos"))]
+    unsafe {
+        *libc::__errno_location()
+    }
+}
+
 fn gone(group: i32, leader: &mut bool) -> bool {
     // SAFETY: waitpid(2) with WNOHANG on a pid this process has not yet reaped; kill(2) with
     // signal 0 only asks whether the group still has a process.
     unsafe {
         if *leader {
             let status = libc::waitpid(group, std::ptr::null_mut(), libc::WNOHANG);
-            if status == group || (status == -1 && *libc::__error() == libc::ECHILD) {
+            if status == group || (status == -1 && errno() == libc::ECHILD) {
                 *leader = false;
                 let _ = RUNNING.compare_exchange(group, -group, Ordering::SeqCst, Ordering::SeqCst);
             }
         }
-        libc::kill(-group, 0) != 0 && *libc::__error() == libc::ESRCH
+        libc::kill(-group, 0) != 0 && errno() == libc::ESRCH
     }
 }
 
@@ -1305,8 +1326,12 @@ mod tests {
         write(&root.join(".hkpsx/build-normal.json"), "{}");
         assert!(skip_reason(&root).is_some(), "data/regions.rs is missing");
         write(&root.join("data/regions.rs"), "r");
-        // Absent HK_PRELINK=0 in the environment the tests run in, the tree is ready.
-        if std::env::var("HK_PRELINK").map_or(true, |v| v != "0") {
+        // Absent HK_PRELINK=0 in the environment the tests run in, the tree is ready, on the APFS
+        // volume that clones it; anywhere else the prelink stays off for that reason.
+        let off = std::env::var("HK_PRELINK").is_ok_and(|v| v == "0");
+        if !cfg!(target_os = "macos") {
+            assert_eq!(skip_reason(&root), Some(if off { OFF } else { NO_CLONES }));
+        } else if !off {
             assert_eq!(skip_reason(&root), None);
         }
         let _ = std::fs::remove_dir_all(&root);
@@ -1370,6 +1395,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn only_an_apfs_volume_clones() {
         assert!(clones(&std::env::temp_dir()), "the temporary directory is on the APFS data volume");
         assert!(!clones(Path::new("/dev")), "devfs has no clones");
