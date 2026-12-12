@@ -515,9 +515,14 @@ mod octree_tests {
         assert_eq!(words.len(), 16);
         assert_eq!(words[0], 0);
         // The two opaque texels are one entry, black stored as 0x0001; the
-        // texels under alpha 16 stay transparent, whatever their entry.
-        assert_eq!(words[1], 1);
-        assert_eq!(q.plane[..2], [1, 1]);
+        // texels under alpha 16 stay transparent, whatever their entry. Which
+        // slot that entry takes depends on how the octree's sort breaks ties
+        // (the C library's qsort on macOS, a stable sort elsewhere), so the
+        // entry is found through the plane rather than assumed to be slot 1.
+        let opaque = q.plane[0] as usize;
+        assert_ne!(opaque, 0);
+        assert_eq!(q.plane[1] as usize, opaque);
+        assert_eq!(words[opaque], 1);
         assert_eq!(q.plane[2..], [0, 0]);
     }
 
