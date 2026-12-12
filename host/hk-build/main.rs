@@ -1351,13 +1351,15 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     // the intro stage reads) come out of this stage; the title art cooked next carries the advances. A fifth
     // of a second, so it runs every build, and before the intro stage on a fresh data directory.
     rust_step(root, "dialogue-art")?;
-    let intro = intro_stage(root, intro_plan(options, shipping_guest()))?;
     let pgo = mode == BuildMode::Pgo;
     // The title styles' backgrounds and logos, which the title art cooked next is made from.
     rust_step(root, "title-style")?;
     menu_cached(root, options.recook)?;
     phase("asset stage");
     let asset_hit = assets_cached(root, options.recook)?;
+    // After the asset stage: the intro's prompt is laid out with the glyph advances read_points.py
+    // writes there (data/read_points.rs), which a fresh data directory does not have before it.
+    let intro = intro_stage(root, intro_plan(options, shipping_guest()))?;
     phase("cook store publish");
     cook_store_publish(root, asset_hit);
     prelink::boundary(&mut prelink, prelink::At::Boundary)?;
