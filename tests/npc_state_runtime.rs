@@ -1,4 +1,5 @@
-//! Native run of the real NPC conversation state: no stubs are needed, the
-//! module deliberately holds nothing but the cursor word and the panel.
+//! NPC conversations and item cards use the real input state without a renderer.
 #[path = "../game/src/npc_state.rs"]
 mod npc_state;
+#[path = "../game/src/item_card.rs"]
+mod item_card_state;

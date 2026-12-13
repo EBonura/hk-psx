@@ -36,11 +36,14 @@ check card-and-kill-stop HK_TITLE_CARD == 9 ; expr u32(HK_HIT_STOPS) >= 3 && u32
 walk 23.2
 wait until HK_WALK_READY == 1 timeout 300
 repeat 3 press up rest 45
-wait 120
+wait until HK_CARD_HELD == 1 timeout 300
 check cloak expr (u32(HK_WORLD_PLAYER) & 67108868) == 67108868 ; HK_DEATHS == 0
 check no-item-banner expr u32(HK_TITLE_CARD) != 255                  # the Cloak is announced by its item panel alone: the corner item banner of a charm or relic pickup must not name it too
 check fx-before HK_FX_DASH_RAISED == 0
-press cross                                                          # closes the item panel
+wait until expr u16(HK_CARD_WAIT) == 0 timeout 500
+check cloak-held HK_CARD_HELD == 1
+press cross
+wait until HK_CARD_HELD == 0 timeout 150
 check pack-resident resident ART_FX   # art_fx was read while the panel was up
 hold right+r2 for 20                                                 # the first dash, at once
 wait 40

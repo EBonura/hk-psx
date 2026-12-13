@@ -10,6 +10,10 @@ use crate::menu::state::{
 };
 use psx_hw::gpu::{gp0, packet};
 use psx_vram::{upload_bytes, Clut, TextureDepth, TexturePage, VramRect};
+#[path = "item_card.rs"]
+mod item_card_state;
+pub use item_card_state::{card_hold, card_modal, card_tick, cloak_card};
+use item_card_state::{CARD_LINES, CARD_NAME, CARD_PIECES};
 #[path = "npc_state.rs"]
 mod npc_state;
 #[path = "read_state.rs"]
@@ -1224,69 +1228,6 @@ fn pause_backdrop(kind: u8, fleurs: bool, bottom: i16) {
 pub(crate) fn item_card(bottom: i16) {
     pause_backdrop(6, crate::dialogue_art::pause_prepared(), bottom);
 }
-/// A big item's card that a room module announced (`card_open`), kept here, resident, so it holds while that room's modules
-/// are evicted or moved (the Cloak's card is up as Hornet's fight code is given back and the Knight's art read in).
-static mut CARD_NAME: &str = "";
-static mut CARD_LINES: &[&str] = &[];
-static mut CARD_TICKS: u16 = 0;
-static mut CARD_PREV: u16 = 0;
-/// A held card (`card_hold`): ticks before a press counts, and its piece row (lit, of).
-static mut CARD_MODAL: bool = false;
-static mut CARD_MIN: u16 = 0;
-static mut CARD_PIECES: (u8, u8) = (0, 0);
-#[no_mangle]
-pub static mut HK_CARD_HELD: u32 = 0;
-/// Show `lines` (the name, then its lines) as a big item card for `ticks`, or until Cross or Circle.
-pub fn card_open(lines: &'static [&'static str], ticks: u16) {
-    unsafe {
-        CARD_NAME = lines.first().copied().unwrap_or("");
-        CARD_LINES = lines.get(1..).unwrap_or(&[]);
-        CARD_TICKS = ticks;
-        CARD_MODAL = false;
-        CARD_PIECES = (0, 0);
-    }
-}
-/// A card that holds the Knight until it is answered: the mask shard and vessel fragment screens
-/// (`Heart Container UI`, with `pieces` as its row of pieces, lit of total) and the first charm's
-/// `Charm Tutorial Msg`. A press counts only after `min_ticks`, and only once released and pressed again.
-pub fn card_hold(name: &'static str, lines: &'static [&'static str], min_ticks: u16, pieces: (u8, u8)) {
-    unsafe {
-        CARD_NAME = name;
-        CARD_LINES = lines;
-        CARD_TICKS = u16::MAX;
-        CARD_MODAL = true;
-        CARD_MIN = min_ticks;
-        CARD_PIECES = pieces;
-        CARD_PREV = u16::MAX;
-        HK_CARD_HELD = 1;
-    }
-}
-/// Square, the nail: a held card also answers it (`Wait for Input`: inventory, cast, attack or jump).
-const CARD_SQUARE: u16 = 0x8000;
-/// A held card is up: it owns the Knight and the pad, as a conversation does.
-pub fn card_modal() -> bool {
-    unsafe { CARD_MODAL && CARD_TICKS > 0 }
-}
-/// One simulation tick of the card: its countdown and its Cross and Circle (a held card: also Square).
-pub fn card_tick(bits: u16) {
-    unsafe {
-        let pressed = bits & !CARD_PREV;
-        CARD_PREV = bits;
-        if CARD_MODAL {
-            CARD_MIN = CARD_MIN.saturating_sub(1);
-            if CARD_MIN == 0 && pressed & (npc_state::CROSS | npc_state::CIRCLE | CARD_SQUARE) != 0 {
-                CARD_TICKS = 0;
-                CARD_MODAL = false;
-                HK_CARD_HELD = 0;
-            }
-            return;
-        }
-        CARD_TICKS = CARD_TICKS.saturating_sub(1);
-        if pressed & (npc_state::CROSS | npc_state::CIRCLE) != 0 {
-            CARD_TICKS = 0;
-        }
-    }
-}
 /// The card for this frame, composed after the rest of the panel; true while it is up.
 // At size (dev 8 MiB fit, 12-06): its body runs only while an item's card is up.
 #[inline(never)]
@@ -1294,7 +1235,7 @@ pub fn card_tick(bits: u16) {
 pub fn card_prepare() -> bool {
     const ROW: i16 = 16;
     let (name, lines) = unsafe { (CARD_NAME, CARD_LINES) };
-    if unsafe { CARD_TICKS } == 0 || name.is_empty() {
+    if !card_modal() || name.is_empty() {
         return false;
     }
     item_card(CARD_LINE_Y + lines.len() as i16 * ROW);
