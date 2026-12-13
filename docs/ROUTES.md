@@ -2,6 +2,24 @@
 
 Status: wired into `cargo hk-build validate`, which plays every route open loop on the pinned frontend and every route with a cut list again closed loop on `psoxide-gate`. The four journey routes have cut lists; no other route does. What is proven and what is not is under "Proof status" below.
 
+## Choose the disc for the input
+
+The two save journeys press New Game on fixed title polls, then wait for
+`HK_SCENE_LOADS >= 1`. An opening movie or boot splash can consume those
+presses. Both journeys then time out at step 2 before gameplay begins.
+
+For a complete closed-loop run, point `--library` at the guest built with
+`HK_GUEST_FEATURES=route-input` and no movies. Set `HK_WALK_LIBRARY` to the
+matching walk build. To run just the walks on a development disc, use
+`HK_VALIDATE_ONLY=walks cargo hk-build routes --library "$walk_library"`.
+The latter leaves the tape journeys untested.
+
+The driver records `route_input` with the disc when it builds the guest.
+`routes`, `measure` and `validate` reject selected tapes before starting
+replays if the disc record includes movies or declares `route_input = false`.
+Older records and standalone repacks may lack the flag. Without evidence of
+a mismatch the requested replays still run.
+
 ## A route is three files
 
 ```

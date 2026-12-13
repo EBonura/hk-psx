@@ -411,6 +411,7 @@ pub fn disc_cue(library: &Path) -> PathBuf {
 /// staging, the order file and the disc staging (the guest build's output directory).
 ///
 /// `intro`: the opening movies, for a game built with the `intro` feature.
+/// `route_input` is known when the caller also built the guest. Standalone repacks leave it unknown.
 pub fn package(
     root: &Path,
     exe: &Path,
@@ -418,6 +419,7 @@ pub fn package(
     library: &Path,
     songs: &Songs,
     intro: Option<&Intro>,
+    route_input: Option<bool>,
 ) -> Result<()> {
     let modules = json(&work.join("modules.json"))?;
     let chunks = work.join("disc-chunks");
@@ -479,7 +481,7 @@ pub fn package(
         &staged.with_extension("cue"),
         library,
         psx_library::Source::from_git(root, REPOSITORY)?,
-        &provenance_base(root, intro)?,
+        &provenance_base(root, intro, route_input)?,
     )?;
     std::fs::remove_dir_all(&temp)?;
     std::fs::remove_dir_all(&chunks)?;
@@ -489,8 +491,11 @@ pub fn package(
 /// What the installed provenance records beyond the disc itself: the component pins and, for a
 /// disc with the opening movies, the intro cook's record (the encoder, the ffmpeg that decoded the
 /// install's movies and the SHA-256 of every input and stream, `.hkpsx/intro/cook-record.json`).
-fn provenance_base(root: &Path, intro: Option<&Intro>) -> Result<Value> {
+fn provenance_base(root: &Path, intro: Option<&Intro>, route_input: Option<bool>) -> Result<Value> {
     let mut base = pins(root)?;
+    if let Some(enabled) = route_input {
+        base["route_input"] = Value::Bool(enabled);
+    }
     if let Some(dir) = intro.and_then(|i| i.movies.first()).and_then(|m| m.parent()) {
         base["intro_cook"] = json(&dir.join("cook-record.json"))?;
     }
