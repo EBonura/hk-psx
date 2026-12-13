@@ -486,8 +486,8 @@ fn main() {
         let c = cooked.get(scene_name).unwrap_or(&empty);
         let mut removed = HashSet::new();
         for row in gate["removed"].as_array().into_iter().flatten() {
-            if let Some(id) = row["object_id"].as_i64() {
-                removed.insert(format!("{scene_file}:{id}"));
+            if let Some(id) = row["object_source"].as_str() {
+                removed.insert(id.to_owned());
             } else {
                 unknown_activation.insert(scene_name);
             }
@@ -496,23 +496,39 @@ fn main() {
         for row in gate["activates"].as_array().into_iter().flatten() {
             // An FSM can target its owner, one named child or all direct children.
             // Older reports only recorded the FSM id, which cannot disambiguate these.
-            let Some(ids) = row["target_ids"].as_array() else {
+            let Some(ids) = row["target_sources"].as_array() else {
                 unknown_activation.insert(scene_name);
                 continue;
             };
             for target in ids {
-                if let Some(id) = target.as_i64() {
-                    activates.insert(format!("{scene_file}:{id}"));
+                if let Some(id) = target.as_str() {
+                    activates.insert(id.to_owned());
                 } else {
                     unknown_activation.insert(scene_name);
                 }
             }
         }
-        let mut files: BTreeSet<String> = c.files.clone();
-        files.insert(scene_file.clone());
-        for id in c.referenced.keys() {
-            files.insert(file_of(id).to_string());
+        // Only fresh-save loaders establish original scene membership. A door
+        // or script referencing another room does not draw that entire room.
+        let mut files = BTreeSet::from([scene_file.clone()]);
+        if let Some(additive) = gate["additive_files"].as_array() {
+            for file in additive {
+                if let Some(name) = file.as_str().filter(|name| file_scene.contains_key(*name)) {
+                    files.insert(name.to_owned());
+                } else {
+                    unknown_activation.insert(scene_name);
+                }
+            }
+        } else {
+            unknown_activation.insert(scene_name);
+            files.extend(c.files.iter().cloned());
         }
+        let referenced_only: BTreeSet<_> = c
+            .referenced
+            .keys()
+            .map(|id| file_of(id))
+            .filter(|name| !files.contains(*name))
+            .collect();
         let mut counts: BTreeMap<String, u64> = BTreeMap::new();
         let mut items = Vec::new();
         for file in &files {
@@ -700,7 +716,7 @@ fn main() {
                 }
             }
         }
-        report_scenes.push(json!({"scene": scene_name, "file": scene_file, "files": files, "counts": counts, "items": items}));
+        report_scenes.push(json!({"scene": scene_name, "file": scene_file, "files": files, "referenced_only_files": referenced_only, "counts": counts, "items": items}));
     }
     // Texture-record headroom per scene (hk-format MAX_TEXTURES = 640 per view)
     // and the pickup levels the bank fell back through: the two places where

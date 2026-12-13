@@ -501,7 +501,14 @@ if __name__ == '__main__':
     source = Source()
     scenes = {}
     for entry in SCENE_TABLE:
-        report = Scene(source, entry['file']).gates.report()
+        scene = Scene(source, entry['file'])
+        report = scene.gates.report()
+        # A reference to a different room does not load its renderers.
+        report['additive_files'] = list(scene.additive)
+        for row in report['removed']:
+            row['object_source'] = scene.sid(row['object_id'])
+        for row in report['activates']:
+            row['target_sources'] = [scene.sid(target) for target in row['target_ids']]
         # Keep empty rows so readers can distinguish checked scenes from missing inputs.
         scenes[entry['scene_name']] = report
     total = sum(r['removed_count'] for r in scenes.values())
