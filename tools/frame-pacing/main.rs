@@ -25,7 +25,28 @@ fn mode<'a>(values: impl Iterator<Item = &'a str>) -> String {
         .unwrap_or_default()
 }
 
+mod hornet;
+
+/// --hornet20 accepts a single psoxide-gate --tick-log CSV with the RAM
+/// columns named in hornet.rs. Exit 1 means a deadline miss, 2 invalid data.
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--hornet20") {
+        let args: Vec<_> = std::env::args().skip(2).collect();
+        let result = match args.as_slice() {
+            [file] => fs::read_to_string(file)
+                .map_err(|e| e.to_string())
+                .and_then(|s| hornet::check(&s)),
+            _ => Err("expected one tick log".into()),
+        };
+        match result {
+            Ok(true) => return,
+            Ok(false) => std::process::exit(1),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(2);
+            }
+        }
+    }
     for run in std::env::args().skip(1) {
         let dir = Path::new(&run);
         let command: Value =
