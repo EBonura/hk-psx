@@ -209,6 +209,46 @@ const _: () = {
 };
 const UNPREPARED: u8 = 0;
 const FALLBACK: u8 = 255;
+
+/// Largest view in the current cook has 381 candidates among 686 draws.
+/// More candidates can share slots because every hit checks the texture
+/// and signed spans (or the texture alone for immutable fallback metadata).
+pub const PRIMARY_ENTRIES: usize = 384;
+
+#[repr(C)]
+pub struct Primary<const DRAWS: usize> {
+    entries: [Entry; PRIMARY_ENTRIES],
+    slots: [u16; DRAWS],
+}
+
+impl<const DRAWS: usize> Primary<DRAWS> {
+    pub const EMPTY: Self = Self {
+        entries: [Entry::EMPTY; PRIMARY_ENTRIES],
+        slots: [0; DRAWS],
+    };
+
+    pub fn invalidate(&mut self) {
+        for entry in &mut self.entries {
+            entry.invalidate();
+        }
+    }
+
+    /// At view bind, assign consecutive slots only to draws with covers.
+    #[inline]
+    pub fn bind(&mut self, draw: usize, next: &mut usize) {
+        self.slots[draw] = *next as u16;
+        *next += 1;
+        if *next == PRIMARY_ENTRIES {
+            *next = 0;
+        }
+    }
+
+    #[inline]
+    pub fn entry(&mut self, draw: usize) -> &mut Entry {
+        &mut self.entries[self.slots[draw] as usize]
+    }
+}
+
 // Cumulative counts cover eligible draws above the area gate, plus immutable
 // cached-fallback hits (which return before geometry, clipping, and area work).
 // Guest rendering is single-threaded. Native parity tests do not mutate these.

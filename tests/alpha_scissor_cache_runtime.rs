@@ -19,12 +19,51 @@ fn quad(left: i16, top: i16, dx: i16, dy: i16) -> [(i16, i16); 4] {
 fn bounded_storage() {
     assert_eq!(core::mem::size_of::<super::Cover>(), core::mem::size_of::<usize>());
     assert_eq!(core::mem::size_of::<Entry>(), 40);
+    assert_eq!(core::mem::size_of::<super::Primary<768>>(), 16_896);
     assert_eq!(core::mem::size_of::<Secondary>(), 5184);
     assert!(Secondary::EMPTY
         .entries
         .iter()
         .flatten()
         .all(|e| e.count == UNPREPARED));
+}
+
+#[test]
+fn dense_slots_preserve_scissors_across_view_changes_wrap_and_scene_reset() {
+    use super::{MappedScissors, Primary, PRIMARY_ENTRIES};
+    let mut cache = Primary::<768>::EMPTY;
+    let mut secondary = Secondary::EMPTY;
+    let mut storage = core::mem::MaybeUninit::uninit();
+    let out = MappedScissors::initialize(&mut storage);
+    for scene in 0..2 {
+        cache.invalidate();
+        secondary.invalidate();
+        // Two sparse views, then an over-capacity view with repeated slot
+        // collisions, then the first sparse view again. Texture IDs survive
+        // the scene switch but their covers change.
+        for (start, step) in [(1, 2), (0, 3), (0, 1), (1, 2)] {
+            let mut next = 0;
+            for (n, draw) in (start..768).step_by(step).enumerate() {
+                cache.bind(draw, &mut next);
+                assert_eq!(usize::from(cache.slots[draw]), n % PRIMARY_ENTRIES);
+            }
+            for frame in 0..3 {
+                for draw in (start..768).step_by(step) {
+                    let texture = (draw % 127) as u16;
+                    let x = (texture % 8) as u8 + 12 * scene;
+                    let c = cover(&[[x, 0, 6, 31]]);
+                    let xy = quad(-5, 6, 120 + frame, 160);
+                    let mut reference = Entry::EMPTY;
+                    let expected = reference.map(xy, texture, 32, 32, &c).unwrap();
+                    assert!(cache.entry(draw).map_with_cover(
+                        xy, texture, 32, 32, |_| &c, &mut secondary, out,
+                    ));
+                    assert_eq!(out.as_slice(), &expected.rects[..expected.count]);
+                    assert_eq!(out.saved_pixels(), expected.saved_pixels);
+                }
+            }
+        }
+    }
 }
 
 #[test]

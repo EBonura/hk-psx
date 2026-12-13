@@ -1,3 +1,22 @@
+## Scissor cache RAM, 2026-12-13
+
+The primary cache assigns consecutive slots to eligible draws at view
+bind. Of 1,382 cooked views, the busiest has 381 candidates. The cache
+uses 384 entries plus a u16 slot per draw. Future denser views wrap
+slots, with the existing exact key checks protecting against stale hits.
+No draw is omitted. The secondary cache and clipping math are unchanged.
+
+The cache shrank from 30,720 to 16,896 bytes. The retail ELF-only link
+with intro and Hornet still overflows by 70,056 bytes, down from 83,752.
+Text grew 184 bytes. The map passed the guest symbol gate.
+
+Run `python3 -m unittest discover -s tests -p 'test_alpha_scissor_cache.py'`
+and the same command with `test_dev_ram.py` for mapping and reservation
+checks. A native comparison of 646,504 mappings from this cook matched
+all decisions, rectangles and saved pixels. Cover reads changed from
+200,014 to 200,017. Measure frame tails and view binds on a matching
+runtime, including the extra slot load per eligible draw.
+
 ## Particle contact code, 2026-12-13
 
 Break particles share one slice-based contact loop. Even rooms with more

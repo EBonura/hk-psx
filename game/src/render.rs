@@ -446,32 +446,15 @@ dev_high!(
     [alpha_scissor_cache::Cover::NONE; MAX_TEXTURES],
     covers
 );
-// One entry per admitted draw. Geometry spans may change by one pixel with camera
-// rounding; the entry key captures both signed spans and the texture identity.
-#[cfg(not(feature = "dev-ram-8m"))]
-static mut SCISSOR_CACHE: [alpha_scissor_cache::Entry; MAX_DRAWS] =
-    [alpha_scissor_cache::Entry::EMPTY; MAX_DRAWS];
-// A dev 8 MiB build (host/dev_ram.py high_buffers) links the scissor cache at an absolute address above 2 MiB: a
-// CPU-only table whose power-on zeros are Entry::EMPTY (count UNPREPARED), and which the first scene load
-// invalidates anyway (TEXTURE_COUNT == 0 makes it a scene change).
-#[cfg(feature = "dev-ram-8m")]
-unsafe extern "C" {
-    #[link_name = "HK_SCISSOR_CACHE"]
-    static mut SCISSOR_CACHE: [alpha_scissor_cache::Entry; MAX_DRAWS];
-}
-/// The per-draw scissor cache uses a resident accessor in a dev build, like `dev_high!`.
-#[cfg(feature = "dev-ram-8m")]
-#[inline(never)]
-fn scissor_cache() -> &'static mut [alpha_scissor_cache::Entry; MAX_DRAWS] {
-    // SAFETY: single-threaded guest; the linker gives HK_SCISSOR_CACHE its own range (host/dev_ram.py).
-    unsafe { &mut *(&raw mut SCISSOR_CACHE) }
-}
-#[cfg(not(feature = "dev-ram-8m"))]
-#[inline(always)]
-fn scissor_cache() -> &'static mut [alpha_scissor_cache::Entry; MAX_DRAWS] {
-    // SAFETY: single-threaded guest.
-    unsafe { &mut *(&raw mut SCISSOR_CACHE) }
-}
+type ScissorCache = alpha_scissor_cache::Primary<MAX_DRAWS>;
+const _: () = assert!(core::mem::size_of::<ScissorCache>() == 384 * 40 + 2 * MAX_DRAWS);
+dev_high!(
+    SCISSOR_CACHE,
+    "HK_SCISSOR_CACHE",
+    ScissorCache,
+    ScissorCache::EMPTY,
+    scissor_cache
+);
 dev_high!(
     SCISSOR_SECONDARY,
     "HK_SCISSOR_SECONDARY",
@@ -604,9 +587,7 @@ pub fn init(
             // bank. Cache keys already include exact texture and signed spans,
             // so region changes can retain matching entries. Clear every slot
             // on a bank change, including slots beyond the new draw count.
-            for entry in scissor_cache().iter_mut() {
-                entry.invalidate();
-            }
+            scissor_cache().invalidate();
             scissor_secondary().invalidate();
             STREAMED = [0; MAX_TEXTURES / 32];
             BLACK_MASKS = [0; MAX_TEXTURES / 32];
@@ -695,6 +676,8 @@ pub fn init(
         // frame. A rejected candidate still draws its original complete quad.
         OCCLUDER_DRAW_COUNT = 0;
         SOLID_CORE_DRAW_COUNT = 0;
+        let mut next_scissor = 0;
+        let scissors = scissor_cache();
         for i in 0..DRAW_COUNT {
             if i & 31 == 0 {
                 crate::input::checkpoint_scratch();
@@ -721,6 +704,9 @@ pub fn init(
             DRAW_BOUNDS[i] = info as u8;
             let flags = DRAW_ENABLED | ((info >> 8) as u8 & STATIC_FLAGS);
             DRAW_FLAGS[i] = flags;
+            if flags & SCISSOR_CANDIDATE != 0 {
+                scissors.bind(i, &mut next_scissor);
+            }
             let front = flags & FRONT != 0;
             let streamed = STREAMED[texture / 32] & (1 << (texture % 32)) != 0;
             if !front {
@@ -2422,7 +2408,7 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
                 let mut alpha_storage = core::mem::MaybeUninit::uninit();
                 let scissors = if flags & SCISSOR_CANDIDATE != 0 {
                     let out = alpha_scissor_cache::MappedScissors::initialize(&mut alpha_storage);
-                    if scissor_cache()[i].map_with_cover(
+                    if scissor_cache().entry(i).map_with_cover(
                         xy,
                         d.texture() as u16,
                         uv.w,
