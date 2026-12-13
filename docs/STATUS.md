@@ -1,3 +1,19 @@
+## Walk module residency, 2026-12-13
+
+Walk conditions such as `wait until resident ART_FX timeout 1800` and
+`check pack-resident resident ART_FX` resolve the named bit from
+`data/modules.rs` when compiling the walk. Use the table generated for
+the disc under test. Missing names and malformed ID sequences fail before
+replay. The dash, wings and bench-to-Hornet routes now use this condition.
+
+All 23 regular host walk tests passed. The additional layout check emitted
+byte 5, mask 1 for ID 40 for both waiting and checking. To repeat with
+another build, set `HK_TEST_ART_FX_ID`
+to its expected module number and run
+`cargo test --manifest-path host/hk-build/Cargo.toml --bin hk-psx-build real_build_layout_check -- --ignored --nocapture`.
+The next check is to replay the three routes against their matching disc.
+These host tests cover expression generation only.
+
 ## Shared-runtime harmonisation, 2026-09-21
 
 The runtime uses SDK integer roots, aligned texture uploads and SPU IRQ control while
