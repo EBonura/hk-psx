@@ -134,7 +134,11 @@ fn resolve(
         return refuse("a gate field is not a compact scalar");
     };
     if !v.get("useVariable").unwrap().truthy() {
-        return Ok(v.get("value").cloned().unwrap_or(Value::Bool(false)));
+        // Missing data cannot authorize hiding an object in the cooked scene.
+        return v
+            .get("value")
+            .cloned()
+            .ok_or_else(|| Stop::Refused("a literal gate field has no value".into()));
     }
     let name = v.get("name").and_then(Value::str).unwrap_or_default();
     variables
@@ -710,5 +714,27 @@ impl Gates {
         for t in targets {
             self.remove(scene, sid, t, gate, field);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_literal_is_not_an_explicit_false() {
+        let vars = BTreeMap::new();
+        let mut fields = vec![("useVariable".into(), Value::Bool(false))];
+        let missing = Value::Map(fields.clone());
+        assert!(matches!(
+            resolve(Some(&missing), &vars),
+            Err(Stop::Refused(_))
+        ));
+        fields.push(("value".into(), Value::Bool(false)));
+        let explicit = Value::Map(fields);
+        assert!(matches!(
+            resolve(Some(&explicit), &vars),
+            Ok(Value::Bool(false))
+        ));
     }
 }
