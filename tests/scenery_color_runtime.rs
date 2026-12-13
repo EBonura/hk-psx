@@ -1,5 +1,17 @@
 use super::command;
 
+// Host stand-in for the SDK fields read by the real texture cache.
+struct QuadTextured {
+    color_cmd: u32,
+    uv0_clut: u32,
+    uv1_tpage: u32,
+    uv2: u32,
+    uv3: u32,
+}
+#[path = "../game/src/texture_template.rs"]
+mod texture_template;
+use texture_template::TextureTemplate;
+
 // Frozen color operations from scenery's gain calculation and quad_words.
 // This includes UV/CLUT/TPAGE modifications so tests explicitly verify that
 // replacing only words[0] cannot alter other material packet fields.
@@ -60,6 +72,9 @@ fn every_gain_channel_and_material_matches_original_rounding() {
 }
 #[test]
 fn every_opacity_matches_and_preserves_noncolor_packet_words() {
+    assert_eq!(core::mem::size_of::<TextureTemplate>(), 20);
+    let mut slot = TextureTemplate::ZERO;
+    assert_eq!(slot.words([0; 4]), [0; 9]);
     let mut seed = 0x3a71938bu32;
     let mut random = || {
         seed ^= seed << 13;
@@ -74,8 +89,18 @@ fn every_opacity_matches_and_preserves_noncolor_packet_words() {
             let gain = random() as u8;
             let tint = (rgb as u8, (rgb >> 8) as u8, (rgb >> 16) as u8);
             let expected = legacy(template, tint, gain, opacity);
+            // Rebind the same slot each draw, with every command, UV, CLUT and page bit live.
+            slot = TextureTemplate::from_quad(&QuadTextured {
+                color_cmd: template[0],
+                uv0_clut: template[2],
+                uv1_tpage: template[4],
+                uv2: template[6],
+                uv3: template[8],
+            });
+            let packet = slot.words([template[1], template[3], template[5], template[7]]);
+            assert_eq!(packet, template);
             let actual =
-                super::with_material(template, command(0, tint, gain, opacity), opacity, 0x7814);
+                super::with_material(packet, command(0, tint, gain, opacity), opacity, 0x7814);
             assert_eq!(actual, expected);
         }
     }

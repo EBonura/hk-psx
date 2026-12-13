@@ -1,3 +1,16 @@
+## Texture template RAM, 2026-12-13
+
+The renderer retains the command and four texture words of each SDK quad.
+Per-draw positions and packet links still come from the draw and packet arena.
+At 704 texture slots the table uses 14,080 bytes instead of 28,160. In two
+retail ELF-only links on the same cook, the image overflow fell from 109,976
+to 95,768 bytes. The total includes code size and alignment changes.
+
+`tests/test_scenery_color.py` compared 262,144 full nine-word packets across
+all opacity and material flags against the original calculation.
+`tests/test_dev_ram.py` checked the development memory reservation. Both
+passed. Runtime timing and captures still need matching development builds.
+
 ## Walk module residency, 2026-12-13
 
 Walk conditions such as `wait until resident ART_FX timeout 1800` and

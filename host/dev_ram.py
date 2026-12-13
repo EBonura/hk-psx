@@ -48,7 +48,7 @@ HIGH_END = 0x80800000
 # * the scene coverage arena (disc.rs COVERAGE_BUFFER): a validated chunk is copied in by the CPU before anything
 #   reads it; its size is the cook's COVERAGE_ARENA_BYTES (data/scene_coverage_manifest.rs), read at link time;
 # * the texture templates (render.rs TEMPLATES): a CPU table rewritten for every texture at each scene load, whose
-#   power-on zeros are its ZERO; SCENE_TEXTURE_CAPACITY (data/scene_manifest.rs) quads of 40 bytes.
+#   power-on zeros are its ZERO; SCENE_TEXTURE_CAPACITY (data/scene_manifest.rs) entries of 20 bytes.
 # * the alpha scissor cache (render.rs SCISSOR_CACHE): a CPU table whose power-on zeros are Entry::EMPTY (count
 #   UNPREPARED), invalidated at every scene change including the first; SCENE_DRAW_CAPACITY entries of 40 bytes.
 # * the dev tree tables (enemies.rs walker_trees `TREES`, the Walker and critter family trees a dev build runs): every
@@ -83,12 +83,12 @@ def coverage_bytes(root=None):
 
 
 TEMPLATES_SYMBOL = 'HK_RENDER_TEMPLATES'
-# render.rs asserts size_of::<QuadTextured>() == 40.
-TEMPLATE_BYTES = 40
+# render.rs asserts size_of::<TextureTemplate>() == 20.
+TEMPLATE_BYTES = 20
 
 
 def template_bytes(root=None):
-    """render.rs TEMPLATES: SCENE_TEXTURE_CAPACITY quads (0 before the cook has written its manifest)."""
+    """render.rs TEMPLATES: SCENE_TEXTURE_CAPACITY entries (0 before the cook has written its manifest)."""
     import re
     from pathlib import Path
     path = Path(root or Path(__file__).resolve().parents[1]) / 'data' / 'scene_manifest.rs'

@@ -97,6 +97,8 @@ class DevRam(unittest.TestCase):
         manifest = (ROOT / 'data/scene_manifest.rs').read_text()
         textures = int(re.search(r'pub const SCENE_TEXTURE_CAPACITY:\s*usize\s*=\s*(\d+);', manifest)[1])
         self.assertEqual(sizes['HK_RENDER_COVERS'], textures * 20)
+        self.assertIn(f'size_of::<TextureTemplate>() == {dev_ram.TEMPLATE_BYTES}', render)
+        self.assertEqual(sizes['HK_RENDER_TEMPLATES'], textures * 20)
         draws = int(re.search(r'pub const SCENE_DRAW_CAPACITY:\s*usize\s*=\s*(\d+);', manifest)[1])
         self.assertEqual(sizes['HK_RENDER_DRAW_RECORDS'], draws * 4)
         self.assertEqual(sizes['HK_RENDER_TILE_DRAWS'], draws * 4)

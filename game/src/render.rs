@@ -27,6 +27,9 @@ mod occluder_snapshot;
 mod opaque_groups;
 #[path = "scenery_color.rs"]
 mod scenery_color;
+#[path = "texture_template.rs"]
+mod texture_template;
+use texture_template::TextureTemplate;
 #[path = "tile_coverage.rs"]
 mod tile_coverage;
 #[path = "tile_events.rs"]
@@ -37,7 +40,7 @@ use draw_visibility::DRAW_ENABLED;
 pub use draw_visibility::{reset_visibility, set_gain, set_opacity, set_visible};
 /// A zero-initialised CPU-only buffer that a dev 8 MiB build (host/dev_ram.py high_buffers) links at an absolute
 /// address above 2 MiB instead of `.bss`: the static, or in that build an `extern` of the same type, and an accessor.
-/// The accessor is a resident call in a dev build for the reason `templates` gives. Only buffers whose all-zero
+/// The accessor is a resident call in a dev build so module relocations stay in bounds. Only buffers whose all-zero
 /// power-on state is their initial value, which the CPU fills before reading and no DMA channel touches.
 macro_rules! dev_high {
     ($name:ident, $sym:literal, $ty:ty, $init:expr, $get:ident) => {
@@ -126,18 +129,6 @@ const BLACK_AVERAGE: u8 = 4;
 const SCISSOR_CANDIDATE: u8 = 8;
 const EMPTY_TEXTURE: u8 = 16;
 const SOLID_BLACK: u8 = 32;
-const ZERO: QuadTextured = QuadTextured {
-    tag: 0,
-    color_cmd: 0,
-    v0: 0,
-    uv0_clut: 0,
-    v1: 0,
-    uv1_tpage: 0,
-    v2: 0,
-    uv2: 0,
-    v3: 0,
-    uv3: 0,
-};
 /// One scenery draw exactly as the view cooks it (hk_format `Room::draw`, 44
 /// bytes, little-endian): read in place from the resident scene bank, which
 /// stays unchanged until `release_scene`. Only the mutable state lives here:
@@ -174,32 +165,15 @@ impl Draw {
 }
 static mut DRAW_BOUNDS: [u8; MAX_DRAWS] = [0; MAX_DRAWS];
 const MAX_TEXTURES: usize = crate::disc::SCENE_TEXTURE_CAPACITY;
-#[cfg(not(feature = "dev-ram-8m"))]
-static mut TEMPLATES: [QuadTextured; MAX_TEXTURES] = [const { ZERO }; MAX_TEXTURES];
-// A dev 8 MiB build (host/dev_ram.py high_buffers) links the texture templates at an absolute address above 2 MiB:
-// a CPU-only table, all zero at power-on as ZERO is, and rewritten for every texture at each scene load.
-#[cfg(feature = "dev-ram-8m")]
-unsafe extern "C" {
-    #[link_name = "HK_RENDER_TEMPLATES"]
-    static mut TEMPLATES: [QuadTextured; MAX_TEXTURES];
-}
-/// The texture templates. In a dev 8 MiB build they sit at an absolute address above 2 MiB, which module code may not
-/// name (the shared publisher bounds every module relocation by a section), so code inlined into a module reaches them
-/// through this resident call there; a retail build reads the static directly.
-#[cfg(feature = "dev-ram-8m")]
-#[inline(never)]
-fn templates() -> &'static mut [QuadTextured; MAX_TEXTURES] {
-    // SAFETY: single-threaded guest; the linker gives HK_RENDER_TEMPLATES its own range (host/dev_ram.py).
-    unsafe { &mut *(&raw mut TEMPLATES) }
-}
-#[cfg(not(feature = "dev-ram-8m"))]
-#[inline(always)]
-fn templates() -> &'static mut [QuadTextured; MAX_TEXTURES] {
-    // SAFETY: single-threaded guest.
-    unsafe { &mut *(&raw mut TEMPLATES) }
-}
-// host/dev_ram.py sizes the dev-high templates as SCENE_TEXTURE_CAPACITY x 40.
-const _: () = assert!(core::mem::size_of::<QuadTextured>() == 40);
+// Every scene load rewrites all bound templates. Streamed textures are rebound before drawing.
+dev_high!(
+    TEMPLATES,
+    "HK_RENDER_TEMPLATES",
+    [TextureTemplate; MAX_TEXTURES],
+    [TextureTemplate::ZERO; MAX_TEXTURES],
+    templates
+);
+const _: () = assert!(core::mem::size_of::<TextureTemplate>() == 20);
 // And the other dev-high buffers: covers SCENE_TEXTURE_CAPACITY x 20, the pool info GROUP_POOL_CAPACITY x 2, the
 // tile events and the secondary scissor cache at their fixed sizes.
 const _: () = assert!(core::mem::size_of::<tile_events::Events<MAX_DRAWS>>() == 5896);
@@ -478,7 +452,7 @@ unsafe extern "C" {
     #[link_name = "HK_SCISSOR_CACHE"]
     static mut SCISSOR_CACHE: [alpha_scissor_cache::Entry; MAX_DRAWS];
 }
-/// The per-draw scissor cache; a resident call in a dev 8 MiB build for the reason `templates` gives.
+/// The per-draw scissor cache uses a resident accessor in a dev build, like `dev_high!`.
 #[cfg(feature = "dev-ram-8m")]
 #[inline(never)]
 fn scissor_cache() -> &'static mut [alpha_scissor_cache::Entry; MAX_DRAWS] {
@@ -682,7 +656,7 @@ pub fn init(
                 }
                 if t.is_streamed() {
                     STREAMED[i / 32] |= 1 << (i % 32);
-                    templates()[i] = ZERO;
+                    templates()[i] = TextureTemplate::ZERO;
                 } else {
                     let page = crate::disc::scene_page_base(bank) + t.page as usize;
                     let (x, y) = hk_cache::residency::page_xy(page);
@@ -1345,7 +1319,7 @@ fn tile_visibility(input: &Pieces, out: &mut Pieces, rank: u16, core_packets: us
         removed
     }
 }
-fn template(t: Texture, tp: TexturePage, u: u16, v: u16) -> QuadTextured {
+fn template(t: Texture, tp: TexturePage, u: u16, v: u16) -> TextureTemplate {
     let palette = crate::disc::scene_palette_base(unsafe { ACTIVE_BANK }) + t.palette as usize;
     let (x, y) = hk_cache::residency::clut_xy(
         palette / hk_cache::residency::CLUTS,
@@ -1358,7 +1332,7 @@ fn template(t: Texture, tp: TexturePage, u: u16, v: u16) -> QuadTextured {
         (u as u8, (v + t.height - 1) as u8),
         ((u + t.width - 1) as u8, (v + t.height - 1) as u8),
     ];
-    QuadTextured::with_material(
+    TextureTemplate::from_quad(&QuadTextured::with_material(
         [(0, 0); 4],
         uv,
         gpu::material::TextureMaterial::blended(
@@ -1367,7 +1341,7 @@ fn template(t: Texture, tp: TexturePage, u: u16, v: u16) -> QuadTextured {
             (128, 128, 128),
             gpu::material::BlendMode::Add,
         ),
-    )
+    ))
 }
 /// Supply all animation textures this frame will reference (Knight + nail).
 /// Prepare before framebuffer clear; texture uploads never follow draw packets.
@@ -1719,7 +1693,7 @@ pub fn resident_quad_flash(template: &QuadTextured, verts: [(i16, i16); 4], tint
         ) {
             return;
         }
-        let mut words = quad_words(template, verts, tint, None, 128);
+        let mut words = quad_words(&TextureTemplate::from_quad(template), verts, tint, None, 128);
         words[0] |= 1 << 25;
         words[2] = (words[2] & 0xffff)
             | ((Clut::new(FLASH_CLUT_X, FLASH_CLUT_Y).uv_word() as u32) << 16);
@@ -2057,7 +2031,7 @@ fn draw_scenery_xy(draw: usize, xy: [i32; 8], camera: (i32, i32)) -> u32 {
 /// hidden by an occluder, because it is drawn after them all.
 pub fn hud_quad(template: &QuadTextured, verts: [(i16, i16); 4], tint: (u8, u8, u8)) {
     unsafe {
-        push_plain(quad_words(template, verts, tint, None, 128));
+        push_plain(quad_words(&TextureTemplate::from_quad(template), verts, tint, None, 128));
     }
 }
 // Keep the resident counter address out of cold renderer-loop scheduling.
@@ -2081,7 +2055,7 @@ pub fn resident_quad_tinted(template: &QuadTextured, verts: [(i16, i16); 4], tin
             record_dynamic_hidden_quad();
             return;
         }
-        push_plain(quad_words(template, verts, tint, None, 128));
+        push_plain(quad_words(&TextureTemplate::from_quad(template), verts, tint, None, 128));
     }
 }
 /// The selected texture has baked source/lifetime alpha coverage0,1/2,1.
@@ -2109,26 +2083,17 @@ pub fn texture_material_alpha(id: usize, verts: [(i16, i16); 4], tint: (u8, u8, 
     }
 }
 fn quad_words(
-    t: &QuadTextured,
+    t: &TextureTemplate,
     v: [(i16, i16); 4],
     tint: (u8, u8, u8),
     uv: Option<[(u8, u8); 4]>,
     opacity: u16,
 ) -> [u32; 9] {
-    let mut words = [
-        (t.color_cmd & 0xff00_0000)
-            | tint.0 as u32
-            | ((tint.1 as u32) << 8)
-            | ((tint.2 as u32) << 16),
-        vertex(v[0]),
-        t.uv0_clut,
-        vertex(v[1]),
-        t.uv1_tpage,
-        vertex(v[2]),
-        t.uv2,
-        vertex(v[3]),
-        t.uv3,
-    ];
+    let mut words = t.words(v.map(vertex));
+    words[0] = (t.color_cmd & 0xff00_0000)
+        | tint.0 as u32
+        | ((tint.1 as u32) << 8)
+        | ((tint.2 as u32) << 16);
     if let Some(uv) = uv {
         for i in 0..4 {
             words[2 + i * 2] =
@@ -2157,7 +2122,7 @@ fn quad_words(
     }
     words
 }
-fn uv_rect(t: &QuadTextured) -> UvRect {
+fn uv_rect(t: &TextureTemplate) -> UvRect {
     let u = (t.uv0_clut & 255) as u16;
     let v = ((t.uv0_clut >> 8) & 255) as u16;
     UvRect {
@@ -2440,17 +2405,7 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
                 // Cache RGB only: the current template still supplies its
                 // command byte, including animation-template rebinding.
                 let words = scenery_color::with_material(
-                    [
-                        t.color_cmd,
-                        vertex(xy[0]),
-                        t.uv0_clut,
-                        vertex(xy[1]),
-                        t.uv1_tpage,
-                        vertex(xy[2]),
-                        t.uv2,
-                        vertex(xy[3]),
-                        t.uv3,
-                    ],
+                    t.words(xy.map(vertex)),
                     vignette_color(i, DRAW_COLORS[i], opacity),
                     opacity,
                     Clut::new(FADE_CLUT_X, FADE_CLUT_Y).uv_word() as u32,
@@ -2804,7 +2759,7 @@ pub static mut HK_REPAIR_OCCLUSION_QUADS: u32 = 0;
 pub static mut HK_REPAIR_OCCLUSION_SAVED_PIXELS: u32 = 0;
 #[inline(never)]
 fn repair(
-    t: &QuadTextured,
+    t: &TextureTemplate,
     v: [(i32, i32); 4],
     uv: UvRect,
     tint: (u8, u8, u8),
