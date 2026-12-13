@@ -14,5 +14,7 @@ fight 3
 walk 21.0
 fight 3
 walk 12.0
-include false-knight-round.walk times 2000
+rounds false-knight 2000
+include false-knight-round.walk
+end
 wait until HK_FK_DEATHS ge 1 timeout 3600                    # his death sequence plays out

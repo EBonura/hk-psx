@@ -30,6 +30,7 @@
 //!                                        is one round of reactions in a loop instead of N copies. No probe, check, card or reboot inside
 //! def        NAME EXPRESSION             name an expression; `$NAME` stands for it in later lines
 //! hold       BUTTONS for N               hold for N ticks
+//! rounds     NAME N ... end              issue the same block N times, preserving every hold and wait, even after victory
 //! repeat     N press BUTTONS [for H] [rest R]
 //! probe      NAME WORD [WORD...]         checkpoint that reports each word (never passes; hk-walkplan room reads its log lines)
 //! show       NAME WORD [WORD...]         checkpoint that records each word and passes (XFAIL: the value is in the report page)
@@ -433,9 +434,14 @@ pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<Strin
     let mut sync = start == StartSync::Poll;
     let mut lockstep_wanted = true;
     let mut body = String::new();
-    // Blocks of the loops written so far (top level of the journey), and the loops still open: (name, until, max, timeout, outer body).
+    // One body per named block, even when the script calls it thousands of times.
+    enum Run {
+        Guard(Cond),
+        Until(Cond, u64, u64),
+        Rounds(u32),
+    }
     let mut blocks = String::new();
-    let mut open: Vec<(String, Cond, u64, u64, String, String)> = Vec::new();
+    let mut open: Vec<(String, Run, String, String)> = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let located = |e: String| format!("line {}: {e}", index + 1);
         let (code, comment) = match line.split_once('#') {
@@ -674,16 +680,22 @@ pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<Strin
                     return Err(located(USAGE.into()));
                 };
                 let cond = parse_cond(cond, &words).map_err(located)?;
-                open.push((loop_name.to_string(), cond, *max, *timeout, std::mem::take(&mut body), label.to_string()));
+                open.push((loop_name.to_string(), Run::Until(cond, *max, *timeout), std::mem::take(&mut body), label.to_string()));
             }
             "if" => {
                 let cond = parse_cond(rest, &words).map_err(located)?;
-                // `max` 0 marks a guard: a loop always has at least one pass.
-                open.push((format!("if-{}", index + 1), cond, 0, 0, std::mem::take(&mut body), label.to_string()));
+                open.push((format!("if-{}", index + 1), Run::Guard(cond), std::mem::take(&mut body), label.to_string()));
+            }
+            "rounds" => {
+                const USAGE: &str = "rounds NAME N (1..=100000)";
+                let [name, count] = rest else { return Err(located(USAGE.into())) };
+                let count = count.parse::<u32>().ok().filter(|n| (1..=100_000).contains(n))
+                    .ok_or_else(|| located(USAGE.into()))?;
+                open.push((name.to_string(), Run::Rounds(count), std::mem::take(&mut body), label.to_string()));
             }
             "end" => {
-                let (loop_name, cond, max, timeout, outer, loop_label) =
-                    open.pop().ok_or(located("`end` without `loop` or `if`".into()))?;
+                let (loop_name, run, outer, loop_label) =
+                    open.pop().ok_or(located("end without loop, if or rounds".into()))?;
                 let inner = std::mem::replace(&mut body, outer);
                 if inner.contains("checkpoint") || inner.contains("[step.card]") {
                     return Err(located(format!("loop {loop_name}: a loop body holds no probe, check, card or reboot")));
@@ -691,12 +703,19 @@ pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<Strin
                 // The body's steps are the block's: `[[step]]` and `[step.X]` become `[[block.step]]` and `[block.step.X]`.
                 let _ = writeln!(blocks, "\n[[block]]\nname = \"{}\"", escape(&loop_name));
                 blocks.push_str(&inner.replace("[[step]]", "[[block.step]]").replace("[step.", "[block.step."));
-                let _ = writeln!(body, "\n[[step]]\nlabel = \"{}\"\nblock = \"{}\"", escape(&loop_label), escape(&loop_name));
-                if max == 0 {
-                    write_cond(&mut body, "step.when", &cond, None);
-                } else {
-                    let _ = writeln!(body, "max_iter = {max}\ntimeout = {timeout}");
-                    write_cond(&mut body, "step.until", &cond, None);
+                let call = format!("\n[[step]]\nlabel = \"{}\"\nblock = \"{}\"\n", escape(&loop_label), escape(&loop_name));
+                body.push_str(&call);
+                match run {
+                    Run::Guard(cond) => write_cond(&mut body, "step.when", &cond, None),
+                    Run::Until(cond, max, timeout) => {
+                        let _ = writeln!(body, "max_iter = {max}\ntimeout = {timeout}");
+                        write_cond(&mut body, "step.until", &cond, None);
+                    }
+                    Run::Rounds(count) => {
+                        for _ in 1..count {
+                            body.push_str(&call);
+                        }
+                    }
                 }
             }
             other => return Err(located(format!("unknown directive `{other}`"))),
@@ -1033,7 +1052,7 @@ pub fn macros(text: &str) -> Result<String> {
                     }
                 }
             }
-            Some(&"if") => depth += 1,
+            Some(&("if" | "rounds")) => depth += 1,
             Some(&"end") => {
                 if guards.last().is_some_and(|(d, _)| *d == depth) {
                     let (_, guard) = guards.pop().unwrap_or_default();
@@ -1814,6 +1833,19 @@ mod tests {
         std::fs::write(dir.join("main.walk"), "name t\ninclude round.walk times 4\n").unwrap();
         let text = expand(&dir.join("main.walk")).unwrap();
         assert_eq!(text.matches("wait 3").count(), 4);
+    }
+
+    #[test]
+    fn fixed_rounds_share_one_body_and_preserve_every_call() {
+        let toml = compile_text("name t\nrounds phase 2000\nhold left for 2\nwait 3\nend\nwait 4\n").unwrap();
+        assert_eq!(toml.matches("[[block.step]]").count(), 2);
+        assert_eq!(toml.matches("block = \"phase\"").count(), 2000);
+        assert_eq!(toml.matches("[[step]]").count(), 2001);
+        assert!(!toml.contains("max_iter"));
+        for count in ["0", "-1", "abc", "100001"] {
+            assert!(compile_text(&format!("name t\nrounds phase {count}\nwait 2\nend\n")).is_err());
+        }
+        assert!(compile_text("name t\nrounds phase 2\nprobe p x\nend\n").is_err());
     }
 
     #[test]
