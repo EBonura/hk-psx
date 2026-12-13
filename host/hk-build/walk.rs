@@ -421,6 +421,39 @@ pub fn compile(text: &str, setup: &Setup) -> Result<String> {
     compile_from(text, setup, StartSync::from_env())
 }
 
+/// The same reaction can occur at thousands of different hops. Keep the
+/// label at each call site and share only byte-identical compiled actions.
+/// The first use stays inline, so unique actions never add a gate block.
+#[derive(Default)]
+struct Reactions {
+    seen: BTreeMap<String, Option<usize>>,
+    count: usize,
+    blocks: String,
+}
+
+impl Reactions {
+    fn share(&mut self, body: &mut String, start: usize) {
+        let action = &body[start..];
+        if action.len() < 256 {
+            return;
+        }
+
+        let Some(slot) = self.seen.get_mut(action) else {
+            self.seen.insert(action.to_string(), None);
+            return;
+        };
+        let id = *slot.get_or_insert_with(|| {
+            let next = self.count;
+            self.count += 1;
+            let _ = writeln!(self.blocks, "\n[[block]]\nname = \"walk-shared-{next}\"\n\n[[block.step]]");
+            self.blocks.push_str(&action.replace("[step.", "[block.step."));
+            next
+        });
+        body.truncate(start);
+        let _ = writeln!(body, "block = \"walk-shared-{id}\"");
+    }
+}
+
 /// Compile a walk script whose steps start in `start` sync (the `sync` directive changes it per script).
 pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<String> {
     let text = macros(text)?;
@@ -441,6 +474,9 @@ pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<Strin
         Rounds(u32),
     }
     let mut blocks = String::new();
+    let mut reactions = Reactions::default();
+    // Reserve the generated prefix only in scripts that do not already use it.
+    let share = !text.contains("walk-shared-");
     let mut open: Vec<(String, Run, String, String)> = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let located = |e: String| format!("line {}: {e}", index + 1);
@@ -521,6 +557,7 @@ pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<Strin
             },
             "wait" => {
                 step(&mut body);
+                let action = body.len();
                 if sync {
                     body.push_str("sync = \"poll\"\n");
                 }
@@ -548,6 +585,10 @@ pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<Strin
                     }
                     _ => return Err(located("wait N | wait until COND".into())),
                 }
+                // Gate allows eight levels of nesting, including the new call.
+                if share && open.len() < 8 {
+                    reactions.share(&mut body, action);
+                }
             }
             "hold" => {
                 let [pad, tail @ ..] = rest else {
@@ -555,6 +596,7 @@ pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<Strin
                 };
                 let pad = with_ask(buttons(pad).map_err(located)?, lockstep);
                 step(&mut body);
+                let action = body.len();
                 if sync {
                     body.push_str("sync = \"poll\"\n");
                 }
@@ -574,6 +616,10 @@ pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<Strin
                         let _ = writeln!(body, "press = [{pad}]\nhold = {ticks}");
                     }
                     _ => return Err(located("hold BUTTONS until COND | for N".into())),
+                }
+                // Gate allows eight levels of nesting, including the new call.
+                if share && open.len() < 8 {
+                    reactions.share(&mut body, action);
                 }
             }
             "press" | "repeat" => {
@@ -737,6 +783,7 @@ pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<Strin
     if let Some((path, sha)) = card {
         let _ = writeln!(toml, "card_fixture = {{ path = \"{}\", sha256 = \"{sha}\" }}", path.display());
     }
+    toml.push_str(&reactions.blocks);
     toml.push_str(&blocks);
     toml.push_str(&body);
     Ok(toml)
@@ -926,6 +973,10 @@ fn definitions(text: &str) -> Result<String> {
         }
     }
     let standing: Vec<String> = defs.iter().map(|(name, _)| name.clone()).collect();
+    let replacements = |defs: &[(String, String)]| {
+        defs.iter().map(|(name, body)| (format!("${name}"), format!("({body})"))).collect::<Vec<_>>()
+    };
+    let mut subs = replacements(&defs);
     let mut out = String::new();
     for (index, line) in text.lines().enumerate() {
         let code = line.split('#').next().unwrap_or("").trim();
@@ -950,17 +1001,21 @@ fn definitions(text: &str) -> Result<String> {
             if !defs.iter().any(|(n, _)| n == name) {
                 defs.push((name.to_string(), body));
                 defs.sort_by_key(|(n, _)| std::cmp::Reverse(n.len()));
+                subs = replacements(&defs);
             }
             out.push('\n');
             continue;
         }
-        let mut line = line.to_string();
-        if line.contains('$') {
-            for (name, body) in &defs {
-                line = line.replace(&format!("${name}"), &format!("({body})"));
+        let mut expanded = std::borrow::Cow::Borrowed(line);
+        for (token, value) in &subs {
+            if !expanded.contains('$') {
+                break;
+            }
+            if expanded.contains(token) {
+                expanded = std::borrow::Cow::Owned(expanded.replace(token, value));
             }
         }
-        out.push_str(&line);
+        out.push_str(&expanded);
         out.push('\n');
     }
     Ok(out)
@@ -1833,6 +1888,26 @@ mod tests {
         std::fs::write(dir.join("main.walk"), "name t\ninclude round.walk times 4\n").unwrap();
         let text = expand(&dir.join("main.walk")).unwrap();
         assert_eq!(text.matches("wait 3").count(), 4);
+    }
+
+    #[test]
+    fn repeated_reactions_keep_labels_and_separate_pads_and_timing() {
+        let expr = ["u32(HK_X) == 1"; 24].join(" || ");
+        let action = |pad, timeout, label| format!("hold {pad} until expr {expr} timeout {timeout} # {label}\n");
+        let mut text = String::from("name test\n");
+        for pad in ["left", "right"] {
+            for label in ["first", "second", "third"] {
+                text.push_str(&action(pad, 90, label));
+            }
+        }
+        text.push_str(&action("left", 91, "different"));
+        let toml = compile_text(&text).unwrap();
+        assert_eq!(toml.matches("[[block]]").count(), 2);
+        for id in 0..2 {
+            assert_eq!(toml.matches(&format!("block = \"walk-shared-{id}\"")).count(), 2);
+        }
+        assert_eq!(toml.matches("label = \"third\"").count(), 2);
+        assert_eq!(toml.matches("timeout = 91").count(), 1);
     }
 
     #[test]
