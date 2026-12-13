@@ -254,7 +254,7 @@ fn push_plain(words: [u32; 9]) {
 unsafe fn fits(n: usize, words: usize) -> bool {
     unsafe { USED + n <= CAP && n * words <= NEXT }
 }
-/// `Packet::write_scissored_all` below `NEXT`, reversed: each piece is SCISSORED_WORDS long, so the
+/// Write directly below `NEXT` in reverse order. Each piece is SCISSORED_WORDS long, so the
 /// pieces sit back to back as an array of packets, the first piece highest (newest first, as the
 /// link reads them).
 #[inline(always)]
@@ -269,8 +269,7 @@ unsafe fn push_scissored(quad: [u32; 9], rects: &[[i16; 4]]) {
             (&raw mut ARENA).cast::<u32>().add(at).cast::<Packet>(),
             n,
         );
-        Packet::write_scissored_all(out, quad, rects, FRAMEBUFFER_Y);
-        out.reverse();
+        Packet::write_scissored_reversed(out, quad, rects, FRAMEBUFFER_Y);
         USED += n;
         NEXT = at;
     }

@@ -79,13 +79,13 @@ impl Packet {
         self.words[11] = gp0::draw_area_top_left_in_range(0, framebuffer_y as u32);
         self.words[12] = gp0::draw_area_bottom_right_in_range(319, framebuffer_y as u32 + 239);
     }
-    /// `write_scissored` for each of `rects` into the packets from `out[0]`, one packet a rect, the
+    /// Write the first rect at the high end of the used slice, in DMA arena order. Make the
     /// frame's checks made once: the scenery partitions (occlusion holes, tile runs, alpha scissors)
     /// write many pieces of one quad, and per-piece checks and reloads were a measurable share of
     /// `scenery_range` (Fungus1_31, 12-05). Each rect is still checked in a debug build; the
     /// partitions only ever subtract from a rect already clipped to the screen.
     #[inline(always)]
-    pub fn write_scissored_all(out: &mut [Packet], quad: [u32; 9], rects: &[[i16; 4]], framebuffer_y: u16) {
+    pub fn write_scissored_reversed(out: &mut [Packet], quad: [u32; 9], rects: &[[i16; 4]], framebuffer_y: u16) {
         assert!(framebuffer_y == 0 || framebuffer_y == 240);
         let out = &mut out[..rects.len()];
         let y = framebuffer_y as u32;
@@ -93,7 +93,7 @@ impl Packet {
             gp0::draw_area_top_left_in_range(0, y),
             gp0::draw_area_bottom_right_in_range(319, y + 239),
         ];
-        for (p, &[left, top, right, bottom]) in out.iter_mut().zip(rects) {
+        for (p, &[left, top, right, bottom]) in out.iter_mut().rev().zip(rects) {
             debug_assert!(
                 left >= 0 && top >= 0 && left < right && top < bottom && right <= 320 && bottom <= 240
             );
@@ -113,17 +113,22 @@ impl Packet {
 mod tests {
     use super::*;
     #[test]
-    fn write_scissored_all_matches_write_scissored() {
+    fn dma_order_matches_forward_writes_then_reverse() {
         let quad = [0x2e80_8080, 1, 2, 3, 4, 5, 6, 7, 8];
-        let rects = [[3, 7, 103, 207], [0, 0, 320, 240], [10, 20, 11, 21]];
+        let rects: [[i16; 4]; 32] = core::array::from_fn(|i| {
+            let i = i as i16;
+            [i, i, 320 - i, 240 - i]
+        });
         for y in [0, 240] {
-            let mut all = [Packet::ZERO; 4];
-            Packet::write_scissored_all(&mut all, quad, &rects, y);
-            for (k, r) in rects.iter().enumerate() {
-                let one = Packet::scissored(quad, *r, y);
-                assert_eq!((all[k].tag, all[k].words), (one.tag, one.words));
+            for n in 0..=rects.len() {
+                let mut all = [Packet::ZERO; 33];
+                Packet::write_scissored_reversed(&mut all, quad, &rects[..n], y);
+                for (p, r) in all.iter().zip(rects[..n].iter().rev()) {
+                    let one = Packet::scissored(quad, *r, y);
+                    assert_eq!((p.tag, p.words), (one.tag, one.words));
+                }
+                assert!(all[n..].iter().all(|p| p.tag == 0 && p.words == [0; 13]));
             }
-            assert_eq!(all[3].tag, 0);
         }
     }
     #[test]

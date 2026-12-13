@@ -169,12 +169,12 @@ pub fn subtract_many(pieces: &mut Pieces, holes: &[[i16; 4]]) -> i32 {
             break;
         }
         ranked[best].0 = 0;
-        // Later holes may overlap pixels already removed by an earlier one.
-        let gain = pieces
-            .as_slice()
-            .iter()
-            .map(|p| overlap(p, &holes[k]))
-            .sum::<i32>();
+        // Until a cut succeeds, the ranking pass measured this exact partition.
+        let gain = if saved == 0 {
+            score
+        } else {
+            pieces.as_slice().iter().map(|p| overlap(p, &holes[k])).sum::<i32>()
+        };
         if gain < MIN_SAVED_PIXELS {
             continue;
         }
