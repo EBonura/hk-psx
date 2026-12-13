@@ -25,7 +25,10 @@
 //! Usage (from the repository root):
 //!   cargo run --release --manifest-path tools/parity-census/Cargo.toml -- \
 //!       --world-import .hkpsx/world-import --out .hkpsx/parity-census.json \
-//!       [--extra .hkpsx/props-provenance.json ...]
+//!       [--cook-reports .hkpsx] [--activation .hkpsx/activation-gates.json]
+//!       [--extra path/to/other.json ...]
+//! The report records missing geometry and activation inputs. A system reference
+//! identifies its owner only. Actual rendering still requires a gameplay check.
 use flate2::read::GzDecoder;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -304,6 +307,29 @@ fn f(v: &Value) -> f64 {
     v.as_f64().unwrap_or(0.0)
 }
 
+// Only include reports produced by specific runtime content systems. A broad
+// import catalog would claim every original object as a port reference.
+const COOK_REPORTS: &[&str] = &[
+    "props-provenance",
+    "pickups",
+    "geo-provenance",
+    "lifeblood-provenance",
+    "npc-lines",
+    "shop-table",
+    "drips",
+    "battle-gates",
+    "great-door",
+    "cornifer",
+    "grubfather",
+    "shaman",
+    "salubra",
+    "lift",
+    "soul-totems",
+    "sly",
+    "stag",
+    "toll",
+];
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let mut world = PathBuf::from(".hkpsx/world-import");
@@ -320,6 +346,14 @@ fn main() {
             "--regions-dir" => regions_dir = v.into(),
             "--out" => out = v.into(),
             "--extra" => extras.push(PathBuf::from(v)),
+            "--cook-reports" => {
+                let dir = PathBuf::from(v);
+                extras.extend(
+                    COOK_REPORTS
+                        .iter()
+                        .map(|name| dir.join(format!("{name}.json"))),
+                );
+            }
             "--activation" => activation = Some(v.into()),
             _ => panic!("unknown flag {a}"),
         }
@@ -425,9 +459,14 @@ fn main() {
     }
 
     let mut report_scenes = Vec::new();
+    let mut missing_geometry = BTreeSet::new();
+    let mut unknown_activation = BTreeSet::new();
     // family key -> aggregate
     let mut families: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
     for (scene_name, scene_file) in &scenes {
+        if !gates["scenes"][scene_name.as_str()].is_object() {
+            unknown_activation.insert(scene_name);
+        }
         let empty = Cooked::default();
         let c = cooked.get(scene_name).unwrap_or(&empty);
         let mut removed: HashMap<String, String> = HashMap::new();
@@ -466,6 +505,7 @@ fn main() {
         for file in &files {
             let gpath = world.join(file).join("geometry.json.gz");
             if !gpath.is_file() {
+                missing_geometry.insert(file.clone());
                 continue;
             }
             let geo = read_json(&gpath);
@@ -676,6 +716,12 @@ fn main() {
     }
     let report = json!({
         "format": "HKPARITY01",
+        "inputs": {
+            "reports": extras,
+            "activation": activation,
+            "scenes_without_activation": unknown_activation,
+            "files_without_geometry": missing_geometry,
+        },
         "texture_headroom": headroom,
         "refused_pickups": meta.get("refused_pickups"),
         "camera": {"focal": focal, "cam_z": CAM_Z},
