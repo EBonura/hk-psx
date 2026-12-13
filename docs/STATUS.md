@@ -1,3 +1,15 @@
+## 2026-12-13 · Count late Shade art only when needed
+
+Both texture preparation and drawing asked for the Shade package every
+frame. An absent Shade outside its scene counted as late art. They now
+check for a live Shade, a Shadow Ball or a Cast Ring before the lookup.
+A missing package still counts whenever one of the three needs it.
+
+The Shade and look-pose host suites pass. On the local 2 MiB diagnostic
+image, boot through first movement reported 0 late requests instead of 507.
+The same 22 checks passed, ending at the same position one tick later.
+The separate GPU interrupt conformance finding remains open.
+
 ## 2026-12-13 · Verify staged scene audio against the guest
 
 A mixed cook passed the existing per-file SHA-256 checks. The scene 6 bank

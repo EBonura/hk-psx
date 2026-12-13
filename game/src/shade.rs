@@ -453,12 +453,14 @@ impl World {
             }),
         ]
     }
+    // A missing package counts as late art. Only look it up for a live Shade
+    // or one of its effects, which can outlast the Shade.
+    fn art_ready(&self) -> bool {
+        self.active_here() && data().is_some()
+    }
     /// Append this frame's animation key, as the actors do.
     pub fn append_needed(&self, needed: &mut [u16], len: &mut usize) {
-        // Not in the pool (a read failed or is still due): nothing to upload.
-        // Asked only when a Shade is live, so a miss counts as late art
-        // (modules::HK_MODULE_ART_LATE) and a frame without one does not.
-        if data().is_none() {
+        if !self.art_ready() {
             return;
         }
         let mut push = |index: usize| {
@@ -581,7 +583,7 @@ mod presentation {
     impl World {
         #[inline(never)]
         pub fn draw(&self, camera: (i32, i32)) -> u32 {
-            if data().is_none() {
+            if !self.art_ready() {
                 return 0;
             }
             let mut drawn = 0;
@@ -666,8 +668,13 @@ mod tests {
         w.record_death(3, [ONE, 2 * ONE], 10, 41);
         w.enter_scene(4, Spells::default());
         assert!(!w.present_here());
+        assert!(!w.art_ready(), "an absent Shade needs no art");
         w.enter_scene(3, Spells::default());
         assert!(w.present_here());
+        assert!(w.art_ready());
+        w.live = None;
+        w.ring = Some(Ring { position: [0, 0], facing: 1, age: 0 });
+        assert!(w.art_ready(), "a ring alone needs art");
     }
     #[test]
     fn every_clip_index_resolves_to_a_cooked_frame() {
@@ -735,6 +742,8 @@ mod tests {
         assert_eq!(ball.facing, if 10 * ONE > shade_x { 1 } else { -1 });
         // The ball is the Shade's own object: the Shade's death does not take it.
         w.live = None;
+        w.ring = None;
+        assert!(w.art_ready(), "a ball alone needs art");
         let at = ball.position();
         let near = at[0] + 3 * ONE * ball.facing;
         let body = [near - ONE / 4, at[1] - ONE / 2, near + ONE / 4, at[1] + ONE / 2];
