@@ -1,3 +1,19 @@
+## Particle contact code, 2026-12-13
+
+Break particles share one slice-based contact loop. Even rooms with more
+than 128 terrain edges now filter the first 128 once per tick. Each pending
+particle visits that prefix and streams the remaining edges in order. The
+existing scratch space and the 32-edge polling interval are unchanged.
+
+`cargo test --locked --offline --manifest-path shared/hk-sim/Cargo.toml --test particles`
+passed all 34 tests, including 650-tick comparisons with reference physics
+for contacts on both sides of the scratch boundary. The retail ELF-only
+link on the existing cook with intro and Hornet still fails. Text fell
+832 bytes and the overflow fell from 84,520 to 83,752 bytes after alignment.
+The map passed the guest symbol gate. No playable disc was built. Check pad
+service and frame times during debris bursts in Crossroads_10, Fungus1_07
+and Fungus1_03 when a matching runtime is available.
+
 ## Alpha cover RAM, 2026-12-13
 
 The renderer borrows each static texture's 20-byte alpha cover from the

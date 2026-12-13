@@ -880,9 +880,9 @@ fn spawn_specs_with_bases(
 fn ordered(p: [i32; 2]) -> [i32; 2] {
     [p[0].min(p[1]), p[0].max(p[1])]
 }
-/// Non-empty edges are decoded once per tick into this bounded scratch; the
+/// Cache the first 128 edges after filtering against all particle sweeps. The
 /// callback returns 16 bytes through memory and a burst visits ~10k edges per
-/// tick. Larger future rooms keep the direct callback rather than dropping terrain.
+/// tick. Larger rooms stream only the tail through the same contact loop.
 const EDGE_SCRATCH: usize = 128;
 /// Most simulation ticks one `tick_specs` call may stand for (the input queue's lag bound is 8).
 pub const MAX_STEPS: u32 = 8;
@@ -1055,16 +1055,14 @@ fn tick_specs_with_tracks(
     if pending.iter().fold(0, |bits, &word| bits | word) != 0 {
         let mut scratch = [core::mem::MaybeUninit::<[i32; 4]>::uninit(); EDGE_SCRATCH];
         let mut n = 0;
-        if count <= EDGE_SCRATCH {
-            for i in 0..count {
-                if i & 31 == 0 {
-                    checkpoint();
-                }
-                let e = edge(i);
-                if (e[0] | e[1] | e[2] | e[3]) != 0 && overlaps(&e, &union) {
-                    scratch[n].write(e);
-                    n += 1;
-                }
+        for i in 0..count.min(EDGE_SCRATCH) {
+            if i & 31 == 0 {
+                checkpoint();
+            }
+            let e = edge(i);
+            if (e[0] | e[1] | e[2] | e[3]) != 0 && overlaps(&e, &union) {
+                scratch[n].write(e);
+                n += 1;
             }
         }
         // Only the initialized prefix is exposed.
@@ -1081,23 +1079,17 @@ fn tick_specs_with_tracks(
                 let old = p.position;
                 let (mut next, radius) = unsafe { sweeps[index].assume_init() };
                 let mut normal = [0, 0];
-                if count <= EDGE_SCRATCH {
-                    collide(old, &mut next, &mut normal, radius, edges.iter().copied());
-                } else {
-                    collide(
-                        old,
-                        &mut next,
-                        &mut normal,
-                        radius,
-                        (0..count)
-                            .map(|i| {
-                                if i & 31 == 0 {
-                                    checkpoint();
-                                }
-                                edge(i)
-                            })
-                            .filter(|e| (e[0] | e[1] | e[2] | e[3]) != 0 && overlaps(e, &union)),
-                    );
+                collide(old, &mut next, &mut normal, radius, edges);
+                // Preserve edge order and the normal from any earlier contact.
+                // A one-edge slice keeps a single copy of the contact math.
+                for i in EDGE_SCRATCH..count {
+                    if i & 31 == 0 {
+                        checkpoint();
+                    }
+                    let e = edge(i);
+                    if (e[0] | e[1] | e[2] | e[3]) != 0 && overlaps(&e, &union) {
+                        collide(old, &mut next, &mut normal, radius, core::slice::from_ref(&e));
+                    }
                 }
                 p.position = next;
                 if (normal[0] | normal[1]) != 0 && s.lands() && p.cell == 0 {
@@ -1166,9 +1158,9 @@ fn collide(
     next: &mut [i32; 3],
     normal: &mut [i32; 2],
     radius: i32,
-    edges: impl Iterator<Item = [i32; 4]>,
+    edges: &[[i32; 4]],
 ) {
-    for [x0, y0, x1, y1] in edges {
+    for &[x0, y0, x1, y1] in edges {
         if next[0].max(old[0]) + radius < x0.min(x1)
             || next[0].min(old[0]) - radius > x0.max(x1)
             || next[1].max(old[1]) + radius < y0.min(y1)
@@ -1835,7 +1827,8 @@ mod tests {
         flight_matches_naive(0, false);
     }
     #[test]
-    fn rooms_beyond_edge_scratch_keep_the_direct_callback() {
+    fn rooms_beyond_edge_scratch_cache_the_prefix_and_stream_the_tail() {
+        flight_matches_naive(EDGE_SCRATCH - 3, false);
         flight_matches_naive(EDGE_SCRATCH, false);
     }
     #[test]
@@ -1996,7 +1989,10 @@ mod tests {
                     edges[i]
                 }
             };
+            // Leading empty entries put actual contacts across the scratch
+            // boundary, so dropping the tail cannot pass the reference check.
             let cached = core::array::from_fn::<_, 6, _>(edge);
+            let prefix_reads = core::cell::Cell::new(0);
             let scene = if tick % 53 == 0 { 1 } else { 0 };
             tick_specs_with_tracks(
                 &mut fast,
@@ -2004,17 +2000,23 @@ mod tests {
                 &styles,
                 coverage,
                 edges.len() + padding,
-                |i| if i < cached.len() { cached[i] } else { [0; 4] },
+                |i| {
+                    if i < EDGE_SCRATCH {
+                        prefix_reads.set(prefix_reads.get() + 1);
+                    }
+                    if i < padding { [0; 4] } else { cached[i - padding] }
+                },
                 &tracks,
                 1,
             );
+            assert!(prefix_reads.get() <= EDGE_SCRATCH, "prefix decoded twice at tick {tick}");
             tick_reference(
                 &mut reference,
                 scene,
                 &styles,
                 coverage,
                 edges.len() + padding,
-                edge,
+                |i| if i < padding { [0; 4] } else { edge(i - padding) },
             );
             assert_eq!(
                 format!("{:?}", fast.particles),
