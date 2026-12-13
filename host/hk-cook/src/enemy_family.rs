@@ -53,6 +53,8 @@ struct Row {
     blocks_from: i64,
     /// The family table carries the body boxes (`body: boxes`), not the spec.
     family_body: bool,
+    /// An upright moving actor carries its own solid box in ActorSpec.bounds.
+    placement_box: bool,
     /// The PlayerData bool the placements wait for: they come from a loader's alternative scene (host/enemy_family.py).
     after_flag: Option<String>,
     /// The child that carries the tk2dSprite and its animator, seated on the object (host/enemy_family.py `sprite_child`).
@@ -106,6 +108,7 @@ fn rows() -> Result<Vec<Row>> {
             moves: row["moves"].as_bool().unwrap_or(false),
             blocks_from: row["blocks_from"].as_i64().unwrap_or(0),
             family_body: row["body"].as_str() == Some("boxes"),
+            placement_box: row["body"].as_str() == Some("placement_box"),
             after_flag: row["after_flag"].as_str().map(str::to_owned),
             sprite_child: row["sprite_child"].as_str().map(str::to_owned),
         });
@@ -194,9 +197,20 @@ pub fn recognize(sc: &Scene, source: &Source, gid: i64, name: &str) -> Result<Js
     };
     // The world basis: a quarter turn of unit scale, or any proper rotation of unit scale for a tree that turns its object.
     let tid = *sc.go_transform.get(&gid).ok_or("actor has no transform")?;
-    let m = u(sc.world(tid))?;
+    let mut m = u(sc.world(tid))?;
+    // The guest mirrors the sprite and body together. A centred wake trigger is invariant.
+    let direction = if row.placement_box && m[0][0] < 0.0 { 1 } else { -1 };
+    if direction == 1 {
+        m[0][0] = -m[0][0];
+        m[1][0] = -m[1][0];
+    }
     let degrees = m[1][0].atan2(m[0][0]).to_degrees();
-    let (rotation_q16, cos, sin) = if row.turns {
+    let (rotation_q16, cos, sin) = if row.placement_box {
+        if trigger_q16[0] != -trigger_q16[2] {
+            return err("unsupported placement box basis or trigger");
+        }
+        (0, 1.0, 0.0)
+    } else if row.turns {
         (py_round(degrees.rem_euclid(360.0) * 65536.0).rem_euclid(360 * 65536), degrees.to_radians().cos(), degrees.to_radians().sin())
     } else {
         let quarter = py_round(degrees / 90.0).rem_euclid(4);
@@ -205,7 +219,7 @@ pub fn recognize(sc: &Scene, source: &Source, gid: i64, name: &str) -> Result<Js
     };
     let basis = [[cos, -sin], [sin, cos]];
     // A `scaled` row admits a uniform positive scale: the basis divided by it must be the rotation.
-    let s = if row.scaled { m[0][0].hypot(m[1][0]) } else { 1.0 };
+    let s = if row.scaled && !row.placement_box { m[0][0].hypot(m[1][0]) } else { 1.0 };
     if s <= 0.0 || (0..2).any(|i| (0..2).any(|j| (m[i][j] / s - basis[i][j]).abs() > BASIS_TOLERANCE)) {
         return err("unsupported enemy family rotation or scale");
     }
@@ -283,6 +297,10 @@ pub fn recognize(sc: &Scene, source: &Source, gid: i64, name: &str) -> Result<Js
     }
     if row.family_body {
         record.push(("family_body".into(), Json::Bool(true)));
+    }
+    if row.placement_box {
+        record.push(("placement_box".into(), Json::Bool(true)));
+        record.push(("initial_direction".into(), Json::Int(direction)));
     }
     if let Some(flag) = &row.after_flag {
         if sc.after_flag(gid) != Some(flag.as_str()) {

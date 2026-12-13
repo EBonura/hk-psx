@@ -120,7 +120,19 @@ def recognize(sc, actor):
         # The trigger's box in the actor's own frame (the guest turns it with the placement), Q16.
         trigger_q16 = [round((offset['x'] - size['x'] / 2) * 65536), round((offset['y'] - size['y'] / 2) * 65536),
                        round((offset['x'] + size['x'] / 2) * 65536), round((offset['y'] + size['y'] / 2) * 65536)]
-    rotation_q16 = _rotation_q16(sc, gid, row.get('turns', False), row.get('scaled', False))
+    # A placement box rides in ActorSpec.bounds. The guest mirrors both it and the art
+    # as the tree changes facing. Only an upright basis and a centred wake trigger fit.
+    placement_box = row.get('body') == 'placement_box'
+    if placement_box:
+        matrix = sc.world(sc.go_transform[gid])
+        direction = 1 if matrix[0][0] < 0 else -1
+        if trigger_q16[0] != -trigger_q16[2] or any(
+                not _near(matrix[i][j], value, BASIS_TOLERANCE)
+                for i, basis in enumerate(((-direction, 0), (0, 1))) for j, value in enumerate(basis)):
+            raise ValueError('unsupported placement box basis or trigger')
+        rotation_q16 = 0
+    else:
+        rotation_q16 = _rotation_q16(sc, gid, row.get('turns', False), row.get('scaled', False))
     # `sprite_child`: the tk2dSprite and its animator are on a child seated on the object (unturned, scale 1, at its origin), so
     # the object's transform is the sprite's; its tree turns that child (the guest draws by it). The art cook reads them from
     # the actor record.
@@ -170,6 +182,8 @@ def recognize(sc, actor):
     # `body: boxes`: the family table carries the body boxes, not the spec.
     if row.get('body') == 'boxes':
         extra['family_body'] = True
+    if placement_box:
+        extra.update(placement_box=True, initial_direction=direction)
     # `after_flag`: the placements come from a loader's alternative scene, merged under HK_POST_BOSS_SCENES (host/scene.py);
     # the guest seats them only once the bool is set (`fsm_actor::after_flag`).
     if row.get('after_flag'):

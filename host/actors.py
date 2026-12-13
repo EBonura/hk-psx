@@ -822,7 +822,10 @@ def generated_actor_records(region):
             if colliders:
                 raise ValueError('collider-less controller with a serialized body collider: ' + actor['source'])
             colliders = [{'bounds': list(actor['position'][:2]) * 2}]
-        if control['kind'] == 'FsmActor':
+        if control.get('placement_box'):
+            if len(colliders) != 1 or colliders[0]['type'] != 'BoxCollider2D':
+                raise ValueError('expected one solid placement box: ' + actor['source'])
+        elif control['kind'] == 'FsmActor':
             # A family with no serialized collider: tk2d builds its box from the frame that plays, and the guest
             # reads that table (hk_sim::fsm_actor). The spec's own box is the empty one at the origin. A family whose
             # body boxes the family table carries (`family_body`: host/hk-fsm enemy_family.rs `body: boxes`) leaves its
@@ -1138,9 +1141,12 @@ def generated_actor_records(region):
                 raise ValueError('an FsmActor family varies at most two initial values per placement')
             vary = '[' + ','.join(map(str, list(control['vary_q16']) + [0] * (2 - len(control['vary_q16'])))) + ']'
             controller = ('hk_sim::ActorController::FsmActor {' + f'family:{control["family_id"]},clips:{clips},trigger:{trigger},vary:{vary}' + '}')
-            # The tree owns the clip and the box; nothing walks.
             speed, turn_ticks, turn_cooldown_ticks = 0, 0, 0
-            initial_direction, random_start_direction = -1, False
+            initial_direction, random_start_direction = control.get('initial_direction', -1), False
+            if control.get('placement_box') and initial_direction == 1:
+                # The collider exporter applied the world reflection. Keep the unmirrored
+                # box in the spec so the actor can turn around during play.
+                bounds = [-bounds[2], bounds[1], -bounds[0], bounds[3]]
             # A `turns` family (the Plant Turret) may stand at any angle; the placement word carries quarter turns
             # only, so the nearest quarter seats it and the tree's own rotation turns it from there (OPEN.md).
             quarter = 90 * 65536

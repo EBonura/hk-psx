@@ -1091,6 +1091,24 @@ fn fsm_terrain() -> &'static [[i32; 4]] {
 }
 /// A box nothing can overlap: an `FsmActor` whose frame carries no collider.
 const NO_FRAME_BOX: [i32; 4] = [1 << 30; 4];
+
+/// A moving actor can carry a placement box when its tree and clips are shared.
+/// A frame collider takes precedence. A resting trap has neither kind of box.
+#[inline(always)]
+fn fsm_body_bounds(frame: Option<[i32; 4]>, placement: [i32; 4], scale_x: i32, quarter: i32) -> [i32; 4] {
+    let b = match frame {
+        Some(b) => b,
+        None if placement[0] < placement[2] => placement,
+        None => return NO_FRAME_BOX,
+    };
+    if scale_x < 0 {
+        // Only upright actors can have a mirrored placement.
+        [-b[2], b[1], -b[0], b[3]]
+    } else {
+        hk_sim::fsm_actor::turned(b, quarter)
+    }
+}
+
 /// Bouncing Fly: the controller owns the flight angle and facing; this runtime
 /// turns it into a 5.2 unit/s velocity and reports the blocked side.
 #[derive(Clone, Copy)]
@@ -3611,7 +3629,7 @@ impl Actor {
                     Runtime::MegaMossCharger(mega_moss_charger::seat([placement.x, placement.y], seed))
                 }
                 ActorController::FsmActor { family, vary, .. } => {
-                    Self::spawn_fsm_actor(family, seed, placement.state, placement.rotation_q16, vary)
+                    Self::spawn_fsm_actor(family, seed, placement, vary)
                 }
                 ActorController::Gruzzer => Runtime::Gruzzer(GruzzerRuntime {
                     controller: hk_sim::gruzzer::Gruzzer::new(seed),
@@ -3936,7 +3954,7 @@ impl Actor {
     fn local_bounds(&self, spec: &ActorSpec) -> [i32; 4] {
         let b = spec.bounds;
         if self.fsm_ready() {
-            return self.fsm_bounds();
+            return self.fsm_bounds(spec);
         }
         if let Some(k) = self.vengefly_king() {
             return vengefly_king::frame_box(k, spec);
@@ -4705,7 +4723,8 @@ impl Actor {
     /// A new compact-tier actor: the tree spawned running, its first clip playing (or, for a family whose tree turns its
     /// object, seated at its placement's rotation to start on its first step).
     #[inline(never)]
-    fn spawn_fsm_actor(family: u8, seed: u32, state: u16, rotation: i32, vary: [i32; 2]) -> Runtime {
+    fn spawn_fsm_actor(family: u8, seed: u32, placement: &hk_sim::ActorPlacement, vary: [i32; 2]) -> Runtime {
+        let (state, rotation) = (placement.state, placement.rotation_q16);
         // The tree's memory is this placement's slice of the room's state block; without the block the object stays a still prop.
         let Some(block) = crate::modules::fsm_state_block() else {
             return Runtime::Static { animation_tick: 0 };
@@ -4727,7 +4746,8 @@ impl Actor {
                 seed,
                 invincible: 0,
                 vel: [0; 2],
-                scale_x: ONE,
+                // Placement direction -1 draws the authored art, +1 mirrors it.
+                scale_x: -placement.initial_direction * ONE,
                 fixed_acc: 0,
                 contacts: 0,
                 contacts_enter: 0,
@@ -4855,7 +4875,7 @@ impl Actor {
             // with the tree's horizontal speed, as the walking enemies' body (`advance`), on the family's body box.
             // The body box is the frame's whatever the trees did to the collider: the terrain solver stands in for the
             // Rigidbody2D, which the hero's nail never sees.
-            let b = self.fsm_frame_bounds();
+            let b = self.fsm_frame_bounds(spec);
             let offset = b[0] + (b[2] - b[0]) / 2;
             let foot_skin = 983;
             let p = Params {
@@ -4971,23 +4991,26 @@ impl Actor {
     }
     /// tk2d puts the playing frame's collider on the object: none while the trap rests.
     #[inline(never)]
-    fn fsm_bounds(&self) -> [i32; 4] {
+    fn fsm_bounds(&self, spec: &ActorSpec) -> [i32; 4] {
         // A Collider2D the trees switched off is neither hit nor hits.
         if matches!(&self.runtime, Runtime::FsmActor(f) if f.switched & FSM_NO_COLLIDER != 0) {
             return NO_FRAME_BOX;
         }
-        self.fsm_frame_bounds()
+        self.fsm_frame_bounds(spec)
     }
     /// The box the playing frame puts on the object, whatever its collider's switch.
     #[inline(never)]
-    fn fsm_frame_bounds(&self) -> [i32; 4] {
+    fn fsm_frame_bounds(&self, spec: &ActorSpec) -> [i32; 4] {
         let Runtime::FsmActor(f) = &self.runtime else { return NO_FRAME_BOX };
-        match hk_sim::fsm_actor::hurt_box(f.family, f.clip, f.animation_tick) {
-            // A negative x scale mirrors the collider (a moving family's facing).
-            Some(b) if !f.dying && f.scale_x < 0 => [-b[2], b[1], -b[0], b[3]],
-            Some(frame) if !f.dying => hk_sim::fsm_actor::turned(frame, self.spawn_quarter as i32),
-            _ => NO_FRAME_BOX,
+        if f.dying {
+            return NO_FRAME_BOX;
         }
+        fsm_body_bounds(
+            hk_sim::fsm_actor::hurt_box(f.family, f.clip, f.animation_tick),
+            spec.bounds,
+            f.scale_x,
+            self.spawn_quarter as i32,
+        )
     }
     /// The clip and tick to draw; `None` once a killed object's death clip has played out.
     #[inline(never)]
@@ -10970,6 +10993,25 @@ impl Draws {
             }
         }
         self.len as u32
+    }
+}
+
+#[cfg(test)]
+mod fsm_body_tests {
+    use super::*;
+
+    #[test]
+    fn slug_uses_its_own_box_as_it_turns() {
+        let second = [-59860, -131807, 56243, 48975];
+        assert_eq!(fsm_body_bounds(None, second, -65536, 0), [-56243, -131807, 59860, 48975]);
+        assert_eq!(fsm_body_bounds(None, second, 65536, 0), second);
+    }
+
+    #[test]
+    fn frame_takes_precedence_and_empty_specs_stay_empty() {
+        let frame = [-2, -1, 4, 3];
+        assert_eq!(fsm_body_bounds(Some(frame), [-4, -4, 4, 4], 65536, 1), [-3, -2, 1, 4]);
+        assert_eq!(fsm_body_bounds(None, [0; 4], -65536, 0), NO_FRAME_BOX);
     }
 }
 

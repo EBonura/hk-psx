@@ -48,7 +48,8 @@ struct Row {
     /// The tree turns the object (iTweenRotateTo, LookAt2dGameObjectSmooth, RotateTo).
     turns: bool,
     /// The object's own collider (`Family::body`): "circle" (a CircleCollider2D as its 2r square) or "box" (a BoxCollider2D,
-    /// scaled by the placement's local scale), always there; anything else: none.
+    /// scaled by the placement's local scale). A placement_box lives in ActorSpec instead
+    /// so placements with different widths can share the same family bank.
     body: Option<String>,
     /// The object is a kinematic body its tree moves (`Family::moves`).
     moves: bool,
@@ -72,6 +73,7 @@ struct Row {
     /// The PlayerData bool the row's placements wait for: they come from a loader's alternative scene, merged only under
     /// the `HK_POST_BOSS_SCENES` dev switch (host/hk-unity scene.rs); with the switch off the row is not cooked.
     after_flag: Option<String>,
+    expected_placements: Option<usize>,
     /// The child that carries the tk2dSprite and its animator (the Grass Hopper's `Sprite`), seated on the object; None: the
     /// object carries them. The tree turns that child, not the body (`Family::art`).
     sprite_child: Option<String>,
@@ -131,6 +133,7 @@ fn manifest(root: &std::path::Path) -> Result<Vec<Row>> {
             trigger_child: row.get("trigger_child").and_then(serde_json::Value::as_str).map(str::to_owned),
             terrain_child: row.get("terrain_child").and_then(serde_json::Value::as_str).map(str::to_owned),
             shell_child: row.get("shell_child").and_then(serde_json::Value::as_str).map(str::to_owned),
+            expected_placements: row.get("expected_placements").cloned().map(serde_json::from_value::<usize>).transpose()?,
             after_flag: row.get("after_flag").and_then(serde_json::Value::as_str).map(str::to_owned),
             sprite_child: row.get("sprite_child").and_then(serde_json::Value::as_str).map(str::to_owned),
         });
@@ -618,6 +621,11 @@ pub fn cook_families(root: &std::path::Path) -> Result<()> {
         let mut placements = Vec::new();
         for sc in &scenes {
             scan(sc, row, &mut placements)?;
+        }
+        if let Some(n) = row.expected_placements {
+            if placements.len() != n {
+                return Err(format!("{}: expected {n} placements, found {}", row.name, placements.len()).into());
+            }
         }
         if placements.is_empty() {
             return Err(format!("enemy family {}: no placement in the admitted scenes", row.name).into());

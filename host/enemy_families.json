@@ -278,13 +278,9 @@
       "name_prefixes": [
         "Prayer Slug"
       ],
-      "exclude_prefixes": [
-        "Prayer Slug ("
-      ],
       "components": [
         "HealthManager",
         "Rigidbody2D",
-        "CircleCollider2D",
         "BoxCollider2D",
         "FSMActivator",
         "PersistentBoolItem",
@@ -307,7 +303,8 @@
       "activator": true,
       "moves": true,
       "gravity": true,
-      "body": "boxes",
+      "body": "placement_box",
+      "expected_placements": 2,
       "after_flag": "falseKnightDefeated",
       "rest": "Idle Up",
       "clips": [
@@ -320,7 +317,7 @@
       ],
       "limitations": [
         "Admitted only with HK_POST_BOSS_SCENES=1: Crossroads_10_boss_defeated is merged into Crossroads_10 for its enemies alone; the Prayer Room's art, candles and the False Knight's corpse are not shown.",
-        "Prayer Slug (1) is not admitted: it is mirrored (x scale -1) and its body box differs from the first slug's, and the family table holds one body.",
+        "The first slug alone has a CircleCollider2D trigger. Only the solid root boxes and Wake Region triggers are modeled.",
         "Its sounds, the Dream Return path (the dream nail is out of scope) and the death clip's sound are not presented."
       ],
       "runtime": 80
