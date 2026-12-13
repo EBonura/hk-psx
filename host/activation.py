@@ -464,7 +464,8 @@ class Gates:
             for child, on in sorted(activate.items()):
                 if on:
                     self.activates.append({'source': sid, 'object': f'{self._name(gid)}/{child}', 'gate': gate,
-                                           'field': field, 'authored_inactive': int(not self.scene.gos[kids[child]]['m_IsActive'])})
+                                           'field': field, 'scope': scope, 'target_ids': [kids[child]],
+                                           'authored_inactive': int(not self.scene.gos[kids[child]]['m_IsActive'])})
                 else:
                     self._remove(sid, kids[child], gate, field, self._name(gid))
             return
@@ -476,6 +477,7 @@ class Gates:
             # The other branch of the same gate. Showing an object the port does
             # not draw today is a separate change, so this only gets counted.
             self.activates.append({'source': sid, 'object': self._name(gid), 'gate': gate, 'field': field,
+                                   'scope': scope, 'target_ids': targets,
                                    'authored_inactive': sum(not self.scene.gos[t]['m_IsActive'] for t in targets)})
             return
         for target in targets:

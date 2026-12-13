@@ -187,13 +187,12 @@ const PLAIN: &[&str] = &[
 
 struct Scene {
     gos: HashMap<String, Go>,
-    /// Component id -> owning GameObject id.
-    comp_go: HashMap<String, String>,
     /// GameObject id -> parent GameObject id.
     parent: HashMap<String, String>,
 }
 
 struct Go {
+    active: bool,
     name: String,
     scripts: Vec<String>,
 }
@@ -208,15 +207,6 @@ fn load_components(path: &Path) -> Scene {
         );
     }
     let mut gos = HashMap::new();
-    let mut comp_go = HashMap::new();
-    for (sid, (typ, data)) in &types {
-        if typ == "GameObject" {
-            continue;
-        }
-        if let Some(go) = local_id(file_of(sid), &data["m_GameObject"]) {
-            comp_go.insert(sid.clone(), go);
-        }
-    }
     let mut tf_go: HashMap<String, String> = HashMap::new();
     let mut go_father_tf: HashMap<String, String> = HashMap::new();
     for (sid, (typ, data)) in &types {
@@ -258,6 +248,7 @@ fn load_components(path: &Path) -> Scene {
         gos.insert(
             sid.clone(),
             Go {
+                active: data["m_IsActive"].as_bool().unwrap_or(false),
                 name: data["m_Name"].as_str().unwrap_or("").to_string(),
                 scripts,
             },
@@ -267,14 +258,27 @@ fn load_components(path: &Path) -> Scene {
         .into_iter()
         .filter_map(|(go, tf)| tf_go.get(&tf).map(|p| (go, p.clone())))
         .collect();
-    Scene {
-        gos,
-        comp_go,
-        parent,
-    }
+    Scene { gos, parent }
 }
 
 impl Scene {
+    // Every inactive ancestor must also be enabled for a renderer to appear.
+    fn activated(&self, chain: &[String], targets: &HashSet<String>) -> bool {
+        let mut changed = false;
+        for id in chain {
+            let Some(go) = self.gos.get(id) else {
+                return false;
+            };
+            if !go.active {
+                if !targets.contains(id) {
+                    return false;
+                }
+                changed = true;
+            }
+        }
+        changed
+    }
+
     fn chain(&self, go: &str) -> Vec<String> {
         let mut out = vec![go.to_string()];
         let mut at = go.to_string();
@@ -480,30 +484,28 @@ fn main() {
         }
         let empty = Cooked::default();
         let c = cooked.get(scene_name).unwrap_or(&empty);
-        let mut removed: HashMap<String, String> = HashMap::new();
-        let mut activates: HashMap<String, String> = HashMap::new();
-        for (list, into) in [("removed", &mut removed), ("activates", &mut activates)] {
-            for g in gates["scenes"][scene_name.as_str()][list]
-                .as_array()
-                .into_iter()
-                .flatten()
-            {
-                // `removed` names the object; `activates` names the FSM, whose
-                // owner's direct children it turns on.
-                let key = if list == "removed" {
-                    "object_id"
+        let mut removed = HashSet::new();
+        for row in gate["removed"].as_array().into_iter().flatten() {
+            if let Some(id) = row["object_id"].as_i64() {
+                removed.insert(format!("{scene_file}:{id}"));
+            } else {
+                unknown_activation.insert(scene_name);
+            }
+        }
+        let mut activates = HashSet::new();
+        for row in gate["activates"].as_array().into_iter().flatten() {
+            // An FSM can target its owner, one named child or all direct children.
+            // Older reports only recorded the FSM id, which cannot disambiguate these.
+            let Some(ids) = row["target_ids"].as_array() else {
+                unknown_activation.insert(scene_name);
+                continue;
+            };
+            for target in ids {
+                if let Some(id) = target.as_i64() {
+                    activates.insert(format!("{scene_file}:{id}"));
                 } else {
-                    "source"
-                };
-                let id = g[key].as_i64().unwrap_or(0);
-                into.insert(
-                    format!("{scene_file}:{id}"),
-                    format!(
-                        "{}:{}",
-                        g["gate"].as_str().unwrap_or(""),
-                        g["field"].as_str().unwrap_or("")
-                    ),
-                );
+                    unknown_activation.insert(scene_name);
+                }
             }
         }
         let mut files: BTreeSet<String> = c.files.clone();
@@ -605,24 +607,17 @@ fn main() {
                     };
                     let scale = if z > CAM_Z { focal / (z - CAM_Z) } else { 0.0 };
                     let pixels = area * scale * scale;
-                    let gated = chain.iter().find_map(|g| removed.get(g));
-                    // A child of an object whose fresh-save gate activates its children.
-                    let turned_on = chain.get(1).and_then(|p| {
-                        activates
-                            .iter()
-                            .find(|(fsm, _)| comps.comp_go.get(*fsm) == Some(p))
-                            .map(|(_, v)| v)
-                    });
+                    let gated = chain.iter().any(|g| removed.contains(g));
+                    let turned_on = !active && comps.activated(&chain, &activates);
                     let status = if c.drawn.contains(&src) {
                         "drawn".to_string()
                     } else if kind == "sprite" && rec["sprite"].is_null() {
                         "empty:no-sprite".to_string()
                     } else if z <= CAM_Z && kind != "particles" && kind != "mesh" {
                         "empty:behind-camera".to_string()
-                    } else if let Some(g) = gated {
-                        let _ = g;
+                    } else if gated {
                         "gated".to_string()
-                    } else if !active && turned_on.is_some() {
+                    } else if turned_on {
                         "missing:activated-on-fresh-save".to_string()
                     } else if !active {
                         "inactive".to_string()
@@ -750,5 +745,38 @@ fn main() {
         eprintln!("incomplete inputs: {} scenes, cook reports {}, {} missing activation rows, {} missing geometry files",
             report_scenes.len(), cook_reports, unknown_activation.len(), missing_geometry.len());
         std::process::exit(2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visibility_requires_all_inactive_objects_on_the_path() {
+        let mut scene = Scene {
+            gos: HashMap::new(),
+            parent: HashMap::new(),
+        };
+        for (id, active) in [("child", false), ("parent", false), ("visible", true)] {
+            scene.gos.insert(
+                id.into(),
+                Go {
+                    active,
+                    name: id.into(),
+                    scripts: vec![],
+                },
+            );
+        }
+        let child = String::from("child");
+        let parent = String::from("parent");
+        let path = [child.clone(), parent.clone()];
+        let targets = HashSet::from([child.clone()]);
+        assert!(!scene.activated(&path, &targets));
+        assert!(scene.activated(&path[..1], &targets));
+        assert!(!scene.activated(&path[1..], &targets));
+        assert!(scene.activated(&path, &HashSet::from([child, parent])));
+        assert!(!scene.activated(&["visible".into()], &targets));
+        assert!(!scene.activated(&["unknown".into()], &targets));
     }
 }
