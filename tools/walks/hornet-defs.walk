@@ -78,9 +78,10 @@ def hheal $focus && !($needle_out && $adx < 1081344) && !$g_dash && !$dash_comin
 # attack within 4 units at his height; a Focus held at 9 units through her 48-tick throw wind-up took the needle at one mask, b2h9 12-06): letting go when the start window merely closes (his invulnerability running down) threw the drained SOUL away.
 def hkeep $focus && !$g_dash && !$dash_coming && !$air_threat && !$throw_near && !($hlive && $needle_near) && !($hlive && !$hcalm && $level && $adx < 262144)
 
-# Vengeful Spirit at her when SOUL is spare (a Focus for every missing mask stays paid for, and one more), she is calm and 5 to 12 units
-# off at his height, and he faces her: a cast owns him for about 24 ticks.
-def hcast u32(HK_SOUL) >= 66 && u32(HK_SOUL) >= 33 * (u32(HK_HEALTH_MAX) - u32(HK_HEALTH) + 1) && u32(HK_WALK_READY) == 1 && $hlive && $level && $adx > 327680 && $adx < 786432 && $hcalm && !$dash_coming && (($hdx > 0 && i32(HK_PLAYER_FACING) > 0) || ($hdx <= 0 && i32(HK_PLAYER_FACING) < 0))
+# Cast when a shot is clear. Reserving a heal for every missing mask can
+# leave the Knight at the SOUL cap with no safe window long enough for Focus.
+# The round still checks safe healing before this shorter attack.
+def hcast u32(HK_SOUL) >= 33 && u32(HK_WALK_READY) == 1 && $hlive && $level && $adx > 327680 && $adx < 786432 && $hcalm && !$dash_coming && (($hdx > 0 && i32(HK_PLAYER_FACING) > 0) || ($hdx <= 0 && i32(HK_PLAYER_FACING) < 0))
 # Her ground-dash wind-up with the Knight inside its reach and room behind him to back away (the arena runs 17 to 36). The
 # wind-up is 32 to 34 ticks, or 52 to 53; a jump from its 19th tick clears the short one, but the losing runs on mister and
 # hostile boots took their hits jumping at ticks 23 to 26 of the long one, so the Knight walks out of reach instead whenever he can.

@@ -1808,10 +1808,10 @@ hold left+cross for 16
 hold left for 18
 wait until HK_WALK_READY == 1 timeout 300
 end
-walk 21.58   # run-up
-walk 21.15   # take-off
+# Take off where the Knight landed. A rightward run-up can carry him
+# past the ledge before the left jump is sampled.
 hold left+cross for 16
-hold left for 13
+hold left for 7
 wait until HK_WALK_READY == 1 timeout 300
 end
 fight 4 17.29 19.61
