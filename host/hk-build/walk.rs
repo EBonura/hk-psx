@@ -50,7 +50,8 @@
 //! ```
 //!
 //! `BUTTONS` are the gate's names joined by `+` (`right+cross`). `COND` is `WORD OP VALUE`,
-//! `WORD between LO HI`, or `expr EXPRESSION` (an integer expression over guest RAM the gate evaluates, see
+//! `WORD between LO HI`, `resident MODULE` (e.g. `wait until resident ART_FX timeout 1800`, using the
+//! disc build's generated `data/modules.rs`), or `expr EXPRESSION` (an integer expression over guest RAM the gate evaluates, see
 //! the emulator's TESTING.md, "Expression conditions"); `OP` is `eq ne lt le gt ge` (or `== != < <= > >=`). `WORD` is
 //! `x`, `y`, a `sym` alias, or any `HK_` telemetry symbol. A value on `x` or `y` is in world
 //! units and may be fractional; any other value is an integer.
@@ -210,7 +211,40 @@ fn refuse_exact_counter(expression: &str) -> Result<()> {
     Ok(())
 }
 
+/// host/code_modules.py emits the numbered IDs immediately after CODE_MODULES.
+/// Only those MODULE_COUNT entries are flags. Later usize constants are sizes and chunk counts.
+fn resident_expr(table: &str, module: &str) -> Result<String> {
+    let mut lines = table.lines();
+    let count = lines.find_map(|s| s.strip_prefix("pub const MODULE_COUNT:usize="))
+        .and_then(|s| s.strip_suffix(';')?.parse::<usize>().ok())
+        .filter(|n| (1..=64).contains(n))
+        .ok_or("missing or invalid MODULE_COUNT for HK_MODULE_RESIDENT")?;
+    lines.find(|s| s.starts_with("pub const CODE_MODULES:usize=")).ok_or("missing CODE_MODULES")?;
+    let mut found = None;
+    for id in 0..count {
+        let (name, value) = lines.next().and_then(|s| s.strip_prefix("pub const ")?.strip_suffix(';')?.split_once(":usize="))
+            .ok_or_else(|| format!("missing module ID {id}"))?;
+        if value.parse::<usize>() != Ok(id) {
+            return Err(format!("bad module ID for {name}, expected {id}"));
+        }
+        if name == module && found.replace(id).is_some() {
+            return Err(format!("duplicate module {module}"));
+        }
+    }
+    let id = found.ok_or_else(|| format!("unknown module {module}"))?;
+    // The guest publishes a little-endian psx_math::Mask64.
+    let mask = 1u8 << (id % 8);
+    Ok(format!("(u8(HK_MODULE_RESIDENT + {}) & {mask}) == {mask}", id / 8))
+}
+
 fn parse_cond(tokens: &[&str], words: &BTreeMap<String, Word>) -> Result<Cond> {
+    if let ["resident", args @ ..] = tokens {
+        let [module] = args else { return Err("resident takes one module name".into()) };
+        let path = crate::root().join("data/modules.rs");
+        let table = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let expr = resident_expr(&table, module).map_err(|e| format!("{}: {e}", path.display()))?;
+        return parse_cond(&["expr", &expr], words);
+    }
     if let ["expr", rest @ ..] = tokens {
         if rest.is_empty() {
             return Err("expr takes an expression".into());
@@ -1447,6 +1481,38 @@ mod tests {
             &Setup { disc: Path::new("/d.cue"), symbols: Path::new("/g.map"), cards: Path::new("/cards") },
             start,
         )
+    }
+
+    #[test]
+    #[ignore = "needs the disc build's data/modules.rs and HK_TEST_ART_FX_ID"]
+    fn real_build_layout_check() {
+        let id: usize = std::env::var("HK_TEST_ART_FX_ID").unwrap().parse().unwrap();
+        let mask = 1u8 << (id % 8);
+        for line in ["check pack-resident resident ART_FX", "wait until resident ART_FX timeout 1800"] {
+            let out = compile_text(&format!("name test\n{line}\n")).unwrap();
+            let expression = format!("expr = \"(u8(HK_MODULE_RESIDENT + {}) & {mask}) == {mask}\"", id / 8);
+            assert!(out.lines().any(|s| s == expression), "{out}");
+            println!("{line} -> {expression}");
+        }
+    }
+
+    #[test]
+    fn resident_follows_the_generated_module_order() {
+        for (id, byte, mask) in [(0, 0, 1), (41, 5, 2), (44, 5, 16), (63, 7, 128)] {
+            let mut table = "pub const MODULE_COUNT:usize=64;\npub const CODE_MODULES:usize=0;\n".to_owned();
+            for i in 0..64 {
+                let name = if i == id { "ART_FX".to_owned() } else { format!("ART_FX_{i}") };
+                writeln!(table, "pub const {name}:usize={i};").unwrap();
+            }
+            table.push_str("pub const DATA_CHUNKS:usize=5;\n");
+            assert_eq!(resident_expr(&table, "ART_FX").unwrap(), format!("(u8(HK_MODULE_RESIDENT + {byte}) & {mask}) == {mask}"));
+            for bad in ["ART", "CODE_MODULES", "DATA_CHUNKS"] {
+                assert!(resident_expr(&table, bad).is_err());
+            }
+            assert!(resident_expr(&table.replace("=64;", "=65;"), "ART_FX").is_err());
+            assert!(resident_expr(&table.replace("=63;", "=64;"), "ART_FX").is_err());
+        }
+        assert!(compile_text("name test\nwait until resident\n").unwrap_err().contains("one module"));
     }
 
     #[test]
