@@ -1,5 +1,5 @@
 //! host/scene_certificates.py in Rust: relocate the exact coverage proofs into
-//! independently resident per-scene HKOCSC01 bundles.
+//! independently resident per-scene HKOCSC02 bundles.
 //!
 //! No rasterization, new group selection, geometry changes or disc writes. The
 //! generated tables (data/opaque_tiles.rs, data/opaque_groups.rs) stay a
@@ -14,11 +14,12 @@ use crate::opaque_tiles::{
     file_sha, int, list, read, read_json, room_desc, section, sha, text, u16_at,
 };
 use crate::pyjson::{dumps, Json};
+use hk_format::coverage::{FULL_TILE, ROW_SPANS};
 use serde_json::Value as J;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-const MAGIC: &[u8; 8] = b"HKOCSC01";
+const MAGIC: &[u8; 8] = b"HKOCSC02";
 /// What a proof may not outgrow. This is the cook's refusal, not the guest's
 /// reservation: `reserved_arena` sizes the linked buffer from the proofs the
 /// cook actually wrote, so slack under the ceiling costs no RAM.
@@ -286,6 +287,32 @@ fn shape(cert: &Desc, bits: &[u32]) -> Result<Shape> {
         return err("Invalid certificate descriptor");
     }
     let (start, n) = (offset as usize, (w * h) as usize);
+    if offset as u32 & ROW_SPANS != 0 {
+        if w > 255 || h > 255 {
+            return err("Oversized span certificate");
+        }
+        let mut words = vec![0u32; n.div_ceil(32)];
+        for row in 0..h as usize {
+            let (l, r) = if offset as u32 == FULL_TILE {
+                (0, w as usize)
+            } else {
+                let i = (offset as u32 & !ROW_SPANS) as usize + row;
+                let span = bits.get(i / 2).ok_or("Missing span")? >> ((i % 2) * 16);
+                ((span & 255) as usize, ((span >> 8) & 255) as usize)
+            };
+            if l > r || r > w as usize {
+                return err("Invalid coverage span");
+            }
+            for x in l..r {
+                let k = row * w as usize + x;
+                words[k / 32] |= 1 << (k % 32);
+            }
+        }
+        if words.iter().all(|&v| v == 0) {
+            return err("Empty span certificate");
+        }
+        return Ok(((gx, gy, w, h), words));
+    }
     if start + n > bits.len() * 32 {
         return err("Certificate bitmap outside table");
     }
@@ -305,7 +332,7 @@ fn shape(cert: &Desc, bits: &[u32]) -> Result<Shape> {
 /// aligned with its unused bits zero.
 fn legacy_shape(cert: &Desc, bits: &[u32]) -> Result<Shape> {
     let n = (cert.width * cert.height) as usize;
-    if cert.offset % 32 != 0 {
+    if cert.offset % 32 != 0 || cert.offset >= i64::from(ROW_SPANS) {
         return err("Invalid certificate descriptor");
     }
     let last = (cert.offset as usize + n).div_ceil(32);
@@ -373,6 +400,59 @@ fn find_bits(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     }
     None
 }
+/// Encode exactly one interval per row, or leave the proof in the
+/// shared bitstream if any row has a hole. Offsets index 16-bit pairs.
+/// Compare the entire packed table: even a dense rectangle can already
+/// occur for free inside another proof.
+fn pack_tiles(proofs: &[Vec<u8>], shapes: &[(i64, i64, i64, i64)]) -> (Vec<usize>, Vec<u32>) {
+    let plain = pack_bits(proofs);
+    let mut spans = Vec::<u16>::new();
+    let mut offsets = vec![0; proofs.len()];
+    let mut raw = Vec::new();
+    for (i, proof) in proofs.iter().enumerate() {
+        let (_, _, width, height) = shapes[i];
+        if (17..=255).contains(&width) && height <= 255 {
+            if !proof.contains(&0) {
+                offsets[i] = FULL_TILE as usize;
+                continue;
+            }
+            let start = spans.len();
+            for row in proof.chunks_exact(width as usize) {
+                let left = row.iter().position(|&b| b != 0).unwrap_or(0);
+                let right = row.iter().rposition(|&b| b != 0).map_or(0, |x| x + 1);
+                if row[left..right].contains(&0) {
+                    break;
+                }
+                spans.push(left as u16 | (right as u16) << 8);
+            }
+            if spans.len() == start + height as usize {
+                offsets[i] = ROW_SPANS as usize | start;
+                continue;
+            }
+            spans.truncate(start);
+        }
+        raw.push(proof.clone());
+    }
+    let (raw_offsets, mut words) = pack_bits(&raw);
+    let mut raw_offsets = raw_offsets.into_iter();
+    let base = words.len() * 2;
+    for offset in &mut offsets {
+        if *offset == 0 {
+            *offset = raw_offsets.next().unwrap();
+        } else if *offset != FULL_TILE as usize {
+            *offset += base;
+        }
+    }
+    words.extend(spans.chunks(2).map(|pair| {
+        u32::from(pair[0]) | (u32::from(pair.get(1).copied().unwrap_or(0)) << 16)
+    }));
+    if words.len() < plain.1.len() {
+        (offsets, words)
+    } else {
+        plain
+    }
+}
+
 /// Relocated descriptors and bit words, and the old-to-new id map.
 type Relocated = (Vec<Desc>, Vec<u32>, HashMap<usize, usize>);
 
@@ -380,6 +460,7 @@ fn relocate(
     certificates: &[Desc],
     bits: &[u32],
     ids: impl IntoIterator<Item = usize>,
+    tiles: bool,
 ) -> Result<Relocated> {
     let ids: Vec<usize> = ids
         .into_iter()
@@ -397,7 +478,7 @@ fn relocate(
         proofs.push((0..n).map(|k| (words[k / 32] >> (k % 32) & 1) as u8).collect());
         shapes.push((gx, gy, width, height));
     }
-    let (offsets, out) = pack_bits(&proofs);
+    let (offsets, out) = if tiles { pack_tiles(&proofs, &shapes) } else { pack_bits(&proofs) };
     let descriptors = shapes
         .into_iter()
         .zip(offsets)
@@ -457,11 +538,13 @@ fn build_bundle(
         owner.certificates,
         owner.bits,
         owner.map.iter().copied().filter(|&i| i != NO_CERT),
+        true,
     )?;
     let (gc, gb, gm) = relocate(
         owner.group_certificates,
         owner.group_bits,
         owner.groups.iter().map(|g| g.certificate),
+        false,
     )?;
     let tile_map: Vec<u16> = owner
         .map
@@ -526,7 +609,7 @@ fn u32s(data: &[u8]) -> Vec<u32> {
         .collect()
 }
 fn parse_bundle(raw: &[u8]) -> Result<Parsed> {
-    if raw.len() < HEADER_BYTES || raw.len() > ARENA_CEILING || &raw[..8] != MAGIC {
+    if raw.len() < HEADER_BYTES || raw.len() > ARENA_CEILING || (&raw[..8] != MAGIC && &raw[..8] != b"HKOCSC01") {
         return err("Invalid coverage header");
     }
     let header = u32s(&raw[8..32]);
@@ -589,16 +672,22 @@ fn parse_bundle(raw: &[u8]) -> Result<Parsed> {
     if p.map.len() != pools || p.tile_certs.len() > NO_CERT || p.group_certs.len() > NO_CERT {
         return err("Invalid coverage map/ID count");
     }
-    for (descriptors, bits) in [
-        (&p.tile_certs, &p.tile_bits),
-        (&p.group_certs, &p.group_bits),
+    for (descriptors, bits, spans) in [
+        (&p.tile_certs, &p.tile_bits, &raw[..8] == MAGIC),
+        (&p.group_certs, &p.group_bits, false),
     ] {
         // Proofs may share bits; each lies inside the table and the table
         // ends with the last bit any of them reads.
         let mut end = 0;
         for c in descriptors {
             shape(c, bits)?;
-            end = end.max(c.offset + c.width * c.height);
+            if c.offset < i64::from(ROW_SPANS) {
+                end = end.max(c.offset + c.width * c.height);
+            } else if !spans {
+                return err("Span encoding outside a version 2 tile certificate");
+            } else if c.offset != i64::from(FULL_TILE) {
+                end = end.max((c.offset - i64::from(ROW_SPANS) + c.height) * 16);
+            }
         }
         if (end as usize).div_ceil(32) != bits.len() {
             return err("Unused certificate bitmap records");
@@ -1032,7 +1121,7 @@ pub fn cook(
         .unwrap_or(0);
     let rust = rust_manifest(&bundles, pool_capacity);
     let report = Json::Obj(vec![
-        ("format".into(), Json::Str("HKOCSC01".into())),
+        ("format".into(), Json::Str("HKOCSC02".into())),
         ("arena_bytes".into(), Json::Int(reserved_arena(&bundles) as i64)),
         ("arena_ceiling".into(), Json::Int(ARENA_CEILING as i64)),
         ("header_bytes".into(), Json::Int(HEADER_BYTES as i64)),
@@ -1265,6 +1354,31 @@ mod tests {
         assert_eq!(fields[1], ("pool_bindings".into(), Json::Int(5)));
         assert!(raw.len() <= ARENA_CEILING);
     }
+    #[test]
+    fn filled_spans_blank_rows_and_holes_round_trip() {
+        let certs = [d(0, 0, 32, 3, 0), d(-2, 5, 32, 2, 96), d(7, -1, 32, 1, 160)];
+        let words = [0xffff, 0, 0xffff_0000, u32::MAX, u32::MAX, 0x8000_0001];
+        let owner = Owner {
+            certificates: &certs,
+            bits: &words,
+            map: &[0, 1, 2],
+            group_certificates: &[],
+            group_bits: &[],
+            groups: &[],
+        };
+        let (mut raw, _) = build_bundle(5, 6, 7, 3, &owner).unwrap();
+        let parsed = parse_bundle(&raw).unwrap();
+        assert_eq!(parsed.tile_certs[0].offset, i64::from(ROW_SPANS) + 2);
+        assert_eq!(parsed.tile_certs[1].offset, i64::from(FULL_TILE));
+        assert_eq!(parsed.tile_certs[2].offset, 0);
+        verify_equivalence(&raw, &owner).unwrap();
+        raw[7] = b'1';
+        assert!(parse_bundle(&raw).is_err());
+        let mut legacy = Fixture::new().blob();
+        legacy[7] = b'1';
+        parse_bundle(&legacy).unwrap();
+    }
+
     #[test]
     fn empty_certificates_and_groups_still_preserve_complete_pool_map() {
         let map = vec![NO_CERT; 4];

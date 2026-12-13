@@ -5,18 +5,8 @@
 //! than one grid step,
 //! so the entire tile remains inside that square. Only later source ranks
 //! may suppress a draw. No source primitive or texture sampling is changed.
-#[cfg(not(test))]
 pub use hk_format::coverage::CoverageCert as TileCert;
-#[cfg(test)]
-#[derive(Clone, Copy)]
-#[repr(C)]
-pub struct TileCert {
-    pub gx: i16,
-    pub gy: i16,
-    pub width: u16,
-    pub height: u16,
-    pub offset: u32,
-}
+use hk_format::coverage::{FULL_TILE, ROW_SPANS};
 #[cfg(not(test))]
 const TILE_CERT_SHIFT: u32 = crate::disc::COVERAGE_GRID_SHIFT;
 #[cfg(test)]
@@ -76,8 +66,36 @@ fn claim_mask<const SHIFT: u32>(
     }
     let x = ((left * 16 - origin.0) >> SHIFT) - c.gx as i32;
     let y = ((top * 16 - origin.1) >> SHIFT) - c.gy as i32;
-    let mut row_bit = c.offset + y as u32 * c.width as u32 + x as u32;
     let (mut added, mut lookups) = (0, 0);
+    // Keep the bitmap path free of a per-cell format test. Version 2
+    // stores some rows as a single exact interval, including empty rows.
+    if c.offset & ROW_SPANS != 0 {
+        let mut source_y = y as u32;
+        for row in top..bottom {
+            let (start, end) = if c.offset == FULL_TILE {
+                (0, u32::from(c.width))
+            } else {
+                let i = (c.offset & !ROW_SPANS) + source_y;
+                let span = bits[i as usize >> 1] >> ((i & 1) * 16);
+                (span & 255, (span >> 8) & 255)
+            };
+            let mut source_x = x as u32;
+            for column in left..right {
+                let slot = &mut grid[row as usize * 20 + column as usize];
+                if *slot == 0 {
+                    lookups += 1;
+                    if start <= source_x && source_x < end {
+                        *slot = owner;
+                        added += 1;
+                    }
+                }
+                source_x += bit_step;
+            }
+            source_y += bit_step;
+        }
+        return (added, lookups);
+    }
+    let mut row_bit = c.offset + y as u32 * c.width as u32 + x as u32;
     for row in top..bottom {
         let mut bit = row_bit;
         for column in left..right {
@@ -161,6 +179,37 @@ mod tests {
     fn both_lattices_match_direct_floor_lookup_and_preserve_latest_owner() {
         phases::<2>();
         phases::<3>();
+    }
+    #[test]
+    fn spans_match_bitmaps_with_clipping_empty_rows_and_prior_owners() {
+        let shape = TileCert {
+            gx: -2,
+            gy: 5,
+            width: 32,
+            height: 3,
+            offset: 0,
+        };
+        for (offset, bits, plain) in [
+            (
+                ROW_SPANS | 1,
+                [0x10000000, 0x20100000],
+                [0xffff, 0, 0xffff0000],
+            ),
+            (FULL_TILE, [0; 2], [u32::MAX; 3]),
+        ] {
+            let compact = TileCert { offset, ..shape };
+            for x in -132..=324 {
+                for y in -32..=0 {
+                    let mut actual = core::array::from_fn(|i| if i % 7 == 0 { 9 } else { 0 });
+                    let mut expected = actual;
+                    assert_eq!(
+                        claim_mask::<2>(&compact, &bits, (x, y), 2, &mut actual),
+                        claim_mask::<2>(&shape, &plain, (x, y), 2, &mut expected)
+                    );
+                    assert_eq!(actual, expected);
+                }
+            }
+        }
     }
     #[test]
     fn ranks_separate_back_actors_and_front_for_full_format_capacity() {

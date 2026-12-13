@@ -350,3 +350,62 @@ fn certificates_may_share_bits_inside_the_table() {
     let v = CoverageView::parse(&shared, OWNER).unwrap();
     assert_eq!(v.tile_certs()[0].offset, 33);
 }
+
+#[test]
+fn version_two_checks_row_pairs_modes_and_bounds_before_exposing_tiles() {
+    use hk_format::coverage::{FULL_TILE, ROW_SPANS};
+    let mut b = fixture();
+    let tc = offset(&b, 0);
+    let tb = offset(&b, 1);
+    let gc = offset(&b, 3);
+    put(&mut b, tc + 8, FULL_TILE);
+    half(&mut b, tc + 18, 6);
+    put(&mut b, tc + 20, ROW_SPANS);
+    for i in 0..6 {
+        half(&mut b, tb + i * 2, if i == 1 { 0 } else { 0x2110 });
+    }
+    rejected(&b);
+    b[7] = b'2';
+    let v = CoverageView::parse(&b, OWNER).unwrap();
+    assert_eq!(v.tile_certs()[0].offset, FULL_TILE);
+    assert_eq!(v.tile_certs()[1].offset, ROW_SPANS);
+    for (at, value) in [
+        (tc + 20, ROW_SPANS | 1),
+        (tc + 20, FULL_TILE - 1),
+        (gc + 8, FULL_TILE),
+        (tb + 8, 0x2200_0000),
+        (tb + 8, 0x0102_0000),
+    ] {
+        let mut bad = b.clone();
+        put(&mut bad, at, value);
+        rejected(&bad);
+    }
+    b[7] = b'3';
+    rejected(&b);
+}
+
+#[test]
+fn a_bad_seventeenth_span_is_checked_in_the_next_work_unit() {
+    use hk_format::coverage::{FULL_TILE, ROW_SPANS};
+    let mut b = fixture();
+    b[7] = b'2';
+    let tc = offset(&b, 0);
+    let tb = offset(&b, 1);
+    // Extend the original three words to nine words (17 rows plus padding).
+    b.0.splice(tb / 4..tb / 4 + 3, [0; 9]);
+    put(&mut b, 44, 9);
+    for section in 2..6 {
+        let at = offset(&b, section) + 24;
+        put(&mut b, 32 + section * 8, at as u32);
+    }
+    half(&mut b, tc + 6, 17);
+    put(&mut b, tc + 8, ROW_SPANS);
+    put(&mut b, tc + 20, FULL_TILE);
+    half(&mut b, tb + 32, 0x0301);
+    CoverageView::parse(&b, OWNER).unwrap();
+    half(&mut b, tb + 32, 0x0401);
+    let mut check = CoverageValidation::new(&b, OWNER).unwrap();
+    assert!(!check.step(1).unwrap());
+    assert!(check.step(1).is_err());
+    assert!(check.finish().is_err());
+}

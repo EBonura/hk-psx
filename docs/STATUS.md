@@ -1,3 +1,29 @@
+## Lossless tile coverage, 2026-12-13
+
+The scene certificate cooker emits HKOCSC02. The 12-byte descriptor and
+six sections are unchanged. Plain offsets remain bit indices. Only tile
+certificates may use two new offsets. All ones means a full rectangle.
+Otherwise bit 31 marks a halfword index into the tile data, one pair
+of byte coordinates [left, right) per row. Empty rows have equal ends.
+The cooker retains bitmaps for holes and uses the original table if the
+alternative takes as many bytes. Group proofs remain ordinary bitmaps.
+The reader still accepts HKOCSC01. Its incremental validator checks up
+to 16 row pairs per work unit, including bounds and version checks.
+
+Run the usual scene-certificates cook to obtain the smaller manifest and
+matching chunks. The measured cook used isolated outputs and preserved
+the previous data. The 87 current banks fell from 397 to 389 sectors,
+none growing a sector. The peak arena dropped from 59,724 to 45,240
+bytes. With the new manifest, the retail intro + Hornet ELF link still
+overflows by 42,248 bytes, down from 55,848, including 876 bytes of new
+code. Both guest gates passed. No playable disc was built.
+
+All 15 cooker, nine coverage reader and 17 tile tests passed. On the
+host, all 7,631,657 tile bits, 446,816 projected claims and 174 original
+and new compressed chunks matched. Across all banks, 8,192-byte decoder
+steps fell from 346 to 293 and 32-unit validation steps rose from 3,447
+to 3,551. Check gate and frame timing on a playable build.
+
 ## Tile event RAM, 2026-12-13
 
 Each draw now has one list of tile events, with a layer bit in each

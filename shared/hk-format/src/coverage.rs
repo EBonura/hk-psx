@@ -1,5 +1,6 @@
-//! HKOCSC01: scene-owned opaque coverage certificates. All offsets are bytes
-//! except CoverageCert::offset, which addresses bits in its own bitmap section.
+//! HKOCSC01/02: scene-owned opaque coverage certificates. Section offsets
+//! are bytes. Plain certificate offsets are bits. In version 2 only, a tile
+//! may also be full or point at one [left,right) byte pair per row.
 //! Section order/alignment and owner identity are checked before incremental
 //! record validation. Native slices are exposed only from validated, aligned,
 //! little-endian storage; no allocation or pointer-bearing cooked records.
@@ -7,6 +8,10 @@ use crate::{u16_at, u32_at, Error};
 
 pub const NO_CERT: u16 = u16::MAX;
 pub const GRID_SHIFT: u32 = 2;
+/// High bit marks a halfword index into tile_bits. Groups always use bits.
+pub const ROW_SPANS: u32 = 1 << 31;
+/// No payload. Every bit in the certificate rectangle is set.
+pub const FULL_TILE: u32 = u32::MAX;
 const HEADER: usize = 80;
 const SIZES: [usize; 6] = [12, 4, 2, 12, 4, 10];
 
@@ -54,7 +59,7 @@ impl<'a> CoverageView<'a> {
         if !cfg!(target_endian = "little")
             || bytes.len() < HEADER
             || bytes.as_ptr() as usize & 3 != 0
-            || &bytes[..8] != b"HKOCSC01"
+            || !matches!(&bytes[..8], b"HKOCSC01" | b"HKOCSC02")
             || u32_at(bytes, 24) != GRID_SHIFT
             || u32_at(bytes, 28) != 0
         {
@@ -204,7 +209,7 @@ enum Phase {
     Done,
 }
 /// Immutable arena borrow enforces that bytes cannot change between steps.
-/// Each work unit checks one certificate, pool reference, group, or phase end;
+/// Each work unit checks one certificate (up to 16 spans), pool reference, group, or phase end;
 /// it never walks a whole bitmap, scene, or pool. Budget zero does no work.
 /// finish consumes the validator and publishes only a completely checked view.
 pub struct CoverageValidation<'a> {
@@ -212,6 +217,7 @@ pub struct CoverageValidation<'a> {
     phase: Phase,
     index: usize,
     next_bit: u32,
+    span_row: u32,
     failed: bool,
 }
 impl<'a> CoverageValidation<'a> {
@@ -221,6 +227,7 @@ impl<'a> CoverageValidation<'a> {
             phase: Phase::Tiles,
             index: 0,
             next_bit: 0,
+            span_row: 0,
             failed: false,
         })
     }
@@ -283,9 +290,40 @@ impl<'a> CoverageValidation<'a> {
                     // Proofs may share bits (the cook packs them so), so a
                     // record only has to lie inside the table; `next_bit`
                     // tracks the furthest bit any record reads.
-                    let end = bit
-                        .checked_add(w.checked_mul(h).ok_or(Error::Limit)?)
-                        .ok_or(Error::Limit)?;
+                    let end = if bit & ROW_SPANS == 0 {
+                        bit.checked_add(w.checked_mul(h).ok_or(Error::Limit)?)
+                            .ok_or(Error::Limit)?
+                    } else {
+                        if section != 0 || self.view.bytes[7] != b'2' || w > 255 || h > 255 {
+                            return Err(Error::Geometry);
+                        }
+                        if bit == FULL_TILE {
+                            self.index += 1;
+                            return Ok(());
+                        }
+                        let first = bit & !ROW_SPANS;
+                        let end = (first + h).checked_mul(16).ok_or(Error::Limit)?;
+                        if end.div_ceil(32) as usize > self.view.count(1) {
+                            return Err(Error::Truncated);
+                        }
+                        // Check even empty rows, without making the longest
+                        // certificate a single uninterruptible admission step.
+                        let base = self.view.offset(1) + first as usize * 2;
+                        let stop = (self.span_row + 16).min(h);
+                        for row in self.span_row..stop {
+                            let p = base + row as usize * 2;
+                            let [left, right] = [self.view.bytes[p], self.view.bytes[p + 1]];
+                            if left > right || u32::from(right) > w {
+                                return Err(Error::Geometry);
+                            }
+                        }
+                        if stop < h {
+                            self.span_row = stop;
+                            return Ok(());
+                        }
+                        self.span_row = 0;
+                        end
+                    };
                     if end.div_ceil(32) as usize > self.view.count(section + 1) {
                         return Err(Error::Truncated);
                     }
