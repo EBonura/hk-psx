@@ -1,3 +1,17 @@
+## Scene texture RAM, 2026-12-13
+
+The 704 scene and animation bindings now occupy 8,448 bytes, down
+from 14,080. All use the same additive SDK command, and the last two
+UV words have zero upper halves. Unbound streamed entries still expand
+to zero. Arbitrary resident and HUD quads retain all five full words.
+
+Four native packet tests and eight development layout tests passed.
+Across 87 cooked banks, 22,367 textures and 32 simulated 4-bit pages,
+715,744 nine-word packets matched the previous SDK path. The retail
+intro + Hornet ELF link still overflows by 64,424 bytes, down from
+70,056. Text grew 16 bytes. Both source and map gates passed. This
+measures size and packet parity only. No disc or emulator run.
+
 ## Scissor cache RAM, 2026-12-13
 
 The primary cache assigns consecutive slots to eligible draws at view

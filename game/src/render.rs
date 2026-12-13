@@ -29,7 +29,7 @@ mod opaque_groups;
 mod scenery_color;
 #[path = "texture_template.rs"]
 mod texture_template;
-use texture_template::TextureTemplate;
+use texture_template::{BoundTexture, TextureTemplate};
 #[path = "tile_coverage.rs"]
 mod tile_coverage;
 #[path = "tile_events.rs"]
@@ -169,11 +169,11 @@ const MAX_TEXTURES: usize = crate::disc::SCENE_TEXTURE_CAPACITY;
 dev_high!(
     TEMPLATES,
     "HK_RENDER_TEMPLATES",
-    [TextureTemplate; MAX_TEXTURES],
-    [TextureTemplate::ZERO; MAX_TEXTURES],
+    [BoundTexture; MAX_TEXTURES],
+    [BoundTexture::ZERO; MAX_TEXTURES],
     templates
 );
-const _: () = assert!(core::mem::size_of::<TextureTemplate>() == 20);
+const _: () = assert!(core::mem::size_of::<BoundTexture>() == 12);
 // And the other dev-high buffers: covers SCENE_TEXTURE_CAPACITY x 4, the pool info GROUP_POOL_CAPACITY x 2, the
 // tile events and the secondary scissor cache at their fixed sizes.
 const _: () = assert!(core::mem::size_of::<tile_events::Events<MAX_DRAWS>>() == 5896);
@@ -643,7 +643,7 @@ pub fn init(
                 covers()[i] = alpha_scissor_cache::Cover::bind(room.alpha_cover(t));
                 if t.is_streamed() {
                     STREAMED[i / 32] |= 1 << (i % 32);
-                    templates()[i] = TextureTemplate::ZERO;
+                    templates()[i] = BoundTexture::ZERO;
                 } else {
                     let page = crate::disc::scene_page_base(bank) + t.page as usize;
                     let (x, y) = hk_cache::residency::page_xy(page);
@@ -1312,7 +1312,18 @@ fn tile_visibility(input: &Pieces, out: &mut Pieces, rank: u16, core_packets: us
         removed
     }
 }
-fn template(t: Texture, tp: TexturePage, u: u16, v: u16) -> TextureTemplate {
+const fn bound_material(clut: u16, tpage: u16) -> gpu::material::TextureMaterial {
+    gpu::material::TextureMaterial::blended(
+        clut,
+        tpage,
+        (128, 128, 128),
+        gpu::material::BlendMode::Add,
+    )
+}
+const BOUND_COMMAND: u32 = bound_material(0, 0).flat_textured_polygon_header(true);
+const _: () = assert!(bound_material(0, 0).texture_page_word() != 0);
+
+fn template(t: Texture, tp: TexturePage, u: u16, v: u16) -> BoundTexture {
     let palette = crate::disc::scene_palette_base(unsafe { ACTIVE_BANK }) + t.palette as usize;
     let (x, y) = hk_cache::residency::clut_xy(
         palette / hk_cache::residency::CLUTS,
@@ -1325,15 +1336,10 @@ fn template(t: Texture, tp: TexturePage, u: u16, v: u16) -> TextureTemplate {
         (u as u8, (v + t.height - 1) as u8),
         ((u + t.width - 1) as u8, (v + t.height - 1) as u8),
     ];
-    TextureTemplate::from_quad(&QuadTextured::with_material(
+    BoundTexture::from_quad(&QuadTextured::with_material(
         [(0, 0); 4],
         uv,
-        gpu::material::TextureMaterial::blended(
-            cl.uv_word(),
-            tp.uv_word(0),
-            (128, 128, 128),
-            gpu::material::BlendMode::Add,
-        ),
+        bound_material(cl.uv_word(), tp.uv_word(0)),
     ))
 }
 /// Supply all animation textures this frame will reference (Knight + nail).
@@ -1646,7 +1652,7 @@ pub fn texture_flash(id: usize, verts: [(i16, i16); 4], tint: (u8, u8, u8)) {
         if STREAMED[id / 32] & (1 << (id % 32)) != 0 {
             animation_cache::slot(id as u16);
         }
-        let mut words = quad_words(&templates()[id], verts, tint, None, 128);
+        let mut words = quad_words(&templates()[id].expand(), verts, tint, None, 128);
         // Semi-transparent command bit, the silhouette CLUT, ABR 1 (B+F).
         words[0] |= 1 << 25;
         words[2] = (words[2] & 0xffff)
@@ -1722,7 +1728,7 @@ pub fn texture_sub(id: usize, verts: [(i16, i16); 4], tint: (u8, u8, u8), rect: 
         );
         let (r, b) = (u + rect[2] - 1, v + rect[3] - 1);
         push_plain(quad_words(
-            t,
+            &t.expand(),
             verts,
             tint,
             Some([(u, v), (r, v), (u, b), (r, b)]),
@@ -2010,7 +2016,7 @@ fn draw_scenery_xy(draw: usize, xy: [i32; 8], camera: (i32, i32)) -> u32 {
                 0
             };
         push_plain(quad_words(
-            &templates()[d.texture()],
+            &templates()[d.texture()].expand(),
             verts,
             d.tint(),
             None,
@@ -2068,7 +2074,7 @@ pub fn texture_material_alpha(id: usize, verts: [(i16, i16); 4], tint: (u8, u8, 
         if STREAMED[id / 32] & (1 << (id % 32)) != 0 {
             animation_cache::slot(id as u16);
         }
-        let mut words = quad_words(&templates()[id], verts, tint, None, 128);
+        let mut words = quad_words(&templates()[id].expand(), verts, tint, None, 128);
         if material == SOURCE_ALPHA_COVERAGE {
             words[4] &= !(3 << 21);
         }
@@ -2115,14 +2121,14 @@ fn quad_words(
     }
     words
 }
-fn uv_rect(t: &TextureTemplate) -> UvRect {
+fn uv_rect(t: &BoundTexture) -> UvRect {
     let u = (t.uv0_clut & 255) as u16;
     let v = ((t.uv0_clut >> 8) & 255) as u16;
     UvRect {
         u,
         v,
         w: (t.uv1_tpage & 255) as u16 - u + 1,
-        h: ((t.uv2 >> 8) & 255) as u16 - v + 1,
+        h: (t.uv2 >> 8) - v + 1,
     }
 }
 /// Subtract later opaque black rectangles from rotated quads too. The
@@ -2398,7 +2404,7 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
                 // Cache RGB only: the current template still supplies its
                 // command byte, including animation-template rebinding.
                 let words = scenery_color::with_material(
-                    t.words(xy.map(vertex)),
+                    t.expand().words(xy.map(vertex)),
                     vignette_color(i, DRAW_COLORS[i], opacity),
                     opacity,
                     Clut::new(FADE_CLUT_X, FADE_CLUT_Y).uv_word() as u32,
@@ -2568,7 +2574,7 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
                     (d.tint[1] as u16 * gain / 128) as u8,
                     (d.tint[2] as u16 * gain / 128) as u8,
                 );
-                n += repair(t, v, uv, tint, opacity, i, front);
+                n += repair(&t.expand(), v, uv, tint, opacity, i, front);
             }
         }
     }

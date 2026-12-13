@@ -131,3 +131,28 @@ fn opaque_nonblack_zero_tint_and_repeated_live_changes_are_exact() {
         }
     }
 }
+
+const BOUND_COMMAND: u32 = 0x2e80_8080;
+
+#[test]
+fn compact_bound_texture_preserves_every_uv_and_the_streamed_placeholder() {
+    use texture_template::BoundTexture;
+    assert_eq!(core::mem::size_of::<BoundTexture>(), 12);
+    let mut slot = BoundTexture::ZERO;
+    assert_eq!(slot.expand().words([0; 4]), [0; 9]);
+    for uv in 0..=u16::MAX as u32 {
+        let quad = QuadTextured {
+            color_cmd: BOUND_COMMAND,
+            uv0_clut: (uv << 16) | uv,
+            uv1_tpage: ((uv | 32) << 16) | uv,
+            uv2: uv,
+            uv3: uv ^ 0xffff,
+        };
+        let xy = [uv, !uv, uv << 16, 0];
+        slot = BoundTexture::from_quad(&quad);
+        assert_eq!(
+            slot.expand().words(xy),
+            TextureTemplate::from_quad(&quad).words(xy)
+        );
+    }
+}
