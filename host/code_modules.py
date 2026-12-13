@@ -45,6 +45,7 @@ LLD gives an input section to the first rule that matches it.
 #    its `jr`. Use a lookup table or range checks.
 # 3. A module is only entered through `modules::require`/`loaded` checks in resident code.
 
+import hashlib
 import os
 import re
 import struct
@@ -481,15 +482,24 @@ def fsm3_modules(label, data=None):
 FRAGMENT_KIND = 20  # tools/world_metadata.py KINDS['fragment'], hk_format::world_meta KIND_FRAGMENT
 
 
-def debris_scenes():
-    """Scene ids whose packed metadata bank holds rigid debris pieces (data from host/pack_scenes.py)."""
+def debris_scenes(packed, root):
+    """Use the same metadata inventory as the guest, including partial rebuilds."""
+    rows = packed.get('world_metadata', [])
+    expected = [scene['scene_id'] for scene in packed['scenes']]
+    if not expected or [row['scene_id'] for row in rows] != expected or len(set(expected)) != len(expected):
+        raise ValueError('world metadata must contain exactly one bank per packed scene in manifest order')
     out = set()
-    root = Path(__file__).resolve().parents[1] / '.hkpsx' / 'world-metadata-packed'
-    for bank_file in sorted(root.glob('scene_*.hkwm')):
-        bank = bank_file.read_bytes()
+    for row in rows:
+        path = root / row['raw_path']
+        try:
+            bank = path.read_bytes()
+        except FileNotFoundError as error:
+            raise ValueError(f'missing world metadata bank {path}; rebuild packed scenes') from error
+        if len(bank) != row['raw_len'] or hashlib.sha256(bank).hexdigest() != row['raw_sha256']:
+            raise ValueError(f'world metadata bank differs from packed scenes: {path}')
         offset, count, stride = struct.unpack_from('<3I', bank, 64 + 12)
         if any(struct.unpack_from('<H', bank, offset + n * stride + 8)[0] == FRAGMENT_KIND for n in range(count)):
-            out.add(int(bank_file.stem.split('_')[1]))
+            out.add(row['scene_id'])
     return out
 
 
@@ -713,10 +723,9 @@ def _mask(names):
     return _mask_bits(sum(1 << ids.index(m) for m in names))
 
 
-def manifest_rust(packed, regions_rs, props_rs=None):
+def manifest_rust(packed, table):
     """data/modules.rs: module ids, the per-scene module sets and package
     chunks, and the pool constants."""
-    table = scene_table(packed, regions_rs, props_rs, debris_scenes())
     n = len(packed['scenes'])
     chunks = package_chunks(table)
     codes = [c[1] for c in chunks if c[0] == 'code']

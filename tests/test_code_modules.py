@@ -1,3 +1,5 @@
+import hashlib
+import struct
 import sys
 import tempfile
 import unittest
@@ -48,6 +50,42 @@ class LinkSpaceTest(unittest.TestCase):
     def test_module_of_maps_addresses_back(self):
         self.assertEqual(cm._module_of(cm.link_address(1) + 0x40), (1, 0x40))
         self.assertEqual(cm._module_of(0x80010000), (None, None))
+
+
+class DebrisInventoryTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.packed = {'scenes': [], 'world_metadata': []}
+        for scene, kind in [(5, cm.FRAGMENT_KIND), (2, 0)]:
+            bank = bytearray(108)
+            struct.pack_into('<3I', bank, 76, 88, 1, 20)
+            struct.pack_into('<H', bank, 96, kind)
+            path = self.root / f'scene_{scene}.hkwm'
+            path.write_bytes(bank)
+            self.packed['scenes'].append(dict(scene_id=scene))
+            self.packed['world_metadata'].append(dict(
+                scene_id=scene, raw_path=path.name, raw_len=len(bank), raw_sha256=hashlib.sha256(bank).hexdigest()))
+
+    def test_uses_only_declared_banks(self):
+        (self.root / 'scene_99.hkwm').write_bytes((self.root / 'scene_5.hkwm').read_bytes())
+        self.assertEqual(cm.debris_scenes(self.packed, self.root), {5})
+
+    def test_missing_fragment_bank_fails(self):
+        (self.root / 'scene_5.hkwm').unlink()
+        with self.assertRaisesRegex(ValueError, 'missing world metadata bank .*scene_5'):
+            cm.debris_scenes(self.packed, self.root)
+
+    def test_wrong_same_length_bank_fails(self):
+        (self.root / 'scene_5.hkwm').write_bytes((self.root / 'scene_2.hkwm').read_bytes())
+        with self.assertRaisesRegex(ValueError, 'differs from packed scenes'):
+            cm.debris_scenes(self.packed, self.root)
+
+    def test_partial_manifest_fails(self):
+        self.packed['world_metadata'].pop()
+        with self.assertRaisesRegex(ValueError, 'exactly one bank'):
+            cm.debris_scenes(self.packed, self.root)
 
 
 class SceneTableTest(unittest.TestCase):

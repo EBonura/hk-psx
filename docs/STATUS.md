@@ -1,3 +1,18 @@
+## Verify debris inputs before linking, 2026-12-13
+
+The previous guest-only links started with packed-scenes.json but no
+world-metadata-packed directory. A glob treated the absent banks as
+zero debris scenes. All earlier size measurements from that partial
+checkout are diagnostic only. The host now verifies one bank per
+manifest scene in order, with its byte length and SHA-256, then uses
+one scene table for the guest and publisher. Extra files are ignored.
+
+With all 87 archived metadata banks verified, 57 scenes use debris.
+The 75 nonempty module lists and generated modules.rs match the
+previous generator on complete inputs. All 24 code module tests
+passed. Retail intro + Hornet with version 2 coverage still overflows
+by 42,632 bytes, 384 more than the incomplete input measured.
+
 ## Lossless tile coverage, 2026-12-13
 
 The scene certificate cooker emits HKOCSC02. The 12-byte descriptor and
@@ -14,9 +29,10 @@ Run the usual scene-certificates cook to obtain the smaller manifest and
 matching chunks. The measured cook used isolated outputs and preserved
 the previous data. The 87 current banks fell from 397 to 389 sectors,
 none growing a sector. The peak arena dropped from 59,724 to 45,240
-bytes. With the new manifest, the retail intro + Hornet ELF link still
-overflows by 42,248 bytes, down from 55,848, including 876 bytes of new
-code. Both guest gates passed. No playable disc was built.
+bytes. Those initial retail links lacked the world metadata banks described
+above. Their 42,248-byte overflow was understated. With all debris
+modules present, the version 2 build overflows by 42,632 bytes.
+No playable disc was built.
 
 All 15 cooker, nine coverage reader and 17 tile tests passed. On the
 host, all 7,631,657 tile bits, 446,816 projected claims and 174 original
