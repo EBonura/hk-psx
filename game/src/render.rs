@@ -180,7 +180,7 @@ const _: () = assert!(core::mem::size_of::<tile_events::Events<MAX_DRAWS>>() == 
 const _: () = assert!(core::mem::size_of::<alpha_scissor_cache::Secondary>() == 5184);
 /// The frame's packets, back to back in one word arena: each takes its own words and its link word
 /// (a plain quad 10, a black or flat quad 6, a ramp pass 10 or 11, a hero-light triangle 8, a
-/// scissored piece 14), where a slot sized for the largest used to cost every packet 14 words
+/// scissored piece 12 plus two restore words per group), where a slot sized for the largest used to cost every packet 14 words
 /// (57,792 B). The arena fills downwards from WORD_CAP: `NEXT` is the newest packet's first word,
 /// so the packets of a range read from `NEXT` upwards are newest first, and the SDK's tagged-stream
 /// link (one pass, prepending each) leaves them in drawing order without an index per packet.
@@ -254,21 +254,17 @@ fn push_plain(words: [u32; 9]) {
 unsafe fn fits(n: usize, words: usize) -> bool {
     unsafe { USED + n <= CAP && n * words <= NEXT }
 }
-/// Write directly below `NEXT` in reverse order. Each piece is SCISSORED_WORDS long, so the
-/// pieces sit back to back as an array of packets, the first piece highest (newest first, as the
-/// link reads them).
+/// Reserve the entire uninterrupted group before writing any part of it.
 #[inline(always)]
 unsafe fn push_scissored(quad: [u32; 9], rects: &[[i16; 4]]) {
     unsafe {
         let n = rects.len();
-        if !fits(n, SCISSORED_WORDS) {
+        let words = Packet::scissored_words(n);
+        if USED + n > CAP || words > NEXT {
             overflow();
         }
-        let at = NEXT - n * SCISSORED_WORDS;
-        let out = core::slice::from_raw_parts_mut(
-            (&raw mut ARENA).cast::<u32>().add(at).cast::<Packet>(),
-            n,
-        );
+        let at = NEXT - words;
+        let out = core::slice::from_raw_parts_mut((&raw mut ARENA).cast::<u32>().add(at), words);
         Packet::write_scissored_reversed(out, quad, rects, FRAMEBUFFER_Y);
         USED += n;
         NEXT = at;
@@ -481,7 +477,7 @@ static mut VIEW_SCENERY_PACKETS: usize = 0;
 /// plain packet the bound already holds for it.
 #[inline(always)]
 fn trim_words(pieces: usize, cores: usize) -> usize {
-    (pieces * SCISSORED_WORDS + cores * BLACK_WORDS).saturating_sub(MANDATORY_WORDS)
+    (Packet::scissored_words(pieces) + cores * BLACK_WORDS).saturating_sub(MANDATORY_WORDS)
 }
 static mut FRAMEBUFFER_Y: u16 = 0;
 // Cumulative diagnostics wrap after u32::MAX; they never control rendering.

@@ -79,30 +79,38 @@ impl Packet {
         self.words[11] = gp0::draw_area_top_left_in_range(0, framebuffer_y as u32);
         self.words[12] = gp0::draw_area_bottom_right_in_range(319, framebuffer_y as u32 + 239);
     }
-    /// Write the first rect at the high end of the used slice, in DMA arena order. Make the
-    /// frame's checks made once: the scenery partitions (occlusion holes, tile runs, alpha scissors)
-    /// write many pieces of one quad, and per-piece checks and reloads were a measurable share of
-    /// `scenery_range` (Fungus1_31, 12-05). Each rect is still checked in a debug build; the
-    /// partitions only ever subtract from a rect already clipped to the screen.
+    /// One link, two area commands and nine quad words per piece. Only the
+    /// final draw restores the full area. Empty partitions emit nothing.
     #[inline(always)]
-    pub fn write_scissored_reversed(out: &mut [Packet], quad: [u32; 9], rects: &[[i16; 4]], framebuffer_y: u16) {
+    pub const fn scissored_words(n: usize) -> usize {
+        if n == 0 { 0 } else { 12 * n + 2 }
+    }
+
+    /// The ordering table prepends packets in ascending address order. Store
+    /// the last piece at the low end, followed by the others in reverse.
+    /// No kick or unrelated draw can occur between these pieces.
+    #[inline(always)]
+    pub fn write_scissored_reversed(out: &mut [u32], quad: [u32; 9], rects: &[[i16; 4]], framebuffer_y: u16) {
         assert!(framebuffer_y == 0 || framebuffer_y == 240);
-        let out = &mut out[..rects.len()];
+        if rects.is_empty() {
+            return;
+        }
         let y = framebuffer_y as u32;
-        let tail = [
-            gp0::draw_area_top_left_in_range(0, y),
-            gp0::draw_area_bottom_right_in_range(319, y + 239),
-        ];
-        for (p, &[left, top, right, bottom]) in out.iter_mut().rev().zip(rects) {
+        let (last, rest) = out[..Self::scissored_words(rects.len())].split_at_mut(14);
+        for (p, &[left, top, right, bottom]) in core::iter::once(&mut last[..12])
+            .chain(rest.chunks_exact_mut(12)).zip(rects.iter().rev())
+        {
             debug_assert!(
                 left >= 0 && top >= 0 && left < right && top < bottom && right <= 320 && bottom <= 240
             );
-            p.tag = 13 << 24;
-            p.words[0] = gp0::draw_area_top_left_in_range(left as u32, top as u32 + y);
-            p.words[1] = gp0::draw_area_bottom_right_in_range((right - 1) as u32, bottom as u32 - 1 + y);
-            p.words[2..11].copy_from_slice(&quad);
-            p.words[11..13].copy_from_slice(&tail);
+            p[0] = 11 << 24;
+            p[1] = gp0::draw_area_top_left_in_range(left as u32, top as u32 + y);
+            p[2] = gp0::draw_area_bottom_right_in_range((right - 1) as u32, bottom as u32 - 1 + y);
+            p[3..12].copy_from_slice(&quad);
         }
+        last[0] = 13 << 24;
+        last[12] = gp0::draw_area_top_left_in_range(0, y);
+        last[13] = gp0::draw_area_bottom_right_in_range(319, y + 239);
     }
     pub fn word_count(&self) -> u8 {
         (self.tag >> 24) as u8
@@ -121,13 +129,21 @@ mod tests {
         });
         for y in [0, 240] {
             for n in 0..=rects.len() {
-                let mut all = [Packet::ZERO; 33];
+                let mut all = [u32::MAX; 14 * 33];
+                let count = Packet::scissored_words(n);
                 Packet::write_scissored_reversed(&mut all, quad, &rects[..n], y);
-                for (p, r) in all.iter().zip(rects[..n].iter().rev()) {
+                let mut at = 0;
+                for (i, r) in rects[..n].iter().rev().enumerate() {
                     let one = Packet::scissored(quad, *r, y);
-                    assert_eq!((p.tag, p.words), (one.tag, one.words));
+                    let len = (all[at] >> 24) as usize;
+                    assert_eq!(len, if i == 0 { 13 } else { 11 });
+                    assert_eq!(all[at] & 0xffffff, 0);
+                    assert_eq!(&all[at + 1..at + 1 + len], &one.words[..len]);
+                    at += 1 + len;
                 }
-                assert!(all[n..].iter().all(|p| p.tag == 0 && p.words == [0; 13]));
+                assert_eq!(at, count);
+                assert_eq!(count, 14 * n - 2 * n.saturating_sub(1));
+                assert!(all[count..].iter().all(|&word| word == u32::MAX));
             }
         }
     }
