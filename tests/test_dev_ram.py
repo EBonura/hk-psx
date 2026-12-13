@@ -92,7 +92,7 @@ class DevRam(unittest.TestCase):
         for sym in ('HK_RENDER_COVERS', 'HK_POOL_INFO', 'HK_TILE_EVENTS', 'HK_SCISSOR_SECONDARY', 'HK_RENDER_DRAW_RECORDS',
                     'HK_RENDER_TILE_DRAWS'):
             self.assertIn(f'"{sym}"', render)
-        self.assertIn(f'size_of::<tile_events::Events<MAX_DRAWS>>() == {dev_ram.TILE_EVENTS_BYTES}', render)
+        self.assertIn(f'size_of::<tile_events::Events<MAX_DRAWS>>() == {dev_ram.TILE_NODE_BYTES} + 2 * MAX_DRAWS', render)
         self.assertIn(f'size_of::<alpha_scissor_cache::Secondary>() == {dev_ram.SCISSOR_SECONDARY_BYTES}', render)
         self.assertIn(f'size_of::<alpha_scissor_cache::Cover>() == {dev_ram.COVER_BYTES}', render)
         self.assertIn('[u16; POOL_INFO_CAPACITY]', render)
@@ -103,8 +103,16 @@ class DevRam(unittest.TestCase):
         self.assertIn(f'size_of::<BoundTexture>() == {dev_ram.TEMPLATE_BYTES}', render)
         self.assertEqual(sizes['HK_RENDER_TEMPLATES'], textures * 12)
         draws = int(re.search(r'pub const SCENE_DRAW_CAPACITY:\s*usize\s*=\s*(\d+);', manifest)[1])
+        self.assertEqual(sizes['HK_TILE_EVENTS'], 1800 + 2 * draws)
         self.assertEqual(sizes['HK_RENDER_DRAW_RECORDS'], draws * 4)
         self.assertEqual(sizes['HK_RENDER_TILE_DRAWS'], draws * 4)
+
+    def test_tile_events_scale_with_cooked_draw_capacity(self):
+        dev_ram = load('8')
+        for draws in (32, 480, 768, 1024):
+            with patch.object(dev_ram, '_manifest_const', return_value=draws):
+                sizes = dict(dev_ram.render_buffers())
+            self.assertEqual(sizes['HK_TILE_EVENTS'], 300 * 6 + 2 * draws)
 
     def test_other_values_are_refused(self):
         with self.assertRaises(ValueError):

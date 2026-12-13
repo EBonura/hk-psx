@@ -113,7 +113,7 @@ def scissor_bytes(root=None):
 
 
 COVER_BYTES = 4  # pointer to the resident texture's 20-byte cover
-TILE_EVENTS_BYTES = 5896
+TILE_NODE_BYTES = 300 * (4 + 2)  # one mask and one link per screen cell
 SCISSOR_SECONDARY_BYTES = 5184
 # render.rs DRAW_RECORDS (a 32-bit pointer) and TILE_DRAWS ((u16, u16)): 4 bytes a draw each.
 DRAW_WORD_BYTES = 4
@@ -137,7 +137,7 @@ def render_buffers(root=None):
     pool = _manifest_const(root, 'scene_coverage_manifest.rs', 'COVERAGE_GROUP_POOL_CAPACITY')
     draws = _manifest_const(root, 'scene_manifest.rs', 'SCENE_DRAW_CAPACITY')
     return (('HK_RENDER_COVERS', textures * COVER_BYTES), ('HK_POOL_INFO', pool * 2),
-            ('HK_TILE_EVENTS', TILE_EVENTS_BYTES), ('HK_SCISSOR_SECONDARY', SCISSOR_SECONDARY_BYTES),
+            ('HK_TILE_EVENTS', TILE_NODE_BYTES + 2 * draws), ('HK_SCISSOR_SECONDARY', SCISSOR_SECONDARY_BYTES),
             ('HK_RENDER_DRAW_RECORDS', draws * DRAW_WORD_BYTES), ('HK_RENDER_TILE_DRAWS', draws * DRAW_WORD_BYTES))
 
 

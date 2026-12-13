@@ -1,3 +1,18 @@
+## Tile event RAM, 2026-12-13
+
+Each draw now has one list of tile events, with a layer bit in each
+row mask. Front and back owners of the same index still retire
+independently. All 300 event slots remain available. The current
+768-draw capacity takes 3,336 bytes, down from 5,896. The development
+linker follows the cooked capacity.
+
+Sixteen native tests and nine development memory tests passed. Across
+1,382 cooked views, 1,411,940 retirements on synthetic grids matched the
+prior implementation. The retail intro + Hornet ELF still overflows by
+55,848 bytes, down from 58,408. Both guest gates passed. Text grew 72
+bytes. Check the smaller clear and per-node layer test in a live build
+once it fits. No emulator or disc run.
+
 ## Resident texture attributes, 2026-12-13
 
 The renderer reads flags and black and opaque rectangles from the

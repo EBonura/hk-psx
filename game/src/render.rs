@@ -176,7 +176,7 @@ dev_high!(
 const _: () = assert!(core::mem::size_of::<BoundTexture>() == 12);
 // And the other dev-high buffers: covers SCENE_TEXTURE_CAPACITY x 4, the pool info GROUP_POOL_CAPACITY x 2, the
 // tile events and the secondary scissor cache at their fixed sizes.
-const _: () = assert!(core::mem::size_of::<tile_events::Events<MAX_DRAWS>>() == 5896);
+const _: () = assert!(core::mem::size_of::<tile_events::Events<MAX_DRAWS>>() == 1800 + 2 * MAX_DRAWS);
 const _: () = assert!(core::mem::size_of::<alpha_scissor_cache::Secondary>() == 5184);
 /// The frame's packets, back to back in one word arena: each takes its own words and its link word
 /// (a plain quad 10, a black or flat quad 6, a ramp pass 10 or 11, a hero-light triangle 8, a

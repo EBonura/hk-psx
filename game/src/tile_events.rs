@@ -2,16 +2,21 @@
 //! Each (source draw, occupied row) gets one node. Reaching the source clears
 //! every cell it owns in that row, leaving only strictly later draw owners.
 
-const FRONT_OFFSET: usize = 1024;
+// A draw has one list. Each node holds the row's 20 columns, one layer
+// bit and the row index. Front and back owners of the same numeric draw
+// retire independently, even when both layers claim cells in one row.
+const FRONT_BIT: u32 = 1 << 20;
+const ROW_SHIFT: u32 = 21;
 pub struct Events<const DRAWS: usize> {
-    heads: [u16; 2048],
+    heads: [u16; DRAWS],
     next: [u16; 300],
     masks: [u32; 300],
 }
 impl<const DRAWS: usize> Events<DRAWS> {
     pub const fn new() -> Self {
+        assert!(DRAWS <= 1024);
         Self {
-            heads: [0; 2048],
+            heads: [0; DRAWS],
             next: [0; 300],
             masks: [0; 300],
         }
@@ -26,20 +31,32 @@ impl<const DRAWS: usize> Events<DRAWS> {
             for &rank in cells {
                 if rank != 0 {
                     occupied |= bit;
-                    let draw = if rank > 1024 { rank - 1025 } else { rank - 1 } as usize;
-                    debug_assert!(draw < DRAWS);
-                    // Rows are visited monotonically. A source's latest node is its
-                    // only possible node for this row, even when its cells are separated
-                    // by other sources or empty cells. Older rows cannot match.
-                    let head_index = draw + usize::from(rank > 1024) * FRONT_OFFSET;
-                    let head = self.heads[head_index];
-                    if head != 0 && self.masks[head as usize - 1] >> 20 == row as u32 {
-                        self.masks[head as usize - 1] |= bit;
-                    } else {
-                        // Each node owns at least one distinct cell, hence at most 300 nodes.
-                        self.masks[used] = ((row as u32) << 20) | bit;
+                    debug_assert!(rank <= 2048);
+                    let owner = rank - 1;
+                    let draw = (owner & 1023) as usize;
+                    let key = ((row as u32) << ROW_SHIFT) | (u32::from(owner >> 10) * FRONT_BIT);
+                    let head = self.heads[draw];
+                    // Newest row first. At most two nodes can belong to
+                    // this row, one per layer, even for interleaved cells.
+                    let mut entry = head;
+                    while entry != 0 {
+                        let i = entry as usize - 1;
+                        let word = self.masks[i];
+                        if word & !0xfffff == key {
+                            self.masks[i] |= bit;
+                            break;
+                        }
+                        if word >> ROW_SHIFT != row as u32 {
+                            entry = 0;
+                            break;
+                        }
+                        entry = self.next[i];
+                    }
+                    if entry == 0 {
+                        // Each new node owns a distinct cell, at most 300.
+                        self.masks[used] = key | bit;
                         self.next[used] = head;
-                        self.heads[head_index] = used as u16 + 1;
+                        self.heads[draw] = used as u16 + 1;
                         used += 1;
                     }
                 }
@@ -50,19 +67,22 @@ impl<const DRAWS: usize> Events<DRAWS> {
     }
     #[inline]
     pub fn reach(&self, draw: usize, front: bool, rows: &mut [u32; 15]) {
-        let mut entry = self.heads[draw + usize::from(front) * FRONT_OFFSET];
+        let mut entry = self.heads[draw];
+        let layer = u32::from(front) * FRONT_BIT;
         while entry != 0 {
             let index = entry as usize - 1;
             let word = self.masks[index];
-            rows[(word >> 20) as usize] &= !(word & 0xfffff);
+            if word & FRONT_BIT == layer {
+                rows[(word >> ROW_SHIFT) as usize] &= !(word & 0xfffff);
+            }
             entry = self.next[index];
         }
     }
 }
 #[cfg(test)]
 mod tests {
-    use psx_fx::NrLcg;
     use super::*;
+    use psx_fx::NrLcg;
     #[test]
     fn events_match_strict_owner_order_through_both_source_passes() {
         let mut seed = 0x318f09abu32;
@@ -126,12 +146,12 @@ mod tests {
         // Two sources across fifteen rows require thirty nodes, even though
         // each owns several non-adjacent cells in every row.
         for draw in [0, 479] {
-            let mut entry = events.heads[draw + if draw == 0 { FRONT_OFFSET } else { 0 }];
+            let mut entry = events.heads[draw];
             let mut seen = 0u16;
             let mut count = 0;
             while entry != 0 {
                 let i = entry as usize - 1;
-                let row = events.masks[i] >> 20;
+                let row = events.masks[i] >> ROW_SHIFT;
                 assert_eq!(seen & (1 << row), 0);
                 seen |= 1 << row;
                 count += 1;
@@ -148,7 +168,7 @@ mod tests {
         events.reach(479, false, &mut rows);
         events.reach(0, true, &mut rows);
         assert_eq!(rows, [0xfff00000; 15]);
-        assert_eq!(core::mem::size_of::<Events<480>>(), 5896);
+        assert_eq!(core::mem::size_of::<Events<480>>(), 2760);
     }
     #[test]
     fn maximum_nodes_and_rebuilds_match_independent_owner_scan() {
@@ -201,6 +221,19 @@ mod tests {
             }
             assert_eq!(rows, [0; 15]);
         }
+    }
+
+    #[test]
+    fn last_draw_interleaves_both_layers_in_every_row() {
+        let mut events = Events::<1024>::new();
+        let mut rows = [0; 15];
+        let owners = core::array::from_fn(|i| if i % 2 == 0 { 1024 } else { 2048 });
+        events.build(&owners, &mut rows);
+        assert_eq!(events.heads[1023], 30);
+        events.reach(1023, true, &mut rows);
+        assert_eq!(rows, [0x55555; 15]);
+        events.reach(1023, false, &mut rows);
+        assert_eq!(rows, [0; 15]);
     }
 
     #[test]
