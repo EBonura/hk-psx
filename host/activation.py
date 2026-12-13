@@ -500,8 +500,8 @@ if __name__ == '__main__':
     scenes = {}
     for entry in SCENE_TABLE:
         report = Scene(source, entry['file']).gates.report()
-        if report['removed'] or report['activates'] or report['refused']:
-            scenes[entry['scene_name']] = report
+        # Keep empty rows so readers can distinguish checked scenes from missing inputs.
+        scenes[entry['scene_name']] = report
     total = sum(r['removed_count'] for r in scenes.values())
     hidden = sum(r['hidden_count'] for r in scenes.values())
     dump(ROOT / '.hkpsx/activation-gates.json',

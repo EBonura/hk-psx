@@ -26,7 +26,10 @@
 //!   cargo run --release --manifest-path tools/parity-census/Cargo.toml -- \
 //!       --world-import .hkpsx/world-import --out .hkpsx/parity-census.json \
 //!       [--cook-reports .hkpsx] [--activation .hkpsx/activation-gates.json]
-//!       [--extra path/to/other.json ...]
+//!       [--extra path/to/other.json ...] [--require-complete-inputs]
+//! After running host/activation.py, use --require-complete-inputs with
+//! --cook-reports and --activation to fail on incomplete scene inputs.
+//! This checks input coverage only, never gameplay parity.
 //! The report records missing geometry and activation inputs. A system reference
 //! identifies its owner only. Actual rendering still requires a gameplay check.
 use flate2::read::GzDecoder;
@@ -338,7 +341,13 @@ fn main() {
     let mut out = PathBuf::from(".hkpsx/parity-census.json");
     let mut extras = Vec::new();
     let mut activation: Option<PathBuf> = None;
+    let mut strict = false;
+    let mut cook_reports = false;
     while let Some(a) = args.next() {
+        if a == "--require-complete-inputs" {
+            strict = true;
+            continue;
+        }
         let v = args.next().expect("flag needs a value");
         match a.as_str() {
             "--world-import" => world = v.into(),
@@ -347,6 +356,7 @@ fn main() {
             "--out" => out = v.into(),
             "--extra" => extras.push(PathBuf::from(v)),
             "--cook-reports" => {
+                cook_reports = true;
                 let dir = PathBuf::from(v);
                 extras.extend(
                     COOK_REPORTS
@@ -464,7 +474,8 @@ fn main() {
     // family key -> aggregate
     let mut families: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
     for (scene_name, scene_file) in &scenes {
-        if !gates["scenes"][scene_name.as_str()].is_object() {
+        let gate = &gates["scenes"][scene_name.as_str()];
+        if !gate["removed"].is_array() || !gate["activates"].is_array() {
             unknown_activation.insert(scene_name);
         }
         let empty = Cooked::default();
@@ -714,9 +725,14 @@ fn main() {
     for (_, e) in headroom.iter_mut() {
         e["free_records"] = json!(640 - e["max_textures"].as_u64().unwrap() as i64);
     }
+    let complete = cook_reports
+        && !report_scenes.is_empty()
+        && unknown_activation.is_empty()
+        && missing_geometry.is_empty();
     let report = json!({
         "format": "HKPARITY01",
         "inputs": {
+            "complete": complete,
             "reports": extras,
             "activation": activation,
             "scenes_without_activation": unknown_activation,
@@ -730,4 +746,9 @@ fn main() {
     });
     std::fs::write(&out, serde_json::to_string(&report).unwrap()).unwrap();
     eprintln!("wrote {}", out.display());
+    if strict && !complete {
+        eprintln!("incomplete inputs: {} scenes, cook reports {}, {} missing activation rows, {} missing geometry files",
+            report_scenes.len(), cook_reports, unknown_activation.len(), missing_geometry.len());
+        std::process::exit(2);
+    }
 }
