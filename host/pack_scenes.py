@@ -147,7 +147,12 @@ def allocate_scenes(entries, arena_bytes=SCENE_ARENA_BYTES, max_pages=MAX_PAGES,
     if not entries or len({e['scene_id']for e in entries})!=len(entries):raise ValueError('Empty/duplicate scenes')
     if residency not in ("joint", "scene_gate"):raise ValueError("Unknown scene residency policy")
     offset=page_base=palette_base=0;result=[]
-    for index,entry in enumerate(sorted(entries,key=lambda e:(-e.get('resident_raw_len',e['bytes']),e['scene_id']))):
+    def order(e):
+        # A representation change must not renumber scene chunks, opaque
+        # proof tables, or other manifests indexed by the guest.
+        length=e.get('unshared_resident_len',e.get('resident_raw_len',e['bytes']))
+        return -length,e['scene_id']
+    for index,entry in enumerate(sorted(entries,key=order)):
         e=dict(entry)
         if residency=="scene_gate":offset=page_base=palette_base=0
         if min(e['bytes'],e['pages'],e['palettes'])<=0:raise ValueError('Invalid scene size')
@@ -569,24 +574,21 @@ def pack_scenes(metadata=ROOT/'data/regions.json',output_dir=ROOT/'data/scenes',
     blend_kinds={int(k):v.get('blend',{}) for k,v in scene_grading.load(meta)['scenes'].items()}
     scene_ids=sorted({r['scene_id']for r in meta['regions']})
     banks=scene_banks(scene_ids,meta,metadata,blend_kinds)
-    # Apply the optional layout after the HKSCNE02 memo, before comparing
-    # boot alternatives, hashing, splitting streams or assigning addresses.
-    def layout(bank):
-        if not shared_refs:
-            return bank
-        raw, entry, stored, resident, _ = bank
-        shared = share_animation_refs(resident)
-        return raw, entry, stored, shared, compressed(shared)
-
     for scene in scene_ids:
-        raw,e,stored,resident,resident_stored=layout(banks[scene][0])
+        raw,e,stored,resident,resident_stored=banks[scene][0]
         if scene==BOOT_SCENE:
             # Tutorial_01 is the scene of every new game and its art chunk follows its banks on the
             # disc, so one more sector there delays the Knight's art (kings-death counted 46 late
             # frames against 44). Keep the draw-order layout only if the scene reads no more sectors.
             sectors=lambda *parts:sum(-(-len(x)//2048)for x in parts)
-            dense=layout(banks[scene][1])
+            dense=banks[scene][1]
             if sectors(stored,resident_stored)>sectors(dense[2],dense[4]):raw,e,stored,resident,resident_stored=dense
+        if shared_refs:
+            # Keep the same boot atlas selection and allocation order as
+            # version 2, but size the arena and hash the actual shared bank.
+            e=dict(e,unshared_resident_len=len(resident))
+            resident=share_animation_refs(resident)
+            resident_stored=compressed(resident)
         # A scene whose streamed texels dominate it (the False Knight's art) is read in two parts: the head the gate
         # decodes, and the stream, a chunk of its own that the room reads after the gate into the gap the head leaves.
         # Only the False Knight's arena (Crossroads_10): the other scenes with a big stream (Hornet's rooms) read theirs

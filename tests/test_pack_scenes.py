@@ -20,6 +20,15 @@ def atlases_for(scenes):
     return out
 
 class PackScenes(unittest.TestCase):
+    def test_sharing_keeps_chunk_ids_but_allocates_only_shared_bytes(self):
+        first=entry(4,200,1,1,[1])
+        second=entry(3,150,1,1,[2])
+        first.update(resident_raw_len=60,unshared_resident_len=140)
+        second.update(resident_raw_len=80,unshared_resident_len=100)
+        result=allocate_scenes([second,first],arena_bytes=140)
+        self.assertEqual([(s['scene_id'],s['chunk_id'],s['ram_offset']) for s in result],
+                         [(4,1,0),(3,2,60)])
+
     def test_largest_scene_uses_full_arena_then_immutable_aligned_prefix(self):
         out=allocate_scenes([entry(1,116756,1,141,[2]),entry(0,929692,18,665,[1,3])],arena_bytes=1069056)
         self.assertEqual([e['scene_id']for e in out],[0,1])
@@ -115,6 +124,15 @@ class PackScenes(unittest.TestCase):
             with patch('world.generate')as generate:
                 report=pack_scenes(meta,d/'banks',d/'report.json',d/'manifest.rs',residency='scene_gate')
                 generate.assert_called_once()
+            with patch('world.generate'):
+                shared=pack_scenes(meta,d/'banks3',d/'report3.json',d/'manifest3.rs',
+                                   residency='scene_gate',shared_refs=True)
+            self.assertEqual(shared['resident_format'],'HKSCNE03')
+            self.assertEqual(shared['sequential_decoder_validation']['status'],'PASS')
+            for before,after in zip(report['scenes'],shared['scenes'],strict=True):
+                for k in ('scene_id','scene_index','chunk_id','raw_sha256'):
+                    self.assertEqual(before[k],after[k])
+                self.assertEqual(after['unshared_resident_len'],before['resident_raw_len'])
             text=(d/'manifest.rs').read_text()
             self.assertNotIn('compile_error!',text)
             self.assertIn('SCENE_GATE_LOAD:bool=true;',text)

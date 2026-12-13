@@ -1,7 +1,11 @@
 ## Shared animation references, 2026-12-13
 
 The optional host/pack_scenes.py --shared-refs switch writes HKSCNE03.
-The default remains HKSCNE02. Use the same scene_gate residency and
+The default remains HKSCNE02. Boot atlas selection and scene order
+use the pre-sharing lengths, keeping all 87 archived catalogue and
+chunk IDs stable. Re-sorting by compressed bank layout would have
+changed 68 positions. All 59 packing, scene bank and module tests
+and all 162 hk-format tests passed. Use scene_gate residency and
 regenerate the guest manifest and coverage certificates together.
 The new reader accepts all three versions. It permits a frame or clip
 index list to point to a prior room's complete list of the same kind
