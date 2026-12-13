@@ -1,4 +1,4 @@
-//! Bounded row-run visibility scissors over a conservative16px owner grid.
+//! Bounded row-run visibility scissors over a conservative 16px owner grid.
 //! This is a child of scenery_occlusion, using its initialized-prefix Pieces.
 use super::{Pieces, MAX_PIECES};
 pub const WIDTH: usize = 20;
@@ -98,6 +98,10 @@ pub fn visible_runs(
 pub fn visible_runs_rows(input: &[[i16; 4]], rows: &[u32; HEIGHT], out: &mut Pieces) -> bool {
     debug_assert!(input.len() <= MAX_PIECES);
     out.clear();
+    // Two visible runs on one row have at least one hidden tile between
+    // them. Their starting columns therefore occupy distinct pairs. Keep
+    // the last output index for each pair, validated against this clip.
+    let mut last = [u8::MAX; WIDTH / 2];
     for &[left, top, right, bottom] in input {
         debug_assert!(
             0 <= left
@@ -126,10 +130,13 @@ pub fn visible_runs_rows(input: &[[i16; 4]], rows: &[u32; HEIGHT], out: &mut Pie
             }
             let next_y = ((next_row << 4).min(bottom as usize)) as i16;
             if bits == 0 {
-                if !append_run(out, base, left, right, y, next_y) {
+                // Equal rows were grouped above, so a previous band cannot
+                // contain a full-width run. A following one cannot extend it.
+                if out.len() == MAX_PIECES {
                     out.clear();
                     return false;
                 }
+                out.push([left, y, right, next_y]);
             } else if bits != mask {
                 let mut visible = (!bits & mask) >> first;
                 let mut tile = first;
@@ -143,7 +150,7 @@ pub fn visible_runs_rows(input: &[[i16; 4]], rows: &[u32; HEIGHT], out: &mut Pie
                     tile += length as usize;
                     let l = ((start << 4) as i16).max(left);
                     let r = ((tile << 4) as i16).min(right);
-                    if !append_run(out, base, l, r, y, next_y) {
+                    if !extend_or_push(out, &mut last, base, l, r, y, next_y) {
                         out.clear();
                         return false;
                     }
@@ -156,6 +163,36 @@ pub fn visible_runs_rows(input: &[[i16; 4]], rows: &[u32; HEIGHT], out: &mut Pie
 }
 
 #[inline]
+fn extend_or_push(
+    out: &mut Pieces,
+    last: &mut [u8; WIDTH / 2],
+    base: usize,
+    left: i16,
+    right: i16,
+    top: i16,
+    bottom: i16,
+) -> bool {
+    let entry = &mut last[left as usize >> 5];
+    let i = *entry as usize;
+    if i >= base && i < MAX_PIECES {
+        // SAFETY: last starts at u8::MAX. Only successful pushes populate
+        // it and the prefix never shrinks during a successful pass.
+        debug_assert!(i < out.len());
+        let r = unsafe { out.rects[i].assume_init_mut() };
+        if r[0] == left && r[2] == right && r[3] == top {
+            r[3] = bottom;
+            return true;
+        }
+    }
+    if out.len() == MAX_PIECES {
+        return false;
+    }
+    *entry = out.len() as u8;
+    out.push([left, top, right, bottom]);
+    true
+}
+
+#[cfg(test)]
 fn append_run(out: &mut Pieces, base: usize, left: i16, right: i16, top: i16, bottom: i16) -> bool {
     // Every existing rectangle is final except a matching run in the preceding
     // row. No merges cross an input clip, preserving its exact boundary.
@@ -175,7 +212,7 @@ fn append_run(out: &mut Pieces, base: usize, left: i16, right: i16, top: i16, bo
 
 /// Packed two-bit CTZ values for each nonzero nibble. The zero nibble is
 /// skipped four bits at a time; the nonzero input contract bounds this loop.
-/// Keeping the16-entry table in a register avoids RAM loads on the R3000.
+/// Keeping the 16-entry table in a register avoids RAM loads on the R3000.
 #[inline]
 fn trailing_zeros_nonzero(mut value: u32) -> u32 {
     let mut count = 0;

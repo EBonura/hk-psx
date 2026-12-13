@@ -138,3 +138,41 @@ fn hidden_preflight_checks_half_open_edges_and_ignores_empty_clips() {
     assert!(!any_hidden(&[[0,0,320,240]],&[0xfff0_0000;15]));
     assert!(!any_hidden(&[[320,0,320,240],[0,240,320,240]],&[u32::MAX;15]));
 }
+
+#[test]
+fn paired_columns_reuse_only_a_matching_run_in_the_same_clip() {
+    // Adjacent start columns share an index. They can alternate between
+    // bands, but can never both start a visible span on a single row.
+    let mut grid = [0u16; CELLS];
+    for (y, row) in grid.chunks_exact_mut(20).enumerate() {
+        for (x, owner) in row.iter_mut().enumerate() {
+            *owner = match y {
+                0 | 2 | 5 => u16::from(x != 0 && x != 6 && x != 19),
+                1 => u16::from(x != 1 && x != 6 && x != 18),
+                3 => 0,
+                4 => 1,
+                _ => u16::from(x != 0 && x != 7 && x != 19),
+            };
+        }
+    }
+    // The last column's span must not bridge the shared input boundary.
+    assert!(compare(&[[1, 2, 319, 96], [1, 96, 319, 215]], &grid, 0));
+}
+
+#[test]
+fn all_pairs_of_small_row_masks_match_the_scan() {
+    // Vary both sides of every boundary, including a clipped first and
+    // last tile. Repeating the first band also checks stale index reuse.
+    let mut grid = [0u16; CELLS];
+    let mut out = Pieces::empty();
+    for a in 0u16..64 {
+        for b in 0u16..64 {
+            for (y, mask) in [a, b, a].into_iter().enumerate() {
+                for x in 0..6 {
+                    grid[y * 20 + 14 + x] = (mask >> x) & 1;
+                }
+            }
+            assert!(compare_rows(&[[229, 3, 317, 46]], &grid, 0, &mut out));
+        }
+    }
+}
