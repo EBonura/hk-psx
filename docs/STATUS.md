@@ -1,3 +1,25 @@
+## Shared animation references, 2026-12-13
+
+The optional host/pack_scenes.py --shared-refs switch writes HKSCNE03.
+The default remains HKSCNE02. Use the same scene_gate residency and
+regenerate the guest manifest and coverage certificates together.
+The new reader accepts all three versions. It permits a frame or clip
+index list to point to a prior room's complete list of the same kind
+and length, then validates its records against the current room. The
+runtime lookup stays a direct slice. The cooker shares only byte-equal
+nonempty lists. Draw and edge lists retain their existing layout.
+
+On the 87 archived banks, the opt-in layout removed 657,488 bytes
+in total (not simultaneously resident). Stored heads fell from 3,527
+to 3,521 sectors. All 1,382 views and 814,515 record lookups matched
+after decoding, including the split stream, with both retail and strict
+checks. All 20 scene bank tests, 32 format unit tests and 8 resident
+scene tests passed. All 87 rebuilt coverage bundles differed only in
+their scene identity. A separate uncommitted packet-page experiment
+linked with the same section sizes for both formats. The fixed scene
+buffer remains 423,936 bytes. The change alone does not fix the retail
+link or module-pool deficit. No new disc or timing result.
+
 ## Verify debris inputs before linking, 2026-12-13
 
 The previous guest-only links started with packed-scenes.json but no

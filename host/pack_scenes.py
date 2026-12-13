@@ -45,7 +45,7 @@ def _install_bank_reads():
 
 _CALL_READS=None
 _BANK_READS=_install_bank_reads() if os.environ.get('HK_COOK_MEMO')!='off' else None
-from scene_bank import BOOT_SCENE, build_scene, compressed, fnv, stored_hash, aligned, compact_resident, bootstrap_atlases, texture_flags, with_texture_attributes, split_stream
+from scene_bank import BOOT_SCENE, build_scene, compressed, fnv, stored_hash, aligned, compact_resident, bootstrap_atlases, texture_flags, with_texture_attributes, split_stream, share_animation_refs
 
 ROOT=Path(__file__).resolve().parents[1]
 def rel(path):
@@ -260,8 +260,7 @@ def manifest(report,metadata):
         if scenes[lookup[r['chunk_id']][0]]['scene_id']!=r['scene_id']:raise ValueError('Region mapped to wrong source scene')
     fields=[('scene_id','usize'),('stored_len','usize'),('stored_fnv','u32'),('raw_len','usize'),('raw_fnv','u32'),
             ('ram_offset','usize'),('arena_capacity','usize'),('page_base','usize'),('palette_base','usize')]
-    text='// Generated compact HKSCNE02 banks and bootstrap-only atlas chunks.\n'
-    text='// Generated compact HKSCNE02 banks and bootstrap-only atlas chunks.\n'
+    text=f"// Generated compact {report.get('resident_format', 'HKSCNE02')} banks and bootstrap-only atlas chunks.\n"
     text+='#[derive(Clone,Copy,Debug)]\npub struct SceneDesc{'+','.join('pub '+n+':'+t for n,t in fields)+'}\n'
     text+=f'pub const SCENE_ARENA_BYTES:usize={report["arena_bytes"]};\n'
     text+='pub const SCENE_GATE_LOAD:bool='+str(residency=='scene_gate').lower()+';\n'
@@ -557,7 +556,7 @@ def scene_banks(scene_ids,meta,metadata,blend_kinds):
         Path(snapshot).unlink()
 
 
-def pack_scenes(metadata=ROOT/'data/regions.json',output_dir=ROOT/'data/scenes',report_path=ROOT/'.hkpsx/packed-scenes.json',manifest_path=ROOT/'data/scene_manifest.rs',arena_bytes=None, residency="joint", generate_world=True):
+def pack_scenes(metadata=ROOT/'data/regions.json',output_dir=ROOT/'data/scenes',report_path=ROOT/'.hkpsx/packed-scenes.json',manifest_path=ROOT/'data/scene_manifest.rs',arena_bytes=None, residency="joint", generate_world=True, *, shared_refs=False):
     metadata=Path(metadata);output_dir=Path(output_dir);report_path=Path(report_path);manifest_path=Path(manifest_path)
     source=metadata.read_bytes();meta=json.loads(source)
     if not meta.get('complete')or meta.get('pending_regions'):raise ValueError('Source region cook is incomplete')
@@ -570,14 +569,23 @@ def pack_scenes(metadata=ROOT/'data/regions.json',output_dir=ROOT/'data/scenes',
     blend_kinds={int(k):v.get('blend',{}) for k,v in scene_grading.load(meta)['scenes'].items()}
     scene_ids=sorted({r['scene_id']for r in meta['regions']})
     banks=scene_banks(scene_ids,meta,metadata,blend_kinds)
+    # Apply the optional layout after the HKSCNE02 memo, before comparing
+    # boot alternatives, hashing, splitting streams or assigning addresses.
+    def layout(bank):
+        if not shared_refs:
+            return bank
+        raw, entry, stored, resident, _ = bank
+        shared = share_animation_refs(resident)
+        return raw, entry, stored, shared, compressed(shared)
+
     for scene in scene_ids:
-        raw,e,stored,resident,resident_stored=banks[scene][0]
+        raw,e,stored,resident,resident_stored=layout(banks[scene][0])
         if scene==BOOT_SCENE:
             # Tutorial_01 is the scene of every new game and its art chunk follows its banks on the
             # disc, so one more sector there delays the Knight's art (kings-death counted 46 late
             # frames against 44). Keep the draw-order layout only if the scene reads no more sectors.
             sectors=lambda *parts:sum(-(-len(x)//2048)for x in parts)
-            dense=banks[scene][1]
+            dense=layout(banks[scene][1])
             if sectors(stored,resident_stored)>sectors(dense[2],dense[4]):raw,e,stored,resident,resident_stored=dense
         # A scene whose streamed texels dominate it (the False Knight's art) is read in two parts: the head the gate
         # decodes, and the stream, a chunk of its own that the room reads after the gate into the gap the head leaves.
@@ -633,7 +641,7 @@ def pack_scenes(metadata=ROOT/'data/regions.json',output_dir=ROOT/'data/scenes',
                 stored_len=len(stored),stored_fnv=stored_hash(stored),stored_sha256=sha(stored),raw_path=rel(path)+'.raw',stored_path=rel(path)+'.hlzc',path=rel(path)+'.hlzc'))
             atlas_bodies.append((chunk,stored))
     if grades:scene_grading.write_rust(meta,means,fogs)
-    report={'residency':residency,'format':'HKPACKEDSCENES02','source_format':'HKSCNE01','resident_format':'HKSCNE02','source_metadata_path':str(metadata),'source_metadata_sha256':sha(source),
+    report={'residency':residency,'format':'HKPACKEDSCENES02','source_format':'HKSCNE01','resident_format':'HKSCNE03' if shared_refs else 'HKSCNE02','source_metadata_path':str(metadata),'source_metadata_sha256':sha(source),
       'code_sha256':{str(p.relative_to(ROOT)):sha(p.read_bytes())for p in (ROOT/'host/scene_bank.py',Path(__file__).resolve(),ROOT/'host/scene_grading.py',ROOT/'tools/audit_resident_bank.py',ROOT/'host/region_delta.py',ROOT/'host/scenery_geometry.py',ROOT/'game/src/scenery_geometry.rs')},
       'region_count':len(meta['regions']),'scene_arena_bytes':arena_bytes,'raw_bytes':sum(e['raw_len']for e in entries),'stored_bytes':sum(e['stored_len']for e in entries),
       'arena_bytes':arena_bytes,'raw_resident_bytes':sum(aligned(e['resident_raw_len'])for e in entries),
@@ -680,6 +688,8 @@ def pack_scenes(metadata=ROOT/'data/regions.json',output_dir=ROOT/'data/scenes',
     return report
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('metadata',type=Path,nargs='?',default=ROOT/'data/regions.json');p.add_argument('--output',type=Path,default=ROOT/'data/scenes');p.add_argument('--report',type=Path,default=ROOT/'.hkpsx/packed-scenes.json');p.add_argument('--manifest',type=Path,default=ROOT/'data/scene_manifest.rs');p.add_argument('--residency',choices=('joint','scene_gate'),default='joint',help='joint keeps all scenes resident; scene_gate replaces one scene at authored gates');a=p.parse_args()
-    r=pack_scenes(a.metadata,a.output,a.report,a.manifest,residency=a.residency);print(json.dumps({k:r[k]for k in ('arena_bytes','raw_resident_bytes','total_pages','total_palettes')},indent=2))
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('metadata',type=Path,nargs='?',default=ROOT/'data/regions.json');p.add_argument('--output',type=Path,default=ROOT/'data/scenes');p.add_argument('--report',type=Path,default=ROOT/'.hkpsx/packed-scenes.json');p.add_argument('--manifest',type=Path,default=ROOT/'data/scene_manifest.rs');p.add_argument('--residency',choices=('joint','scene_gate'),default='joint',help='joint keeps all scenes resident; scene_gate replaces one scene at authored gates')
+    p.add_argument('--shared-refs', action='store_true', help='HKSCNE03 with shared frame and clip references')
+    a=p.parse_args()
+    r=pack_scenes(a.metadata,a.output,a.report,a.manifest,residency=a.residency,shared_refs=a.shared_refs);print(json.dumps({k:r[k]for k in ('arena_bytes','raw_resident_bytes','total_pages','total_palettes')},indent=2))
 if __name__=='__main__':main()

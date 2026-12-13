@@ -690,6 +690,51 @@ def compact_resident(raw):
     return bytes(out)
 
 
+def share_animation_refs(resident):
+    """HKSCNE03 keeps the direct lookup of 02. A frame or clip index list
+    may point at an identical earlier list in the same section. No shares
+    across sections, partial arrays, forward pointers or empty aliases."""
+    if (len(resident) < HEADER_BYTES or resident[:8] != b'HKSCNE02'
+            or struct.unpack_from('<I', resident, 48)[0] != len(resident)):
+        raise ValueError('Expected a complete compact HKSCNE02 bank')
+    rooms = struct.unpack_from('<I', resident, 12)[0]
+    desc, refs, attrs = struct.unpack_from('<3I', resident, 96)
+    end = attrs or len(resident)
+    if not (rooms and HEADER_BYTES <= desc and desc + rooms * ROOM_BYTES == refs <= end <= len(resident)):
+        raise ValueError('Invalid room descriptor extent')
+    out = bytearray(resident[:refs])
+    out[:8] = b'HKSCNE03'
+    prior = {}
+    cursor = refs
+    for i in range(rooms):
+        p = desc + i * ROOM_BYTES
+        row = struct.unpack_from('<10I', resident, p)
+        for section in range(4):
+            length = row[1 + section] * 2
+            start = row[5 + section]
+            stop = start + length
+            aligned_end = (stop + 3) & ~3
+            if start != cursor or aligned_end > end or any(resident[stop:aligned_end]):
+                raise ValueError('Invalid reference extent or padding')
+            cursor = aligned_end
+            share = length and section in (1, 2)
+            if share:
+                key = (section, resident[start:stop])
+                if key in prior:
+                    struct.pack_into('<I', out, p + 20 + section * 4, prior[key])
+                    continue
+                prior[key] = len(out)
+            struct.pack_into('<I', out, p + 20 + section * 4, len(out))
+            out.extend(resident[start:cursor])
+    if cursor != end:
+        raise ValueError('Trailing reference bytes')
+    if attrs:
+        struct.pack_into('<I', out, 104, len(out))
+        out.extend(resident[attrs:])
+    struct.pack_into('<I', out, 48, len(out))
+    return bytes(out)
+
+
 ATTRIBUTE_STRIDE=12
 
 STREAM_SPLIT_MIN=150000
@@ -702,7 +747,7 @@ def split_stream(resident,minimum=STREAM_SPLIT_MIN):
     change: the guest decodes the head, moves everything past the stream's start up by the tail's length
     (game/src/room_decode.rs `Gap`), and the tail lands in the gap (game/src/disc.rs `tail_service`).
     None for a scene with a small stream."""
-    if resident[:8]!=b'HKSCNE02':raise ValueError('Expected a compact resident bank')
+    if resident[:8] not in (b'HKSCNE02', b'HKSCNE03'):raise ValueError('Expected a compact resident bank')
     stream=struct.unpack_from('<I',resident,44)[0];offsets=struct.unpack_from('<10I',resident,64)
     start,end=offsets[7],offsets[8]
     if stream<minimum:return None

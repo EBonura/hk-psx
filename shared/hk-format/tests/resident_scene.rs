@@ -225,3 +225,57 @@ fn global_palette_bounds_and_room_local_clip_ranges_are_distinct() {
     bad[stream] = 5;
     assert!(Scene::parse(&bad).is_err());
 }
+
+fn shared_fixture() -> Vec<u8> {
+    let mut b = compact_fixture();
+    b[..8].copy_from_slice(b"HKSCNE03");
+    let second = offset(&b, 8) + 40;
+    let refs = offset(&b, 9);
+    b.drain(refs + 20..refs + 28);
+    let len = b.len();
+    put(&mut b, 48, len as u32);
+    put(&mut b, second + 24, (refs + 4) as u32);
+    put(&mut b, second + 28, (refs + 8) as u32);
+    put(&mut b, second + 32, (refs + 20) as u32);
+    b
+}
+
+#[test]
+fn shared_animation_lists_keep_room_order_and_incremental_validation() {
+    let v2 = compact_fixture();
+    let v3 = shared_fixture();
+    let old = Scene::parse(&v2).unwrap();
+    let mut cursor = hk_format::SceneValidation::new(&v3).unwrap();
+    while !cursor.step(&v3, 1).unwrap() {}
+    let shared = Scene::parse(&v3).unwrap();
+    for i in 0..2 {
+        let a = old.room(i).unwrap();
+        let b = shared.room(i).unwrap();
+        assert!(!b.has_atlas_payload());
+        assert_eq!(a.draw(0), b.draw(0));
+        assert_eq!(a.frame(0), b.frame(0));
+        assert_eq!(a.clip(0), b.clip(0));
+        assert_eq!(a.edge(0), b.edge(0));
+    }
+}
+
+#[test]
+fn aliases_require_matching_version_prior_section_length_and_offset() {
+    let b = shared_fixture();
+    let room = offset(&b, 8);
+    let refs = offset(&b, 9) as u32;
+    for (at, value) in [
+        (room + 24, refs + 20),     // forward
+        (room + 40 + 24, refs + 8), // another section
+        (room + 40 + 24, refs + 6), // partial list
+        (room + 40 + 8, 2),         // another length
+        (room + 40 + 20, refs),     // draws never alias
+    ] {
+        let mut bad = b.clone();
+        put(&mut bad, at, value);
+        assert!(Scene::parse(&bad).is_err());
+    }
+    let mut legacy = b;
+    legacy[..8].copy_from_slice(b"HKSCNE02");
+    assert!(Scene::parse(&legacy).is_err());
+}

@@ -1,5 +1,6 @@
-//! Checked HKSCNE01/HKSCNE02 resident scene. Version02 omits bootstrap-only
+//! Checked HKSCNE01 through HKSCNE03. Version 02 omits bootstrap-only
 //! atlas bytes while retaining logical page/CLUT counts and all runtime data.
+//! Version 03 also shares complete immutable frame and clip index lists.
 //! Validation happens at scene admission;
 //! spatial region lookup only constructs immutable views of admitted bytes.
 use crate::{u16_at, u32_at, Error, Room, HAS_ALPHA_COVERS, MAX_STREAM_BYTES};
@@ -50,7 +51,7 @@ impl<'a> Scene<'a> {
     }
     fn header(bytes: &'a [u8]) -> Result<Self, Error> {
         if bytes.len() < HEADER
-            || (&bytes[..8] != b"HKSCNE01" && &bytes[..8] != b"HKSCNE02")
+            || !matches!(&bytes[..8], b"HKSCNE01" | b"HKSCNE02" | b"HKSCNE03")
             || u32_at(bytes, 52) != HAS_ALPHA_COVERS
             || bytes[56..64]
                 .iter()
@@ -88,7 +89,7 @@ impl<'a> Scene<'a> {
         }
         let stream_bytes = counts[8];
         let offsets = core::array::from_fn(|i| u32_at(bytes, 64 + i * 4) as usize);
-        let compact = &bytes[..8] == b"HKSCNE02";
+        let compact = &bytes[..8] != b"HKSCNE01";
         let lengths = [
             counts[1] * 16,
             counts[2] * 44,
@@ -257,6 +258,7 @@ pub struct SceneValidation {
     byte_len: usize,
     attributes: usize,
     phase: Phase,
+    shared: u8,
     room_index: usize,
     section: usize,
     index: usize,
@@ -275,6 +277,7 @@ impl SceneValidation {
             byte_len: bytes.len(),
             attributes: scene.attributes,
             phase: Phase::Textures,
+            shared: 0,
             room_index: 0,
             section: 0,
             index: 0,
@@ -344,6 +347,7 @@ impl SceneValidation {
                     self.references =
                         core::array::from_fn(|i| u32_at(bytes, p + 20 + i * 4) as usize);
                     self.index = 0;
+                    self.shared = 0;
                     self.phase = Phase::Duplicate;
                 }
                 Phase::Duplicate => {
@@ -352,8 +356,22 @@ impl SceneValidation {
                         self.phase = Phase::Section;
                         continue;
                     }
-                    if u32_at(bytes, self.offsets[8] + self.index * DESCRIPTOR) == self.chunk {
+                    let prior = self.offsets[8] + self.index * DESCRIPTOR;
+                    if u32_at(bytes, prior) == self.chunk {
                         return Err(Error::Reference);
+                    }
+                    // Piggyback on the bounded duplicate-ID scan. A shared
+                    // list must have already passed validation at its exact
+                    // start, with the same length and record type.
+                    if &bytes[..8] == b"HKSCNE03" {
+                        for s in 1..=2 {
+                            if self.local_counts[s] != 0
+                                && self.references[s] == u32_at(bytes, prior + 20 + s * 4) as usize
+                                && self.local_counts[s] == u32_at(bytes, prior + 4 + s * 4) as usize
+                            {
+                                self.shared |= 1 << s;
+                            }
+                        }
                     }
                     self.index += 1;
                 }
@@ -369,6 +387,13 @@ impl SceneValidation {
                     }
                     let start = self.references[self.section];
                     let aligned = self.next.checked_add(3).ok_or(Error::Truncated)? & !3;
+                    if self.shared & (1 << self.section) != 0 {
+                        // Do not advance the physical cursor for an alias.
+                        // Recheck every record under this room's local limits.
+                        self.index = 0;
+                        self.phase = Phase::Record;
+                        continue;
+                    }
                     if start != aligned
                         || start > bytes.len()
                         || bytes[self.next..start].iter().any(|&b| b != 0)

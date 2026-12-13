@@ -523,7 +523,7 @@ impl<'a> Room<'a> {
     /// Compact resident scenes keep logical atlas references; their payload
     /// was uploaded separately at bootstrap and is not part of this view.
     pub fn has_atlas_payload(&self) -> bool {
-        !self.scene_resident() || &self.bytes[..8] != b"HKSCNE02"
+        !self.scene_resident() || &self.bytes[..8] == b"HKSCNE01"
     }
     pub fn palettes(&self) -> &'a [u8] {
         assert!(

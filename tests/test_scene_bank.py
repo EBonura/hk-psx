@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'host'));sys.path.insert(0,str(ROOT/'tests'));sys.path.insert(0,str(ROOT/'tools'))
-from scene_bank import with_texture_attributes, build_scene,verify,resize_static,manifest,shared_planes,joint_refine,texel_words,compact_resident,split_stream,bootstrap_atlases,texture_flags,ordered_pack,pack_one_page,cut_weight,draw_sequences,transition_weights
+from scene_bank import share_animation_refs, with_texture_attributes, build_scene,verify,resize_static,manifest,shared_planes,joint_refine,texel_words,compact_resident,split_stream,bootstrap_atlases,texture_flags,ordered_pack,pack_one_page,cut_weight,draw_sequences,transition_weights
 from audit_resident_bank import dense_pack
 from test_region_delta import room
 from region_delta import textures,layout
@@ -22,6 +22,20 @@ def source_room(moved=False):
     return bytes(header)+raw[40:72]+draw+frame+clip+edge+raw[72:]
 
 class SceneBankTests(unittest.TestCase):
+    def test_share_only_complete_animation_lists(self):
+        raw,_=build_scene(0,[(1,source_room()),(9,source_room())])
+        old=compact_resident(raw)
+        shared=share_animation_refs(old)
+        self.assertEqual(shared[:8],b'HKSCNE03')
+        self.assertEqual(len(shared),len(old)-8)
+        rooms=struct.unpack_from('<I',old,96)[0]
+        a,b=(struct.unpack_from('<4I',shared,rooms+i*40+20) for i in range(2))
+        self.assertEqual(a[1:3],b[1:3])
+        self.assertNotEqual(a[0],b[0])
+        self.assertNotEqual(a[3],b[3])
+        with self.assertRaises(ValueError):share_animation_refs(shared)
+        with self.assertRaises(ValueError):share_animation_refs(old[:-1])
+
     def test_compact_scene_keeps_runtime_records_and_complete_atlas_chunks(self):
         raw,e=build_scene(0,[(1,source_room()),(9,source_room(True))])
         compact=compact_resident(raw);old=struct.unpack_from('<10I',raw,64);new=struct.unpack_from('<10I',compact,64)
