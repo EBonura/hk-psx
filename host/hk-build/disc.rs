@@ -57,6 +57,63 @@ fn sha256(path: &Path) -> Result<String> {
         .collect())
 }
 
+/// The cook report and its files can agree while the game still contains
+/// another cook's BANKS. That makes boot_init reject WORLD.PAK on every
+/// attempt, before the title. Check the table in the actual executable.
+fn scene_audio_table<'a>(image: &'a [u8], map: &str, count: usize) -> Result<&'a [u8]> {
+    const SYMBOL: &str = "hk_psx::scene_sfx::BANKS";
+    let mut rows = map.lines().filter(|l| l.split_whitespace().last() == Some(SYMBOL));
+    let row = rows.next().ok_or("missing scene_sfx::BANKS in guest map")?;
+    let fields: Vec<_> = row.split_whitespace().collect();
+    if rows.next().is_some() || fields.len() != 5 || !image.starts_with(b"PS-X EXE") || image.len() < 2048 {
+        return Err("invalid scene audio symbol or guest executable".into());
+    }
+    let address = usize::from_str_radix(fields[0], 16)?;
+    let size = usize::from_str_radix(fields[2], 16)?;
+    // Guest (u32 length, u32 FNV, u8 entries, u8 flags) padded to four bytes.
+    if count == 0 || count.checked_mul(SCENE_AUDIO_ROW) != Some(size) {
+        return Err("scene audio table does not match the scene count or row layout".into());
+    }
+    let load = u32::from_le_bytes(image[24..28].try_into()?) as usize;
+    let start = address.checked_sub(load).ok_or("scene audio table below load address")?;
+    let end = start.checked_add(size).ok_or("scene audio table overflow")?;
+    if end > u32::from_le_bytes(image[28..32].try_into()?) as usize {
+        return Err("scene audio table outside guest load image".into());
+    }
+    image[2048..].get(start..end).ok_or_else(|| "truncated scene audio table".into())
+}
+
+const SCENE_AUDIO_ROW: usize = 12;
+
+fn verify_scene_audio(table: &[u8], scene: usize, data: &[u8]) -> Result<()> {
+    let row = table.chunks_exact(SCENE_AUDIO_ROW).nth(scene).ok_or("invalid audio scene ID")?;
+    let len = u32::from_le_bytes(row[..4].try_into()?) as usize;
+    let hash = u32::from_le_bytes(row[4..8].try_into()?);
+    let actual = hk_cook::spu::fnv(data);
+    if len != data.len() || hash != actual {
+        return Err(format!(
+            "scene {scene} audio mismatch: guest expects {len} bytes ({hash:#010x}), staged {} bytes ({actual:#010x}). Rebuild the scene audio and guest together.",
+            data.len()
+        ).into());
+    }
+    Ok(())
+}
+
+fn check_staged_audio(work: &Path, exe: &Path, chunks: &Path, plan: &Plan) -> Result<()> {
+    let path = ["hk-psx-link.map", "resident.map", "hk-psx.map", "hk-psx-normal.map", "hk-psx-telemetry.map"]
+        .iter()
+        .map(|name| work.join(name))
+        .find(|map| map.is_file())
+        .ok_or("missing link map for guest scene audio verification")?;
+    let image = std::fs::read(exe)?;
+    let table = scene_audio_table(&image, &std::fs::read_to_string(path)?, plan.rooms.len())?;
+    for (room, id) in plan.rooms.iter().zip(&plan.scene_sfx_ids) {
+        let scene = int(room, "scene_id")?;
+        verify_scene_audio(table, scene, &std::fs::read(chunks.join(format!("chunk_{id}.scenesfx")))?)?;
+    }
+    Ok(())
+}
+
 /// The chunk ids of each kind, numbered by kind as the guest's manifests index them.
 struct Ids {
     rooms: usize,
@@ -441,6 +498,7 @@ pub fn package(
     let _ = std::fs::remove_dir_all(&chunks);
     std::fs::create_dir_all(&chunks)?;
     let plan = stage(root, &chunks, &modules)?;
+    check_staged_audio(work, exe, &chunks, &plan)?;
     let order = work.join("world-pack-order.txt");
     std::fs::write(
         &order,
@@ -565,6 +623,30 @@ fn install_staged(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn staged_audio_must_match_the_linked_guest_even_when_the_cook_is_self_consistent() {
+        let mut image = vec![0u8; 2048 + 32];
+        image[..8].copy_from_slice(b"PS-X EXE");
+        image[24..28].copy_from_slice(&0x8001_0000u32.to_le_bytes());
+        image[28..32].copy_from_slice(&32u32.to_le_bytes());
+        // Only the second scene has this audio. The map offset is nonzero.
+        image[2068..2072].copy_from_slice(&4u32.to_le_bytes());
+        image[2072..2076].copy_from_slice(&hk_cook::spu::fnv(b"bank").to_le_bytes());
+        let map = "80010008 80010008 18 1 hk_psx::scene_sfx::BANKS";
+        let table = scene_audio_table(&image, map, 2).unwrap();
+        verify_scene_audio(table, 1, b"bank").unwrap();
+        for payload in [b"bad".as_slice(), b"stale", b"same"] {
+            assert!(verify_scene_audio(table, 1, payload).is_err());
+        }
+        assert!(verify_scene_audio(table, 0, b"bank").is_err());
+        assert!(verify_scene_audio(table, 2, b"bank").is_err());
+        assert!(scene_audio_table(&image, map, 1).is_err());
+        assert!(scene_audio_table(&image[..2079], map, 2).is_err());
+        assert!(scene_audio_table(&image, "", 2).is_err());
+        assert!(scene_audio_table(&image, &format!("{map}\n{map}"), 2).is_err());
+    }
+
 
     #[test]
     fn the_library_pair_is_named_like_half_life_and_python_agrees() {

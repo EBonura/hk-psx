@@ -1,3 +1,12 @@
+## 2026-12-13 · Verify staged scene audio against the guest
+
+A mixed cook passed the existing per-file SHA-256 checks. The scene 6 bank
+was 63,216 bytes, while the linked guest expected 75,344. Boot retried the
+19-sector WORLD.PAK directory before reaching the title. Disc staging now
+compares every staged scene bank with the linked length and FNV-1a by
+catalogue scene ID using the build's map. Keep the matching link map in the
+guest output directory. Rebuild audio and guest together on a mismatch.
+
 ## Shared animation references, 2026-12-13
 
 The optional host/pack_scenes.py --shared-refs switch writes HKSCNE03.
