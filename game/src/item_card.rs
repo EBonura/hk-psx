@@ -49,6 +49,15 @@ pub fn cloak_card(lines: &'static [&'static str]) {
 }
 
 const CARD_SQUARE: u16 = 0x8000;
+/// A session reset can interrupt either the input wait or the closing phase.
+/// The next card initializes all content and edge detection in card_hold.
+pub(super) fn reset() {
+    unsafe {
+        HK_CARD_HELD = 0;
+        HK_CARD_WAIT = 0;
+    }
+}
+
 pub fn card_modal() -> bool {
     unsafe { HK_CARD_HELD != 0 }
 }
@@ -105,6 +114,17 @@ mod item_card_tests {
             card_tick(0);
             assert!(!card_modal());
         }
+        // A new session must release the pad even during the indefinite wait.
+        cloak_card(&["Cloak", "Dash"]);
+        for _ in 0..345 {
+            card_tick(0);
+        }
+        assert!(card_modal());
+        reset();
+        assert!(!card_modal());
+        cloak_card(&["Cloak", "Dash"]);
+        reset();
+        assert_eq!(unsafe { HK_CARD_WAIT }, 0);
         // Standard screens still close on the press, without a Down state.
         card_hold("Shard", &[], 2, (1, 4));
         card_tick(0);

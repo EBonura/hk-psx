@@ -332,6 +332,7 @@ pub fn cancel() {
     crate::shaman::cancel();
 }
 pub fn reset() {
+    item_card_state::reset();
     unsafe {
         STATE = State::new();
         HK_READ_SOURCE = 0;
