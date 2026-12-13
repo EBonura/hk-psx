@@ -1,3 +1,15 @@
+## 2026-12-13 · Match the actor before checking its module
+
+The dead-actor, damage and blocked-hit paths checked Moss Knight, Fat Fly
+or Moss Charger residency even for unrelated actors. Each now matches the
+runtime first. The matching actor still requires its module before any call.
+
+On the local 2 MiB diagnostic image the seven-load probe reported zero
+missing modules, down from 4,856, with the same final player coordinates
+at the step 12,912 timeout. The link freed 128 resident bytes. The probe
+uses retail pad polls because the lockstep counter is absent. It still
+fails the GPU interrupt conformance check and does not complete the route.
+
 ## 2026-12-13 · Count late Shade art only when needed
 
 Both texture preparation and drawing asked for the Shade package every

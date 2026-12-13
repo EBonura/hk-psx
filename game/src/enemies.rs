@@ -4209,10 +4209,10 @@ impl Actor {
             }
             // A Moss Knight's own arena counts its death and opens the gates after it.
             let scene = self.scene;
-            if let (Runtime::MossKnight(k), true) =
-                (&mut self.runtime, crate::modules::require(crate::modules::MOSS_KNIGHT))
-            {
-                moss_knight::dead_tick(scene, k);
+            if let Runtime::MossKnight(k) = &mut self.runtime {
+                if crate::modules::require(crate::modules::MOSS_KNIGHT) {
+                    moss_knight::dead_tick(scene, k);
+                }
             }
             // The Vengefly King's corpse, its summons still descending and Zote.
             if self.vengefly_king().is_some() {
@@ -9537,12 +9537,12 @@ impl EnemyWorld {
                                 mega_moss_charger::struck(actor, cardinal);
                             }
                             // `Fatty Fly Attack`'s global TAKE DAMAGE: the wind-up, from anywhere.
-                            if let (Runtime::FatFly(f), true) =
-                                (&mut actor.runtime, crate::modules::require(crate::modules::FAT_FLY))
-                            {
-                                f.controller.took_damage();
-                                if let Some(t) = f.tree() {
-                                    t.took_damage([actor.x, actor.y], [player.x, player.y]);
+                            if let Runtime::FatFly(f) = &mut actor.runtime {
+                                if crate::modules::require(crate::modules::FAT_FLY) {
+                                    f.controller.took_damage();
+                                    if let Some(t) = f.tree() {
+                                        t.took_damage([actor.x, actor.y], [player.x, player.y]);
+                                    }
                                 }
                             }
                             // TAKE DAMAGE wakes a Dormant Husk Guard.
@@ -9715,13 +9715,13 @@ impl EnemyWorld {
                         // `BLOCKED HIT` -> `Line Loop`, which bursts it out of the grass (its
                         // preventInvincibleEffect keeps the block silent).
                         let at = [actor.x, actor.y];
-                        if let (Runtime::MossCharger(m), true) =
-                            (&mut actor.runtime, crate::modules::require(crate::modules::MOSS_CHARGER))
-                        {
-                            let step = moss_charger_tree_blocked(m, cardinal, at)
-                                .unwrap_or_else(|| m.controller.blocked_hit(cardinal));
-                            if step.play.is_some() {
-                                m.animation_tick = 0;
+                        if let Runtime::MossCharger(m) = &mut actor.runtime {
+                            if crate::modules::require(crate::modules::MOSS_CHARGER) {
+                                let step = moss_charger_tree_blocked(m, cardinal, at)
+                                    .unwrap_or_else(|| m.controller.blocked_hit(cardinal));
+                                if step.play.is_some() {
+                                    m.animation_tick = 0;
+                                }
                             }
                         }
                         // The Moss Knight's HealthManager leaves preventInvincibleEffect off while
