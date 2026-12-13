@@ -1,0 +1,3 @@
+hold down until HK_MENU_ROW == 1 timeout 4000  # the title's menu reads the pad
+hold up until HK_MENU_ROW == 0 timeout 600
+hold start until HK_MENU_PAGE == 4 timeout 600   # Start Game opens the profiles
