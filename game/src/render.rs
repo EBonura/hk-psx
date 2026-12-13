@@ -313,18 +313,14 @@ static mut USED: usize = 0;
 /// at full opacity is an exact flat opaque black quad whatever its tint or
 /// blend mode: the STP-clear texel ignores ABR and black modulates to black.
 static mut SOLID_TEXTURES: [u32; MAX_TEXTURES / 32] = [0; MAX_TEXTURES / 32];
-/// Cooked largest all-opaque-black texel rectangle [x,y,w,h] per scene
-/// texture (w==0: none). At full opacity that core is an exact flat opaque
-/// black quad and hides everything drawn earlier beneath it.
-static mut CORES: [[u8; 4]; MAX_TEXTURES] = [[0; 4]; MAX_TEXTURES];
-// A colored STP-clear texel also hides earlier draws, but must retain its
-// texture/color when drawn. This table is never used for flat black rendering.
-static mut OPAQUE_CORES: [[u8; 4]; MAX_TEXTURES] = [[0; 4]; MAX_TEXTURES];
-fn opaque_core_of(texture: usize) -> [u8; 4] {
-    unsafe { OPAQUE_CORES.get(texture).copied().unwrap_or([0; 4]) }
-}
-fn core_of(texture: usize) -> [u8; 4] {
-    unsafe { CORES.get(texture).copied().unwrap_or([0; 4]) }
+/// Shares the lifetime of POOL_RECORDS and the alpha covers. A scene bind
+/// replaces this pointer before deriving a draw. Unused slots read as zero.
+static mut ATTRIBUTES: *const [hk_format::TextureRecord] = &[];
+#[inline(always)]
+fn attribute_of(texture: usize) -> hk_format::TextureAttribute {
+    // SAFETY: only called during binding, warming and drawing of the admitted
+    // bank. No borrow escapes this lookup or crosses a scene load.
+    unsafe { hk_format::TextureAttribute::read(&*ATTRIBUTES, texture) }
 }
 const OCCLUDER_MIN_AREA: i32 = 2048;
 // Immutable eligibility is established once per region. Dynamic visibility,
@@ -514,6 +510,7 @@ pub fn release_scene() {
         // The transition drains drawing and calls release_scene before Cache::select
         // can reuse the bank, even when loading the new bank subsequently fails.
         covers()[..TEXTURE_COUNT].fill(alpha_scissor_cache::Cover::NONE);
+        ATTRIBUTES = &[];
         TEXTURE_COUNT = 0;
         DRAW_COUNT = 0;
         POOL_COUNT = 0;
@@ -592,17 +589,7 @@ pub fn init(
             STREAMED = [0; MAX_TEXTURES / 32];
             BLACK_MASKS = [0; MAX_TEXTURES / 32];
             SOLID_TEXTURES = [0; MAX_TEXTURES / 32];
-            // Cores come from the resident bank's texture attributes; slots
-            // beyond the scene's texture count stay zero (no core).
-            CORES = [[0; 4]; MAX_TEXTURES];
-            OPAQUE_CORES = [[0; 4]; MAX_TEXTURES];
-            for i in 0..room.counts[1] {
-                if i & 63 == 0 {
-                    crate::input::checkpoint_scratch();
-                }
-                CORES[i] = crate::disc::scene_black_core(bank, i);
-                OPAQUE_CORES[i] = crate::disc::scene_opaque_core(bank, i);
-            }
+            ATTRIBUTES = crate::disc::scene_texture_records(bank);
         }
         if !FADE_CLUT_READY {
             // First room only; FIFO upload owns static bytes and precedes any
@@ -631,7 +618,7 @@ pub fn init(
                     crate::input::checkpoint_scratch();
                 }
                 let t = room.texture(i);
-                let flags = crate::disc::scene_texture_flags(bank, i);
+                let flags = attribute_of(i).flags;
                 if !t.is_streamed() && flags & 1 != 0 {
                     BLACK_MASKS[i / 32] |= 1 << (i % 32);
                 }
@@ -832,7 +819,7 @@ fn derive_draw(d: &Draw) -> u16 {
         }
         let mut info = bounds | (flags as u16) << 8;
         if flags & FRONT != 0
-            && (flags & SOLID_BLACK != 0 || opaque_core_of(texture)[2] != 0)
+            && (flags & SOLID_BLACK != 0 || attribute_of(texture).opaque_core[2] != 0)
             && occluder_admission::possible(&d.xy, OCCLUDER_MIN_AREA)
         {
             info |= OCCLUDER_CANDIDATE;
@@ -924,7 +911,7 @@ fn collect_occluders(camera: (i32, i32)) {
                 continue;
             }
             let solid = DRAW_FLAGS[i] & SOLID_BLACK != 0;
-            let core = opaque_core_of(d.texture());
+            let core = attribute_of(d.texture()).opaque_core;
             if !solid && core[2] == 0 {
                 continue;
             }
@@ -2463,16 +2450,17 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
                 // black; unlike the material-specific sentinel correction, its
                 // larger general opaque core is also an exact flat replacement.
                 let zero_tint = opacity == 128 && DRAW_COLORS[i] == 0;
-                let core = if axis && box_area >= OCCLUDER_MIN_AREA {
+                let flat = opacity & 255 == 128 && (opacity & 256 != 0 || zero_tint);
+                let core = if flat && axis && box_area >= OCCLUDER_MIN_AREA {
                     if zero_tint {
-                        opaque_core_of(d.texture())
+                        attribute_of(d.texture()).opaque_core
                     } else {
-                        core_of(d.texture())
+                        attribute_of(d.texture()).black_core
                     }
                 } else {
                     [0; 4]
                 };
-                if opacity & 255 == 128 && (opacity & 256 != 0 || zero_tint) && core[2] != 0 {
+                if core[2] != 0 {
                     if let Some(core) = (&mut *(&raw mut CORE_MAP_CACHE)).map(xy, uv.w, uv.h, core)
                     {
                         if rect_area(&core) >= 256 && subtract(pieces, &core) {

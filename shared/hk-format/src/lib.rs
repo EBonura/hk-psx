@@ -4,7 +4,7 @@ pub mod boss;
 pub mod coverage;
 pub mod fsm3;
 mod scene;
-pub use scene::{Scene, SceneValidation};
+pub use scene::{Scene, SceneValidation, TextureAttribute, TextureRecord};
 pub mod world_meta;
 pub use world_meta::{
     Object as WorldObject, Polygon as WorldPolygon, Region as WorldRegion, WorldMeta,

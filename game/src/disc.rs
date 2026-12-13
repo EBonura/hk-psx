@@ -853,20 +853,12 @@ pub const fn scene_page_base(scene: usize) -> usize {
 pub const fn scene_palette_base(scene: usize) -> usize {
     SCENE_MANIFEST[scene].palette_base
 }
-/// Per-texture attributes of the resident scene bank (packer-derived flags
-/// and cores), read through the admitted Scene view.
-pub fn scene_texture_flags(scene: usize, texture: usize) -> u8 {
-    resident_scene(scene).texture_flags(texture)
-}
-pub fn scene_black_core(scene: usize, texture: usize) -> [u8; 4] {
-    resident_scene(scene).black_core(texture)
-}
-pub fn scene_opaque_core(scene: usize, texture: usize) -> [u8; 4] {
-    resident_scene(scene).opaque_core(texture)
-}
-fn resident_scene(scene: usize) -> Scene<'static> {
+/// Like the renderer's draw records, these bytes are immutable from scene
+/// admission until the next gate load. Return a raw slice so no reference
+/// to the old contents survives reuse of the scene arena.
+pub fn scene_texture_records(scene: usize) -> *const [hk_format::TextureRecord] {
     let cache = unsafe { &*(&raw const crate::ROOM_CACHE) };
-    cache.scene(scene)
+    cache.scene(scene).texture_records()
 }
 pub const fn scene_region(scene: usize) -> usize {
     SCENE_REGIONS[scene] as usize

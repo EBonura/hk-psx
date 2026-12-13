@@ -9,6 +9,31 @@ const DESCRIPTOR: usize = 40;
 /// 104, zero when absent): flags byte, three zero bytes, black core [x,y,w,h],
 /// opaque core [x,y,w,h]. Derived by the packer from the final atlas words.
 pub const ATTRIBUTE_STRIDE: usize = 12;
+pub type TextureRecord = [u8; ATTRIBUTE_STRIDE];
+
+/// A single resident texture has independent black and opaque rectangles.
+/// Missing attributes and unused table slots have no flags or cores.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct TextureAttribute {
+    pub flags: u8,
+    pub black_core: [u8; 4],
+    pub opaque_core: [u8; 4],
+}
+
+impl TextureAttribute {
+    #[inline(always)]
+    pub fn read(records: &[TextureRecord], texture: usize) -> Self {
+        match records.get(texture) {
+            Some(a) => Self {
+                flags: a[0],
+                black_core: [a[4], a[5], a[6], a[7]],
+                opaque_core: [a[8], a[9], a[10], a[11]],
+            },
+            None => Self::default(),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Scene<'a> {
     bytes: &'a [u8],
@@ -127,26 +152,29 @@ impl<'a> Scene<'a> {
     pub fn has_texture_attributes(&self) -> bool {
         self.attributes != 0
     }
-    fn attribute(&self, texture: usize) -> Option<&'a [u8]> {
-        (self.attributes != 0 && texture < self.counts[1]).then(|| {
-            let at = self.attributes + texture * ATTRIBUTE_STRIDE;
-            &self.bytes[at..at + ATTRIBUTE_STRIDE]
-        })
+    /// Borrow the admitted records once for all views of this bank. Legacy
+    /// scenes have no records. Validation checks the complete table extent.
+    pub fn texture_records(&self) -> &'a [TextureRecord] {
+        if self.attributes == 0 {
+            return &[];
+        }
+        let end = self.attributes + self.counts[1] * ATTRIBUTE_STRIDE;
+        self.bytes[self.attributes..end]
+            .as_chunks::<ATTRIBUTE_STRIDE>()
+            .0
     }
     /// Bit 0: binary black mask palette; bit 1: solid word-1 texels. Zero for
     /// streamed animation textures and for banks without attributes.
     pub fn texture_flags(&self, texture: usize) -> u8 {
-        self.attribute(texture).map_or(0, |a| a[0])
+        TextureAttribute::read(self.texture_records(), texture).flags
     }
     /// Largest all-opaque-black texel rectangle [x,y,w,h], or zeros.
     pub fn black_core(&self, texture: usize) -> [u8; 4] {
-        self.attribute(texture)
-            .map_or([0; 4], |a| [a[4], a[5], a[6], a[7]])
+        TextureAttribute::read(self.texture_records(), texture).black_core
     }
     /// Largest nontransparent STP-clear texel rectangle [x,y,w,h], or zeros.
     pub fn opaque_core(&self, texture: usize) -> [u8; 4] {
-        self.attribute(texture)
-            .map_or([0; 4], |a| [a[8], a[9], a[10], a[11]])
+        TextureAttribute::read(self.texture_records(), texture).opaque_core
     }
     pub fn id(&self) -> usize {
         u32_at(self.bytes, 8) as usize

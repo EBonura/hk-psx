@@ -1,3 +1,20 @@
+## Resident texture attributes, 2026-12-13
+
+The renderer reads flags and black and opaque rectangles from the
+admitted bank. The previous two arrays copied 5,632 bytes of resident
+data. A scene bind now installs the validated record slice once, and
+release_scene clears it before the gate reuses the arena. Missing
+records read as zero. No cooked layout or asset changed.
+
+Compared with 9c35de25, all 61,248 slots across 87 banks matched,
+including 22,367 occupied slots. The 32 hk-format unit tests, 35
+resident scene, mapping, occlusion and residency integration tests,
+and four Python core tests passed. The cooked occlusion case covered
+22,591,040 projections. The retail ELF with intro and Hornet still
+overflows by 58,408 bytes, down from 64,424. Both guest gates passed.
+Text shrank 536 bytes overall but scenery_range grew 72 bytes. Check
+timing after the build fits. No disc or emulator run.
+
 ## Scene texture RAM, 2026-12-13
 
 The 704 scene and animation bindings now occupy 8,448 bytes, down

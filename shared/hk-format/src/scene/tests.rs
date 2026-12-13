@@ -281,3 +281,46 @@ fn admitted_large_global_texture_ids_keep_local_frame_and_shared_stream_identity
     assert_eq!(a.edge(0)[2], 65536);
     assert_eq!(c.edge(0)[2], 131072);
 }
+
+#[test]
+fn borrowed_texture_records_follow_the_bank_and_default_missing_slots() {
+    let mut bytes = fixture();
+    let legacy = Scene::parse(&bytes).unwrap();
+    assert!(legacy.texture_records().is_empty());
+    assert_eq!(
+        TextureAttribute::read(legacy.texture_records(), 0),
+        TextureAttribute::default()
+    );
+
+    let start = bytes.len();
+    put(&mut bytes, 104, start as u32);
+    bytes.extend([3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    bytes.extend([1, 0, 0, 0, 0, 0, 0, 0, 255, 1, 2, 3]);
+    let len = bytes.len();
+    put(&mut bytes, 48, len as u32);
+    let scene = Scene::parse(&bytes).unwrap();
+    let records = scene.texture_records();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records.as_ptr().cast::<u8>(), bytes[start..].as_ptr());
+    assert_eq!(
+        TextureAttribute::read(records, 0),
+        TextureAttribute {
+            flags: 3,
+            black_core: [1, 2, 3, 4],
+            opaque_core: [5, 6, 7, 8],
+        }
+    );
+    assert_eq!(scene.texture_flags(1), 1);
+    assert_eq!(scene.black_core(1), [0; 4]);
+    assert_eq!(scene.opaque_core(1), [255, 1, 2, 3]);
+    for i in [2, usize::MAX] {
+        assert_eq!(
+            TextureAttribute::read(records, i),
+            TextureAttribute::default()
+        );
+    }
+
+    bytes.truncate(len - 4);
+    put(&mut bytes, 48, (len - 4) as u32);
+    assert!(Scene::parse(&bytes).is_err());
+}
