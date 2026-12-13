@@ -1244,6 +1244,8 @@ fn package_disc(root: &Path, work: &Path, library: &Path, intro: Option<&disc::I
         library,
         &songs,
         intro,
+        Some(std::env::var("HK_GUEST_FEATURES").unwrap_or_default()
+            .split([',', ' ']).any(|feature| feature == "route-input")),
     )
 }
 
@@ -2188,11 +2190,32 @@ fn baseline_input_gap(
         && record["final_ram"]["HK_INPUT_MISSED_VBLANKS"] == 1
 }
 
+/// A tape presses New Game on fixed polls. Movies or a boot splash consume those presses,
+/// leaving both save journeys waiting for HK_SCENE_LOADS at step 2. Older records don't
+/// name the input mode. Inconclusive evidence still requires the actual replay.
+fn check_tape_disc(library: &Path) -> Result<()> {
+    let path = disc::disc_cue(library).with_extension("provenance.json");
+    if !path.try_exists()? {
+        return Ok(());
+    }
+    let record = read_json(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if record.get("intro_cook").is_some() || record["route_input"] == false {
+        return Err(format!(
+            "{}: poll-bound tapes require the route-input build without opening movies. \
+             Use --library pointing to that build and HK_WALK_LIBRARY for walks, or explicitly \
+             run only walks with HK_VALIDATE_ONLY=walks cargo hk-build routes.",
+            path.display()
+        ).into());
+    }
+    Ok(())
+}
+
 /// Replay every route tape against the final CUE; a fault or an incomplete tape fails the build.
 fn validate(root: &Path, options: &Options) -> Result<()> {
+    let library = selected_library(options);
+    check_tape_disc(&library)?;
     let frontend = frontend(root, options)?;
     let pinned_route_frontend = sha256_file(&frontend)? == BASELINE_ROUTE_FRONTEND_SHA256;
-    let library = selected_library(options);
     let disc_sha = sha256_file(&disc::disc_bin(&library))?;
     let out = root.join(".hkpsx/validate");
     let _ = std::fs::remove_dir_all(&out);
@@ -2220,6 +2243,9 @@ fn validate(root: &Path, options: &Options) -> Result<()> {
         .iter()
         .filter(|r| r.journey.is_some() && (selected(r) || routes::needs_card_from(r, last_journey)))
         .collect();
+    if plain.is_empty() && chain.is_empty() {
+        return Err("validate selected no tapes. For walks use HK_VALIDATE_ONLY=walks cargo hk-build routes".into());
+    }
     let brought: Vec<&str> =
         chain.iter().filter(|r| !selected(r)).map(|r| r.name.as_str()).collect();
     if !brought.is_empty() {
@@ -2743,10 +2769,6 @@ fn measured(root: &Path, out: &Path, route: &routes::Route) -> Result<()> {
 /// selected disc, without the open-loop replays. HK_VALIDATE_ONLY narrows the list.
 fn closed_routes(root: &Path, options: &Options, measure: bool) -> Result<()> {
     let library = selected_library(options);
-    let gate = gate_binary(options)?;
-    let out = root.join(".hkpsx/validate-closed");
-    let _ = std::fs::remove_dir_all(&out);
-    std::fs::create_dir_all(&out)?;
     let only: Option<Vec<String>> =
         std::env::var("HK_VALIDATE_ONLY").ok().map(|list| list.split(',').map(str::to_owned).collect());
     let everything = routes::load(root)?;
@@ -2762,6 +2784,17 @@ fn closed_routes(root: &Path, options: &Options, measure: bool) -> Result<()> {
         .filter(|r| named(r) || routes::needs_card_from(r, last_journey))
         .cloned()
         .collect();
+    if !selected.is_empty() {
+        check_tape_disc(&library)?;
+    } else if measure || !walk::scripts(root)?.iter().any(|(name, _)| {
+        only.as_ref().is_none_or(|o| o.iter().any(|x| x == name || x == "walks"))
+    }) {
+        return Err("no matching closed-loop routes or walks".into());
+    }
+    let gate = gate_binary(options)?;
+    let out = root.join(".hkpsx/validate-closed");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out)?;
     let brought: Vec<&str> = selected.iter().filter(|r| !named(r)).map(|r| r.name.as_str()).collect();
     if !brought.is_empty() {
         println!("Also running {} first: a journey segment boots from the card the one before it wrote.", brought.join(", "));
@@ -3216,6 +3249,7 @@ fn main() {
                     &library,
                     &songs,
                     stage.as_ref(),
+                    None,
                 )
             })
         }
@@ -3265,6 +3299,24 @@ mod tests {
             intro,
             no_intro,
         }
+    }
+
+    #[test]
+    fn tape_preflight_rejects_movie_and_walk_discs_without_skipping_legacy_replays() {
+        let library = tree("tape-disc");
+        let path = disc::disc_cue(&library).with_extension("provenance.json");
+        check_tape_disc(&library).unwrap();
+        for record in [r#"{}"#, r#"{"route_input":true}"#] {
+            std::fs::write(&path, record).unwrap();
+            check_tape_disc(&library).unwrap();
+        }
+        for record in [r#"{"intro_cook":{}}"#, r#"{"route_input":false}"#, r#"{"route_input":true,"intro_cook":{}}"#] {
+            std::fs::write(&path, record).unwrap();
+            let error = check_tape_disc(&library).unwrap_err().to_string();
+            assert!(error.contains("route-input") && error.contains("HK_VALIDATE_ONLY=walks"));
+        }
+        std::fs::write(&path, "{").unwrap();
+        assert!(check_tape_disc(&library).is_err());
     }
 
     #[test]
