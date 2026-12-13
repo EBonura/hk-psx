@@ -17,6 +17,7 @@ fn quad(left: i16, top: i16, dx: i16, dy: i16) -> [(i16, i16); 4] {
 }
 #[test]
 fn bounded_storage() {
+    assert_eq!(core::mem::size_of::<super::Cover>(), core::mem::size_of::<usize>());
     assert_eq!(core::mem::size_of::<Entry>(), 40);
     assert_eq!(core::mem::size_of::<Secondary>(), 5184);
     assert!(Secondary::EMPTY
@@ -24,6 +25,43 @@ fn bounded_storage() {
         .iter()
         .flatten()
         .all(|e| e.count == UNPREPARED));
+}
+
+#[test]
+fn only_a_double_miss_reads_the_bound_cover() {
+    let mut storage = core::mem::MaybeUninit::uninit();
+    let out = super::MappedScissors::initialize(&mut storage);
+    let mut secondary = Secondary::EMPTY;
+    let mut entry = Entry::EMPTY;
+    let xy = quad(0, 0, 128, 128);
+    let mut reads = 0;
+    for bytes in [cover(&[[0, 0, 7, 31]]), cover(&[[16, 0, 7, 31]])] {
+        // The bank stays alive until release, then a different cover reuses the same ID.
+        let mut slots = [super::Cover::NONE; 2];
+        slots[1] = super::Cover::bind(Some(&bytes));
+        let mut old = Entry::EMPTY;
+        let expected = old.map(xy, 1, 32, 32, &bytes).unwrap();
+        for step in 0..3 {
+            if step == 2 {
+                entry.invalidate(); // secondary hit
+            }
+            assert!(entry.map_with_cover(
+                xy, 1, 32, 32,
+                |id| {
+                    reads += 1;
+                    unsafe { slots[id as usize].get() }
+                },
+                &mut secondary, out,
+            ));
+            assert_eq!(out.as_slice(), &expected.rects[..expected.count]);
+            assert_eq!(out.saved_pixels(), expected.saved_pixels);
+        }
+        slots.fill(super::Cover::NONE);
+        assert_eq!(unsafe { slots[1].get() }, &[255; 20]);
+        entry.invalidate();
+        secondary.invalidate();
+    }
+    assert_eq!(reads, 2);
 }
 #[test]
 fn exact_keys_two_way_hits_and_eviction() {
@@ -37,19 +75,19 @@ fn exact_keys_two_way_hits_and_eviction() {
         .collect();
     let c = cover(&[[4, 3, 20, 21]]);
     for &t in &keys[..2] {
-        cache.prepare(&mut out, spans, t, 32, 32, &c);
+        cache.prepare(&mut out, spans, t, 32, 32, |_| &c);
     }
     let victim = cache.victim[bucket];
-    cache.prepare(&mut out, spans, keys[0], 32, 32, &c);
+    cache.prepare(&mut out, spans, keys[0], 32, 32, |_| &c);
     assert_eq!(
         cache.victim[bucket], victim,
         "hit must not run preparation/insertion"
     );
     assert_eq!((out.texture, out.spans), (keys[0], spans));
-    cache.prepare(&mut out, spans, keys[2], 32, 32, &c);
+    cache.prepare(&mut out, spans, keys[2], 32, 32, |_| &c);
     assert!(!cache.entries[bucket].iter().any(|e| e.texture == keys[0]));
     assert!(cache.entries[bucket].iter().any(|e| e.texture == keys[1]));
-    cache.prepare(&mut out, spans, keys[0], 32, 32, &c);
+    cache.prepare(&mut out, spans, keys[0], 32, 32, |_| &c);
     assert!(!cache.entries[bucket].iter().any(|e| e.texture == keys[1]));
 }
 #[test]
@@ -209,7 +247,11 @@ fn compare_output(
     out: &mut super::MappedScissors,
 ) {
     let expected = old.map_cached(xy, texture, width, height, c, old_cache);
-    let actual = new.map_cached_into(xy, texture, width, height, c, new_cache, out);
+    let slot = super::Cover::bind((c != [255; 20]).then_some(c));
+    // SAFETY: c is live and immutable for this call.
+    let actual = new.map_with_cover(
+        xy, texture, width, height, |_| unsafe { slot.get() }, new_cache, out,
+    );
     assert_eq!(actual, expected.is_some());
     if let Some(expected) = expected {
         assert_eq!(out.as_slice(), &expected.rects[..expected.count]);

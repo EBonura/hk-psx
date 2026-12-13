@@ -174,7 +174,7 @@ dev_high!(
     templates
 );
 const _: () = assert!(core::mem::size_of::<TextureTemplate>() == 20);
-// And the other dev-high buffers: covers SCENE_TEXTURE_CAPACITY x 20, the pool info GROUP_POOL_CAPACITY x 2, the
+// And the other dev-high buffers: covers SCENE_TEXTURE_CAPACITY x 4, the pool info GROUP_POOL_CAPACITY x 2, the
 // tile events and the secondary scissor cache at their fixed sizes.
 const _: () = assert!(core::mem::size_of::<tile_events::Events<MAX_DRAWS>>() == 5896);
 const _: () = assert!(core::mem::size_of::<alpha_scissor_cache::Secondary>() == 5184);
@@ -435,10 +435,17 @@ const FLASH_CLUT: [u8; 32] = [
 pub static mut HK_FLASH_QUADS: u32 = 0;
 #[no_mangle]
 pub static mut HK_FLASH_SKIPPED: u32 = 0;
-// A count of255 means the legacy pack has no precomputed alpha cover.
-// init fills every active entry before drawing; zero initialization keeps this
-// working storage out of the EXE's on-disc data payload.
-dev_high!(COVERS, "HK_RENDER_COVERS", [[u8; 20]; MAX_TEXTURES], [[0; 20]; MAX_TEXTURES], covers);
+// Room::alpha_cover borrows the same immutable scene bytes as DRAW_RECORDS.
+// Scene::room shares that texture table across all views of the admitted bank.
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::size_of::<alpha_scissor_cache::Cover>() == 4);
+dev_high!(
+    COVERS,
+    "HK_RENDER_COVERS",
+    [alpha_scissor_cache::Cover; MAX_TEXTURES],
+    [alpha_scissor_cache::Cover::NONE; MAX_TEXTURES],
+    covers
+);
 // One entry per admitted draw. Geometry spans may change by one pixel with camera
 // rounding; the entry key captures both signed spans and the texture identity.
 #[cfg(not(feature = "dev-ram-8m"))]
@@ -521,6 +528,9 @@ pub fn release_scene() {
         (&mut *(&raw mut BACK_PREFIX)).invalidate();
         (&mut *(&raw mut TILE_PREPARED)).invalidate();
         BACK_PREBUILD_ALLOWED = false;
+        // The transition drains drawing and calls release_scene before Cache::select
+        // can reuse the bank, even when loading the new bank subsequently fails.
+        covers()[..TEXTURE_COUNT].fill(alpha_scissor_cache::Cover::NONE);
         TEXTURE_COUNT = 0;
         DRAW_COUNT = 0;
         POOL_COUNT = 0;
@@ -649,11 +659,7 @@ pub fn init(
                 if !t.is_streamed() && flags & 2 != 0 {
                     SOLID_TEXTURES[i / 32] |= 1 << (i % 32);
                 }
-                if let Some(cover) = room.alpha_cover(t) {
-                    covers()[i].copy_from_slice(cover);
-                } else {
-                    covers()[i] = [255; 20];
-                }
+                covers()[i] = alpha_scissor_cache::Cover::bind(room.alpha_cover(t));
                 if t.is_streamed() {
                     STREAMED[i / 32] |= 1 << (i % 32);
                     templates()[i] = TextureTemplate::ZERO;
@@ -817,7 +823,8 @@ fn derive_draw(d: &Draw) -> u16 {
         let mut flags = u8::from(d.front != 0) * FRONT
             | u8::from(scenery_geometry::legal_extent_q8(&d.xy)) * LEGAL_EXTENT
             | u8::from(d.black == 1) * BLACK_AVERAGE;
-        let cover = &covers()[texture];
+        // SAFETY: init and warm_step only derive draws of the admitted scene.
+        let cover = covers()[texture].get();
         if cover[0] == 0 {
             return bounds | ((flags | EMPTY_TEXTURE) as u16) << 8;
         }
@@ -2415,12 +2422,14 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
                 let mut alpha_storage = core::mem::MaybeUninit::uninit();
                 let scissors = if flags & SCISSOR_CANDIDATE != 0 {
                     let out = alpha_scissor_cache::MappedScissors::initialize(&mut alpha_storage);
-                    if scissor_cache()[i].map_cached_into(
+                    if scissor_cache()[i].map_with_cover(
                         xy,
                         d.texture() as u16,
                         uv.w,
                         uv.h,
-                        &covers()[d.texture()],
+                        // SAFETY: the scene remains bound for this entire draw. Cache
+                        // preparation copies the mapped rectangles, never this borrow.
+                        |texture| covers()[texture as usize].get(),
                         scissor_secondary(),
                         out,
                     ) {

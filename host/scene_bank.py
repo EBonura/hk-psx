@@ -492,8 +492,8 @@ def build_scene(scene_id, inputs, page_limit=20, scenery_cap=48, dedup_mode="blo
     positions={i:(p,x,y)for i,p,x,y,w,h in placements};pages=bytearray(page_count*32768);stream=bytearray();table=[None]*len(tex.values)
     # Palettes in texture order, as before, so CLUT indices do not move.
     palettes=[pal.add(tagged[5:37]if i in streamed else plane_map[i][1])for i,tagged in enumerate(tex.values)]
-    # Every static texture's alpha cover before any streamed texel. The renderer reads the covers once, when it
-    # binds the scene's first view, and split_stream's gap starts at the first streamed texel, so a cover filed
+    # Every static texture's alpha cover before any streamed texel. The renderer binds the covers when it
+    # opens the scene's first view, and split_stream's gap starts at the first streamed texel, so a cover filed
     # after one was still zero when it was read (Crossroads_10: 231 covers, 91 draws never drawn).
     for i,tagged in sorted(enumerate(tex.values),key=lambda e:e[0] in streamed):
         blob=tagged[1:];w,h=struct.unpack_from('<HH',blob);palette=palettes[i];pixels=blob[36:]
@@ -708,8 +708,8 @@ def split_stream(resident,minimum=STREAM_SPLIT_MIN):
     if stream<minimum:return None
     if end-start<stream or end-start>stream+3 or end>len(resident):raise ValueError('The stream section does not end at the descriptors')
     if start%4:raise ValueError('The stream does not start on a word')
-    # The stream opens with the alpha covers of the first textures (`Room::alpha_cover`), which the renderer reads
-    # once when it binds the scene's first view: they stay in the head, with everything before the first streamed
+    # The stream opens with the alpha covers of the first textures (`Room::alpha_cover`), which the renderer
+    # borrows until scene release. They stay in the head, with everything before the first streamed
     # texture's texels. The gap is the whole sectors from there to the descriptors.
     textures=struct.unpack_from('<I',resident,16)[0]  # header word 16: the texture count (20 is the draw count)
     firsts=[struct.unpack_from('<I',resident,offsets[0]+i*16+12)[0] for i in range(textures) if struct.unpack_from('<H',resident,offsets[0]+i*16)[0]==0xFFFF]

@@ -1,5 +1,33 @@
 //! Map validated texel covers to scissors without changing the original quad's
 //! vertices or UV interpolation. All screen rectangles are half-open.
+
+/// Handle to a validated cover in the active scene. A null slot is also the
+/// legacy/streamed texture sentinel, whose first byte prevents admission.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct Cover(*const [u8; 20]);
+
+impl Cover {
+    pub const NONE: Self = Self(core::ptr::null());
+
+    pub fn bind(bytes: Option<&[u8]>) -> Self {
+        match bytes {
+            Some(bytes) => {
+                let record: &[u8; 20] = bytes.try_into().expect("alpha cover size");
+                Self(record)
+            }
+            None => Self::NONE,
+        }
+    }
+
+    /// # Safety
+    /// The scene passed to `bind` must remain immutable and resident for the borrow.
+    #[inline(always)]
+    pub unsafe fn get(&self) -> &[u8; 20] {
+        unsafe { self.0.as_ref() }.unwrap_or(&[255; 20])
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Scissors {
     pub rects: [[i16; 4]; 4],
@@ -230,14 +258,14 @@ impl Secondary {
             & 63) as usize
     }
     #[inline(never)]
-    fn prepare(
+    fn prepare<'a>(
         &mut self,
         out: &mut Entry,
         spans: [i16; 2],
         texture: u16,
         width: u16,
         height: u16,
-        cover: &[u8],
+        cover: impl FnOnce(u16) -> &'a [u8],
     ) {
         let index = Self::bucket(texture, spans);
         for entry in &self.entries[index] {
@@ -254,7 +282,7 @@ impl Secondary {
         unsafe {
             HK_SCISSOR_SECONDARY_MISSES = HK_SCISSOR_SECONDARY_MISSES.wrapping_add(1);
         }
-        out.prepare(spans, texture, width, height, cover);
+        out.prepare(spans, texture, width, height, cover(texture));
         // FIFO within two ways: hits need no entry moves or victim update.
         self.entries[index][self.victim[index] as usize] = *out;
         self.victim[index] ^= 1;
@@ -375,6 +403,22 @@ impl Entry {
         secondary: &mut Secondary,
         out: &mut MappedScissors,
     ) -> bool {
+        self.map_with_cover(verts, texture, width, height, |_| cover, secondary, out)
+    }
+
+    /// A primary or secondary hit needs no texel data. Keep the lookup inside
+    /// secondary preparation so a hit never even indexes the scene's cover table.
+    #[inline(never)]
+    pub fn map_with_cover<'a>(
+        &mut self,
+        verts: [(i16, i16); 4],
+        texture: u16,
+        width: u16,
+        height: u16,
+        cover: impl FnOnce(u16) -> &'a [u8],
+        secondary: &mut Secondary,
+        out: &mut MappedScissors,
+    ) -> bool {
         out.count = 0;
         out.saved_pixels = 0;
         // Every prepare fallback is immutable texture metadata: invalid cover
@@ -492,7 +536,7 @@ impl Entry {
                 HK_SCISSOR_CACHE_MISSES = HK_SCISSOR_CACHE_MISSES.wrapping_add(1);
             }
             if let Some(cache) = secondary {
-                cache.prepare(self, spans, texture, width, height, cover);
+                cache.prepare(self, spans, texture, width, height, |_| cover);
             } else {
                 self.prepare(spans, texture, width, height, cover);
             }

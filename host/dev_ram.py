@@ -118,7 +118,7 @@ def scissor_bytes(root=None):
     return int(m[1]) * SCISSOR_ENTRY_BYTES
 
 
-COVER_BYTES = 20
+COVER_BYTES = 4  # pointer to the resident texture's 20-byte cover
 TILE_EVENTS_BYTES = 5896
 SCISSOR_SECONDARY_BYTES = 5184
 # render.rs DRAW_RECORDS (a 32-bit pointer) and TILE_DRAWS ((u16, u16)): 4 bytes a draw each.

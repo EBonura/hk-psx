@@ -144,7 +144,7 @@ class SceneBankTests(unittest.TestCase):
 
 class StreamSplitTests(unittest.TestCase):
     """The tail of a split scene is only streamed texels: the alpha covers at the stream's start stay in the head
-    (the renderer reads them once, when it binds the scene's first view, before the tail has been read)."""
+    (the renderer borrows them from first view bind through scene release)."""
     def bank(self,covers,sectors):
         # header 128 (texture count at byte 16), 3 textures (16 B each): two covered, one streamed after the covers; then the stream and the descriptors
         stream=covers*20+sectors*2048+300
@@ -162,6 +162,11 @@ class StreamSplitTests(unittest.TestCase):
         self.assertEqual(d['head'][:start+40],raw[:start+40])
         self.assertEqual(d['tail'],raw[start+40:start+40+3*2048])
         self.assertEqual(d['head'][d['stream_off']:],raw[start+40+3*2048:])
+
+    def test_a_cover_cannot_overlap_the_deferred_read(self):
+        # Both static textures have a 20-byte record. Start the streamed tail after just one.
+        with self.assertRaisesRegex(ValueError, 'alpha cover'):
+            split_stream(self.bank(1,3),minimum=1000)
 
 if __name__=='__main__':unittest.main()
 

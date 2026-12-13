@@ -1,3 +1,20 @@
+## Alpha cover RAM, 2026-12-13
+
+The renderer borrows each static texture's 20-byte alpha cover from the
+resident scene. The packer rejects overlap with the deferred stream read.
+Scene release clears the handles before the next bank can overwrite them.
+The two scissor caches retain only mapped rectangles and keys.
+
+The retail link overflow fell from 95,768 to 84,520 bytes. The handle
+table takes 2,816 bytes for all 704 slots. The MIPS object accesses the
+cover table on a secondary miss after both hit paths, and during scene
+setup, warm-up and release. Total text grew 28 bytes. These are static
+measurements. Compare frame times on matching development builds next.
+
+Host checks cover 100,000 randomized mappings, cache reuse across views,
+replacement with the same texture ID, clipping, transition failure, dev
+memory reservations and split-stream boundaries.
+
 ## Texture template RAM, 2026-12-13
 
 The renderer retains the command and four texture words of each SDK quad.
