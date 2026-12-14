@@ -1,3 +1,23 @@
+## 2026-12-14 · Live pad walk through Hornet on an isolated 2 MiB image
+
+On the diagnostic image d77bf27df7eb, waiting 37 polls at the greeting
+let the same normal-pad route beat Hornet with one mask left. With no
+wait it died with her at 140 HP. Timing is disc-specific. Compile with
+`cargo hk-build walk-realtime tools/walks/walk-new-game-to-hornet.walk LIBRARY OUT`
+using the matching symbols. The test used the walk compiler directly,
+PSoXide gate d093c2bbf268, the real model, FIFO guard, conformance and pad
+audit. Digest 785d8a305033aa9506430cc626383ecf covered 94,789 ticks from
+New Game through the toll, bench, power cycle, Continue, Cloak and dash.
+The game earned its card. The second boot matched a separate run from that
+card on every logged state column. No deaths, cheats or missed pad polls.
+
+302 checks passed and 16 diagnostic probes reported expected failures.
+The GPU interrupt conformance rule still failed. Active combat presented
+2,367 frames in 13,447 VBlanks (10.55 FPS). This misses the target. The
+image used experimental packet pages and checked room loans. The standard
+publisher still refuses the flat pool. Rebuild with generated placements,
+repeat the walk and verify on hardware before treating this as releasable.
+
 ## 2026-12-14 · Shade placement at death
 
 The scene cooker now reads tagged markers, transforms and Spawn Offset
