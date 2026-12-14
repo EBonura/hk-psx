@@ -171,9 +171,9 @@ fn apply(actor: &Actor, h: &mut Sighted, spec: &ActorSpec, actions: hk_sim::horn
                 };
                 sfx::play_at(event, [actor.x, actor.y]);
             }
+            Action::Grass => crate::fx::raise(actor.scene, crate::fx::GP1_GRASS, [actor.x, actor.y]),
             // The camera applies Init's saved counter when entering the scene.
-            // GP1's Grass burst is still missing.
-            Action::RemoveCameraLock | Action::Grass => {}
+            Action::RemoveCameraLock => {}
         }
     }
 }

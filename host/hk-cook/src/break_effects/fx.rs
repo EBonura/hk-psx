@@ -70,6 +70,7 @@ pub const FX_HORNET_GHOSTS_1: i64 = FX_OWNER | 0x4e;
 pub const FX_HORNET_GHOSTS_2: i64 = FX_OWNER | 0x4f;
 /// King's Pass's opening fall: the crows of `Initial Fall Impact`'s `Flock` (cooked in place).
 pub const FX_OPENING_FLOCK: i64 = FX_OWNER | 0x50;
+const FX_GP1_GRASS: i64 = FX_OWNER | 0x51;
 /// Crossroads_10, the False Knight's arena (host/quality.py `scene_id`).
 pub const FK_SCENE_ID: i64 = 11;
 
@@ -103,6 +104,7 @@ pub struct Kinds {
     pub opening: bool,
     /// Greenpath's Hornet (`Hornet Boss 1`) is here (`collect_hornet`).
     pub hornet: bool,
+    pub gp1: bool,
 }
 impl Kinds {
     pub fn any(self) -> bool {
@@ -116,6 +118,7 @@ impl Kinds {
             || self.vengefly_king
             || self.opening
             || self.hornet
+            || self.gp1
     }
 }
 
@@ -131,6 +134,7 @@ pub fn detect(sc: &Scene) -> Kinds {
                 Some("Giant Buzzer") => k.vengefly_king = true,
                 Some("Initial Fall Impact") => k.opening = true,
                 Some("Hornet Boss 1") => k.hornet = true,
+                Some("Hornet Encounter GP1") => k.gp1 = true,
                 Some("Grub Bottle") => k.jar = true,
                 Some(name) if name.starts_with("Geo Rock") => k.rocks = true,
                 _ => {}
@@ -865,7 +869,42 @@ pub fn collect(
     if kinds.hornet {
         collect_hornet(source, scene_id, gravity, c)?;
     }
+    if kinds.gp1 {
+        collect_gp1(source, sc, scene_id, gravity, c)?;
+    }
     Ok(())
+}
+
+/// Evade Antic sets x scale to -1 even if HERO CAST SPELL skipped Turn.
+/// Mirror the child about Hornet before making the launch relative to her.
+fn collect_gp1(
+    source: &Source,
+    sc: &Scene,
+    scene_id: i64,
+    gravity: f64,
+    c: &mut Collected,
+) -> Result<()> {
+    let parent = named_go(sc, "Hornet Encounter GP1").ok_or("missing Hornet Encounter GP1")?;
+    let grass = kid(&kids(sc, parent)?, "Grass").ok_or("GP1 has no Grass")?;
+    let origin = sc.point(parent, 0.0, 0.0, 0.0).map_err(|e| e.to_string())?;
+    let Found::Emitter(e) = part_emitter(source, sc, grass, gravity, true, true, None, false, false)? else {
+        return err("GP1 Grass has no emitter");
+    };
+    if e.style.count != 60 || e.style.rate != q(600.0)? || e.style.limit != 0
+        || e.texture_id != "resources.assets:237"
+    {
+        return err("unexpected GP1 Grass system");
+    }
+    let mut grass = *e;
+    // This burst shrinks to zero. Do not reserve three opacity levels for
+    // the same blade when the source never fades it.
+    grass.style.opaque = grass.style.start_alpha == [255; 2]
+        && grass.style.samples.iter().all(|s| s.alpha == [255; 2]);
+    for v in &mut grass.matrix[0][..3] {
+        *v = -*v;
+    }
+    grass.matrix[0][3] = 2.0 * origin[0] - grass.matrix[0][3];
+    push_found(c, scene_id, FX_GP1_GRASS, vec![grass], "GP1 Grass", origin)
 }
 
 /// The False Knight's dust (hkref frames of the fight: a grey-white cloud at every landing and slam,

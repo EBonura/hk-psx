@@ -152,6 +152,37 @@ class CameraLockTests(unittest.TestCase):
         self.assertFalse(any(lock['hornet_gp1'] for lock in report['scenes'][0]['camera_lock_objects']))
 
 
+@unittest.skipUnless(os.environ.get('HK_GP1_FX'), 'set HK_GP1_FX to cooked scene_48.hkfx.z')
+class PackedGrassTests(unittest.TestCase):
+    def test_grass_survives_room_art_and_emitter_limits(self):
+        import struct
+        raw = Path(os.environ['HK_GP1_FX']).read_bytes()
+        if raw.startswith(b'HLZC'):
+            import lz4.block
+            raw = lz4.block.decompress(raw[4:])
+        self.assertEqual(raw[:8], b'HKFX0001')
+        styles, emitters, art, uploads, frames = struct.unpack_from('<5I', raw, 8)
+        start = 32 + styles * 172
+        rows = [raw[i:i+64] for i in range(start, start + emitters * 64, 64)]
+        grass = [r for r in rows if struct.unpack_from('<BxH', r) == (48, 0xD051)]
+        self.assertEqual(len(grass), 1, 'missing or duplicate GP1 grass after art packing')
+        row = grass[0]
+        self.assertLess(row[8], styles)
+        x, y, z, xx = struct.unpack_from('<4i', row, 16)
+        self.assertAlmostEqual(x / ONE, -0.03, places=4)
+        self.assertAlmostEqual(y / ONE, -1.46, places=4)
+        self.assertLess(xx, 0, 'Evade Antic mirrors the launch')
+        offset = 32 + row[8] * 172
+        self.assertEqual(struct.unpack_from('<HHii', raw, offset), (48, 78, ONE, 45 * ONE))
+        self.assertEqual(struct.unpack_from('<HiB', raw, offset + 34), (60, 600 * ONE, 10))
+        self.assertEqual(struct.unpack_from('<ii', raw, offset + 112), (0, round(0.09 * ONE)))
+        first, cells = struct.unpack_from('<HH', raw, offset + 162)
+        self.assertEqual(cells, 1)
+        self.assertLess(first, frames)
+        indices = struct.unpack_from('<3H', raw, start + emitters * 64 + art * 8 + uploads * 12 + first * 6)
+        self.assertTrue(all(index < art for index in indices))
+
+
 HKD = os.environ.get('HKD')
 
 
@@ -174,6 +205,29 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(len(found), 1, name)
             self.assertTrue(found[0]['movement_supported'], found[0].get('movement_error'))
             self.assertEqual(found[0]['movement_control']['sighting'], variant)
+
+    def test_gp1_evade_emits_the_installed_grass_for_six_ticks(self):
+        from actors import _component_records
+        sc = self.scenes['Fungus1_02']
+        parent = next(g for g, obj in sc.gos.items() if obj['m_Name'] == he.VARIANTS['Gp1']['name'])
+        children = sc.transforms[sc.go_transform[parent]]['m_Children']
+        ids = [sc.transforms[c['m_PathID']]['m_GameObject']['m_PathID'] for c in children]
+        grass = next(g for g in ids if sc.gos[g]['m_Name'] == 'Grass')
+        parts = {k: d for _, k, d in _component_records(sc, grass)}
+        ps = parts['ParticleSystem']
+        self.assertFalse(ps['playOnAwake'] or ps['looping'])
+        rate = ps['EmissionModule']['rateOverTime']['scalar']
+        self.assertEqual(rate, 600)
+        self.assertAlmostEqual(ps['lengthInSec'] * 60, 6, places=4)
+        clamp = ps['ClampVelocityModule']
+        self.assertTrue(clamp['enabled'] and clamp['separateAxis'])
+        for name in ('x', 'y', 'z', 'drag'):
+            self.assertEqual((clamp[name]['minMaxState'], clamp[name]['scalar']), (0, 0.0))
+        self.assertAlmostEqual(clamp['dampen'], 0.09)
+        mat = self.source.ref(sc.file, parts['ParticleSystemRenderer']['m_Materials'][0])
+        textures = dict(self.source.read(mat)['m_SavedProperties']['m_TexEnvs'])
+        image = self.source.ref(mat.assets_file, textures['_MainTex']['m_Texture'])
+        self.assertEqual(self.source.sid(image), 'resources.assets:237')
 
     def test_a_retuned_number_is_refused(self):
         sc = self.scenes['Fungus1_10']

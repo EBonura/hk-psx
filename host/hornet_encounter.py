@@ -222,7 +222,7 @@ def _children(sc, gid, variant, origin, scale):
     _expect(tuple(sorted(out)) == VARIANTS[variant]['children'], f'{variant} children {sorted(out)}')
     for name, (kid, tid) in out.items():
         if name == 'Grass':
-            continue  # GP1's particle child, not presented (see the limitations)
+            continue  # The effect cook reads this child separately (collect_gp1).
         records = _component_records(sc, kid)
         _expect(sc.active(kid) and sc.gos[kid]['m_Layer'] == HERO_DETECTOR, f'{variant} {name} layer')
         _expect(sorted(t for _, t, _ in records) == ['BoxCollider2D', 'PlayMakerFSM', 'Transform'], f'{variant} {name} parts')
@@ -321,7 +321,7 @@ def recognize(sc, actor, fsm):
         'removes_camera_lock': 'CameraLockArea H' if variant == 'Gp1' else None,
         'art_bindings': art,
         'limitations': [
-            "GP1's `Grass` particle burst (`PlayParticleEmitter` in `Evade`) is not presented.",
+            "GP1's Grass uses a 2D sector and a fixed launch origin during its six emission ticks.",
             'GP3 needs resident terrain through her landing. A sighting is removed at the edge'
             ' of the validated coordinate range.',
             "GP3's jump is integrated at 60 Hz against the source's 50 Hz fixed step, on the guest's"

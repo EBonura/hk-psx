@@ -144,7 +144,14 @@ Her clips come from her own library through each scene's actor bank (GP1 23 fram
 for 23 frames, 18,192). Two things the table above leaves out and the port does: the trigger children mirror with her `SetScale`, so after
 GP1's `Turn` its `Evade Range` stands in front of her; and GP1 has a global transition, `HERO CAST SPELL` to `Evade Antic`, so any spell
 (fireball launch, Scream Burst 1, the Dive's landing) makes her evade, from `Idle` too, without counting. `CameraLockArea H` is camera lock
-flag 16 and is left out of Fungus1_02's lock list when the scene loads with the counter above 0. Not presented: GP1's `Grass` burst. GP1 and GP2 keep advancing through their waits anywhere in the current
+flag 16 and is left out of Fungus1_02's lock list when the scene loads with the counter above 0. GP1 and GP2 keep advancing through their waits anywhere in the current
 scene without borrowing terrain. GP3 resolves her jump in her own collision view and continues Jump Out above the last view.
+
+GP1 raises the installed `Grass` child in Evade. Both paths enter Evade Antic at scale -1, including a spell before Turn.
+The effect cook mirrors the launch relative to Hornet and reads the source texture, size curve, velocity damping and spin.
+The existing particle pool schedules ten blades per tick for six ticks. It projects the cone onto a 2D sector and holds the
+launch position at takeoff while the later blades spawn. Check this against the moving emitter, especially at low frame rates.
+The material uses PS1 palette coverage. Pool saturation and the room's optional art budget can still suppress particles.
+
 The walk is tools/walks/walk-hornet-sightings.walk. Fungus1_19's sighting (a 30.2 s Mecanim cutscene behind `Hornet_Activate`, skipped by
 `hornet_f19`) is a different system and is not ported.

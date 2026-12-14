@@ -627,21 +627,33 @@ fn style(
             return err("particle orbital/speed modifier");
         }
     }
-    if limit_on && (truthy(limit, "separateAxis")? || !is_zero(values(get(limit, "drag")?, 0.0)?)) {
-        return err("particle velocity limit");
-    }
-    // Only a constant magnitude is modelled (a curve or a range would be read at one point), and
-    // a local-space limit is the world one only where the emitter is unscaled or the limit is
-    // zero, and every cooked system today is (docs/BREAK_EFFECTS.md has the census).
-    if limit_on {
-        let magnitude = get(limit, "magnitude")?;
-        let local_and_scaled = !truthy(limit, "inWorldSpace")?
-            && (scale - 1.0).abs() > 1e-9
-            && values(magnitude, 0.0)?[0] != 0.0;
-        if i(magnitude, "minMaxState")? != 0 || local_and_scaled {
-            return err("particle velocity limit magnitude or space");
+    let speed_limit = if limit_on {
+        if !is_zero(values(get(limit, "drag")?, 0.0)?) {
+            return err("particle velocity limit");
         }
-    }
+        if truthy(limit, "separateAxis")? {
+            // Damping each component toward zero scales the whole vector by
+            // the same factor. Unity's unused magnitude can be nonzero (GP1).
+            for axis in ["x", "y", "z"] {
+                let curve = get(limit, axis)?;
+                if i(curve, "minMaxState")? != 0 || f(curve, "scalar")? != 0.0 {
+                    return err("particle velocity limit");
+                }
+            }
+            0
+        } else {
+            let magnitude = get(limit, "magnitude")?;
+            let local_and_scaled = !truthy(limit, "inWorldSpace")?
+                && (scale - 1.0).abs() > 1e-9
+                && values(magnitude, 0.0)?[0] != 0.0;
+            if i(magnitude, "minMaxState")? != 0 || local_and_scaled {
+                return err("particle velocity limit magnitude or space");
+            }
+            q(values(magnitude, 0.0)?[0])?
+        }
+    } else {
+        -1
+    };
     let size_module = get(ps, "SizeModule")?;
     let color_module = get(ps, "ColorModule")?;
     let rotation_module = get(ps, "RotationModule")?;
@@ -758,11 +770,7 @@ fn style(
             qs(forcev[2].map(|v| v * scale))?,
         ],
         velocity,
-        limit: if limit_on {
-            q(values(get(limit, "magnitude")?, 0.0)?[0])?
-        } else {
-            -1
-        },
+        limit: speed_limit,
         dampen: if limit_on { q(f(limit, "dampen")?)? } else { 0 },
         spin_speed: qs(omega.map(f64::to_degrees))?,
         spin_range: [q(f(range, "x")?)?, q(f(range, "y")?)?],

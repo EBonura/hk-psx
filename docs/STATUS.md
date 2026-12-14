@@ -27,7 +27,17 @@ Miri check of the guest update and scene scheduling branches passed the
 three exit timers using simulated terrain contacts and recorded sound
 events. Replay `tools/walks/walk-hornet-sightings.walk` and check a cast
 outside GP1's view, GP3's landing and the room module size on a fresh disc.
-GP1's Grass effect and the separate Fungus1_19 sequence remain open.
+GP1's evade now raises Grass. The separate Fungus1_19 sequence remains open.
+The installed source check passed, as did isolated conversion, packing and both
+takeoff paths. Rebuild break effects and the guest together. Set HKD to the
+Windows install and run the following with the project virtual environment.
+
+```sh
+HK_GP1_FX=.hkpsx/break-effects/scene_48.hkfx.z python -B -m unittest discover -s tests -p test_hornet_encounter.py
+```
+
+Verify the emitter survives room art limits, then compare normal and spell
+evades on disc for direction, timing, dropped particles and frame cost.
 
 ## 2026-12-14 · Conversation audio and gesture timing
 
