@@ -689,3 +689,17 @@ The 2026-11-17 repin to SDK 6c0ed4ebd5ed (the Fnv32 assembly kernels) took linke
 Wave 3 (same SDK pin): the byte-wise FNV loops of `disc.rs` and `wire.rs` now go through `Fnv32` and `fnv1a32`, and the remaining Numerical Recipes steps through `psx_fx::NrLcg::step`. Code 814,064 to 813,788, alignment 36, free RAM below the module pool 17,016. (`Fnv32::push` in the atlas fingerprint cost 524 bytes in `Cache::init`; `update` does not.)
 
 Wave 3 phase 2 (SDK 1c3133beae6975d2d7f3aaeeef9e6e3a8e1de131): the pin alone took code 813,788 to 813,760. `modules.rs` on `WordFnv32` is +36 bytes of code (free RAM unchanged, the alignment pad absorbs it). The `hk-format` and `break_effects`/`geo_render` little-endian readers on `psx_math::le::get_*` (with `unwrap`) save 5,004 and 1,076 bytes (the `read_*` form of the same readers inlines into every accessor: +6,172 bytes). The brightness overlay on `psx_display::Brightness` saves 268 bytes. Code 807,468, data 244,680, free RAM below the module pool 23,320.
+
+### Experimental 2 MiB carried art layout
+
+Run `hk-loan-layout` with one line per manifest scene on standard input. Each line uses decimal fields separated by whitespace. Start with the linked pool address, resident scene bytes including aligned metadata, used coverage bytes and room art transport reservation, all in bytes. Then give the light, Shade and retired HK_FX_FIT sector budgets (use a dash for no retirement), the nine whole-sector transport reserves in module order 43 through 51, and each nonempty linked room code image size in bytes. Include decode padding in the transport reserves. The arena sizes and module order are specific to the trial. Regenerate the inputs for each link.
+
+For example, Hornet's room in the recorded trial can be checked alone with
+
+```sh
+printf '%s\n' "$((0x801d6f00)) 236004 17076 16384 3 3 30 15 3 3 12 6 11 6 4 7 6236 55052 15472" | hk-loan-layout
+```
+
+The output is a JSON array of rows for the independent checker in `host/loan_layout.py`. Each row holds nine slot bytes, the cold pool limit and the scene suffix reserved against prefetch. This search minimizes prefetch loss and then maximizes remaining cold pool space. Death and wake reuse a pool slot. Only the pool supports eviction on overlap. Both retired states keep all granted packs even when the Shade is present.
+
+The table describes cold placement only. Check all rows against the linked descriptors and exercise warm room changes, death, retry and boss retirement before considering it for use. The planner writes no guest data and leaves the shipping pool checks in force.

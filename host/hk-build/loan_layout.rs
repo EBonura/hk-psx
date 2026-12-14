@@ -1,0 +1,275 @@
+//! Fixed carried-art placement for the 2 MiB loan experiment. No guest writes.
+//! Inputs are from the final link and transport, including decode padding.
+//! Offsets in the pool count from its base, offsets in the other arenas count
+//! from the end of the resident prefix. All offsets are in 2048-byte sectors.
+
+const SECTOR: usize = 2048;
+const POOL: usize = 54;
+const SCENE: usize = 423936;
+const COVERAGE: usize = 45240;
+const SHADE: usize = 0;
+const DEATH: usize = 1;
+const WAKE: usize = 2;
+const SPELL: usize = 5;
+const LATE: usize = 8;
+const ABSENT: u8 = 255;
+
+pub struct Room {
+    /// End of cold first-fit placement including signed relocation windows and room art.
+    pub cold_end: usize,
+    pub scene_used: usize,
+    pub coverage_used: usize,
+    /// HK_FX_FIT sectors without Shade, with Shade, and after retirement if applicable.
+    pub budgets: [u8; 2],
+    pub retired: Option<u8>,
+    /// Module order 43..51, in sectors.
+    pub sectors: [u8; 9],
+}
+
+impl Room {
+    pub fn plan(&self) -> Option<[u8; 11]> {
+        if [self.cold_end, self.scene_used, self.coverage_used]
+            .iter()
+            .any(|n| n % 4 != 0)
+            || self.scene_used == 0
+            || self.coverage_used == 0
+            || self.sectors.contains(&0)
+        {
+            return None;
+        }
+        let free = [
+            POOL.checked_sub(self.cold_end.div_ceil(SECTOR))?,
+            SCENE.checked_sub(self.scene_used)? / SECTOR,
+            COVERAGE.checked_sub(self.coverage_used)? / SECTOR,
+        ];
+        let mut sizes = self.sectors.map(usize::from);
+        sizes[DEATH] = sizes[DEATH].max(sizes[WAKE]);
+        sizes[WAKE] = 0;
+
+        // Each optional pack can be requested alone. Earlier grants only
+        // decrease the budget. Retirement admits both Shade states. Keep
+        // the four guaranteed effects in every layout regardless of budget.
+        let [light, full] = self.budgets.map(|n| n.max(self.retired.unwrap_or(0)));
+        let mut shared = [0; 2];
+        for (i, pack) in [SPELL, LATE].into_iter().enumerate() {
+            if self.sectors[pack] > full {
+                if self.sectors[pack] <= light {
+                    shared[i] = sizes[pack];
+                }
+                sizes[pack] = 0;
+            }
+        }
+        let mut best = None;
+        // Try each subset of non-Shade extras in the pool's Shade slot.
+        // A scene or coverage alias would leave stale resident flags because
+        // lease() evicts overlapping residents only in the pool.
+        'subsets: for subset in 0..4 {
+            let mut blocks = sizes;
+            let mut row = [ABSENT; 11];
+            let mut alias = 0;
+            for (i, pack) in [SPELL, LATE].into_iter().enumerate() {
+                if subset & (1 << i) != 0 {
+                    if shared[i] == 0 {
+                        continue 'subsets;
+                    }
+                    row[pack] = alias as u8;
+                    alias += shared[i];
+                } else if shared[i] != 0 {
+                    blocks[pack] = shared[i];
+                }
+            }
+            blocks[SHADE] = blocks[SHADE].max(alias);
+            place(&blocks, &free, 0, [0; 3], row, &mut best);
+        }
+        best.map(|(_, _, row)| row)
+    }
+}
+
+// Minimize lost prefetch sectors, then maximize space for cold modules.
+// Row order breaks remaining ties reproducibly across hosts.
+type Candidate = (usize, usize, [u8; 11]);
+
+fn place(
+    blocks: &[usize; 9],
+    free: &[usize; 3],
+    index: usize,
+    used: [usize; 3],
+    mut row: [u8; 11],
+    best: &mut Option<Candidate>,
+) {
+    if best.is_some_and(|(scene, pool, _)| (used[1], used[0]) > (scene, pool)) {
+        return;
+    }
+    if index == blocks.len() {
+        row[WAKE] = row[DEATH];
+        for pack in [SPELL, LATE] {
+            if blocks[pack] == 0 && row[pack] != ABSENT {
+                row[pack] += row[SHADE];
+            }
+        }
+        row[9] = (POOL - used[0]) as u8;
+        row[10] = used[1] as u8;
+        let candidate = (used[1], used[0], row);
+        if best.is_none_or(|old| candidate < old) {
+            *best = Some(candidate);
+        }
+        return;
+    }
+    let size = blocks[index];
+    if size == 0 {
+        place(blocks, free, index + 1, used, row, best);
+        return;
+    }
+    let pool_only =
+        index == DEATH || (index == SHADE && (row[SPELL] != ABSENT || row[LATE] != ABSENT));
+    for arena in [0, 2, 1] {
+        if arena != 0 && pool_only || used[arena] + size > free[arena] || used[arena] >= 64 {
+            continue;
+        }
+        let mut next = used;
+        next[arena] += size;
+        row[index] = if arena == 0 {
+            POOL - next[0]
+        } else {
+            64 * arena + used[arena]
+        } as u8;
+        place(blocks, free, index + 1, next, row, best);
+    }
+}
+
+/// Replay the guest's empty-pool install. Code and art are placed largest
+/// first, code wins ties and only code obeys the signed low-half window.
+fn cold_end(base: u32, code: &[usize], art: usize) -> Option<usize> {
+    if code.len() > 37
+        || code.iter().any(|&n| n == 0 || n > 65536 || n % 4 != 0)
+        || art % SECTOR != 0
+        || art > POOL * SECTOR
+    {
+        return None;
+    }
+    let mut images: Vec<_> = code.iter().map(|&n| (n, true)).collect();
+    if art != 0 {
+        images.push((art, false));
+    }
+    images.sort_unstable_by(|a, b| b.cmp(a));
+    let mut placed = Vec::new();
+    for (bytes, fenced) in images {
+        let mut at = 0;
+        let mut gaps = placed
+            .iter()
+            .copied()
+            .chain([(POOL * SECTOR, POOL * SECTOR)]);
+        let (start, end) = gaps.find_map(|(first, end)| {
+            if fenced {
+                let left = 65536 - ((base as usize + at + 32768) & 65535);
+                if bytes > left {
+                    at += left;
+                }
+            }
+            if at + bytes <= first {
+                Some((at, at + bytes))
+            } else {
+                at = end;
+                None
+            }
+        })?;
+        placed.push((start, end));
+        placed.sort_unstable();
+    }
+    Some(placed.last().map_or(0, |&(_, end)| end))
+}
+
+/// One whitespace-separated decimal record per scene in manifest order.
+/// Pool base, scene used, coverage used, art reserve (bytes), light, full,
+/// retired (- if inapplicable), nine pack sectors, then each code image size.
+/// Collect all rows before printing so failure cannot emit a partial table.
+fn plan_line(line: &str) -> Option<[u8; 11]> {
+    let mut fields = line.split_whitespace();
+    let base: u32 = fields.next()?.parse().ok()?;
+    let scene_used = fields.next()?.parse().ok()?;
+    let coverage_used = fields.next()?.parse().ok()?;
+    let art = fields.next()?.parse().ok()?;
+    let budgets = [fields.next()?.parse().ok()?, fields.next()?.parse().ok()?];
+    let retired = match fields.next()? {
+        "-" => None,
+        s => Some(s.parse().ok()?),
+    };
+    let mut sectors = [0; 9];
+    for n in &mut sectors {
+        *n = fields.next()?.parse().ok()?;
+    }
+    let code = fields.map(str::parse).collect::<Result<Vec<_>, _>>().ok()?;
+    if base % 4 != 0 || base.checked_add((POOL * SECTOR) as u32).is_none() {
+        return None;
+    }
+    Room {
+        cold_end: cold_end(base, &code, art)?,
+        scene_used,
+        coverage_used,
+        budgets,
+        retired,
+        sectors,
+    }
+    .plan()
+}
+
+fn main() -> Result<(), String> {
+    let input = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
+    let rows = input
+        .lines()
+        .enumerate()
+        .map(|(i, s)| {
+            plan_line(s).ok_or_else(|| format!("scene {i}: invalid inputs or no safe placement"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if rows.is_empty() {
+        return Err("empty scene list".into());
+    }
+    println!("{rows:?}");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn hornet_and_shade_keep_both_retired_grants() {
+        let base = 0x801d6f00u32;
+        assert_eq!(cold_end(base, &[6236, 55052, 15472], 16384), Some(97496));
+        let line =
+            format!("{base} 236004 17076 16384 3 3 30 15 3 3 12 6 11 6 4 7 6236 55052 15472");
+        assert_eq!(
+            plan_line(&line),
+            Some([64, 51, 51, 79, 91, 97, 128, 108, 134, 51, 48])
+        );
+        assert!(plan_line(&line.replace("236004", "423936")).is_none());
+        assert!(plan_line(&line.replace("55052", "65540")).is_none());
+    }
+
+    #[test]
+    fn crossroads_can_only_share_inside_the_pool() {
+        let line = format!(
+            "{} 374184 13772 26624 21 6 - 15 3 3 12 6 11 6 4 7 18572 6236 4976",
+            0x801d6f00u32
+        );
+        assert_eq!(
+            plan_line(&line),
+            Some([36, 33, 33, 64, 128, 36, 134, 29, 47, 29, 12])
+        );
+    }
+
+    #[test]
+    fn exact_fit_and_a_word_over() {
+        let mut room = Room {
+            cold_end: 51 * SECTOR,
+            scene_used: SCENE - 48 * SECTOR,
+            coverage_used: COVERAGE - 13 * SECTOR,
+            budgets: [3, 3],
+            retired: Some(30),
+            sectors: [15, 3, 3, 12, 6, 11, 6, 4, 7],
+        };
+        assert!(room.plan().is_some());
+        room.cold_end += 4;
+        assert!(room.plan().is_none());
+    }
+}

@@ -45,6 +45,13 @@ class LoanLayout(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'stale'):
             validate(replace(HORNET, fit=(3, 3, 3)), HORNET_ROW)
 
+    def test_mutually_exclusive_clips_still_need_eviction(self):
+        for slot in (88, 143):
+            row = edit(edit(edit(MOSS_ROW, 1, slot), 2, slot), 10, 27)
+            room = replace(MOSS, coverage_used=8000)
+            with self.subTest(slot=slot), self.assertRaisesRegex(ValueError, 'non-evictable'):
+                validate(room, row)
+
     def test_cold_pool_accounts_for_signed_windows(self):
         # 46 sectors hold the raw 89,548 bytes, but the signed window
         # boundary at 4,352 and the next at 69,888 force gaps.

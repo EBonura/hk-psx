@@ -124,6 +124,15 @@ def validate(room: Room, row: bytes) -> int:
             raise ValueError(f'pack {pack} outside reserved suffix')
         spans[pack] = (arena, start, end)
 
+    # lease() evicts old occupants only in the pool. A scene or coverage
+    # alias leaves a stale resident bit even across mutually exclusive clips.
+    for arena in (1, 2):
+        last = 0
+        for _, start, end in sorted(span for span in spans.values() if span[0] == arena):
+            if start < last:
+                raise ValueError(f'non-evictable overlap in arena {arena}')
+            last = end
+
     for live in _requests(room):
         last = [0, 0, 0]
         if any(pack not in spans for pack in live):
