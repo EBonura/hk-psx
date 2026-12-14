@@ -103,6 +103,10 @@ walk 22.31   # run-up
 walk 21.88   # take-off
 hold left+cross for 12
 hold left for 58
+if expr abs(i32(HK_PLAYER_Y) - 1659352) <= 19661 && i32(HK_PLAYER_X) >= 786432 && i32(HK_PLAYER_X) <= 1048576
+hold left until x le 12.07 timeout 60
+wait until y le 11.00 timeout 100
+end
 wait 6
 wait until HK_WALK_READY == 1 timeout 300
 end
