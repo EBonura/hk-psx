@@ -1,3 +1,28 @@
+## 2026-12-14 · Check experimental room allocations offline
+
+Run `python3 -B host/test_loan_layout.py` without a cook or assets. The
+fixtures exercise the linked 2 MiB trial's Fungus1_29, Crossroads_10 and
+Fungus1_04 layouts. For each room, `host/loan_layout.py` checks cold code
+placement, room art staging and all 64 effect requests with and without
+Shade and death or wake art. It also checks grants after Hornet retires.
+
+Publisher room 61 maps to manifest scene 40, Fungus1_29. Its single-pool
+demand is 182,476 bytes against 106,496 usable. The trial places 49,152
+bytes of effects after scene data and 30,720 bytes after coverage data.
+A local check of all 87 linked trial rows found at least 168 bytes of
+cold pool headroom and rejected five damaged rows per scene. These are
+placement checks only. The shipping publisher still rejects this layout.
+No guest build, disc test or performance measurement accompanied this change.
+
+Before enabling the allocator, generate manifest-indexed rows from the
+same cook as the guest. Verify the linked pool base, arena sizes, module
+order and final transport reservations against the validator inputs.
+Recompute the three grant budgets, compare the actual embedded rows with
+the validated bytes and reject any mismatches. Gate scene changes on
+cancelling stale DMA and invalidating loans before either arena is reused.
+Test warm handoffs, prefetch and corrupted transports before considering
+any change to the release check.
+
 ## 2026-12-13 · Match the actor before checking its module
 
 The dead-actor, damage and blocked-hit paths checked Moss Knight, Fat Fly
