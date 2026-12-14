@@ -223,9 +223,8 @@ impl Settings {
             let p = self.params();
             // An overcharmed Knight takes twice the damage (`HeroController::TakeDamage`).
             let hurt = v.hurt(p, crate::charms::damage_taken(damage), direction, hazard);
-            // HeroController::TakeDamage runs TakeDamageCharmEffects only for a
-            // hit that actually landed, so an ignored hit charges no SOUL.
-            if hurt != Hurt::Ignored {
+            // TakeDamageCharmEffects checks for positive damage before Grubsong.
+            if !matches!(hurt, Hurt::Ignored | Hurt::Blocked) {
                 crate::charms::on_damage(v, p);
             }
             return hurt;

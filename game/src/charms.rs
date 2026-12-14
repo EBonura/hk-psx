@@ -40,6 +40,8 @@ pub enum Effect {
     /// Catalogued but not expressible here; the cooked report says which system
     /// is missing. It equips and costs notches like any charm; only its effect is pending.
     None,
+    /// Baldur Shell. The Focus gate reads equippedCharm_5 before resolving contacts.
+    BaldurShell,
     /// Stalwart Shell: `INVUL_TIME_STAL` and `RECOIL_DURATION_STAL`.
     Shell {
         invulnerable_ticks: u16,
@@ -508,7 +510,7 @@ fn compose(s: &State, mut p: HeroParams) -> HeroParams {
                 damage,
             } => p.womb = hk_sim::hatchling::WombParams { hatch_ticks, soul_cost, max, damage },
             Effect::NailMagnitude(m) => p.nail_magnitude = m,
-            Effect::None | Effect::SoulOnDamage { .. } | Effect::Compass | Effect::BlueHealth(_) => {}
+            Effect::None | Effect::BaldurShell | Effect::SoulOnDamage { .. } | Effect::Compass | Effect::BlueHealth(_) => {}
         }
     }
     p
@@ -540,11 +542,17 @@ fn greed_drops(p: &HeroParams, mut drops: [u16; 3]) -> [u16; 3] {
     }
     drops
 }
-/// `HeroController::TakeDamageCharmEffects`, called after a hit that landed.
+/// Snapshot the shell gate for the contact pass. The common non-Focus tick
+/// never needs to look at the charm board.
+#[inline]
+pub fn guard_focus(vitals: &mut Vitals, focus: &hk_sim::Focus) {
+    vitals.shell_active = focus.focusing() && state().equipped(5);
+}
 /// A hit's damage at the board's present state (doubled while overcharmed).
 pub fn damage_taken(damage: u16) -> u16 {
     state().damage_taken(damage)
 }
+/// `HeroController::TakeDamageCharmEffects`, called after a damaging hit.
 pub fn on_damage(vitals: &mut Vitals, params: VitalParams) {
     charge_on_damage(state(), vitals, params, crate::hero_params::current().reserve);
 }

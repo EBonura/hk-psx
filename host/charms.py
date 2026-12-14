@@ -33,6 +33,7 @@ Spirit's `Fireball Control`. A charm whose effect none of these
 express is cooked as `Effect::None`; the guest still equips it and spends its
 notches, as `UI Charms` refuses only on notches, bench, broken or bound, and
 `unimplemented` in the report says which system is missing for each one.
+`partial` separates incomplete effects from both groups.
 
 Nothing here embeds retail payload: the generated table carries the localized
 strings the same way `data/read_points.rs` and `data/npc_lines.rs` already do,
@@ -525,6 +526,23 @@ def _field_after_charm(body, charm, fields):
     return next(operand for op, operand in body[start:] if op == 'ldfld' and operand in fields)
 
 
+def baldur_shell(defaults, bodies):
+    """Reject a source whose shield capacity or TakeDamage gate changed."""
+    reset = bodies[('PlayerData', 'MaxHealth')]
+    hits = [_literal(reset[i - 1]) for i, op in enumerate(reset) if op == ('stfld', 'blockerHits')]
+    assert hits == [defaults['blockerHits']] == [4], 'Baldur Shell capacity changed'
+    take = bodies[('HeroController', 'TakeDamage')]
+    begin = take.index(('ldfld', 'equippedCharm_5'))
+    end = take.index(('ldstr', 'HeroCtrl-TookBlockerHit'), begin)
+    gate = take[begin:end]
+    branches = [op.removesuffix('.s') for op, _ in gate if op.startswith('b')]
+    assert branches == ['brfalse', 'ble', 'bne.un', 'brfalse', 'brtrue'], 'Baldur Shell branch changed'
+    assert [v for op, v in gate if op == 'ldfld'] == [
+        'equippedCharm_5', 'playerData', 'blockerHits', 'cState', 'focusing'
+    ] and [_literal(i) for i in gate if _literal(i) is not None] == [0, 1], 'Baldur Shell gate changed'
+    return {'blocker_hits': hits[0], 'hazard_type': 1}
+
+
 def movement_charms(bodies, constants):
     """Sprintmaster, Dashmaster and Quick Slash: HeroController constants each
     reader swaps in when it finds the charm worn.
@@ -820,10 +838,16 @@ def glowing_womb(source):
             'prefab': source.sid(source.ref(file, spawned))}
 
 
+# Player-side behavior can be present before all the charm's effects are verified.
+PARTIAL = {
+    5: 'Baldur Shell protects Focus against contact damage. Missing directional enemy pushes '
+       '(Hit L, U, R), HUD, shell animation and audio. Verify on a retail console.',
+}
+
+
 # Why each charm the cook cannot express has no effect yet (it still equips). Every
 # entry names the port system that is missing, not the charm's flavour.
 UNIMPLEMENTED = {
-    5: 'no Baldur Shell actor, and Focus has no absorbing shell state',
     10: 'no spore cloud actor and no Defender’s Crest trail',
     11: 'no Fluke spell variant; Vengeful Spirit is the only cast the port has',
     16: 'no dash shadow damage volume',
@@ -844,6 +868,9 @@ UNIMPLEMENTED = {
 
 def _effect(charm_id, shell, bonuses, heart, nails, grub, numeric):
     """The generated `Effect` literal for one charm, or None when unexpressed."""
+    if charm_id == 5:
+        # Like Compass, read from the equipped board at the point of use.
+        return 'Effect::BaldurShell'
     if charm_id == 7:
         return 'Effect::FocusDrain(%d)' % numeric['focus']['quick_focus_drain_us']
     if charm_id == 14:
@@ -1329,6 +1356,7 @@ def source_charm_values(source, assembly, scenes):
     bodies = _method_bodies(Path(assembly), {
         ('HeroController', 'SoulGain'), ('HeroController', 'CharmUpdate'),
         ('HeroController', 'TakeDamageCharmEffects'), ('PlayerData', 'CalculateNotchesUsed'),
+        ('HeroController', 'TakeDamage'), ('PlayerData', 'MaxHealth'),
         ('GameManager', 'RefreshOvercharm'), ('HeroController', 'Move'),
         ('HeroController', 'HeroDash'), ('HeroController', 'Attack'), ('HeroController', 'DoAttack'),
         ('HeroController', 'RecoilLeft'), ('HeroController', 'RecoilRight'), ('HealthManager', 'Die'),
@@ -1341,6 +1369,7 @@ def source_charm_values(source, assembly, scenes):
     grub = grubsong(bodies, constants)
     numeric = {
         'movement': movement_charms(bodies, constants),
+        'baldur_shell': baldur_shell(defaults, bodies),
         'steady_body_recoil_ticks': steady_body(bodies),
         'fragile_greed': fragile_greed(bodies),
         'reserve_soul_per_hit': reserve_soul,
@@ -1385,7 +1414,8 @@ def source_charm_values(source, assembly, scenes):
             'stalwart_shell_ticks': shell, 'grubsong': grub, 'parameter_charms': numeric,
         },
         'charms': rows,
-        'implemented': [r['id'] for r in rows if r['effect']],
+        'implemented': [r['id'] for r in rows if r['effect'] and r['id'] not in PARTIAL],
+        'partial': PARTIAL,
         'unimplemented': {r['id']: r['unimplemented'] for r in rows if not r['effect']},
         'icons': icons,
         'hero': source.sid(hero),
@@ -1444,6 +1474,7 @@ def cook():
     print(f"{values['charm_count']} charms, {values['starting_notches']} starting notches, "
           f"overcharm breaks through on attempt {values['equip_rules']['overcharm_break_attempt']}")
     print(f"effects implemented: {values['implemented']}")
+    print(f"partial effects: {values['partial']}")
     print(f"icons: {icons['largest_source_sprite']} px largest source sprite, "
           f"{icons['global_clut_headroom']} of {icons['texture_budget']} CLUT slots free in "
           f"{icons['tightest_view']['scene']} chunk {icons['tightest_view']['chunk']}: atlas out. "

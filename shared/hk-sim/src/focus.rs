@@ -84,6 +84,11 @@ impl Focus {
             Phase::Start | Phase::Drain | Phase::Heal | Phase::Cancel | Phase::Finish
         )
     }
+    /// Spell Control (level4:910) sets cState.focusing at Focus Start and
+    /// clears it on entering Focus Cancel or Focus Get Finish, before control returns.
+    pub fn focusing(&self) -> bool {
+        matches!(self.phase, Phase::Start | Phase::Drain | Phase::Heal)
+    }
     /// The original's `Lines Anim` plays from the `Focus` state (the drain, and the heal
     /// between two drains) until a cancel or the finish.
     pub fn lines_active(&self) -> bool {
@@ -308,6 +313,42 @@ mod tests {
         v.health = health;
         v.soul = soul;
         (Focus::new(), v)
+    }
+    #[test]
+    fn shell_window_starts_after_hold_and_closes_before_control_returns() {
+        let (mut f, mut v) = setup(4, 66);
+        tick(&mut f, &mut v, 14);
+        assert!(!f.focusing());
+        tick(&mut f, &mut v, 1);
+        assert!(f.focusing() && !f.lines_active());
+        tick(&mut f, &mut v, 15);
+        assert!(f.focusing() && f.lines_active());
+        tick(&mut f, &mut v, 54);
+        assert_eq!(f.phase, Phase::Heal);
+        assert!(f.focusing());
+        tick(&mut f, &mut v, P.heal_ticks as usize);
+        assert!(f.locks_control() && !f.focusing(), "Focus Get Finish");
+
+        let (mut f, mut v) = setup(3, 66);
+        tick(&mut f, &mut v, 35);
+        f.step(P, V, FocusInput { held: false, ..HELD }, &mut v);
+        assert!(f.locks_control() && !f.focusing(), "Focus Cancel");
+    }
+    #[test]
+    fn shell_recoil_interrupts_focus_without_refunding_soul() {
+        let (mut f, mut v) = setup(3, 66);
+        tick(&mut f, &mut v, 35);
+        v.shell_active = f.focusing();
+        let spent = 66 - v.soul;
+        assert!(spent > 0);
+        assert_eq!(v.hurt(V, 2, -1, false), crate::Hurt::Blocked);
+        f.interrupt();
+        for _ in 0..150 {
+            v.tick();
+            f.step(P, V, HELD, &mut v);
+        }
+        assert!(!f.focusing());
+        assert_eq!((v.health, v.soul, v.blocker_hits), (3, 66 - spent, 3));
     }
     #[test]
     fn timed_progressive_drain_heals_on_33rd_charge_only() {

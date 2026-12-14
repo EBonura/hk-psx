@@ -1,4 +1,4 @@
-//! No-charm health and damage lifecycle using cooked Windows source values.
+//! Health and damage lifecycle using cooked Windows source values.
 //! FreezeMoment's time-scale ramps are represented by a bounded fixed-step hold;
 //! presentation and exact original wall-clock timing are not reproduced here.
 
@@ -21,7 +21,11 @@ pub enum Hurt {
     Recoiling,
     Hazard,
     Died,
+    /// Baldur Shell cancels health loss but the hit still starts recoil and interrupts Focus.
+    Blocked,
 }
+/// PlayerData.SetupNewPlayerData and PlayerData.MaxHealth both set blockerHits to four.
+const SHELL_BLOCKS: u8 = 4;
 /// The hit stop of the killing blow, in 60 Hz ticks: `Hero Death Anim`'s `Initiate` calls
 /// `FreezeMoment`, which holds the time scale at 0 for 0.35 s of real time and eases it back over 0.1 s,
 /// so about 24 ticks of game time are lost at 60 frames a second (hkref measured the original at 22 to 24;
@@ -65,6 +69,9 @@ pub struct Vitals {
     pub death_ticks: u16,
     pub dead: bool,
     pub hazard_pending: bool,
+    /// Blocker Shield (level4:941). These fit alongside the existing flags.
+    pub blocker_hits: u8,
+    pub shell_active: bool,
     pub recoil_direction: i32,
 }
 impl Vitals {
@@ -82,8 +89,16 @@ impl Vitals {
             death_ticks: 0,
             dead: false,
             hazard_pending: false,
+            blocker_hits: SHELL_BLOCKS,
+            shell_active: false,
             recoil_direction: 0,
         }
+    }
+    /// Bench Control's Start Rest calls CharmUpdate and hence MaxHealth.
+    /// Ordinary healing, scene changes and hazard recovery keep the remaining hits.
+    pub fn restore_shell(&mut self) {
+        self.blocker_hits = SHELL_BLOCKS;
+        self.shell_active = false;
     }
     /// Call once each VBlank before damage checks. A freeze tick suppresses
     /// world simulation; rendering/input may continue independently.
@@ -144,11 +159,18 @@ impl Vitals {
         {
             return Hurt::Ignored;
         }
-        // PlayerData.TakeHealth consumes healthBlue then recursively applies
-        // only positive overflow to ordinary health. Keep this AFTER immunity.
-        let normal_damage = damage.saturating_sub(self.blue_health);
-        self.blue_health = self.blue_health.saturating_sub(damage);
-        self.health = self.health.saturating_sub(normal_damage);
+        // HeroController.TakeDamage 01a1..01fc. Only a contact that passed immunity
+        // can spend a block. Skipping health loss here preserves StartRecoil.
+        let blocked = self.shell_active && self.blocker_hits != 0 && !hazard;
+        self.shell_active = false;
+        if blocked {
+            self.blocker_hits -= 1;
+        } else {
+            // PlayerData.TakeHealth consumes blue masks before normal health.
+            let normal_damage = damage.saturating_sub(self.blue_health);
+            self.blue_health = self.blue_health.saturating_sub(damage);
+            self.health = self.health.saturating_sub(normal_damage);
+        }
         self.recoil_direction = direction.clamp(-1, 1);
         if self.health == 0 {
             self.dead = true;
@@ -168,7 +190,7 @@ impl Vitals {
         self.recoil_ticks = p.recoil_ticks;
         self.invulnerable_ticks = p.invulnerable_ticks;
         self.invulnerable_from = p.invulnerable_ticks;
-        Hurt::Recoiling
+        if blocked { Hurt::Blocked } else { Hurt::Recoiling }
     }
     /// Original StartRecoil sets (±speed, speed/2) with gravity disabled.
     /// The caller uses its normal swept collision solver and faces the impact.

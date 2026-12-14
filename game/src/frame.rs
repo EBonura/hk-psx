@@ -1949,6 +1949,7 @@ pub fn simulate(
             )
         };
         if bench_events.sat {
+            game.vitals.restore_shell();
             scene_sfx::play(scene_sfx::BENCH_REST);
         }
         if bench_events.rest {
@@ -2524,6 +2525,9 @@ pub fn simulate(
             game.focus.interrupt();
             focus_audio::interrupt();
         }
+        // Snapshot the Focus gate after any door interruption, before the
+        // first contact. All damage paths below share Vitals::hurt.
+        charms::guard_focus(&mut game.vitals, &game.focus);
         {
             let hero_body = [
                 game.player.x - PARAMS.half_width,

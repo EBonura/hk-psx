@@ -25,6 +25,32 @@ rules: `evasion_ticks` is the multi-hit cooldown, `invincible` blocks, and
 `damage_override` clamps to one. `SubtractHealth` clamps overkill at -50 rather
 than wrapping, which the port matches.
 
+## Baldur Shell (charm 5, partial)
+
+The Windows assembly sets `blockerHits` to four in `PlayerData.SetupNewPlayerData` and
+`PlayerData.MaxHealth`. Town’s `Bench Control` (level7, object 3934) calls `CharmUpdate` at
+`Start Rest`, which calls `MaxHealth`. A new life or a bench rest restores the four
+blocks. Healing with Focus, a room change and a spike or acid recovery preserve the count.
+
+`Spell Control` (level4, object 910) enables `cState.focusing` on entering `Focus Start`
+and clears it at cancel or finish. During that window `HeroController.TakeDamage` checks
+charm 5, positive remaining hits and damage type 1. An already ignored hit spends nothing.
+The original also gives a successful Carefree Melody shield priority. That effect is absent
+here. The current cook contains contact type 1 and hazards 2 and 3. Its one-bit hazard
+field would need extending before adding type 0, which also recoils but bypasses the shell.
+
+`Blocker Shield` (level4, object 136, FSM 941) spends one block per accepted contact.
+The fourth breaks the shell. A block still freezes and recoils the Knight and interrupts
+Focus. The normal and blue masks stay intact and Grubsong pays nothing. The next contact
+after the shell breaks uses normal damage rules.
+
+The port still lacks the 0.2-second enemy push from `Pusher` (level4, object 60).
+Its three layer-11 trigger polygons are Hit L (35, eight vertices, 180°), Hit U (111,
+four vertices, 90°) and Hit R (112, mirrored eight vertices, 0°). Each sends `BeginRecoil`
+at magnitude 2. Missing presentation includes the shell and HUD break stages
+(`resources.assets` animation library 21758), crack and fragment effects, and the
+close, impact and open sounds (clips 1230, 1318 and 1357).
+
 ## Every path that hurts the Knight
 
 | Source | Call site | Amount |

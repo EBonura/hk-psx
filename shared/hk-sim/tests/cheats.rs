@@ -49,6 +49,55 @@ const P: VitalParams = VitalParams {
     recoil_speed: 15 * 65536,
 };
 #[test]
+fn baldur_shell_blocks_four_contacts_then_breaks_until_rest() {
+    // The PS1 health state already had room for two bytes beside its flags.
+    assert_eq!(core::mem::size_of::<Vitals>(), 28);
+    let settings = Settings::new();
+    let mut v = Vitals::new(P);
+    v.add_blue_health(3);
+    charms::OVERCHARMED.with(|o| o.set(true));
+    for left in (0..4).rev() {
+        v.shell_active = true;
+        assert_eq!(settings.hurt(&mut v, P, 2, -1, false, false), Hurt::Blocked);
+        assert_eq!((v.health, v.blue_health, v.blocker_hits), (5, 3, left));
+        assert!(!v.shell_active);
+        assert_eq!(v.recoil_direction, -1);
+        assert_eq!((v.recoil_ticks, v.freeze_ticks), (P.recoil_ticks, P.freeze_ticks));
+        v.shell_active = true;
+        assert_eq!(settings.hurt(&mut v, P, 1, 1, false, false), Hurt::Ignored);
+        assert_eq!(v.blocker_hits, left);
+        for _ in 0..P.freeze_ticks + P.invulnerable_ticks {
+            v.tick();
+        }
+    }
+    assert_eq!(settings.hurt(&mut v, P, 2, 1, false, false), Hurt::Recoiling);
+    assert_eq!((v.blue_health, v.health), (0, 4));
+    charms::OVERCHARMED.with(|o| o.set(false));
+    v.heal(P, u16::MAX);
+    assert_eq!(v.blocker_hits, 0);
+    v.restore_shell();
+    assert_eq!(v.blocker_hits, 4);
+    assert!(!v.shell_active);
+}
+
+#[test]
+fn shell_does_not_spend_on_ignored_contacts_or_absorb_hazards() {
+    let settings = Settings::new();
+    let mut v = Vitals::new(P);
+    v.shell_active = true;
+    let invincible = Settings { invincible: true, ..settings };
+    assert_eq!(invincible.hurt(&mut v, P, 1, 1, false, false), Hurt::Ignored);
+    assert_eq!(settings.hurt(&mut v, P, 1, 1, false, true), Hurt::Ignored);
+    assert_eq!(settings.hurt(&mut v, P, 0, 1, false, false), Hurt::Ignored);
+    assert_eq!(v.blocker_hits, 4);
+    assert_eq!(settings.hurt(&mut v, P, 1, 1, false, false), Hurt::Blocked);
+    v.shell_active = true;
+    assert_eq!(settings.hurt(&mut v, P, 1, 1, true, false), Hurt::Hazard);
+    v.finish_hazard_respawn(P);
+    assert_eq!((v.health, v.blocker_hits), (4, 3));
+    assert_eq!(settings.new_vitals(P).blocker_hits, 4);
+}
+#[test]
 fn an_overcharmed_hit_takes_twice_the_damage() {
     // cheats::Settings::hurt asks the charm board what a hit costs (HeroController::TakeDamage doubles it
     // while overcharmed); the board's own rule is tested in game/src/charms.rs.

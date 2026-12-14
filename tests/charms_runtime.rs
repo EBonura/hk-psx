@@ -71,5 +71,33 @@ fn an_overcharmed_hit_takes_two_masks_through_the_real_damage_path() {
     assert_eq!(board.toggle(21), Ok(false));
     assert!(!board.overcharmed());
     hit(4);
+    // The same board still has Grubsong on. Shell hits cause recoil without
+    // loss of either health pool or a Grubsong payment.
+    let settings = cheats::Settings::new();
+    let mut v = Vitals::new(base);
+    v.soul = base.max_soul;
+    v.add_blue_health(2);
+    let mut focus = hk_sim::Focus::new();
+    for _ in 0..FOCUS_PARAMS.hold_ticks {
+        let input = hk_sim::FocusInput { held: true, grounded: true, can_start: true };
+        focus.step(FOCUS_PARAMS, base, input, &mut v);
+    }
+    assert!(focus.focusing());
+    charms::guard_focus(&mut v, &focus);
+    assert!(!v.shell_active);
+    charms::state().give(5);
+    assert_eq!(charms::state().toggle(5), Ok(true));
+    charms::guard_focus(&mut v, &focus);
+    v.soul = 10;
+    assert_eq!(settings.hurt(&mut v, base, 2, -1, false, false), Hurt::Blocked);
+    assert_eq!((v.health, v.blue_health, v.soul, v.blocker_hits), (5, 2, 10, 3));
+    focus.interrupt();
+    for _ in 0..base.freeze_ticks + base.invulnerable_ticks {
+        v.tick();
+    }
+    charms::guard_focus(&mut v, &focus);
+    assert_eq!(settings.hurt(&mut v, base, 1, 1, false, false), Hurt::Recoiling);
+    assert_eq!(v.blue_health, 1);
+    assert!(v.soul > 10);
     *charms::state() = charms::State::new();
 }

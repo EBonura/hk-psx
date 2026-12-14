@@ -967,7 +967,8 @@ fn respond_to_hurt(
         music::boss_silence(DEATH_MUSIC_FADE_TICKS);
         hit_fx::death(at);
         hurt_fx::death(at, player.y + PARAMS.bottom, player.facing);
-    } else {
+    } else if hurt != hk_sim::Hurt::Blocked {
+        // A shell hit sets spawnDamageEffect=false but still interrupts Focus.
         hit_fx::hit(at, player.facing);
     }
     *nail = Nail::new();

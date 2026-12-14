@@ -52,8 +52,13 @@ class CookedCatalogueTests(unittest.TestCase):
         report = json.loads(REPORT.read_text())
         implemented = set(report['implemented'])
         unimplemented = {int(k): v for k, v in report['unimplemented'].items()}
-        self.assertEqual(implemented | set(unimplemented), set(range(1, 41)))
-        self.assertFalse(implemented & set(unimplemented))
+        partial = {int(k): v for k, v in report.get('partial', {}).items()}
+        self.assertEqual(implemented | set(unimplemented) | set(partial), set(range(1, 41)))
+        self.assertEqual(len(implemented) + len(unimplemented) + len(partial), 40)
+        if 'partial' in report:
+            self.assertIn(5, partial)
+            self.assertEqual(report['effects']['parameter_charms']['baldur_shell'],
+                             {'blocker_hits': 4, 'hazard_type': 1})
         for charm, reason in unimplemented.items():
             self.assertTrue(reason and len(reason) >= 15, f'charm {charm}: {reason!r}')
         # The effects the guest tests assert on, straight from the source.
