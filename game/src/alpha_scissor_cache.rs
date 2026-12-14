@@ -213,7 +213,7 @@ const FALLBACK: u8 = 255;
 /// Largest view in the current cook has 381 candidates among 686 draws.
 /// More candidates can share slots because every hit checks the texture
 /// and signed spans (or the texture alone for immutable fallback metadata).
-pub const PRIMARY_ENTRIES: usize = 384;
+pub const PRIMARY_ENTRIES: usize = 160;
 
 #[repr(C)]
 pub struct Primary<const DRAWS: usize> {

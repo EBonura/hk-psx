@@ -103,7 +103,7 @@ def template_bytes(root=None):
 SCISSOR_SYMBOL = 'HK_SCISSOR_CACHE'
 # alpha_scissor_cache.rs asserts size_of::<Entry>() == 40.
 SCISSOR_ENTRY_BYTES = 40
-SCISSOR_ENTRIES = 384
+SCISSOR_ENTRIES = 160
 
 
 def scissor_bytes(root=None):

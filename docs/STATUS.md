@@ -1,3 +1,17 @@
+## 2026-12-14 · Bound packet storage without lowering the frame limits
+
+The guest now alternates two 576-word pages plus packet padding while
+retaining 1,032 packets and 12,800 words per frame. It waits for DMA before
+reusing a page or the intermediate ordering table. The prebuild stops
+before a source might need a second page. The primary scissor cache holds
+160 entries. Aliases recheck the key, including the signed spans.
+
+Run the test_dev_ram and test_alpha_scissor_cache suites in tests. The
+diagnostic packet comparison covered 4,000 generated frames and 1,382
+cooked views. All 646,504 scissor mappings matched, with four extra cover
+reads. The cold run below used these renderer sources. The scene-bank
+loans needed for that run are a separate integration step.
+
 ## 2026-12-14 · Live pad walk through Hornet on an isolated 2 MiB image
 
 On the diagnostic image d77bf27df7eb, waiting 37 polls at the greeting

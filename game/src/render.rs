@@ -181,7 +181,6 @@ const _: () = assert!(core::mem::size_of::<alpha_scissor_cache::Secondary>() == 
 /// The frame's packets, back to back in one word arena: each takes its own words and its link word
 /// (a plain quad 10, a black or flat quad 6, a ramp pass 10 or 11, a hero-light triangle 8, a
 /// scissored piece 12 plus two restore words per group), where a slot sized for the largest used to cost every packet 14 words
-/// (57,792 B). The arena fills downwards from WORD_CAP: `NEXT` is the newest packet's first word,
 /// so the packets of a range read from `NEXT` upwards are newest first, and the SDK's tagged-stream
 /// link (one pass, prepending each) leaves them in drawing order without an index per packet.
 ///
@@ -208,20 +207,47 @@ const _: () = assert!(
         >= MANDATORY_WORDS * (CAP - DYNAMIC_PACKET_RESERVE)
             + DYNAMIC_WORDS * DYNAMIC_PACKET_RESERVE
 );
-/// A packet view (SCISSORED_WORDS long) at the newest packet stays inside the array.
-static mut ARENA: [u32; WORD_CAP + SCISSORED_WORDS] = [0; WORD_CAP + SCISSORED_WORDS];
+/// Logical packet budget and packet order are independent of these two
+/// physical pages. PAGE_FLOOR is the logical index of the first word on
+/// the page being built. A page has its own extra Packet of padding, so a
+/// short packet's full typed view never overlaps the other page.
+const PAGE_WORDS: usize = 576;
+const PAGE_STRIDE: usize = PAGE_WORDS + SCISSORED_WORDS;
+static mut ARENA: [[u32; PAGE_STRIDE]; 2] = [[0; PAGE_STRIDE]; 2];
 static mut NEXT: usize = WORD_CAP;
-/// `NEXT` when the last chunk was handed over (packets `[KICKED, USED)` lie in `[NEXT, KICKED_AT)`).
 static mut KICKED_AT: usize = WORD_CAP;
+static mut PAGE_FLOOR: usize = WORD_CAP - PAGE_WORDS;
+static mut PREBUILDING: bool = false;
+#[inline(always)]
+unsafe fn page() -> *mut u32 {
+    unsafe { (&raw mut ARENA).cast::<[u32; PAGE_STRIDE]>().add(CHUNK_COUNT & 1).cast() }
+}
+/// Only used when the current batch cannot fit on the active page.
+/// The other page remains immutable until both the waiting slot and
+/// previous DMA walk have drained. Poll the pad here. Normal audio checkpoints remain outside this wait.
+#[cold]
+#[inline(never)]
+unsafe fn change_page(words: usize) {
+    unsafe {
+        if PREBUILDING || NEXT < words || words > PAGE_WORDS || KICKED == USED {
+            overflow();
+        }
+        submit_page();
+    }
+}
+
 /// Storage for the next packet, `words` long with its link word: write it, then `push(words)`.
 /// Both limits are checked here, once, before anything is written.
 #[inline(always)]
 unsafe fn slot(words: usize) -> &'static mut Packet {
     unsafe {
-        if USED >= CAP || NEXT < words {
+        if USED >= CAP {
             overflow();
         }
-        &mut *(&raw mut ARENA).cast::<u32>().add(NEXT - words).cast::<Packet>()
+        if NEXT < PAGE_FLOOR + words {
+            change_page(words);
+        }
+        &mut *page().add(NEXT - PAGE_FLOOR - words).cast::<Packet>()
     }
 }
 /// Commit the packet written at `slot(words)`.
@@ -264,7 +290,10 @@ unsafe fn push_scissored(quad: [u32; 9], rects: &[[i16; 4]]) {
             overflow();
         }
         let at = NEXT - words;
-        let out = core::slice::from_raw_parts_mut((&raw mut ARENA).cast::<u32>().add(at), words);
+        if at < PAGE_FLOOR {
+            change_page(words);
+        }
+        let out = core::slice::from_raw_parts_mut(page().add(at - PAGE_FLOOR), words);
         Packet::write_scissored_reversed(out, quad, rects, FRAMEBUFFER_Y);
         USED += n;
         NEXT = at;
@@ -275,10 +304,10 @@ unsafe fn push_scissored(quad: [u32; 9], rects: &[[i16; 4]]) {
 #[inline(never)]
 unsafe fn untag_prefix() {
     unsafe {
-        let base = (&raw mut ARENA).cast::<u32>();
+        let base = page();
         let mut w = NEXT;
         while w < WORD_CAP {
-            let tag = base.add(w);
+            let tag = base.add(w - PAGE_FLOOR);
             *tag &= 0xff00_0000;
             w += (*tag >> 24) as usize + 1;
         }
@@ -288,19 +317,19 @@ unsafe fn untag_prefix() {
 #[inline(always)]
 unsafe fn link_since_kick(ot: &mut OrderingTable<1>) {
     unsafe {
-        let base = (&raw mut ARENA).cast::<u32>();
+        let base = page();
         ot.resume_frame()
-            .add_tagged_packet_stream_unchecked(base.add(NEXT), base.add(KICKED_AT));
+            .add_tagged_packet_stream_unchecked(base.add(NEXT - PAGE_FLOOR), base.add(KICKED_AT - PAGE_FLOOR));
         KICKED_AT = NEXT;
     }
 }
 static mut OT: OrderingTable<1> = OrderingTable::new();
 /// Packets are kicked progressively as their own DMA lists whenever the
 /// channel is free, so the GPU starts within the first draws of a frame and
-/// rasterises while the CPU builds the rest. Packets are append-only until the
-/// frame ends, so an in-flight prefix `[0, KICKED)` is never touched afterwards.
+/// rasterises while the CPU builds the rest. Each page stays immutable until its
+/// walk ends. Normal handovers retain the previous cadence and cap.
 const CHUNKS: usize = 64;
-static mut CHUNK_OTS: [OrderingTable<1>; CHUNKS] = [const { OrderingTable::new() }; CHUNKS];
+static mut CHUNK_OT: OrderingTable<1> = OrderingTable::new();
 static mut CHUNK_COUNT: usize = 0;
 static mut KICKED: usize = 0;
 static mut USED: usize = 0;
@@ -438,7 +467,7 @@ dev_high!(
     covers
 );
 type ScissorCache = alpha_scissor_cache::Primary<MAX_DRAWS>;
-const _: () = assert!(core::mem::size_of::<ScissorCache>() == 384 * 40 + 2 * MAX_DRAWS);
+const _: () = assert!(core::mem::size_of::<ScissorCache>() == 160 * 40 + 2 * MAX_DRAWS);
 dev_high!(
     SCISSOR_CACHE,
     "HK_SCISSOR_CACHE",
@@ -1223,9 +1252,12 @@ pub fn prepare_back_prefix(camera: (i32, i32), framebuffer_y: u16, coverage: Cov
         NEXT = WORD_CAP;
         KICKED_AT = WORD_CAP;
         CHUNK_COUNT = 0;
+        PAGE_FLOOR = WORD_CAP - PAGE_WORDS;
         FRAMEBUFFER_Y = framebuffer_y;
         let started = psx_io::timers::counter(psx_io::timers::Timer::Timer1);
+        PREBUILDING = true;
         let (emitted, next) = scenery_range(camera, false, 0, true);
+        PREBUILDING = false;
         let scratch = occlusion_scratch::base();
         (&mut *(&raw mut PREFIX_OCCLUDERS)).save(
             (&*Scratch::occluders(scratch)).as_slice(),
@@ -1386,6 +1418,7 @@ pub fn begin_frame(framebuffer_y: u16) {
         NEXT = WORD_CAP;
         KICKED_AT = WORD_CAP;
         CHUNK_COUNT = 0;
+        PAGE_FLOOR = WORD_CAP - PAGE_WORDS;
         EXTRA_USED = 0;
         EXTRA_WORDS = 0;
         FRAMEBUFFER_Y = framebuffer_y;
@@ -2317,7 +2350,13 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
                 next = i + 1;
                 continue;
             }
-            if prebuilding && !psx_rt::present::is_flip_pending() {
+            // Prebuild never submits GPU work. Stop before a potential
+            // repair or when the largest single legal source (32 scissors
+            // and a core, or at most three ramp passes) cannot fit.
+            const SOURCE_WORDS: usize = occlusion::MAX_PIECES * SCISSORED_WORDS + BLACK_WORDS;
+            const _: () = assert!(SOURCE_WORDS <= PAGE_WORDS && SOURCE_WORDS >= 3 * (RAMP_WORDS + 1));
+            if prebuilding && (flags & LEGAL_EXTENT == 0
+                || NEXT < PAGE_FLOOR + SOURCE_WORDS || !psx_rt::present::is_flip_pending()) {
                 break;
             }
             next = i + 1;
@@ -2833,10 +2872,33 @@ fn repair(
 /// frame was 7 percent longer); chunks built only when the channel is free are the big ones.
 pub fn kick_ready() {
     unsafe {
-        if USED == KICKED || CHUNK_COUNT == CHUNKS || psx_rt::present::is_slot_full() || dma_pending() {
+        if USED == KICKED || CHUNK_COUNT >= CHUNKS || psx_rt::present::is_slot_full() || psx_rt::present::is_flip_pending() || dma_pending() {
             return;
         }
-        let ot = &mut CHUNK_OTS[CHUNK_COUNT];
+        submit_page();
+    }
+}
+/// SAFETY: the SDK's explicit
+/// barrier retires all previous reads before we reuse the OT or switch
+/// to the old page. The next page is disjoint from the submitted page.
+#[inline(never)]
+unsafe fn submit_page() {
+    unsafe {
+        // Service the pad while the SDK would wait for a slot, flip, or walk.
+        // Keep the idle barrier and its stall recovery even after both bounds.
+        let start = psx_rt::interrupts::vblank_count();
+        for _ in 0..16_384 {
+            if !psx_rt::present::is_slot_full() && !psx_rt::present::is_flip_pending() && !dma_pending() {
+                break;
+            }
+            psx_rt::present::kick();
+            crate::input::poll_only();
+            if psx_rt::interrupts::vblank_count().wrapping_sub(start) >= 2 {
+                break;
+            }
+        }
+        psx_rt::present::wait_idle();
+        let ot = &mut *(&raw mut CHUNK_OT);
         ot.clear();
         link_since_kick(ot);
         crate::presentation::submit_more(ot.submit_head());
@@ -2845,6 +2907,7 @@ pub fn kick_ready() {
         }
         KICKED = USED;
         CHUNK_COUNT += 1;
+        PAGE_FLOOR = NEXT.saturating_sub(PAGE_WORDS);
     }
 }
 /// Build the final list (everything not yet kicked, then HUD and dialogue on

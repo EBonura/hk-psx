@@ -19,7 +19,7 @@ fn quad(left: i16, top: i16, dx: i16, dy: i16) -> [(i16, i16); 4] {
 fn bounded_storage() {
     assert_eq!(core::mem::size_of::<super::Cover>(), core::mem::size_of::<usize>());
     assert_eq!(core::mem::size_of::<Entry>(), 40);
-    assert_eq!(core::mem::size_of::<super::Primary<768>>(), 16_896);
+    assert_eq!(core::mem::size_of::<super::Primary<768>>(), 7_936);
     assert_eq!(core::mem::size_of::<Secondary>(), 5184);
     assert!(Secondary::EMPTY
         .entries
@@ -38,10 +38,10 @@ fn dense_slots_preserve_scissors_across_view_changes_wrap_and_scene_reset() {
     for scene in 0..2 {
         cache.invalidate();
         secondary.invalidate();
-        // Two sparse views, then an over-capacity view with repeated slot
-        // collisions, then the first sparse view again. Texture IDs survive
+        // Sparse, nearly full and over-capacity views with repeated slot
+        // collisions, then the sparse view again. Texture IDs survive
         // the scene switch but their covers change.
-        for (start, step) in [(1, 2), (0, 3), (0, 1), (1, 2)] {
+        for (start, step) in [(1, 7), (0, 5), (1, 2), (0, 3), (0, 1), (1, 7)] {
             let mut next = 0;
             for (n, draw) in (start..768).step_by(step).enumerate() {
                 cache.bind(draw, &mut next);
