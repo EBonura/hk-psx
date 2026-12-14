@@ -60,10 +60,9 @@ ADMITTED = {
     # Cornifer in Greenpath: the same object, art library, scale and FSM template as the Crossroads one (host/cornifer.py
     # checks the two conversations against one table), so the same binding.
     ('Fungus1_06', 'Cornifer'): ('Idle', 'Idle', 'Idle'),
-    # Sly, dazed in the ruined house off Crossroads_04. He stays slumped through the rescue: the source's `Meet 2`
-    # plays his `Wake` clip and turns the steam off, which the port does not reproduce, so all three slots hold
-    # `Dazed`, his default clip.
-    ('Room_ruinhouse', 'Sly Dazed'): ('Dazed', 'Dazed', 'Dazed'),
+    # Sly's Conversation Control starts Wake in Meet 2 and leaves its loop running.
+    # The scripted pose uses slot 1 regardless of which side the Knight stands on.
+    ('Room_ruinhouse', 'Sly Dazed'): ('Dazed', 'Wake', 'Wake'),
     # Sly behind his counter in Room_shop. His conversation is npc_dialogue.py's: `Meet` (SLY_SHOP_INTRO, metSlyShop,
     # then `To Shop`), the key, `Mapper` (slyConvoMapper) and `Generic` as choice rows. The shelf is the `Shop Region`
     # trigger's (game/src/shop.rs). His `Hero Look` `Talk` clip is not cooked: all three slots hold `Idle`.
@@ -287,7 +286,7 @@ def npc_sources(scene_name, sc, activation):
         limitations = [f'{" / ".join(dict.fromkeys(binding))} only: the other clips, the '
                        'prompt marker art and the name plate '
                        'are not cooked']
-        if binding[1] == binding[2]:
+        if binding[1] == binding[2] and (scene_name, go['m_Name']) != ('Room_ruinhouse', 'Sly Dazed'):
             limitations.append('one talk clip for both sides: the source mirrors the NPC '
                                'to face the hero and the port does not')
         if gates:
@@ -349,8 +348,8 @@ def _compose(images):
 def append_npc_art(source, sc, npcs, atlas, frames, clips):
     """Append each NPC's clips to one room bank, in NPC_SLOTS order (then TURN_SLOTS when it binds them).
 
-    A binding may name the same source clip twice; the atlas keys its images by
-    sprite, so the second slot costs frame records and no texture.
+    Two slots naming the same clip of this NPC share its frame records.
+    Each slot retains its own clip descriptor and index.
     """
     textures, collections, images = {}, {}, {}
     scale = FOCAL / -CAM_Z
@@ -406,9 +405,7 @@ def append_npc_art(source, sc, npcs, atlas, frames, clips):
         npc['library'] = source.sid(main['library_o'])
         cooked = {}
         for name in npc['clips']:
-            # A child's art (ART_CHILD) binds one long clip to every slot (the Hunter's `Eyes Idle` is 280 frames), and a
-            # composed NPC repeats one composite: the slots share its frame records rather than repeating them.
-            if (not own_art or parts) and name in cooked:
+            if name in cooked:
                 clips.append(dict(cooked[name]))
                 continue
             clip = library_clip(main, name)

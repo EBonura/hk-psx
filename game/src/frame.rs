@@ -378,17 +378,11 @@ pub fn render(
         Some(i) => ability_art::KEY_BASE + i as u16,
         None => u32_at(room.frame(body_frame), 0) as u16,
     };
-    // An NPC of another view the camera shows: it idles (it can only talk to a
-    // Knight standing in its own view, which would make it `npc` above).
+    // An adjacent view keeps scripted poses but cannot start a conversation.
     let view_npc_frame = other_npc
         .filter(|(v, _)| npc.is_none_or(|n| n.source_id != v.source_id))
         .map(|(v, vroom)| {
-            let (slot, age) = if v.source_id == grubfather::GRUBFATHER_SOURCE {
-                let (slot, age) = grubfather::pose();
-                (slot as usize, age)
-            } else {
-                standing_pose(vroom, &v, sim_clock)
-            };
+            let (slot, age) = npc_pose(r.scene, vroom, &v, sim_clock, None);
             (v.position, clip_frame(vroom, v.clip_base as usize + slot, age), vroom)
         });
     let early = view_npc_frame.is_none_or(|(_, f, vroom)| render::early_back_frame(vroom, f))
@@ -431,18 +425,7 @@ pub fn render(
         .map(|_| ability_art::frame_index(ability_art::BALL, game.cast.ball.life as u32));
     // The view's NPC, whose clips ride in this view's own room bank.
     let npc_frame = npc.map(|npc| {
-        // Conversation Control reaches Talk Right through Hero Is Right
-        // and Talk Left through Hero Is Left, because the NPC's own
-        // localScale.x is positive; Idle is what it stands in.
-        let (slot, age) = if npc.source_id == grubfather::GRUBFATHER_SOURCE {
-            // The Grubfather talks to no one: his King Control picks the clip.
-            let (slot, age) = grubfather::pose();
-            (slot as usize, age)
-        } else if let Some(age) = dialogue::talk_age(npc.source_id, sim_clock) {
-            (if game.player.x >= npc.position[0] { 2 } else { 1 }, age)
-        } else {
-            standing_pose(room, &npc, sim_clock)
-        };
+        let (slot, age) = npc_pose(r.scene, room, &npc, sim_clock, Some(game.player.x));
         let talks = npc.source_id != grubfather::GRUBFATHER_SOURCE;
         let frame = clip_frame(room, npc.clip_base as usize + slot, age);
         // Myla's pickaxe: the strike frame of her Idle clip (scene_sfx::myla_strike).
@@ -1279,6 +1262,24 @@ pub fn debug_reset(game: &mut Game, target: &mut Option<usize>) {
 /// wake at (the last bench, or the new-game spawn before one), as the source's
 /// `SaveGame` keeps `respawnScene` and `respawnMarker`. `here` is the scene the
 /// Knight is in, whose broken walls the SceneData list takes.
+/// Scripted poses continue in adjacent views. Only the current view can
+/// offer conversation, with the Knight's side selecting Talk Left or Right.
+fn npc_pose(scene: usize, room: &Room, npc: &world::Npc, clock: u32, hero_x: Option<i32>) -> (usize, u32) {
+    if npc.source_id == grubfather::GRUBFATHER_SOURCE {
+        let (slot, age) = grubfather::pose();
+        return (slot as usize, age);
+    }
+    if scene == crate::sly::SLY_SCENE && crate::sly::owns(npc.source_id) {
+        return crate::sly::pose(clock);
+    }
+    if let Some(x) = hero_x {
+        if let Some(age) = dialogue::talk_age(npc.source_id, clock) {
+            return (if x >= npc.position[0] { 2 } else { 1 }, age);
+        }
+    }
+    standing_pose(room, npc, clock)
+}
+
 /// A talking NPC's slot and age outside its conversation: the clip its `Turn Range` last played
 /// (scene_triggers.rs `turn_pose`), or `Idle` on the frame clock. A pose held from the clip's loop
 /// section ages from where that section's first frame starts. A view cooked before its NPC bank

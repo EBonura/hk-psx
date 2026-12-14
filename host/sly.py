@@ -81,6 +81,10 @@ def cook():
         raise ValueError(f'the cooked {OBJECT} placement is not the conversation owner')
     fsm = _fsm(sc, gid)
     _check_active(fsm)
+    animation = [(state['name'], _value(action['clipName'])) for state in fsm['states']
+                 for action in _actions(state, 'Tk2dPlayAnimation')]
+    if animation != [('Meet 2', 'Wake')]:
+        raise ValueError(f'{OBJECT} animation triggers changed: {animation}')
     defaults = playerdata_defaults(source.directory / 'Managed/Assembly-CSharp.dll')
     if defaults.get(FIELD) not in (0, False):
         raise ValueError(f'{FIELD} is not unset on a new save')
@@ -144,7 +148,7 @@ def cook():
         'pages': len(pages), 'rescue_pages': rescue_pages, 'text_bytes': len(text),
         'output_sha256': hashlib.sha256(OUTPUT.read_bytes()).hexdigest(),
         'starts': starts, 'voices': voices,
-        'limitations': ['He stays on Dazed: Meet 2\'s Wake animation and steam change are not cooked',
+        'limitations': ['Meet 2\'s steam and haze changes are not cooked',
                         'The three Meet entries run as one page list; the source closes and reopens the box between them',
                         'The dream dialogue is not cooked'],
     })

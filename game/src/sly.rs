@@ -13,8 +13,8 @@
 //! `shop` room module, which both of Sly's rooms carry, with the code that
 //! reads it (host/code_modules.py).
 //!
-//! Not reproduced: his `Wake` clip and the steam stopping (he stays on `Dazed`),
-//! and the dream dialogue.
+//! `Meet 2` starts `Wake` and leaves its loop running. The steam and haze
+//! particles and the dream dialogue remain open.
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/sly.rs"));
 
 const UP: u16 = 0x10;
@@ -132,6 +132,15 @@ mod live {
     static mut CONVO: Convo = Convo::new();
     /// Sly was gone when this scene loaded (his `Active?`): slyRescued was set.
     static mut GONE: bool = false;
+    // Zero until Meet 2, then one plus the 60 Hz age. Closing the box
+    // or opening Repeat leaves the loop section running.
+    static mut WAKE: u32 = 0;
+    pub fn pose(clock: u32) -> (usize, u32) {
+        match unsafe { WAKE } {
+            0 => (0, clock),
+            n => (1, n - 1),
+        }
+    }
     /// Conversations opened, for routes.
     #[no_mangle]
     pub static mut HK_SLY_TALKS: u32 = 0;
@@ -171,6 +180,7 @@ mod live {
         let rescued = pd::store().flag(SLY_RESCUED);
         unsafe {
             GONE = scene == SLY_SCENE && rescued;
+            WAKE = 0;
             HK_SLY_RESCUED = u32::from(rescued);
         }
     }
@@ -187,6 +197,9 @@ mod live {
         let event = convo.step(&mut rescued, scene, in_range, eligible, bits);
         pd::store().put(SLY_RESCUED, rescued);
         unsafe {
+            if WAKE != 0 {
+                WAKE = WAKE.wrapping_add(1);
+            }
             HK_SLY_TALKS += u32::from(event.opened);
             HK_SLY_PAGE = convo.page().map_or(0, |p| u32::from(p) + 1);
             HK_SLY_RESCUED = u32::from(rescued);
@@ -203,7 +216,10 @@ mod live {
         if previous != convo.page() {
             crate::scene_sfx::voice_one(match convo.page() {
                 Some(0) => crate::scene_sfx::SLY_WAKE_01,
-                Some(SLY_MEET_2) => crate::scene_sfx::SLY_WAKE_TALK,
+                Some(SLY_MEET_2) => {
+                    unsafe { WAKE = 1; }
+                    crate::scene_sfx::SLY_WAKE_TALK
+                }
                 Some(SLY_RESCUE_PAGES) => crate::scene_sfx::SLY_TALK_03,
                 _ => return,
             });
