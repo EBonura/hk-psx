@@ -890,6 +890,11 @@
     "hk_sim::walker_fsm::family_of"
   ],
   [
+    "hk_psx::frame::apply_view",
+    "lifeblood",
+    "hk_psx::lifeblood::presentation::apply"
+  ],
+  [
     "hk_psx::frame::interact",
     "cornifer",
     "hk_psx::mapper::live::tick"
