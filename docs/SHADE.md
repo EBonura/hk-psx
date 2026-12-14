@@ -22,12 +22,20 @@ its recorded coordinates.
 
 Fungus1_04's lower marker requires `hasDash`. While Hornet lives the port
 still defers the Shade in this room (see HORNET.md). Crossroads_ShamanTemple
-has one marker with offset (4, 10). Fungus1_26's special marker is identified
-in the bank but the Lake presentation remains open.
+has one marker with offset (4, 10). Fungus1_26's marker selects Special Type 1.
+The Lake state disables Alert Range New and enables Alert Range Lake. The
+box extends 12.51 units left and 0.50 right at spawn. Its parent receives
+ALERT on entry, without the circle's sight requirement. The box mirrors with
+the Shade and tracks overlap during combat, including a retreat into Idle.
+
+The save retains the original death target and starting HP while the live
+instance moves and takes damage. Scene re-entry uses that target again.
+Only the exact stored Lake marker position selects the box. An older save
+with a moving Shade's coordinates cannot recover its original marker.
 
 ## The Shade
 
-It spawns when the Knight enters the scene that recorded it. Idle until the
+It spawns when the Knight enters the scene that recorded it. Outside the Lake, it stays idle until the
 hero is inside its 7.27-unit alert circle with a clear line of sight, then
 Startle and Fly: ChaseObject accelerates 0.2 per fixed step per axis and
 ChaseObjectV2 adds 0.16 along the direction, both clamped to 4 units/s. After
@@ -108,7 +116,7 @@ the free rows above the dialogue palette. Not presented: every particle
 system, the death orbs and Soul Orb HUD event, all Shade audio, the light
 effect, the parry's FreezeMoment(3), NailParryRecover and Nail Clash Effect, and the map compass,
 journal and story records. The Slash polygon becomes its axis-aligned bounds
-and the retreat iTween path a straight line. The Quake, Scream, Friendly, Lake
+and the retreat iTween path a straight line. The Quake, Scream, Friendly
 and Jar branches are not implemented.
 
 ## When the card is written

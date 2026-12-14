@@ -36,6 +36,16 @@ class MarkerTests(unittest.TestCase):
         self.assertEqual(len(tail), 10)
         self.assertEqual(tail[-1], (4 << 16, 10 << 16))
 
+    def test_lake_trigger_matches_the_installed_prefab(self):
+        import re
+        import shade
+        resources = self.source.file('resources.assets')
+        fsm = self.source.read(resources.objects[shade.SHADE_FSM])['fsm']
+        bounds = shade.lake_alert(self.source, resources, fsm)
+        guest = (ROOT / 'game/src/shade.rs').read_text()
+        match = re.search(r'const LAKE_BOX: .*? = \[([^\]]+)\]', guest)
+        self.assertEqual(bounds, [int(v) for v in match[1].split(',')])
+
     def test_lake(self):
         rows = self.markers('Fungus1_26')
         self.assertEqual([(m['source'], m['special']) for m in rows], [('level154:771', 1)])

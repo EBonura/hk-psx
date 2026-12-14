@@ -1503,7 +1503,7 @@ fn main() {
                 fireball: byte(player_data::SHADE_FIREBALL_LEVEL),
                 mp: byte(player_data::SHADE_MP),
             }
-        });
+        }, |at| world::lake_shade_at(r.scene, at));
         // `Lift Control`'s `Pause` waits for the Knight to be placed; `Init` then reads his y.
         if scene_ticks_scene_changed {
             lift::enter_scene(r.scene, game.player.y);

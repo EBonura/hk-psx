@@ -89,7 +89,51 @@ pub struct Record {
     pub hp: u16,
     pub geo_pool: u32,
 }
+/// `Alert Range Lake` sends ALERT only on entry. Keep tracking the overlap
+/// during combat so returning to Idle inside the box cannot trigger it twice.
+#[derive(Clone, Copy)]
+enum Alert {
+    Circle,
+    Lake { inside: bool },
+}
+
+// resources.assets:4563, relative to the Shade at scale +1. Checked against
+// the installed BoxCollider2D by test_shade_markers.py.
+const LAKE_BOX: [i32; 4] = [-820077, -474624, 32768, 380897];
+
+impl Alert {
+    fn detect(
+        &mut self,
+        idle: bool,
+        position: [i32; 2],
+        facing: i32,
+        body: [i32; 4],
+        visible: impl FnOnce() -> bool,
+    ) -> bool {
+        let [x, y] = position;
+        match self {
+            Self::Circle => {
+                if !idle {
+                    return false;
+                }
+                let dx = x.clamp(body[0], body[2]) - x;
+                let dy = y.clamp(body[1], body[3]) - y;
+                hk_sim::fixed::within(dx, dy, ALERT_RADIUS) && visible()
+            }
+            Self::Lake { inside } => {
+                let [l, b, r, t] = LAKE_BOX;
+                let (l, r) = if facing < 0 { (l, r) } else { (-r, -l) };
+                let now = World::overlap([x + l, y + b, x + r, y + t], body);
+                let entered = now && !*inside;
+                *inside = now;
+                idle && entered
+            }
+        }
+    }
+}
+
 struct Live {
+    alert: Alert,
     control: Shade,
     position: [i32; 2],
     hp: u16,
@@ -207,12 +251,13 @@ impl World {
     }
     /// SceneManager::Start instantiates the Shade when the scene matches; its
     /// `Init` reads `spells` from PlayerData (`shadeFireballLevel`, `shadeMP`).
-    pub fn enter_scene(&mut self, scene: usize, spells: Spells) {
+    pub fn enter_scene(&mut self, scene: usize, spells: Spells, lake_at: impl FnOnce([i32; 2]) -> bool) {
         self.ball = None;
         self.ring = None;
         self.live = if self.record.present && self.record.scene as usize == scene && !waits_for_hornet(scene) {
             self.seed = NrLcg::step(self.seed);
             Some(Live {
+                alert: if lake_at(self.record.position) { Alert::Lake { inside: false } } else { Alert::Circle },
                 control: Shade::new(self.record.position, self.seed, spells),
                 position: self.record.position,
                 hp: self.record.hp,
@@ -309,10 +354,10 @@ impl World {
         // DamageHero's direction is taken from where the Shade stood before it moved.
         let before = live.position[0];
         live.age = live.age.saturating_add(1);
-        let dx = live.position[0].clamp(hero_body[0], hero_body[2]) - live.position[0];
-        let dy = live.position[1].clamp(hero_body[1], hero_body[3]) - live.position[1];
-        let in_range = hk_sim::fixed::within(dx, dy, ALERT_RADIUS as i32);
-        let can_see_hero = in_range && !segment_hits_terrain(live.position, hero, count, &edge);
+        let can_see_hero = live.alert.detect(
+            live.control.phase() == Phase::Idle, live.position, live.facing, hero_body,
+            || !segment_hits_terrain(live.position, hero, count, &edge),
+        );
         let senses = Senses {
             position: live.position,
             hero,
@@ -380,10 +425,9 @@ impl World {
             unsafe {
                 HK_SHADE_KILLS = HK_SHADE_KILLS.saturating_add(1);
             }
-        } else {
-            self.record.position = live.position;
-            self.record.hp = live.hp;
         }
+        // Hero Death Anim owns the saved spawn and starting health. A chase
+        // or a wound only changes this instance until recovery clears both.
         self.publish();
         events
     }
@@ -421,12 +465,16 @@ impl World {
         true
     }
     fn publish(&self) {
+        let (position, hp) = self.live.as_ref().map_or(
+            (self.record.position, self.record.hp),
+            |live| (live.position, live.hp),
+        );
         unsafe {
             HK_SHADE_PRESENT = u32::from(self.record.present);
             HK_SHADE_GEO_POOL = self.record.geo_pool;
-            HK_SHADE_HP = self.record.hp as u32;
-            HK_SHADE_X = self.record.position[0];
-            HK_SHADE_Y = self.record.position[1];
+            HK_SHADE_HP = hp as u32;
+            HK_SHADE_X = position[0];
+            HK_SHADE_Y = position[1];
         }
     }
     fn frame_index(&self) -> Option<usize> {
@@ -646,6 +694,58 @@ pub use presentation::upload;
 mod tests {
     use super::*;
     #[test]
+    fn lake_alert_is_entry_only_and_mirrors_after_a_turn() {
+        let mut alert = Alert::Lake { inside: false };
+        let position = [58 * ONE, 20 * ONE];
+        let left = [46 * ONE, 19 * ONE, 47 * ONE, 21 * ONE];
+        let right = [69 * ONE, 19 * ONE, 70 * ONE, 21 * ONE];
+        let no_ray = || panic!("the Lake trigger never casts a visibility ray");
+        assert!(!alert.detect(true, position, -1, right, no_ray));
+        assert!(alert.detect(true, position, -1, left, no_ray));
+        assert!(!alert.detect(true, position, -1, left, no_ray));
+        assert!(!alert.detect(false, position, 1, left, no_ray));
+        assert!(!alert.detect(false, position, 1, right, no_ray));
+        assert!(!alert.detect(true, position, 1, right, no_ray));
+        assert!(!alert.detect(true, position, 1, left, no_ray));
+        assert!(alert.detect(true, position, 1, right, no_ray));
+    }
+
+    #[test]
+    fn ordinary_shades_only_query_visibility_in_idle_and_in_range() {
+        let mut alert = Alert::Circle;
+        let near = [7 * ONE, 0, 8 * ONE, ONE];
+        assert!(!alert.detect(false, [0, 0], -1, near, || panic!()));
+        assert!(!alert.detect(true, [-ONE, 0], -1, near, || panic!()));
+        assert!(!alert.detect(true, [0, 0], -1, near, || false));
+        assert!(alert.detect(true, [0, 0], -1, near, || true));
+    }
+
+    #[test]
+    fn a_chase_does_not_move_the_saved_lake_marker_or_reduce_respawn_health() {
+        let start = [3824681, 1347420]; // level154:771
+        let mut w = World::new();
+        w.record_death(76, start, 10, 41);
+        w.enter_scene(76, Spells::default(), |p| p == start);
+        let live = w.live.as_mut().unwrap();
+        live.position[0] -= ONE;
+        live.hp = 5;
+        let hero = [46 * ONE, 20 * ONE];
+        let body = [hero[0], hero[1], hero[0] + ONE, hero[1] + ONE];
+        w.tick(hero, body, 1, |_| panic!("Lake entry cannot be blocked by terrain"));
+        assert_eq!(w.live.as_ref().unwrap().control.phase(), Phase::Startle);
+        assert_eq!(w.record().position, start);
+        assert_eq!(w.record().hp, 10);
+        let mut resumed = World::new();
+        resumed.restore(w.record());
+        resumed.enter_scene(76, Spells::default(), |p| p == start);
+        assert_eq!(resumed.position(), Some(start));
+        assert_eq!(resumed.live.as_ref().unwrap().hp, 10);
+        assert_eq!(resumed.record().geo_pool, 41);
+        resumed.tick(hero, body, 0, |_| unreachable!());
+        assert_eq!(resumed.live.as_ref().unwrap().control.phase(), Phase::Startle);
+    }
+
+    #[test]
     fn the_recorded_health_follows_the_source_formula() {
         // maxHealth 5 and nailDamage 5 reproduce the prefab's HealthManager 10.
         assert_eq!(death_health(5, 5), SHADE_HP);
@@ -666,10 +766,10 @@ mod tests {
     fn the_shade_only_spawns_in_the_scene_that_recorded_it() {
         let mut w = World::new();
         w.record_death(3, [ONE, 2 * ONE], 10, 41);
-        w.enter_scene(4, Spells::default());
+        w.enter_scene(4, Spells::default(), |_| false);
         assert!(!w.present_here());
         assert!(!w.art_ready(), "an absent Shade needs no art");
-        w.enter_scene(3, Spells::default());
+        w.enter_scene(3, Spells::default(), |_| false);
         assert!(w.present_here());
         assert!(w.art_ready());
         w.live = None;
@@ -694,7 +794,7 @@ mod tests {
     fn the_nail_parries_the_live_slash_once_a_slash() {
         let mut w = World::new();
         w.record_death(3, [0, 0], 10, 0);
-        w.enter_scene(3, Spells::default());
+        w.enter_scene(3, Spells::default(), |_| false);
         // The hero two units to the left and level: Fly, Position, Slash Antic, Slash.
         let hero = [-2 * ONE, 0];
         let body = [hero[0] - ONE / 4, hero[1] - ONE / 2, hero[0] + ONE / 4, hero[1] + ONE / 2];
@@ -722,7 +822,7 @@ mod tests {
     fn a_shade_with_vengeful_spirit_shoots_a_ball_that_hurts_from_its_side_and_outlives_it() {
         let mut w = World::new();
         w.record_death(3, [0, 0], 10, 0);
-        w.enter_scene(3, Spells { fireball: 1, mp: 1 });
+        w.enter_scene(3, Spells { fireball: 1, mp: 1 }, |_| false);
         let mut cast = false;
         for tick in 0..30_000 {
             // The hero six units to the right of the spawn until the Shade is startled (the

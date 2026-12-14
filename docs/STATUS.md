@@ -9,11 +9,12 @@ together before testing.
 
 Run `python3 -B -m unittest discover -s tests -p 'test_world_metadata*.py'`
 and the hk-format world_meta tests. Fourteen Python tests and eight isolated
-Rust tests passed. With HKD set, test_shade_markers.py passed four installed
-scene checks. Both packing paths reject stale HKREGIONS01 reports before
+Rust tests passed. With HKD set, test_shade_markers.py passed five installed
+scene and prefab checks. Both packing paths reject stale HKREGIONS01 reports before
 writing output. On disc verify King's Pass death, Shaman temple offset,
-the Cloak gate and a saved Shade after Continue. The Lake special effect
-and the Hornet arena's Shade art reservation remain open.
+the Cloak gate and a saved Shade after Continue. Test the Lake's entry-only box
+from both directions and re-enter after moving or wounding the Shade.
+The Hornet arena's Shade art reservation remains open.
 
 ## 2026-12-14 · Greenpath encounter timing outside the camera
 

@@ -65,6 +65,10 @@ pub fn shade_spawn(scene: usize, death: [i32; 2], has_dash: bool) -> [i32; 2] {
         .map_or(death, |bank| bank.shade_spawn(death, has_dash))
 }
 
+pub fn lake_shade_at(scene: usize, position: [i32; 2]) -> bool {
+    admitted_bank().is_some_and(|bank| bank.scene_id() as usize == scene && bank.lake_shade_at(position))
+}
+
 /// Bank region of a catalogue region. The last resolution is remembered
 /// because uncached edge reads ask once per edge.
 #[inline(never)]

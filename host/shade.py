@@ -351,6 +351,33 @@ def _audit_fireball(source, resources, fsm, states):
             'ring_clip': ring_animator['defaultClipId']}
 
 
+def lake_alert(source, resources, fsm):
+    """The special marker disables the normal alert circle. Its replacement
+    sends a parent event on entry even without line of sight."""
+    _check_actions(fsm, 'Lake', {'SetScale': {'x': 1.0}, 'FindChild': {'childName': 'Alert Range Lake'}})
+    toggles = [(a['gameObject']['gameObject']['name'], _scalar(a['activate']))
+               for a in _fields(fsm, 'Lake', 'ActivateGameObject')]
+    switch, = _fields(fsm, 'Special Type', 'IntSwitch')
+    if (toggles != [('Alerter', False), ('Alert Range Lake', True)]
+            or (_scalar(switch['5']), _scalar(switch['8'])) != (1, 'LAKE')):
+        raise ValueError('changed Lake Shade gate')
+    gid, tr = _child(source, resources, SHADE, 'Alert Range Lake')
+    go, parts = _components(source, resources, gid)
+    box = source.read(_one(parts, 'BoxCollider2D'))
+    trigger = source.read(_one(parts, 'PlayMakerFSM'))['fsm']
+    variables = trigger['variables']
+    flags = {v['name']: v['value'] for v in variables['boolVariables']}
+    events = {v['name']: v['value'] for v in variables['stringVariables']}
+    if (go['m_IsActive'] or go['m_Layer'] != 13 or not box['m_IsTrigger'] or not box['m_Enabled']
+            or any(tr['m_LocalPosition'][k] or tr['m_LocalScale'][k] != 1 for k in 'xy')
+            or tr['m_LocalRotation']['w'] != 1 or box['m_EdgeRadius']
+            or flags != {'Send to Parent': 1, 'Deparent': 0}
+            or events != {'Enter Event': 'ALERT', 'Exit Event': '', 'Stay Event': ''}):
+        raise ValueError('changed Lake Shade detector')
+    return [q16(box['m_Offset'][k] + sign * box['m_Size'][k] / 2)
+            for sign in (-1, 1) for k in 'xy']
+
+
 def audit(source):
     """Raise unless the live prefab still matches the audited contract."""
     resources = source.file('resources.assets')
@@ -439,6 +466,7 @@ def audit(source):
     if clip_ids['Fireball'] != spells.pop('ball_clip') or clip_ids['Cast Ring'] != spells.pop('ring_clip'):
         raise ValueError('the Shadow Ball or the Cast Ring no longer starts on its own clip')
     return by_name, slash_bounds, {'body': list(BODY_SIZE), 'body_offset': list(BODY_OFFSET),
+                                   'lake_box': lake_alert(source, resources, fsm),
                                    'alert_radius': ALERT_RADIUS, 'hp': health['hp'], 'slash_bounds': slash_bounds,
                                    'parry_invuln_seconds': _parry_invuln(source), **spells}
 
@@ -651,7 +679,7 @@ def cook():
                   'pieces. Not presented: Charge Particles, Shade Particles emission changes, the ObjectJitter of Cast Antic, '
                   'Black Wave Default R (a WaveEffectControl sprite), the Shadow Ball particles and light, hollow_shade_fireball.',
                   'The Cast Ring is cooked at the sprite unit density and drawn at its 2x scale.',
-                  'The Quake, Scream, Friendly, Lake and Jar branches are unreachable in the first part (the audit proves the '
+                  'The Quake, Scream, Friendly and Jar branches are unreachable in the first part (the audit proves the '
                   'Quake and Scream gates on their levels) and are not implemented.'],
               'payload_sha256': hashlib.sha256(payload).hexdigest(),
               'rust_sha256': hashlib.sha256(text.encode()).hexdigest(),

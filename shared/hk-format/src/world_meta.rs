@@ -276,6 +276,23 @@ impl<'a> WorldMeta<'a> {
         [i32_at(self.bytes, at), i32_at(self.bytes, at + 4)]
     }
 
+    fn shade_target(&self, id: u8) -> [i32; 2] {
+        let mut pos = self.shade_pair(usize::from(id) - 1);
+        if self.bytes[SHADE + 2] == id {
+            let offset = self.shade_pair(usize::from(self.bytes[SHADE]));
+            pos[0] += offset[0];
+            pos[1] += offset[1];
+        }
+        pos
+    }
+
+    /// Saves carry the exact Q16 target. Only the designated marker selects
+    /// the Lake trigger, including after Continue or an older free-position save.
+    pub fn lake_shade_at(&self, position: [i32; 2]) -> bool {
+        let id = self.bytes[SHADE + 3];
+        id != 0 && self.shade_target(id) == position
+    }
+
     /// Hero Death Anim selects the nearest active marker before applying its
     /// spawn offset. All admitted markers have the same world Z. Positions
     /// and death coordinates are Q16 within the 512-unit scene bounds.
@@ -283,7 +300,7 @@ impl<'a> WorldMeta<'a> {
         use psx_math::Wide;
         let count = self.bytes[SHADE];
         let mut best = Wide::MAX;
-        let mut result = death;
+        let mut selected = 0;
         for id in 1..=count {
             if !has_dash && self.bytes[SHADE + 1] == id {
                 continue;
@@ -294,15 +311,10 @@ impl<'a> WorldMeta<'a> {
             let distance = Wide::mul(dx, dx).mul_add(dy, dy);
             if distance < best {
                 best = distance;
-                result = pos;
-                if self.bytes[SHADE + 2] == id {
-                    let offset = self.shade_pair(usize::from(count));
-                    result[0] += offset[0];
-                    result[1] += offset[1];
-                }
+                selected = id;
             }
         }
-        result
+        if selected == 0 { death } else { self.shade_target(selected) }
     }
 
     fn span(&self, section: usize, first: usize, count: usize) -> Result<(usize, usize), Error> {
@@ -913,6 +925,13 @@ mod tests {
         assert_eq!(bank.shade_spawn(death, false), [14 << 16, 0]);
         assert_eq!(bank.shade_spawn(death, true), [14 << 16, 10 << 16]);
         assert_eq!(bank.shade_spawn([14 << 16, 0], true), [14 << 16, 0]);
+        assert!(!bank.lake_shade_at([14 << 16, 10 << 16]));
+        bytes[SHADE + 3] = 1;
+        let lake = WorldMeta::parse(&bytes).unwrap();
+        assert!(lake.lake_shade_at(lake.shade_spawn(death, true)));
+        assert!(!lake.lake_shade_at(lake.shade_spawn(death, false)));
+        assert!(!lake.lake_shade_at([10 << 16, 0]));
+        bytes[SHADE + 3] = 0;
         bytes[SHADE + 1] = 3;
         assert!(WorldMeta::parse(&bytes).is_err());
         bytes[SHADE + 1] = 1;

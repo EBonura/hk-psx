@@ -3,7 +3,7 @@
 //! Knight died owning Vengeful Spirit, the Max Roam retreat and the death
 //! sequence. Evidence: .hkpsx/shade/CONTRACT.md and host/shade.py's audit.
 //!
-//! The caller owns physics (gravity-free dynamic body), the alert circle and
+//! The caller owns physics (gravity-free dynamic body), the alert detector and
 //! line of sight, Recoil, hits, the Shadow Ball's flight, the Geo pool and the
 //! soul limiter. `Spells` is what `Init` reads from PlayerData
 //! (`shadeFireballLevel` and `shadeMP`). The Quake and Scream branches are
@@ -165,7 +165,7 @@ pub struct Spells {
 pub struct Senses {
     pub position: [i32; 2],
     pub hero: [i32; 2],
-    /// Inside the 7.27 alert circle AND an unobstructed line of sight.
+    /// ALERT in Idle, from the normal circle and sight check or the Lake box entry.
     pub can_see_hero: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
