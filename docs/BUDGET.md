@@ -692,7 +692,7 @@ Wave 3 phase 2 (SDK 1c3133beae6975d2d7f3aaeeef9e6e3a8e1de131): the pin alone too
 
 ### Experimental 2 MiB carried art layout
 
-Run `hk-loan-layout` with one line per manifest scene on standard input. Each line uses decimal fields separated by whitespace. Start with the linked pool address, resident scene bytes including aligned metadata, used coverage bytes and room art transport reservation, all in bytes. Then give the light, Shade and retired HK_FX_FIT sector budgets (use a dash for no retirement), the nine whole-sector transport reserves in module order 43 through 51, and each nonempty linked room code image size in bytes. Include decode padding in the transport reserves. The arena sizes and module order are specific to the trial. Regenerate the inputs for each link.
+Run `hk-loan-layout` with one line per manifest scene on standard input. Each line uses decimal fields separated by whitespace. Start with the linked pool address, resident scene bytes including aligned metadata, used coverage bytes and room art transport reservation, all in bytes. Then give the light, Shade and retired HK_FX_FIT sector budgets (use a dash for no retirement), the nine whole-sector transport reserves in carried module order from Shade through late art, and each nonempty linked room code image size in bytes. Include decode padding in the transport reserves. The arena sizes and module order are specific to the trial. Regenerate the inputs for each link.
 
 For example, Hornet's room in the recorded trial can be checked alone with
 
@@ -703,3 +703,36 @@ printf '%s\n' "$((0x801d6f00)) 236004 17076 16384 3 3 30 15 3 3 12 6 11 6 4 7 62
 The output is a JSON array of rows for the independent checker in `host/loan_layout.py`. Each row holds nine slot bytes, the cold pool limit and the scene suffix reserved against prefetch. This search minimizes prefetch loss and then maximizes remaining cold pool space. Death and wake reuse a pool slot. Only the pool supports eviction on overlap. Both retired states keep all granted packs even when the Shade is present.
 
 The table describes cold placement only. Check all rows against the linked descriptors and exercise warm room changes, death, retry and boss retirement before considering it for use. The planner writes no guest data and leaves the shipping pool checks in force.
+
+### Rebuilding planner inputs from finalized chunks
+
+Run from the HK root after the module publisher has written every raw and
+stored chunk. Use a fresh output directory for each link. Set
+`TRANSPORT_CONFIG` to that link's transport-config.json and `CHUNKS` to its
+assembled chunks directory. Both tools are binaries in host/hk-build.
+
+```sh
+set -o pipefail
+hk-loan-inputs "$TRANSPORT_CONFIG" "$CHUNKS" . .hkpsx/scene-certificates.json \
+  | hk-loan-layout
+```
+
+The third argument is the root containing .hkpsx/packed-scenes.json and
+its scene and coverage banks. World metadata paths are relative to the
+working directory. For an isolated scene repack, pass its root and matching
+coverage report together. The input checker reads the SDK package headers
+and fixups, checks repeated modules and compressed chunk bindings, then
+checks scene, world and coverage bank lengths and hashes. It derives the
+legacy grant budgets separately from the padded transport reservations.
+The first line, `banks COUNT BYTES`, binds the row count and the coverage
+arena to the largest aligned certificate. Hand-entered rows without this
+header retain the original 45,240-byte trial capacity.
+
+The archived 87-room test left catalogue 0 with 401,080 resident bytes
+including metadata. Sharing frame and clip lists reduced this to 351,404
+bytes and freed 24 additional whole staging sectors. With matching compact
+coverage, all 87 cold placements fit on the archived link. Different links
+can change the code sizes and grants. This is a host-side estimate. It
+does not verify that a particular guest executable contains the same
+descriptors, prove that the full resident image fits or change the guest's
+allocator.

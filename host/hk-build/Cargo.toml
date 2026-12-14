@@ -21,6 +21,10 @@ path = "module_publish.rs"
 name = "hk-loan-layout"
 path = "loan_layout.rs"
 
+[[bin]]
+name = "hk-loan-inputs"
+path = "loan_inputs.rs"
+
 [dependencies]
 hk-cook = { path = "../hk-cook" }
 serde_json = { version = "1", features = ["raw_value"] }

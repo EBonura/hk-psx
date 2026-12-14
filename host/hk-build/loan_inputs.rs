@@ -1,0 +1,349 @@
+//! Rebuild the experimental cold planner's inputs from the actual scene banks
+//! and finalized module transports. No guest writes or overrides of the pool guard.
+use psx_residency::overlay::Package;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const SECTOR: usize = 2048;
+const POOL: usize = 54 * SECTOR;
+const CODE: usize = 37;
+const HORNET: usize = 34;
+const PACKS: [&str; 9] = [
+    "art_shade",
+    "art_death",
+    "art_wake",
+    "art_fx",
+    "art_fx_spell",
+    "art_spell",
+    "art_thorns",
+    "art_womb",
+    "art_late",
+];
+
+fn number(v: &Value) -> Result<usize> {
+    Ok(usize::try_from(
+        v.as_u64().ok_or("expected nonnegative integer")?,
+    )?)
+}
+
+fn list(v: &Value) -> Result<&[Value]> {
+    Ok(v.as_array().ok_or("expected array")?)
+}
+
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn fnv(bytes: &[u8]) -> u32 {
+    bytes.iter().fold(0x811c9dc5, |h, b| {
+        (h ^ u32::from(*b)).wrapping_mul(0x01000193)
+    })
+}
+
+fn bank(root: &Path, row: &Value, prefix: &str, hash: &str) -> Result<Vec<u8>> {
+    let file = root.join(row[format!("{prefix}_path")].as_str().ok_or("bank path")?);
+    let bytes = fs::read(&file)?;
+    if row[format!("{prefix}_len")] != bytes.len()
+        || row[format!("{prefix}_sha256")] != digest(&bytes)
+        || row[hash] != fnv(&bytes)
+    {
+        return Err(format!("bank mismatch: {}", file.display()).into());
+    }
+    Ok(bytes)
+}
+
+// Mirror modules.rs reserve_bytes, including the in-place decode margin.
+fn sectors(raw: usize, stored: usize) -> usize {
+    if raw == stored {
+        raw.div_ceil(SECTOR)
+    } else {
+        (raw + (stored >> 8) + 64).max(stored).div_ceil(SECTOR)
+    }
+}
+
+#[derive(Default)]
+struct Room {
+    modules: BTreeMap<usize, usize>,
+    art_sectors: usize,
+}
+
+// Room-local art, including the approach animations, precedes the carried
+// packages. Their IDs move when a room package is added. The order must not.
+fn pack_start(config: &Value) -> Result<usize> {
+    let names = list(&config["names"])?;
+    let first = names
+        .len()
+        .checked_sub(PACKS.len())
+        .ok_or("missing carried packs")?;
+    if first < CODE
+        || names.len() > 64
+        || names[first..] != PACKS
+        || config["carried"] != json!([first, first + 1, first + 2])
+        || config["optional"]
+            != json!([
+                first + 3,
+                first + 4,
+                first + 6,
+                first + 7,
+                first + 5,
+                first + 8
+            ])
+    {
+        return Err("unexpected carried pack order".into());
+    }
+    Ok(first)
+}
+
+fn read_chunks(config: &Value, dir: &Path, rooms: &mut [Room]) -> Result<([usize; 9], [usize; 3])> {
+    let first = pack_start(config)?;
+    let mut packs = [0; 9];
+    let mut legacy = [0; 3];
+    let mut chunks = BTreeSet::new();
+    let mut room_chunks = BTreeSet::new();
+    let mut module_hashes = BTreeMap::new();
+    for chunk in list(&config["chunks"])? {
+        let stem = chunk["stem"].as_str().ok_or("chunk stem")?;
+        let kind = chunk["kind"].as_str().ok_or("chunk kind")?;
+        if stem.is_empty()
+            || !stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || !chunks.insert(stem)
+        {
+            return Err(format!("invalid or duplicate chunk {stem}").into());
+        }
+        if matches!(kind, "art" | "code")
+            && !room_chunks.insert((kind, number(&chunk["scene_index"])?))
+        {
+            return Err(format!("multiple {kind} chunks for one room").into());
+        }
+        let raw = fs::read(dir.join(format!("{stem}.raw")))?;
+        let stored = fs::read(dir.join(format!("{stem}.hkmd")))?;
+        if stored != raw {
+            let binding: Value =
+                serde_json::from_slice(&fs::read(dir.join(format!("{stem}.binding.json")))?)?;
+            if kind == "code"
+                || stored.len() >= raw.len()
+                || stored.get(..4) != Some(b"HLZC")
+                || stored.get(4..8) != Some(&(raw.len() as u32).to_le_bytes())
+                || binding["raw_sha256"] != digest(&raw)
+                || binding["stored_sha256"] != digest(&stored)
+            {
+                return Err(format!("compressed chunk mismatch: {stem}").into());
+            }
+        }
+        let reserve = sectors(raw.len(), stored.len());
+        let words: Vec<_> = raw
+            .chunks_exact(4)
+            .map(|x| u32::from_le_bytes(x.try_into().expect("word")))
+            .collect();
+        let mut rest = &words[..];
+        let ids = list(&chunk["modules"])?;
+        for id in ids {
+            let id = number(id)?;
+            let start = words.len() - rest.len();
+            let (pkg, tail) = Package::parse(rest).map_err(|e| format!("{stem}: {e:?}"))?;
+            rest = tail;
+            // A module repeated across scenes must be exactly the same package,
+            // including its fixups. Mixed builds can otherwise look size-compatible.
+            let end = words.len() - rest.len();
+            let hash = Sha256::digest(&raw[4 * start..4 * end]);
+            if module_hashes
+                .insert(id, hash)
+                .is_some_and(|previous| previous != hash)
+            {
+                return Err(format!("inconsistent module {id} in {stem}").into());
+            }
+            let bytes = pkg.image.len() * 4;
+            if id != pkg.id as usize
+                || pkg.anywhere
+                || (id >= CODE && (pkg.code_end != 0 || !pkg.fixups.is_empty()))
+            {
+                return Err(format!("invalid package {stem} module {id}").into());
+            }
+            match kind {
+                "code" | "art" if id < first && (id < CODE) == (kind == "code") => {
+                    let scene = number(&chunk["scene_index"])?;
+                    let room = rooms.get_mut(scene).ok_or("bad room index")?;
+                    if room.modules.insert(id, bytes).is_some() {
+                        return Err("duplicate module".into());
+                    }
+                    if kind == "art" {
+                        room.art_sectors = reserve;
+                    }
+                }
+                "data" if (first..first + PACKS.len()).contains(&id) && ids.len() == 1 => {
+                    let i = id - first;
+                    if packs[i] != 0 {
+                        return Err("duplicate carried package".into());
+                    }
+                    packs[i] = reserve;
+                    // The legacy publisher charges raw sectors for Shade and the two clips.
+                    if i < 3 {
+                        legacy[i] = (bytes + 20).div_ceil(SECTOR);
+                    }
+                }
+                "data" | "boot" if id < CODE => {}
+                _ => return Err(format!("unexpected package {stem}").into()),
+            }
+        }
+        if ids.is_empty() || !rest.is_empty() || raw.len() % 4 != 0 {
+            return Err(format!("invalid chunk {stem}").into());
+        }
+    }
+    if packs.contains(&0) {
+        return Err("missing carried package".into());
+    }
+    Ok((packs, legacy))
+}
+
+fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let [config, dir, root, coverage] = args.as_slice() else {
+        return Err("usage: hk-loan-inputs CONFIG CHUNKS BANK_ROOT COVERAGE_REPORT".into());
+    };
+    let root = Path::new(root);
+    let source = fs::read(root.join(".hkpsx/packed-scenes.json"))?;
+    let packed: Value = serde_json::from_slice(&source)?;
+    let coverage: Value = serde_json::from_slice(&fs::read(coverage)?)?;
+    let config: Value = serde_json::from_slice(&fs::read(config)?)?;
+    let base = number(&config["pool_base"])?;
+    let names = list(&config["names"])?;
+    if config["pool"] != POOL
+        || config["code_count"] != CODE
+        || names.get(HORNET).and_then(Value::as_str) != Some("hornet")
+        || config["retire"] != json!([HORNET])
+        || config["owned"] != 4
+    {
+        return Err("unsupported trial module layout".into());
+    }
+    let scenes = list(&packed["scenes"])?;
+    let meta = list(&packed["world_metadata"])?;
+    let bundles = list(&coverage["bundles"])?;
+    let source_hashes = coverage["source_sha256"]
+        .as_object()
+        .ok_or("missing coverage bindings")?;
+    if packed["format"] != "HKPACKEDSCENES02"
+        || !source_hashes.iter().any(|(path, hash)| {
+            Path::new(path).ends_with(".hkpsx/packed-scenes.json") && *hash == digest(&source)
+        })
+        || scenes.is_empty()
+        || scenes.len() != meta.len()
+        || scenes.len() != bundles.len()
+    {
+        return Err("coverage does not bind the packed scenes".into());
+    }
+    let mut rooms: Vec<Room> = (0..scenes.len()).map(|_| Room::default()).collect();
+    let (packs, legacy) = read_chunks(&config, Path::new(dir), &mut rooms)?;
+    let mut expected = vec![Vec::new(); scenes.len()];
+    let indices = list(&config["room_scenes"])?;
+    let sets = list(&config["rooms"])?;
+    if indices.len() != sets.len() {
+        return Err("room table length".into());
+    }
+    for (index, set) in indices.iter().zip(sets) {
+        let ids = expected.get_mut(number(index)?).ok_or("invalid room")?;
+        if !ids.is_empty() || list(set)?.is_empty() {
+            return Err("duplicate or empty room".into());
+        }
+        *ids = list(set)?.iter().map(number).collect::<Result<Vec<_>>>()?;
+        ids.sort_unstable();
+    }
+    let cap = number(&coverage["arena_bytes"])?;
+    let mut rows = format!("banks {} {cap}\n", scenes.len());
+    let mut seen = BTreeSet::new();
+    let mut max_coverage = 0;
+    for (i, room) in rooms.iter().enumerate() {
+        let (s, m, c) = (&scenes[i], &meta[i], &bundles[i]);
+        let id = number(&s["scene_id"])?;
+        let raw = bank(root, s, "resident_raw", "resident_raw_fnv")?;
+        let world = bank(Path::new("."), m, "raw", "bank_fnv")?;
+        let cert = bank(root, c, "raw", "raw_fnv")?;
+        let used = raw.len().next_multiple_of(4) + world.len();
+        max_coverage = max_coverage.max(cert.len().next_multiple_of(4));
+        if !seen.insert(id)
+            || s["arena_capacity"] != packed["arena_bytes"]
+            || s["scene_index"] != i
+            || c["scene_index"] != i
+            || m["scene_id"] != id
+            || c["scene_id"] != id
+            || c["scene_raw_fnv"] != s["resident_raw_fnv"]
+            || s["ram_offset"] != 0
+            || used > number(&s["arena_capacity"])?
+            || cert.len() > cap
+            || cert.get(8..12) != Some(&(id as u32).to_le_bytes())
+            || cert.get(12..16) != Some(&fnv(&raw).to_le_bytes())
+            || room.modules.keys().copied().ne(expected[i].iter().copied())
+        {
+            return Err(
+                format!("scene {i} catalogue {id} does not match transport or coverage").into(),
+            );
+        }
+        let need = room.modules.values().sum::<usize>();
+        let clips = legacy[1].max(legacy[2]);
+        let budget = |own, carried| (POOL - 4096).saturating_sub(own + carried * SECTOR) / SECTOR;
+        let hornet = room.modules.get(&HORNET);
+        let light = if room.modules.is_empty() {
+            255
+        } else {
+            budget(need, clips)
+        };
+        let full = if hornet.is_some() || room.modules.is_empty() {
+            light
+        } else {
+            budget(need, clips + legacy[0])
+        };
+        let retired = hornet.map_or_else(
+            || "-".to_owned(),
+            |size| budget(need - size, clips).to_string(),
+        );
+        let art = room.art_sectors * SECTOR;
+        rows.push_str(&format!(
+            "{base} {used} {} {art} {light} {full} {retired}",
+            cert.len()
+        ));
+        for n in packs.iter().chain(
+            room.modules
+                .range(..CODE)
+                .map(|(_, n)| n)
+                .filter(|&&n| n != 0),
+        ) {
+            rows.push_str(&format!(" {n}"));
+        }
+        rows.push('\n');
+    }
+    if max_coverage != cap || cap > number(&coverage["arena_ceiling"])? {
+        return Err("coverage capacity mismatch".into());
+    }
+    eprintln!("{} scenes, coverage arena {cap} bytes", scenes.len());
+    print!("{rows}");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn approach_art_shifts_ids_but_not_pack_order() {
+        let mut names = vec!["room"; 43];
+        names.push("art_approach");
+        names.extend(PACKS);
+        let mut config =
+            json!({"names":names, "carried":[44,45,46], "optional":[47,48,50,51,49,52]});
+        assert_eq!(pack_start(&config).expect("current pack order"), 44);
+        config["carried"] = json!([43, 44, 45]);
+        assert!(pack_start(&config).is_err());
+    }
+
+    #[test]
+    fn reserve_decode_padding_only_when_compressed() {
+        assert_eq!(sectors(4096, 4096), 2);
+        assert_eq!(sectors(4028, 1024), 2);
+        assert_eq!(sectors(4032, 1024), 3);
+    }
+}

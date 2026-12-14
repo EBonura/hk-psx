@@ -22,12 +22,17 @@ pub struct Room {
     /// HK_FX_FIT sectors without Shade, with Shade, and after retirement if applicable.
     pub budgets: [u8; 2],
     pub retired: Option<u8>,
-    /// Module order 43..51, in sectors.
+    /// Carried module order from Shade through late art, in sectors.
     pub sectors: [u8; 9],
 }
 
 impl Room {
+    /// Plan an isolated room with the original compact trial's coverage capacity.
     pub fn plan(&self) -> Option<[u8; 11]> {
+        self.plan_with_coverage(COVERAGE)
+    }
+
+    fn plan_with_coverage(&self, coverage: usize) -> Option<[u8; 11]> {
         if [self.cold_end, self.scene_used, self.coverage_used]
             .iter()
             .any(|n| n % 4 != 0)
@@ -40,7 +45,7 @@ impl Room {
         let free = [
             POOL.checked_sub(self.cold_end.div_ceil(SECTOR))?,
             SCENE.checked_sub(self.scene_used)? / SECTOR,
-            COVERAGE.checked_sub(self.coverage_used)? / SECTOR,
+            coverage.checked_sub(self.coverage_used)? / SECTOR,
         ];
         let mut sizes = self.sectors.map(usize::from);
         sizes[DEATH] = sizes[DEATH].max(sizes[WAKE]);
@@ -183,7 +188,7 @@ fn cold_end(base: u32, code: &[usize], art: usize) -> Option<usize> {
 /// Pool base, scene used, coverage used, art reserve (bytes), light, full,
 /// retired (- if inapplicable), nine pack sectors, then each code image size.
 /// Collect all rows before printing so failure cannot emit a partial table.
-fn plan_line(line: &str) -> Option<[u8; 11]> {
+fn parse_room(line: &str) -> Option<Room> {
     let mut fields = line.split_whitespace();
     let base: u32 = fields.next()?.parse().ok()?;
     let scene_used = fields.next()?.parse().ok()?;
@@ -202,29 +207,59 @@ fn plan_line(line: &str) -> Option<[u8; 11]> {
     if base % 4 != 0 || base.checked_add((POOL * SECTOR) as u32).is_none() {
         return None;
     }
-    Room {
+    Some(Room {
         cold_end: cold_end(base, &code, art)?,
         scene_used,
         coverage_used,
         budgets,
         retired,
         sectors,
+    })
+}
+
+fn plan(input: &str) -> Result<Vec<[u8; 11]>, String> {
+    let mut lines = input.lines().peekable();
+    // The cook reserves exactly the largest aligned coverage bank. A complete
+    // report can establish that capacity, but a single hand-entered row cannot.
+    let header = lines.peek().and_then(|line| line.strip_prefix("banks "));
+    let (count, coverage) = if let Some(header) = header {
+        lines.next();
+        let (n, bytes) = header.split_once(' ').ok_or("invalid bank header")?;
+        let n: usize = n.parse().map_err(|_| "invalid bank count")?;
+        let bytes = bytes.parse().map_err(|_| "invalid coverage capacity")?;
+        (Some(n), bytes)
+    } else {
+        (None, COVERAGE)
+    };
+    let rooms = lines
+        .enumerate()
+        .map(|(i, s)| parse_room(s).ok_or_else(|| format!("scene {i}: invalid inputs")))
+        .collect::<Result<Vec<_>, _>>()?;
+    if rooms.is_empty() {
+        return Err("empty scene list".into());
     }
-    .plan()
+    if let Some(count) = count {
+        // Keep the same hard ceiling as hk-cook's scene_certificates.
+        if coverage > 83_700
+            || rooms.len() != count
+            || rooms.iter().map(|r| r.coverage_used).max() != Some(coverage)
+        {
+            return Err("bank count or coverage capacity mismatch".into());
+        }
+    }
+    rooms
+        .iter()
+        .enumerate()
+        .map(|(i, room)| {
+            room.plan_with_coverage(coverage)
+                .ok_or_else(|| format!("scene {i}: no safe placement"))
+        })
+        .collect()
 }
 
 fn main() -> Result<(), String> {
     let input = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
-    let rows = input
-        .lines()
-        .enumerate()
-        .map(|(i, s)| {
-            plan_line(s).ok_or_else(|| format!("scene {i}: invalid inputs or no safe placement"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    if rows.is_empty() {
-        return Err("empty scene list".into());
-    }
+    let rows = plan(&input)?;
     println!("{rows:?}");
     Ok(())
 }
@@ -232,6 +267,23 @@ fn main() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn plan_line(line: &str) -> Option<[u8; 11]> {
+        parse_room(line)?.plan()
+    }
+
+    #[test]
+    fn catalogue_zero_only_fits_after_sharing_references() {
+        let row = "2149412608 351404 45240 2048 19 4 - 15 3 3 12 6 11 6 4 7 6260 2756 12900 8304 16436 6236 7316";
+        let compact = plan(&format!("banks 1 45240\n{row}")).expect("compact bank");
+        assert_eq!(compact[0][10], 28);
+        assert!(plan(&format!("banks 2 45240\n{row}")).is_err());
+        assert!(plan(&format!("banks 1 59724\n{row}")).is_err());
+        let old = row.replace("351404 45240", "401080 59724");
+        assert_eq!(
+            plan(&format!("banks 1 59724\n{old}")).expect_err("overflow"),
+            "scene 0: no safe placement"
+        );
+    }
     #[test]
     fn hornet_and_shade_keep_both_retired_grants() {
         let base = 0x801d6f00u32;
