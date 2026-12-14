@@ -14,7 +14,7 @@
 //! reads it (host/code_modules.py).
 //!
 //! Not reproduced: his `Wake` clip and the steam stopping (he stays on `Dazed`),
-//! the conversation's sounds, the dream dialogue.
+//! and the dream dialogue.
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/sly.rs"));
 
 const UP: u16 = 0x10;
@@ -183,6 +183,7 @@ mod live {
     pub fn tick(scene: usize, in_range: bool, eligible: bool, bits: u16) {
         let convo = unsafe { &mut *(&raw mut CONVO) };
         let mut rescued = pd::store().flag(SLY_RESCUED);
+        let previous = convo.page();
         let event = convo.step(&mut rescued, scene, in_range, eligible, bits);
         pd::store().put(SLY_RESCUED, rescued);
         unsafe {
@@ -197,8 +198,15 @@ mod live {
         }
         if event.opened {
             crate::audio::ui_confirm();
-            // `Meet 2` speaks `Sly_wake_talk`, `Repeat` `Sly_talk_03`.
-            crate::scene_sfx::voice(&[if event.rescued { crate::scene_sfx::SLY_WAKE_TALK } else { crate::scene_sfx::SLY_TALK_03 }]);
+        }
+        // A wrapped continuation of the same state has no new voice.
+        if previous != convo.page() {
+            crate::scene_sfx::voice_one(match convo.page() {
+                Some(0) => crate::scene_sfx::SLY_WAKE_01,
+                Some(SLY_MEET_2) => crate::scene_sfx::SLY_WAKE_TALK,
+                Some(SLY_RESCUE_PAGES) => crate::scene_sfx::SLY_TALK_03,
+                _ => return,
+            });
         }
     }
     /// Compose the panel or the prompt label. False when there is nothing of

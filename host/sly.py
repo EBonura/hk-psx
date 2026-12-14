@@ -23,7 +23,7 @@ from scene import Scene
 from shops import Catalog
 from focus import action_fields
 from npcs import conversation_chain, playerdata_defaults
-from npc_dialogue import font_advances, _pages, MAX_PAGES, MAX_PAGE_GLYPHS, FOOTER, _quote
+from npc_dialogue import font_advances, _pages, MAX_PAGES, MAX_PAGE_GLYPHS, FOOTER, _quote, state_extras
 import language
 
 SCENE = 'Room_ruinhouse'
@@ -97,9 +97,14 @@ def cook():
         raise ValueError(f'{OBJECT} Repeat is not the conversation he settles on')
     words = language.sheet(source, 'Sly')
     advances = font_advances(source)
-    pages = []
-    for key in RESCUE + REPEAT:
+    pages, starts, voices = [], [], []
+    for entry in (e for c in chain for e in c['entries']):
+        key = entry['key']
+        starts.append(len(pages))
+        voices.append(state_extras(source, sc, gid, [entry['state']])[0])
         pages.extend((key, page) for page in _pages(words[key], advances))
+    if voices != [['Sly_wake_01'], ['Sly_wake_talk'], [], ['Sly_talk_03']]:
+        raise ValueError(f'{OBJECT} rescue voices changed: {voices}')
     rescue_pages = sum(1 for key, _ in pages if key in RESCUE)
     for key, page in pages:
         if sum(len(line.replace(' ', '')) for line in page) + len(FOOTER) > MAX_PAGE_GLYPHS:
@@ -126,6 +131,7 @@ def cook():
              'pub const SLY_MARKER:[i32;2]=[%d,%d];' % (round(npc['marker'][0] * 65536), round(npc['marker'][1] * 65536)),
              f'/// Pages 0 to {rescue_pages - 1} are `Meet`\'s, the rest `Repeat`\'s.',
              f'pub const SLY_RESCUE_PAGES:u8={rescue_pages};',
+             f'pub const SLY_MEET_2:u8={starts[1]};',
              f'pub const SLY_PAGE_COUNT:u8={len(pages)};',
              f'pub const MAX_LINES:usize={max_lines};',
              f'pub static SLY_TEXT:[u8;{len(text)}]=*b"{blob}";',
@@ -137,7 +143,8 @@ def cook():
         'field': FIELD, 'rescue': RESCUE, 'repeat': REPEAT,
         'pages': len(pages), 'rescue_pages': rescue_pages, 'text_bytes': len(text),
         'output_sha256': hashlib.sha256(OUTPUT.read_bytes()).hexdigest(),
-        'limitations': ['He stays on Dazed: Meet 2\'s Wake clip, the steam and the conversation sounds are not cooked',
+        'starts': starts, 'voices': voices,
+        'limitations': ['He stays on Dazed: Meet 2\'s Wake animation and steam change are not cooked',
                         'The three Meet entries run as one page list; the source closes and reopens the box between them',
                         'The dream dialogue is not cooked'],
     })

@@ -2740,6 +2740,16 @@ pub const EVENTS: &[Event] = &[
         140,
         None,
     ),
+    ev(
+        "sly_wake_01",
+        "sharedassets20.assets",
+        5,
+        "Sly_wake_01",
+        5512,
+        &["scene", "Room_ruinhouse"],
+        99,
+        None,
+    ),
 ];
 
 /// Gruz Mother's and Hornet's arena gates sound like every other arena's. The Husk Guard of Crossroads_21 plays the
