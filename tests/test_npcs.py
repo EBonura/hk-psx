@@ -114,6 +114,36 @@ DEFAULTS = {'metFixture': False, 'historyFixture': False}
 @unittest.skipUnless((Path(__file__).resolve().parents[1] / '.hkpsx/doctor.json').is_file(),
                      'needs the installed game')
 class HeroAlignmentTests(unittest.TestCase):
+    def test_voice_choices_follow_wrapped_conversation_pages(self):
+        import npc_dialogue as dialogue
+        from npc_sources import ADMITTED
+        from scene import Scene
+        from source import Source
+
+        source = Source()
+        defaults = dialogue.playerdata_defaults(source.directory / 'Managed/Assembly-CSharp.dll')
+        advances = dialogue.font_advances(source)
+        events = dialogue.voice_events()
+        sheets = {}
+        for room, file, gid, sizes in [
+                ('Crossroads_45', 'level73', 177, [[1, 1], [1], [5], [1, 5], [1]]),
+                ('Room_Slug_Shrine', 'level36', 92, [[4], [4], [4], [1]]),
+                ('Room_shop', 'level17', 13, [[5], [5], [5], [5]])]:
+            sc = Scene(source, file)
+            name = sc.gos[gid]['m_Name']
+            npc = {'game_object': gid, 'name': name, 'clips': list(ADMITTED[room, name])}
+            chain = conversations(source, sc, npc, advances, sheets, defaults)
+            _, extra = dialogue.choices(source, sc, npc, chain, advances, sheets, defaults,
+                                        dialogue.runtime_fields(), {})
+            with self.subTest(npc=name):
+                for c in chain + extra:
+                    dialogue.page_cues(source, sc, npc, c, events)
+                    self.assertEqual(c['voice_uncooked'], [])
+                self.assertEqual([[len(v) for v in c['voices'].values()] for c in chain + extra], sizes)
+                if name == 'Miner':
+                    self.assertEqual(chain[0]['voices'], {0: ['miner_01_sing'], 1: ['miner_05']})
+                    self.assertEqual([c['talk_pages'] for c in chain + extra], [6, 0, 3, 2, 3])
+
     def test_control_template_and_per_character_overrides(self):
         from ability_art import knight_animation
         from npc_dialogue import _hero_alignment, SLOTS

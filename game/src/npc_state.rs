@@ -9,9 +9,10 @@
 pub struct NpcConversation {
     pub pages: &'static [&'static [&'static str]],
     pub advance_page: usize,
-    /// The voice its states play as the box comes up (scene_sfx events, one at random; Elderbug's `Normal` plays
-    /// `Elderbug_03`, his other states one of five).
-    pub voice: &'static [u8],
+    /// The first page of each voiced state and its scene_sfx alternatives.
+    pub voices: &'static [(u8, &'static [u8])],
+    /// Pages that play the speaker's talk clip. Myla mines while singing.
+    pub talk_pages: u8,
     /// It ends at the counter's shelf: one of its states sends `DO SHOP OPEN` (Iselda's `To Shop`).
     pub shop: bool,
 }
@@ -127,6 +128,7 @@ impl Cursors {
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct Event {
+    pub voice: &'static [u8],
     pub opened: bool,
     pub advanced: bool,
     pub closed: bool,
@@ -218,6 +220,8 @@ pub struct Convo {
     pub entry: usize,
     pub prompt: Option<usize>,
     pub page: usize,
+    /// Ticks in the current talk animation, one-based so zero means idle.
+    talk_ticks: u32,
     previous: u16,
     release: bool,
 }
@@ -233,6 +237,7 @@ impl Convo {
             entry: 0,
             prompt: None,
             page: 0,
+            talk_ticks: 0,
             previous: 0,
             release: false,
         }
@@ -243,7 +248,11 @@ impl Convo {
     pub fn consumes_actions(&self) -> bool {
         self.open() || self.release
     }
+    pub fn talk_age(&self) -> Option<u32> {
+        self.talk_ticks.checked_sub(1)
+    }
     pub fn cancel(&mut self) {
+        self.talk_ticks = 0;
         self.approach = None;
         self.active = None;
         self.row = None;
@@ -378,6 +387,20 @@ impl Convo {
         }
         if let Some(id) = self.active {
             let npc = &lines[id];
+            let conversation = &npc.conversations[self.entry];
+            if event.opened || event.advanced {
+                for &(page, voices) in conversation.voices {
+                    if page as usize == self.page {
+                        event.voice = voices;
+                        break;
+                    }
+                }
+            }
+            if conversation.talk_pages & (1 << self.page) != 0 {
+                self.talk_ticks = self.talk_ticks.saturating_add(1);
+            } else {
+                self.talk_ticks = 0;
+            }
             // Source `Intro Main` writes metElderbug as PlayMaker enters it,
             // which is before the DialogueBox call beside the write has spoken,
             // so the cursor moves on the page that carries the write and not
@@ -428,15 +451,15 @@ mod tests {
             conversations: &[
                 NpcConversation {
                     pages: &[&["intro a"], &["intro b"]],
-                    advance_page: 1, voice: &[], shop: false,
+                    advance_page: 1, voices: &[], talk_pages: 255, shop: false,
                 },
                 NpcConversation {
                     pages: &[&["history"]],
-                    advance_page: 0, voice: &[], shop: false,
+                    advance_page: 0, voices: &[], talk_pages: 255, shop: false,
                 },
                 NpcConversation {
                     pages: &[&["generic"]],
-                    advance_page: 1, voice: &[], shop: false,
+                    advance_page: 1, voices: &[], talk_pages: 255, shop: false,
                 },
             ],
             choices: &[],
@@ -450,12 +473,12 @@ mod tests {
             look: 0,
             conversations: &[
                 NpcConversation {
-                    pages: &[&["meet"]],
-                    advance_page: 0, voice: &[], shop: false,
+                    pages: &[&["sing"], &["meet a"], &["meet b"]],
+                    advance_page: 0, voices: &[(0, &[10]), (1, &[20])], talk_pages: 0b110, shop: false,
                 },
                 NpcConversation {
                     pages: &[&["repeat"]],
-                    advance_page: 1, voice: &[], shop: false,
+                    advance_page: 1, voices: &[(0, &[10])], talk_pages: 0, shop: false,
                 },
             ],
             choices: &[],
@@ -489,6 +512,30 @@ mod tests {
     fn open(convo: &mut Convo, cursors: &mut Cursors, scene: usize, source: u32) -> Event {
         convo.step(&LINES, cursors, &mut Plain::default(), scene, Some(source), true, 0);
         convo.step(&LINES, cursors, &mut Plain::default(), scene, Some(source), true, UP)
+    }
+
+    #[test]
+    fn voice_and_talk_restart_on_the_source_state_not_each_wrapped_page() {
+        let mut convo = Convo::new();
+        let mut cursors = Cursors::new();
+        let mut pd = Plain::default();
+        let mut step = |convo: &mut Convo, bits| {
+            convo.step(&LINES, &mut cursors, &mut pd, 35, Some(177), true, bits)
+        };
+        assert_eq!(step(&mut convo, UP).voice, &[10]);
+        assert_eq!(convo.talk_age(), None);
+        assert_eq!(step(&mut convo, CROSS).voice, &[20]);
+        assert_eq!(convo.talk_age(), Some(0));
+        assert!(step(&mut convo, CROSS).voice.is_empty());
+        assert!(step(&mut convo, 0).voice.is_empty());
+        let next = step(&mut convo, CROSS);
+        assert!(next.advanced && next.voice.is_empty());
+        assert_eq!(convo.talk_age(), Some(3));
+        assert!(step(&mut convo, CIRCLE).closed);
+        assert_eq!(convo.talk_age(), None);
+        step(&mut convo, 0);
+        assert_eq!(step(&mut convo, UP).voice, &[10]);
+        assert_eq!((convo.entry, convo.talk_age()), (1, None));
     }
 
     #[test]
@@ -722,12 +769,12 @@ mod tests {
         slot: 0,
         look: 0,
         conversations: &[
-            NpcConversation { pages: &[&["intro"], &["main"]], advance_page: 2, voice: &[], shop: false },
-            NpcConversation { pages: &[&["history"]], advance_page: 1, voice: &[], shop: false },
-            NpcConversation { pages: &[&["generic"]], advance_page: 1, voice: &[], shop: false },
-            NpcConversation { pages: &[&["crossroads intro"], &["main"]], advance_page: 2, voice: &[], shop: false },
-            NpcConversation { pages: &[&["sly"]], advance_page: 1, voice: &[], shop: false },
-            NpcConversation { pages: &[&["greenpath"]], advance_page: 1, voice: &[], shop: false },
+            NpcConversation { pages: &[&["intro"], &["main"]], advance_page: 2, voices: &[], talk_pages: 255, shop: false },
+            NpcConversation { pages: &[&["history"]], advance_page: 1, voices: &[], talk_pages: 255, shop: false },
+            NpcConversation { pages: &[&["generic"]], advance_page: 1, voices: &[], talk_pages: 255, shop: false },
+            NpcConversation { pages: &[&["crossroads intro"], &["main"]], advance_page: 2, voices: &[], talk_pages: 255, shop: false },
+            NpcConversation { pages: &[&["sly"]], advance_page: 1, voices: &[], talk_pages: 255, shop: false },
+            NpcConversation { pages: &[&["greenpath"]], advance_page: 1, voices: &[], talk_pages: 255, shop: false },
         ],
         choices: &[
             NpcChoice {
@@ -837,8 +884,8 @@ mod tests {
         slot: 0,
         look: 0,
         conversations: &[
-            NpcConversation { pages: &[&["meet a"], &["meet b"]], advance_page: 0, voice: &[1], shop: true },
-            NpcConversation { pages: &[&["greet"]], advance_page: 0, voice: &[2], shop: false },
+            NpcConversation { pages: &[&["meet a"], &["meet b"]], advance_page: 0, voices: &[(0, &[1])], talk_pages: 255, shop: true },
+            NpcConversation { pages: &[&["greet"]], advance_page: 0, voices: &[(0, &[2])], talk_pages: 255, shop: false },
         ],
         choices: &[
             NpcChoice { tests: &[Test { pred: Pred::Cursor(1), expect: true }], conversation: 1, advance_page: 0,

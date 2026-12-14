@@ -20,7 +20,7 @@ the FSM's own priority order, and the branches on PlayerData the port never
 writes keep their fresh-save answer. That is what gives Elderbug his news (Sly
 home, the map shop open) and his hint for where to go next.
 
-Not cooked: the yes/no box and the conversation's own audio.
+Not cooked: the yes/no box.
 """
 import hashlib, json, re
 from source import ROOT, dump
@@ -105,7 +105,7 @@ def choices(source, scene, npc, chain, advances, sheets, defaults, runtime, latc
                 values.setdefault(write['field'], {})[write['value']] = index + 1
     rows = []
     for row in choice_rows(source, scene, npc['game_object'], flags, runtime, defaults, values):
-        pages, first_page = [], None
+        pages, first_page, starts = [], None, {}
         for index, entry in enumerate(row['entries']):
             key, sheet = entry.get('key'), entry.get('sheet')
             if not isinstance(key, str) or not isinstance(sheet, str):
@@ -114,6 +114,7 @@ def choices(source, scene, npc, chain, advances, sheets, defaults, runtime, latc
                 sheets[sheet] = language_sheet(source, sheet)
             if index == row['effect_entry']:
                 first_page = len(pages)
+            starts[entry['state']] = len(pages)
             pages.extend(_pages(sheets[sheet][key], advances))
         if not 1 <= len(pages) <= MAX_PAGES:
             raise ValueError(f'{npc["name"]} choice needs {len(pages)} pages')
@@ -129,7 +130,7 @@ def choices(source, scene, npc, chain, advances, sheets, defaults, runtime, latc
                 effects.append(made)
         tests = tuple((('latch', latches.setdefault((npc['game_object'], sym[1]), len(latches)))
                        if sym[0] == 'latch' else sym, expect) for sym, expect in tests)
-        rows.append({'pages': pages, 'tests': tests, 'effects': tuple(effects),
+        rows.append({'pages': pages, 'starts': starts, 'tests': tests, 'effects': tuple(effects),
                      'advance_page': len(pages) if first_page is None else first_page,
                      'keys': [e['key'] for e in row['entries']], 'states': row['states']})
     if len(latches) > MAX_LATCHES:
@@ -140,7 +141,7 @@ def choices(source, scene, npc, chain, advances, sheets, defaults, runtime, latc
     for row in rows:
         if row['pages'] not in conversations:
             conversations.append(row['pages'])
-            extra.append({'pages': row['pages'], 'states': row['states']})
+            extra.append({'pages': row['pages'], 'states': row['states'], 'starts': row['starts']})
         row['conversation'] = conversations.index(row['pages'])
     return rows, extra
 
@@ -187,6 +188,39 @@ def state_extras(source, scene, gid, names):
                 if source.typename(clip) == 'AudioClip':
                     clips.append(source.read(clip)['m_Name'])
     return list(dict.fromkeys(clips)), shop
+
+
+def page_cues(source, scene, npc, conversation, events):
+    """Map source states onto wrapped pages. Alternatives within one state
+    share a draw. A later state starts a new draw when its first page opens."""
+    from npcs import _word
+    from focus import action_fields
+    gid = npc['game_object']
+    states = {s['name']: s for s in _fsms(scene, gid)[CONVO_FSM][1]['states']}
+    voices, missing, shop = {}, [], False
+    # A shared Talk slot (Myla) plays only after the FSM explicitly starts it.
+    # Elderbug's directional pair starts in Check Direction before the box opens.
+    single = npc.get('clips', [])[1:3] == ['Talk', 'Talk']
+    talk = 0 if single else (1 << len(conversation['pages'])) - 1
+    for name in conversation['states']:
+        page = conversation['starts'].get(name, 0)
+        clips, opens = state_extras(source, scene, gid, [name])
+        shop |= opens
+        missing.extend(c for c in clips if c not in events)
+        if available := [events[c] for c in clips if c in events]:
+            if page in voices:
+                raise ValueError(f'{npc["name"]} has simultaneous voice cues on page {page}')
+            voices[page] = available
+        if single and name in conversation['starts']:
+            for index, kind in _enabled(states[name]):
+                if kind == 'Tk2dPlayAnimation':
+                    clip = _word(action_fields(states[name]['actionData'], index).get('clipName'))
+                    rest = (1 << len(conversation['pages'])) - (1 << page)
+                    if clip == 'Talk':
+                        talk |= rest
+                    elif clip == 'Talk End':
+                        talk &= ~rest
+    conversation.update(voices=voices, voice_uncooked=missing, shop=shop, talk_pages=talk)
 
 
 def font_advances(source):
@@ -236,7 +270,7 @@ def conversations(source, scene, npc, advances, sheets, defaults=None):
     gated = _gate_fields(scene)
     cooked = []
     for index, conversation in enumerate(chain):
-        pages, advance_page = [], None
+        pages, advance_page, starts = [], None, {}
         for entry in conversation['entries']:
             key, sheet = entry.get('key'), entry.get('sheet')
             if not isinstance(key, str) or not isinstance(sheet, str) or not key or not sheet:
@@ -252,6 +286,7 @@ def conversations(source, scene, npc, advances, sheets, defaults=None):
                                  'gates an object on at load')
             if written and advance_page is None:
                 advance_page = len(pages)
+            starts[entry['state']] = len(pages)
             pages.extend(_pages(sheets[sheet][key], advances))
         if not 1 <= len(pages) <= MAX_PAGES:
             raise ValueError(f'{npc["name"]} conversation {index} needs {len(pages)} pages; '
@@ -264,7 +299,7 @@ def conversations(source, scene, npc, advances, sheets, defaults=None):
         # page the panel cannot reach.
         if conversation['terminal']:
             advance_page = None
-        cooked.append(dict(conversation, pages=pages,
+        cooked.append(dict(conversation, pages=pages, starts=starts,
                            advance_page=len(pages) if advance_page is None else advance_page))
     return cooked
 
@@ -352,9 +387,7 @@ def cook(source, scenes, npcs):
         # Each conversation's voice (the clips its states play that scene_sfx cooks) and whether it ends at the
         # counter's shelf (`To Shop`).
         for conversation in chain + extra:
-            clips, conversation['shop'] = state_extras(source, scene, npc['game_object'], conversation['states'])
-            conversation['voice'] = [events[c] for c in clips if c in events]
-            conversation['voice_uncooked'] = [c for c in clips if c not in events]
+            page_cues(source, scene, npc, conversation, events)
         if len(chain) + len(extra) > 255:
             raise ValueError(f'{npc["name"]} has too many conversations')
         alignment = _hero_alignment(source, scene, npc['game_object'])
@@ -379,7 +412,9 @@ def cook(source, scenes, npcs):
                       'conversations': [
                           {'terminal': c['terminal'], 'pages': len(c['pages']),
                            'advance_page': c['advance_page'], 'states': c['states'],
-                           'voice': c['voice'], 'voice_uncooked': c['voice_uncooked'], 'shop': c['shop'],
+                           'voice': [e for group in c['voices'].values() for e in group],
+                           'voice_pages': c['voices'], 'talk_pages': c['talk_pages'],
+                           'voice_uncooked': c['voice_uncooked'], 'shop': c['shop'],
                            'stops_in': c['stops_in'], 'not_decoded': c['not_decoded'],
                            'entries': [{'key': e['key'], 'sheet': e['sheet'], 'state': e['state'],
                                         'writes': e['writes']} for e in c['entries']]}
@@ -394,9 +429,13 @@ def cook(source, scenes, npcs):
         return ','.join('&[' + ','.join(_quote(line) for line in page) + ']' for page in pages)
 
     def conversation_rs(c, advance_page):
-        voice = ','.join(f'crate::scene_sfx::{name.upper()}' for name in c['voice'])
-        return ('NpcConversation{pages:&[%s],advance_page:%d,voice:&[%s],shop:%s}'
-                % (pages_rs(c['pages']), advance_page, voice, 'true' if c['shop'] else 'false'))
+        voices = []
+        for page, names in c['voices'].items():
+            ids = ','.join(f'crate::scene_sfx::{name.upper()}' for name in names)
+            voices.append(f'({page},&[{ids}])')
+        return ('NpcConversation{pages:&[%s],advance_page:%d,voices:&[%s],talk_pages:%d,shop:%s}'
+                % (pages_rs(c['pages']), advance_page, ','.join(voices), c['talk_pages'],
+                   'true' if c['shop'] else 'false'))
     for record in records:
         chain = ','.join(conversation_rs(c, c['advance_page']) for c in record['chain'])
         # A conversation only a choice row plays never moves the cursor by itself.

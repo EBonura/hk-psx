@@ -1,3 +1,20 @@
+## 2026-12-14 · Conversation audio and gesture timing
+
+The six cursor-based NPCs have 31 conversations including optional choice
+rows. The Windows source resolves 33 voiced state entries. Myla's first
+meeting plays singing on page one and speech on page two. Her repeat stays
+in the mining pose. Sly and Quirrel now have all of their original voice
+alternatives in the cook table. Fourteen new clip IDs were checked against
+the installed audio metadata. Re-run `python3 -B -m unittest discover -s
+tests -p test_npcs.py` with the host dependencies. The 13 host tests and
+15 Miri tests in `tests/npc_state_runtime.rs` passed.
+
+A fresh sound and dialogue cook is required. Check for refused events and
+actual RAM use in scenes 35, 45 and 86, then replay Myla's first meeting,
+held input, repeat dialogue and Sly and Quirrel's voice transitions on disc.
+The host checks do not establish sound quality, PS1 fit or frame time.
+Myla's separate Talk End animation remains uncooked.
+
 ## 2026-12-14 · Check experimental room allocations offline
 
 Run `python3 -B host/test_loan_layout.py` without a cook or assets. The

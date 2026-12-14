@@ -18,7 +18,7 @@ from source import ROOT
 
 def managed_directory():
     """The installed Managed directory, from the doctor report."""
-    data = json.load(open(ROOT / '.hkpsx/doctor.json'))['installs'][0]['data_directory']
+    data = json.loads((ROOT / '.hkpsx/doctor.json').read_text())['installs'][0]['data_directory']
     return Path(data) / 'Managed'
 
 @lru_cache(maxsize=1)

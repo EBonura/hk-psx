@@ -390,6 +390,14 @@ pub fn npc_speaking() -> Option<u32> {
         .or_else(crate::salubra::speaking)
         .or_else(crate::hunter::speaking)
 }
+/// A speaker may keep working through the first exchange. Age the talk clip
+/// from its own start, independent of the room clock.
+pub fn talk_age(source: u32, clock: u32) -> Option<u32> {
+    if npc_speaking() != Some(source) {
+        return None;
+    }
+    unsafe { if CONVO.active.is_some() { CONVO.talk_age() } else { Some(clock) } }
+}
 /// Buzzer 1 speaks before Zote introduces himself. Only Buzzer 1 B (the second page)
 /// and Buzzer 2 raise his title. The speaker is active throughout, including the first page.
 pub fn npc_title_visible() -> bool {
@@ -567,9 +575,8 @@ pub fn npc_tick(
             zote.animate(body, &event);
         }
         HK_NPC_OPENED += u32::from(event.opened);
-        if let Some(i) = convo.active.filter(|_| event.opened) {
-            // The voice the chosen conversation's states play (Iselda's `Meet` `Iselda_Shop_talk_01`).
-            crate::scene_sfx::voice(NPC_LINES[i].conversations[convo.entry].voice);
+        if !event.voice.is_empty() {
+            crate::scene_sfx::voice(event.voice);
         }
         if event.shop {
             // `To Shop`: `DO SHOP OPEN` to the counter's `Shop Region` (game/src/shop.rs).

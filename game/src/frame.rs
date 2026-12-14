@@ -438,8 +438,8 @@ pub fn render(
             // The Grubfather talks to no one: his King Control picks the clip.
             let (slot, age) = grubfather::pose();
             (slot as usize, age)
-        } else if dialogue::npc_speaking() == Some(npc.source_id) {
-            (if game.player.x >= npc.position[0] { 2 } else { 1 }, sim_clock)
+        } else if let Some(age) = dialogue::talk_age(npc.source_id, sim_clock) {
+            (if game.player.x >= npc.position[0] { 2 } else { 1 }, age)
         } else {
             standing_pose(room, &npc, sim_clock)
         };

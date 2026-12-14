@@ -1571,10 +1571,12 @@ fn main() {
             let other_npc = other
                 .zip(other_room.as_ref())
                 .map(|((_, n), room)| (*n, room));
-            // Myla's hum belongs to her scene, whichever view the camera is in; then the frame's loudest loop.
+            // Myla's Convo Choice stops her idle hum. Stop Anim resumes it.
             scene_sfx::frame_loops(
                 camera,
-                scene_npcs.iter().flatten().next().map(|(_, n)| n.position),
+                scene_npcs.iter().flatten().next()
+                    .filter(|(_, n)| dialogue::npc_speaking() != Some(n.source_id))
+                    .map(|(_, n)| n.position),
             );
             // The break particles' one pass for the ticks since the last picture (world.rs).
             game.state.tick_break_particles(r, &room);
