@@ -135,10 +135,65 @@ pub struct Event {
     pub shop: bool,
 }
 
+// npc_control, sharedassets6.assets:1071. Position and speed are Q16.
+pub const WALK_SPEED: i32 = 6 << 16;
+const MOVE_TIMEOUT: u8 = 3 * 60;
+const TURN_TICKS: u8 = 6; // Knight Turn, two frames at 20 Hz.
+
+#[derive(Clone, Copy)]
+pub struct Approach {
+    id: usize,
+    target: i32,
+    side: i8,
+    remaining: u8,
+    turn: u8,
+}
+
+impl Approach {
+    fn start(id: usize, x: i32, facing: i32, origin: i32, offset: i32, forced: i8) -> Option<Self> {
+        // Check Proximity tests wrong-side overrides first, then the right interval before the left.
+        let side = if forced != 0 && x != origin { forced } else if x < origin { -1 } else { 1 };
+        let target = origin + i32::from(side) * offset;
+        let mut step = Self { id, target, side, remaining: MOVE_TIMEOUT, turn: TURN_TICKS };
+        if step.arrived(x) {
+            if facing == -i32::from(side) {
+                return None;
+            }
+            step.remaining = 0;
+        }
+        Some(step)
+    }
+
+    fn arrived(&self, x: i32) -> bool {
+        if self.side > 0 { x >= self.target } else { x <= self.target }
+    }
+
+    fn finished(&mut self, x: i32) -> bool {
+        if self.remaining != 0 {
+            self.remaining -= 1;
+            if self.arrived(x) {
+                self.remaining = 0;
+            }
+        } else {
+            self.turn -= 1;
+        }
+        self.turn == 0
+    }
+
+    pub fn direction(self) -> i32 {
+        if self.remaining == 0 { 0 } else { i32::from(self.side) }
+    }
+
+    pub fn facing(self) -> i32 {
+        if self.remaining == 0 { -i32::from(self.side) } else { i32::from(self.side) }
+    }
+}
+
 /// An open NPC conversation. The tablet's `State` owns a list of world
 /// triggers; an NPC's trigger is a resident world-bank record instead, so the
 /// caller passes the NPC already in range and this keeps only the panel.
 pub struct Convo {
+    pub approach: Option<Approach>,
     pub active: Option<usize>,
     /// The choice row that picked `entry`, when the NPC has rows.
     pub row: Option<usize>,
@@ -161,6 +216,7 @@ pub struct Convo {
 impl Convo {
     pub const fn new() -> Self {
         Self {
+            approach: None,
             active: None,
             row: None,
             effected: false,
@@ -174,12 +230,13 @@ impl Convo {
         }
     }
     pub fn open(&self) -> bool {
-        self.active.is_some()
+        self.active.is_some() || self.approach.is_some()
     }
     pub fn consumes_actions(&self) -> bool {
         self.open() || self.release
     }
     pub fn cancel(&mut self) {
+        self.approach = None;
         self.active = None;
         self.row = None;
         self.entry = 0;
@@ -208,7 +265,15 @@ impl Convo {
                 .all(|&test| self.holds(npc, cursors, progress, test))
         })
     }
-    pub fn step(
+    #[cfg(test)]
+    fn step(
+        &mut self, lines: &[NpcLines], cursors: &mut Cursors, progress: &mut impl Progress,
+        scene: usize, in_range: Option<u32>, eligible: bool, bits: u16,
+    ) -> Event {
+        self.step_at(lines, cursors, progress, scene, in_range, eligible, bits, 0, -1, |_| (0, 0, 0))
+    }
+
+    pub fn step_at(
         &mut self,
         lines: &[NpcLines],
         cursors: &mut Cursors,
@@ -217,6 +282,9 @@ impl Convo {
         in_range: Option<u32>,
         eligible: bool,
         bits: u16,
+        x: i32,
+        facing: i32,
+        position: impl FnOnce(usize) -> (i32, i32, i8),
     ) -> Event {
         if scene != self.scene {
             self.scene = scene;
@@ -243,7 +311,25 @@ impl Convo {
                 event.advanced = true;
             }
         } else {
-            self.prompt = if eligible && !self.release {
+            // After Take Control the original trigger may be behind the Knight.
+            // Keep the chosen speaker until Convo Start, even if UP was released.
+            let ready = if let Some(walk) = &mut self.approach {
+                if !eligible || lines[walk.id].scene != scene {
+                    self.cancel();
+                    return event;
+                }
+                if !walk.finished(x) {
+                    return event;
+                }
+                let id = walk.id;
+                self.approach = None;
+                Some(id)
+            } else {
+                None
+            };
+            self.prompt = if ready.is_some() {
+                ready
+            } else if eligible && !self.release {
                 in_range.and_then(|source| {
                     lines
                         .iter()
@@ -253,8 +339,16 @@ impl Convo {
                 None
             };
             // npc_control listens for UP alone, unlike the tablet reader.
-            if pressed & UP != 0 {
+            if ready.is_some() || pressed & UP != 0 {
                 if let Some(id) = self.prompt {
+                    if ready.is_none() {
+                        let (origin, offset, forced) = position(id);
+                        self.approach = Approach::start(id, x, facing, origin, offset, forced);
+                        if self.approach.is_some() {
+                            self.prompt = None;
+                            return event;
+                        }
+                    }
                     let npc = &lines[id];
                     self.row = self.choose(npc, cursors, progress);
                     self.effected = false;
@@ -387,6 +481,74 @@ mod tests {
     fn open(convo: &mut Convo, cursors: &mut Cursors, scene: usize, source: u32) -> Event {
         convo.step(&LINES, cursors, &mut Plain::default(), scene, Some(source), true, 0);
         convo.step(&LINES, cursors, &mut Plain::default(), scene, Some(source), true, UP)
+    }
+
+    #[test]
+    fn approach_uses_the_actual_position_and_turns_before_opening() {
+        let mut convo = Convo::new();
+        let mut cursors = Cursors::new();
+        let mut pd = Plain::default();
+        let unit = 1 << 16;
+        // Start on the wrong side of a left-only speaker. Lose the trigger and
+        // hold CROSS while walking. The cursor must not change until Convo Start.
+        let mut x = 11 * unit;
+        let mut ticks = 0;
+        loop {
+            let start = ticks == 0;
+            let event = convo.step_at(&LINES, &mut cursors, &mut pd, 35, start.then_some(177),
+                true, if start { UP } else { CROSS }, x, -1, |_| (10 * unit, 2 * unit, -1));
+            if event.opened {
+                break;
+            }
+            assert!(convo.open() && convo.consumes_actions());
+            assert!(convo.active.is_none() && convo.prompt.is_none());
+            assert_eq!(cursors.bits(), 0);
+            let walk = convo.approach.unwrap();
+            if x > 8 * unit {
+                assert_eq!((walk.direction(), walk.facing()), (-1, -1));
+            } else {
+                assert_eq!((walk.direction(), walk.facing()), (0, 1));
+            }
+            x += walk.direction() * WALK_SPEED / 60;
+            ticks += 1;
+            assert!(ticks <= 37);
+        }
+        // Q16 division rounds down, so three world units take 31 ticks.
+        assert_eq!(ticks, 31 + 6);
+        assert_eq!(cursors.get(1), 1);
+        assert!(!convo.step(&LINES, &mut cursors, &mut pd, 35, None, true, CROSS).closed);
+    }
+
+    #[test]
+    fn approach_timeout_stops_and_turns_without_moving_through_a_wall() {
+        let mut walk = Approach::start(0, 0, 1, 0, 2 << 16, 0).unwrap();
+        for _ in 0..180 {
+            assert_eq!(walk.direction(), 1);
+            assert!(!walk.finished(0));
+        }
+        for tick in 1..=6 {
+            assert_eq!((walk.direction(), walk.facing()), (0, -1));
+            assert_eq!(walk.finished(0), tick == 6);
+        }
+        assert!(Approach::start(0, -3, 1, 0, 2, 0).is_none());
+        let away = Approach::start(0, -3, -1, 0, 2, 0).unwrap();
+        assert_eq!((away.direction(), away.facing()), (0, 1));
+        assert_eq!(Approach::start(0, -3, 1, 0, 2, 1).unwrap().direction(), 1);
+    }
+
+    #[test]
+    fn approach_interruption_never_commits_a_conversation() {
+        for (scene, eligible) in [(1, true), (35, false)] {
+            let mut convo = Convo::new();
+            let mut cursors = Cursors::new();
+            let mut pd = Plain::default();
+            convo.step_at(&LINES, &mut cursors, &mut pd, 35, Some(177), true, UP, 0, 1, |_| (0, 1, 0));
+            assert!(convo.open());
+            assert_eq!(convo.step(&LINES, &mut cursors, &mut pd, scene, None, eligible, UP), Event::default());
+            assert!(!convo.open());
+            assert_eq!(cursors.bits(), 0);
+            assert!(!convo.step(&LINES, &mut cursors, &mut pd, 35, Some(177), true, UP).opened);
+        }
     }
 
     #[test]

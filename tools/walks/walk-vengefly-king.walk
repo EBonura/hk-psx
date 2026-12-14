@@ -44,6 +44,7 @@ wait 230
 check get-up expr u32(HK_SCENE_SFX + 856) == 1
 # The first talk writes zote=2 on entry. Buzzer 1 B is its second page; Buzzer 2 repeats thereafter.
 press up rest 20
+wait until HK_NPC_SOURCE == 35 timeout 240
 check zote-first HK_NPC_SOURCE == 35 ; HK_NPC_CONVERSATION == 1 ; HK_NPC_PAGE == 0 ; HK_NPC_TITLE == 0
 check first-voice expr u32(HK_SCENE_SFX + 860) == 1 && u32(HK_SCENE_SFX + 864) == 0
 press cross rest 30
@@ -51,6 +52,7 @@ check zote-intro HK_NPC_SOURCE == 35 ; HK_NPC_PAGE == 1 ; HK_NPC_TITLE == 66
 press cross rest 30
 check zote-close HK_NPC_SOURCE == 0 ; HK_NPC_TITLE == 0
 press up rest 20
+wait until HK_NPC_SOURCE == 35 timeout 240
 check zote-repeat HK_NPC_SOURCE == 35 ; HK_NPC_CONVERSATION == 2 ; HK_NPC_PAGE == 0 ; HK_NPC_OPENED == 2 ; HK_NPC_TITLE == 66
 check repeat-voice expr u32(HK_SCENE_SFX + 860) == 1 && u32(HK_SCENE_SFX + 864) == 1
 press cross rest 30

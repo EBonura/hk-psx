@@ -367,7 +367,7 @@ pub fn tick(
         player.y + params.top,
     ];
     // One panel at a time: a tablet cannot open behind an open conversation.
-    let eligible = eligible && unsafe { CONVO.active.is_none() };
+    let eligible = eligible && unsafe { !CONVO.open() };
     unsafe {
         STATE.set_needs(crate::world::needs_met());
         let e = STATE.step(POINTS, scene, body, eligible, bits);
@@ -443,7 +443,10 @@ impl Zote {
 #[inline(never)]
 #[cfg_attr(not(test), optimize(size))]
 pub fn npc_enter_scene(scene: usize) {
-    unsafe { ZOTE = None }
+    unsafe {
+        ZOTE = None;
+        CONVO.approach = None;
+    }
     crate::sly::enter_scene(scene);
     crate::mapper::enter_scene(scene);
     crate::stag::enter_scene(scene);
@@ -453,6 +456,12 @@ pub fn npc_enter_scene(scene: usize) {
 pub fn npc_gone(scene: usize, source: u32) -> bool {
     crate::sly::gone(scene, source) || crate::mapper::gone(scene, source)
 }
+pub use npc_state::WALK_SPEED as NPC_WALK_SPEED;
+
+pub fn npc_motion() -> Option<(i32, i32)> {
+    unsafe { CONVO.approach.map(|walk| (walk.direction(), walk.facing())) }
+}
+
 /// One tick of the NPC panel. `in_range` is the cooked NPC whose talk trigger
 /// the hero body is inside; the state machine is npc_state.rs. `body` is the
 /// hero body (left, bottom, right, top; Q16), for Cornifer's `Encounter Range`.
@@ -463,6 +472,7 @@ pub fn npc_gone(scene: usize, source: u32) -> bool {
 pub fn npc_tick(
     scene: usize,
     body: [i32; 4],
+    facing: i32,
     in_range: Option<u32>,
     eligible: bool,
     bits: u16,
@@ -475,7 +485,7 @@ pub fn npc_tick(
             scene,
             body,
             in_range.is_some_and(|s| crate::mapper::owns(scene, s)),
-            eligible && unsafe { !STATE.open() && CONVO.active.is_none() },
+            eligible && unsafe { !STATE.open() && !CONVO.open() },
             bits,
             geo,
         )
@@ -488,7 +498,7 @@ pub fn npc_tick(
         crate::sly::tick(
             scene,
             in_range.is_some_and(crate::sly::owns),
-            eligible && unsafe { !STATE.open() && CONVO.active.is_none() } && !crate::mapper::open(),
+            eligible && unsafe { !STATE.open() && !CONVO.open() } && !crate::mapper::open(),
             bits,
         );
     } else {
@@ -501,7 +511,7 @@ pub fn npc_tick(
             scene,
             body,
             in_range.is_some_and(crate::salubra::owns),
-            eligible && unsafe { !STATE.open() && CONVO.active.is_none() } && !crate::mapper::open() && !crate::sly::open(),
+            eligible && unsafe { !STATE.open() && !CONVO.open() } && !crate::mapper::open() && !crate::sly::open(),
             bits,
         );
     } else {
@@ -511,7 +521,7 @@ pub fn npc_tick(
     crate::hunter::tick(
         scene,
         in_range.is_some_and(crate::hunter::owns),
-        eligible && unsafe { !STATE.open() && CONVO.active.is_none() } && !crate::mapper::open() && !crate::sly::open()
+        eligible && unsafe { !STATE.open() && !CONVO.open() } && !crate::mapper::open() && !crate::sly::open()
             && !crate::salubra::open(),
         bits,
     );
@@ -527,7 +537,7 @@ pub fn npc_tick(
             && !crate::hunter::open();
         let convo = &mut *(&raw mut CONVO);
         let in_range = if ZOTE.is_some_and(|z| z.touches(body)) { Some(ZOTE_SOURCE) } else { in_range };
-        let event = convo.step(
+        let event = convo.step_at(
             NPC_LINES,
             &mut *(&raw mut CURSORS),
             &mut World,
@@ -535,6 +545,17 @@ pub fn npc_tick(
             in_range,
             eligible,
             bits,
+            body[0] + (body[2] - body[0]) / 2,
+            facing,
+            |id| {
+                let (origin, offset, side) = NPC_APPROACH[id];
+                let x = if NPC_LINES[id].source_id == ZOTE_SOURCE {
+                    ZOTE.map_or(origin, |z| z.at[0])
+                } else {
+                    origin
+                };
+                (x, offset, side)
+            },
         );
         if let Some(zote) = &mut *(&raw mut ZOTE) {
             zote.animate(body, &event);

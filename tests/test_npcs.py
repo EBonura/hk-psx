@@ -115,12 +115,16 @@ DEFAULTS = {'metFixture': False, 'historyFixture': False}
                      'needs the installed game')
 class HeroAlignmentTests(unittest.TestCase):
     def test_control_template_and_per_character_overrides(self):
+        from ability_art import knight_animation
         from npc_dialogue import _hero_alignment, SLOTS
         from scene import Scene
         from source import Source
         from vengefly_king import zote_conversation
 
         source = Source()
+        clips = {c['name']: c for c in knight_animation(source)[1]['clips']}
+        self.assertEqual((len(clips['Turn']['frames']), clips['Turn']['fps']), (2, 20))
+        self.assertEqual((len(clips['Walk']['frames']), clips['Walk']['fps']), (7, 10))
         prefab, zote = zote_conversation(source, 65)
         expected = {'level7:1001': (2, 'either'), 'level73:177': (2, 'left'),
                     'level12:8': (1, 'right'), 'level36:92': (1.5, 'left'),

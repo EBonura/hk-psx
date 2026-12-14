@@ -22,6 +22,7 @@ walk 127.0
 check passed-bench-trigger HK_RESPAWN_TRIGGERS == 1
 wait 10
 press up rest 20
+wait until HK_NPC_SOURCE == 1001 timeout 240
 check walkedby-open HK_NPC_SOURCE == 1001 ; HK_NPC_CONVERSATION == 13
 wait 60
 check looks-up expr u32(HK_LOOK_UP_TICKS) >= 40

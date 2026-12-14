@@ -49,6 +49,7 @@ check closed HK_SHOP_OPEN == 0 ; HK_SHOP_CLOSED == 1
 walk 21.3
 wait 10
 press up rest 20
+wait until HK_NPC_SOURCE == 8 timeout 240
 check talk HK_NPC_SOURCE == 8 ; HK_NPC_TITLE == 68
 loop talking until HK_NPC_SOURCE == 0 max 8 timeout 1600
 press cross rest 30

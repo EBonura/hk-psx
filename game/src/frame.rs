@@ -971,6 +971,7 @@ pub fn interact(
     let paid = dialogue::npc_tick(
         r.scene,
         body,
+        game.player.facing,
         npc_in_range,
         // `Inert` while the first-visit area title is up (title_card::npcs_inert).
         can_inspect && !title_card::npcs_inert(),
@@ -1126,7 +1127,7 @@ pub fn interact(
         pause_tick(game, r, pad);
     }
     if game.paused
-        || dialogue::open()
+        || (dialogue::open() && !dialogue::npc_motion().is_some_and(|(dir, _)| dir != 0))
         || game.shop_screen.open
         || (game.door.pending() && !game.door.entering())
         || game.vitals.dead
@@ -2016,8 +2017,12 @@ pub fn simulate(
             locked,
         );
         let locked = locked || game.dream.locks_control();
+        let npc_motion = dialogue::npc_motion();
         let dir = if game.door.entering() {
             game.door.forced_direction()
+        } else if let Some((direction, facing)) = npc_motion {
+            game.player.facing = facing;
+            direction
         } else if locked {
             0
         } else {
@@ -2076,7 +2081,9 @@ pub fn simulate(
             // A bottom entry's drop carries the source's entry speed, not RUN_SPEED.
             // `Move` reads Sprintmaster on the ground only, as the step begins.
             let hero = hero_params::get(game.settings.cheats);
-            let params = if game.door.dropping() {
+            let params = if npc_motion.is_some() && !game.door.entering() {
+                hk_sim::Params { speed: dialogue::NPC_WALK_SPEED, ..PARAMS }
+            } else if game.door.dropping() {
                 hk_sim::Params {
                     speed: great_door::ENTER_HOR,
                     ..PARAMS
@@ -2151,7 +2158,7 @@ pub fn simulate(
         audio::movement_tick(
             was_grounded || impact,
             game.player.grounded,
-            (game.door.entry_footsteps() || (dir != 0 && !locked))
+            (game.door.entry_footsteps() || (dir != 0 && (!locked || npc_motion.is_some())))
                 && game.vitals.can_control()
                 && game.vitals.recoil_velocity(VITAL_PARAMS).is_none(),
             hard || quake_landed,

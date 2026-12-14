@@ -22,6 +22,7 @@ walk 26.0
 wait 30
 show standing HK_NPC_SOURCE HK_NPC_CONVERSATION HK_NPC_PAGE
 press up rest 20
+wait until HK_NPC_SOURCE == 92 timeout 240
 check convo-1 HK_NPC_SOURCE == 92 ; HK_NPC_CONVERSATION == 1 ; HK_NPC_PAGE == 0
 show opened-1 HK_NPC_SOURCE HK_NPC_CONVERSATION HK_NPC_PAGE
 loop convo-1-pages until HK_NPC_SOURCE == 0 max 6 timeout 1200
@@ -29,6 +30,7 @@ press cross rest 30
 end
 wait 30
 press up rest 20
+wait until HK_NPC_SOURCE == 92 timeout 240
 check convo-2 HK_NPC_SOURCE == 92 ; HK_NPC_CONVERSATION == 2 ; HK_NPC_PAGE == 0
 show opened-2 HK_NPC_SOURCE HK_NPC_CONVERSATION HK_NPC_PAGE
 loop convo-2-pages until HK_NPC_SOURCE == 0 max 6 timeout 1200
@@ -36,6 +38,7 @@ press cross rest 30
 end
 wait 30
 press up rest 20
+wait until HK_NPC_SOURCE == 92 timeout 240
 check convo-3 HK_NPC_SOURCE == 92 ; HK_NPC_CONVERSATION == 3 ; HK_NPC_PAGE == 0
 show opened-3 HK_NPC_SOURCE HK_NPC_CONVERSATION HK_NPC_PAGE
 loop convo-3-pages until HK_NPC_SOURCE == 0 max 6 timeout 1200
@@ -43,10 +46,12 @@ press cross rest 30
 end
 wait 30
 press up rest 20
+wait until HK_NPC_SOURCE == 92 timeout 240
 check repeat HK_NPC_SOURCE == 92 ; HK_NPC_CONVERSATION == 4 ; HK_NPC_PAGE == 0
 show opened-4 HK_NPC_SOURCE HK_NPC_CONVERSATION HK_NPC_PAGE
 press cross rest 30
 wait 30
 press up rest 20
+wait until HK_NPC_SOURCE == 92 timeout 240
 check repeat-again HK_NPC_CONVERSATION == 4 ; HK_NPC_OPENED == 5 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 press cross rest 30

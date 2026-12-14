@@ -13,6 +13,7 @@ include talk-elderbug.walk
 walk 127.0
 wait 10
 press up rest 20
+wait until HK_NPC_SOURCE == 1001 timeout 240
 show opened-history HK_NPC_SOURCE HK_NPC_CONVERSATION HK_NPC_PAGE HK_NPC_MET
 loop pages-history until HK_NPC_SOURCE == 0 max 12 timeout 900
 press cross rest 30
@@ -22,6 +23,7 @@ check history-heard HK_NPC_SOURCE == 0 ; HK_MET_ELDERBUG == 1
 walk 127.0
 wait 10
 press up rest 20
+wait until HK_NPC_SOURCE == 1001 timeout 240
 check fungus-hint HK_NPC_SOURCE == 1001 ; HK_NPC_CONVERSATION == 10
 loop pages-hint until HK_NPC_SOURCE == 0 max 12 timeout 900
 press cross rest 30

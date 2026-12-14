@@ -357,7 +357,12 @@ def cook(source, scenes, npcs):
             conversation['voice_uncooked'] = [c for c in clips if c not in events]
         if len(chain) + len(extra) > 255:
             raise ValueError(f'{npc["name"]} has too many conversations')
+        alignment = _hero_alignment(source, scene, npc['game_object'])
+        # Self X is the FSM owner's position, which can differ from the drawn child.
+        origin = 0 if npc is zote else scene.point(npc['game_object'])[0]
         records.append({'scene': npc['scene_id'], 'source_id': npc['game_object'],
+                        'approach': (round(origin * 65536), round(alignment['offset'] * 65536),
+                                     {'left': -1, 'right': 1, 'either': 0}[alignment['side']]),
                         'label': npc['prompt'], 'marker': npc['marker'],
                         'slot': slot, 'chain': chain, 'name': npc['name'],
                         'rows': rows, 'extra': extra,
@@ -369,7 +374,7 @@ def cook(source, scenes, npcs):
                         'writes_met_elderbug': any(write['field'] == 'metElderbug'
                                                    for write in chain[0]['writes'])})
         audit.append({'npc': npc['name'], 'source': npc['source'], 'scene': npc['scene_id'],
-                      'hero_alignment': _hero_alignment(source, scene, npc['game_object']),
+                      'hero_alignment': alignment,
                       'slot': slot, 'limitations': npc.get('limitations', []),
                       'conversations': [
                           {'terminal': c['terminal'], 'pages': len(c['pages']),
@@ -408,6 +413,8 @@ def cook(source, scenes, npcs):
                       round(record['marker'][0] * 65536), round(record['marker'][1] * 65536),
                       record['slot'], record['look'], chain, rows))
     out.append('];')
+    out.append('static NPC_APPROACH:&[(i32,i32,i8)]=&[' +
+               ','.join(str(record['approach']) for record in records) + '];')
     out.append(f"const ZOTE_TRIGGER:[i32;4]={zote['bounds'] if zote else [0]*4};")
     out.append(f"const ZOTE_SOURCE:u32={zote['game_object'] if zote else 0};")
     witness = [r['slot'] for r in records if r['writes_met_elderbug']]
