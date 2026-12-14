@@ -111,6 +111,34 @@ ELDERBUG = fsm(
 DEFAULTS = {'metFixture': False, 'historyFixture': False}
 
 
+@unittest.skipUnless((Path(__file__).resolve().parents[1] / '.hkpsx/doctor.json').is_file(),
+                     'needs the installed game')
+class HeroAlignmentTests(unittest.TestCase):
+    def test_control_template_and_per_character_overrides(self):
+        from npc_dialogue import _hero_alignment, SLOTS
+        from scene import Scene
+        from source import Source
+        from vengefly_king import zote_conversation
+
+        source = Source()
+        prefab, zote = zote_conversation(source, 65)
+        expected = {'level7:1001': (2, 'either'), 'level73:177': (2, 'left'),
+                    'level12:8': (1, 'right'), 'level36:92': (1.5, 'left'),
+                    'level17:13': (1.5, 'either'), zote['source']: (2, 'either')}
+        self.assertCountEqual(SLOTS, expected)
+        for key in SLOTS:
+            with self.subTest(npc=key):
+                file, gid = key.split(':')
+                scene = prefab if key == zote['source'] else Scene(source, file, merge_additive=False)
+                motion = _hero_alignment(source, scene, int(gid))
+                self.assertEqual((motion['offset'], motion['side']), expected[key])
+                self.assertEqual(motion['template'], 'sharedassets6.assets:1071')
+                for side, speed in [('left', -6), ('right', 6)]:
+                    self.assertEqual(motion[side], dict(velocity_x=speed, timeout_seconds=3,
+                                                       walk_clip='Walk', turn_clip='Turn',
+                                                       turn_velocity_x=0))
+
+
 class ConversationChainTests(unittest.TestCase):
     def keys(self, chained):
         return [[entry['key'] for entry in conversation['entries']] for conversation in chained]

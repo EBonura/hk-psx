@@ -164,7 +164,7 @@ class Generator(TypeTreeGenerator):
         return node
 class Source:
     def __init__(self, directory=None):
-        self.directory=Path(directory or json.load(open(ROOT/'.hkpsx/doctor.json'))['installs'][0]['data_directory'])
+        self.directory=Path(directory or json.loads((ROOT/'.hkpsx/doctor.json').read_text())['installs'][0]['data_directory'])
         if not (self.directory.parent/'hollow_knight.exe').is_file():
             raise ValueError('Windows source with hollow_knight.exe required')
         self.env=UnityPy.Environment()

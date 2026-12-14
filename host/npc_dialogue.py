@@ -26,6 +26,7 @@ import hashlib, json, re
 from source import ROOT, dump
 from language import sheet as language_sheet
 from npcs import CONVO_FSM, DEACTIVATORS, _fsms, choice_rows, conversation_chain, playerdata_defaults
+from npcs import CONTROL_FSM, _enabled, action_parameters, fsm_variables
 from read_points import wrap_page
 
 # Same panel as the tablets, so the same page and glyph bounds hold.
@@ -268,6 +269,39 @@ def conversations(source, scene, npc, advances, sheets, defaults=None):
     return cooked
 
 
+def _hero_alignment(source, scene, gid):
+    """Audit the Knight's movement before Convo Start, including runtime prefabs."""
+    component, instance = _fsms(scene, gid)[CONTROL_FSM]
+    variables = fsm_variables(instance)
+    left, right = variables['Hero Always Left'], variables['Hero Always Right']
+    if left and right:
+        raise ValueError(f'{scene.sid(gid)} requires both sides of the NPC')
+    template = source.ref(scene.file, scene.objects[component][1]['fsmTemplate'])
+    states = {s['name']: s for s in source.read(template)['fsm']['states']}
+
+    def literal(state, kind, key):
+        step = states[state]
+        matches = [i for i, name in _enabled(step) if name == kind]
+        if len(matches) != 1:
+            raise ValueError(f'{state} needs one enabled {kind}')
+        field = dict(action_parameters(step['actionData'], matches[0]))[key]
+        if field['useVariable']:
+            raise ValueError(f'{state} reads a variable for {kind}.{key}')
+        return field['value']
+
+    result = {'template': source.sid(template), 'offset': variables['Move To Offset'],
+              'side': 'left' if left else 'right' if right else 'either'}
+    for side, facing in [('Left', 'Right'), ('Right', 'Left')]:
+        move, turn = 'Move Hero ' + side, 'Turn Hero ' + facing
+        result[side.lower()] = {
+            'velocity_x': literal(move, 'SetVelocity2d', 'x'),
+            'timeout_seconds': literal(move, 'Wait', 'time'),
+            'walk_clip': literal(move, 'Tk2dPlayAnimation', 'clipName'),
+            'turn_clip': literal(turn, 'Tk2dPlayAnimation', 'clipName'),
+            'turn_velocity_x': literal(turn, 'SetVelocity2d', 'x')}
+    return result
+
+
 def _hero_looks(scene, gid):
     """The hero clip the NPC's Conversation Control `Hero Look` state plays: 1 for `LookUp` (Elderbug), -1 for
     `LookDown` (Sly over his counter), 0 with no `Hero Look`."""
@@ -335,6 +369,7 @@ def cook(source, scenes, npcs):
                         'writes_met_elderbug': any(write['field'] == 'metElderbug'
                                                    for write in chain[0]['writes'])})
         audit.append({'npc': npc['name'], 'source': npc['source'], 'scene': npc['scene_id'],
+                      'hero_alignment': _hero_alignment(source, scene, npc['game_object']),
                       'slot': slot, 'limitations': npc.get('limitations', []),
                       'conversations': [
                           {'terminal': c['terminal'], 'pages': len(c['pages']),
