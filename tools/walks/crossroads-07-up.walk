@@ -75,7 +75,7 @@ heal
 walk 32.76   # run-up
 walk 32.33   # take-off
 hold left+cross for 24
-hold left for 8
+hold left+square for 8
 wait 6
 wait until HK_WALK_READY == 1 timeout 300
 fight 4 23.83 29.05
