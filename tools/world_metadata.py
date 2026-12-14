@@ -127,6 +127,34 @@ def secret_rows(row):
             or any(entry.get("draw") is not None for entry in record.get("moving_draws", []))]
 
 
+def shade_records(markers):
+    """Four Q16 pairs fit the header padding. Additional pairs end the point section."""
+    fields = bytearray(36)
+    fields[0] = bounded(len(markers), 256, 'Shade count')
+    pairs = []
+    offset = None
+    for index, marker in enumerate(markers, 1):
+        if marker['special'] not in (0, 1) or not isinstance(marker['requires_dash'], bool):
+            raise ValueError('unsupported Shade marker flags')
+        x, y = map(q, marker['position'])
+        dx, dy = map(q, marker['offset'])
+        if max(abs(x + dx), abs(y + dy)) > MAX_Q16:
+            raise ValueError('Shade spawn outside world bounds')
+        pairs.append((x, y))
+        for slot, present in enumerate((marker['requires_dash'], dx or dy, marker['special']), 1):
+            if present:
+                if fields[slot]:
+                    raise ValueError('multiple exceptional Shade markers of the same kind')
+                fields[slot] = index
+        if dx or dy:
+            offset = (dx, dy)
+    if offset:
+        pairs.append(offset)
+    for i, pair in enumerate(pairs[:4]):
+        struct.pack_into('<2i', fields, 4 + i * 8, *pair)
+    return fields, pairs[4:]
+
+
 def encode_scene(scene, rows):
     # The scene's actor types and, per placement, which of them it places and
     # where it stands. Derived here from the same host pass that emits the
@@ -658,6 +686,8 @@ def encode_scene(scene, rows):
                         object_first, len(objects) - object_first, region_polygon_first,
                         region_polygon_count))
 
+    shade, overflow = shade_records(scene.get('shade_markers', []))
+    points.extend(overflow)
     counts = [len(regions), len(objects), len(polygons), len(points), len(indices)]
     strides = [REGION_STRIDE, OBJECT_STRIDE, POLYGON_STRIDE, POINT_STRIDE, INDEX_STRIDE]
     sections = []
@@ -692,6 +722,7 @@ def encode_scene(scene, rows):
     total = align(len(payload))
     payload.extend(b"\0" * (total - len(payload)))
     payload[:8] = MAGIC
+    payload[124:160] = shade
     # `raw_fnv` is the identity of the source scene bank when the packer has
     # one available; the standalone cooker falls back to the stable scene-file
     # identity.  The bank checksum is reported separately for decompression.

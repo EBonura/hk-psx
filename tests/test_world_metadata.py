@@ -26,6 +26,28 @@ class WorldMetadataTests(unittest.TestCase):
         object_section = struct.unpack_from("<3I", payload, 76)
         self.assertEqual(struct.unpack_from("<i", payload, object_section[0] + 12)[0], 0)
 
+    def test_shade_markers_share_the_header_then_extend_only_the_point_tail(self):
+        scene = {"scene_id": 1, "scene_name": "Test", "file": "level7"}
+        rows = [{"chunk_id": 7, "activation_bounds": [0, 0, 2, 2],
+                 "camera_bounds": [0, 0, 2, 2], "neighbour_chunks": [8]}]
+        base, _ = encode_scene(scene, rows)
+        markers = [dict(position=[x, -1], offset=[0, 0], requires_dash=x == 2, special=0)
+                   for x in range(5)]
+        first, _ = encode_scene(dict(scene, shade_markers=markers[:4]), rows)
+        self.assertEqual(len(base), len(first))
+        self.assertEqual(first[124:128], bytes([4, 3, 0, 0]))
+        markers[4]['offset'] = [4, 10]
+        full, _ = encode_scene(dict(scene, shade_markers=markers), rows)
+        self.assertEqual(len(full), len(base) + 16)
+        self.assertEqual(full[124:128], bytes([5, 3, 5, 0]))
+        points, count = struct.unpack_from('<2I', full, 100)
+        self.assertEqual(count, 3)
+        self.assertEqual(struct.unpack_from('<6i', full, points),
+                         (8, 0, 4 << 16, -65536, 4 << 16, 10 << 16))
+        markers[1]['offset'] = [1, 1]
+        with self.assertRaisesRegex(ValueError, 'multiple exceptional'):
+            encode_scene(dict(scene, shade_markers=markers), rows)
+
     def test_hazard_and_checkpoint_payload_words(self):
         scene = {"scene_id": 1, "scene_name": "Synthetic", "file": "level1"}
         tri = [[[0, 0], [1, 0], [0, 1]]]

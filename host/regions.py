@@ -446,8 +446,57 @@ def runtime_gate(sc, info, gid):
     return field
 
 
+def shade_markers(sc):
+    """Hero Death Anim / Set Shade searches active objects by tag, before adding Spawn Offset."""
+    from focus import action_fields, fsm_variables
+    manager = next(o for o in sc.source.file('globalgamemanagers').objects.values()
+                   if o.type.name == 'TagManager')
+    tag = 20000 + sc.source.read(manager)['tags'].index('Shade Marker')
+    markers = []
+    for gid, go in sorted(sc.gos.items()):
+        if go['m_Tag'] != tag or not sc._authored_active(gid):
+            continue
+        offset = None
+        dash = False
+        for component in go['m_Component']:
+            typ, tree = sc.objects[component['component']['m_PathID']]
+            if typ == 'Transform':
+                continue
+            if typ != 'PlayMakerFSM' or not tree['m_Enabled']:
+                raise ValueError(f'unexpected Shade marker component on {sc.sid(gid)}')
+            fsm = tree['fsm']
+            variables = fsm_variables(fsm)
+            if fsm['name'] == 'Spawn Offset' and offset is None:
+                offset = variables
+            elif variables == {'playerData bool': 'hasDash'} and not dash:
+                # Fungus1_04 drops one marker on fresh saves. Keep it in the
+                # bank for the return visit after the Cloak is collected.
+                pause, check, deactivate = fsm['states']
+                actions = [state['actionData'] for state in (pause, check, deactivate)]
+                if ([d['actionNames'][0].split('.')[-1] for d in actions] !=
+                        ['NextFrameEvent', 'PlayerDataBoolTest', 'ActivateGameObject']
+                        or any(d['actionEnabled'] != [True] for d in actions)
+                        or action_fields(actions[1], 0)['isFalse'] != 'DEACTIVATE'
+                        or action_fields(actions[1], 0)['isTrue']
+                        or action_fields(actions[2], 0)['activate']['value']):
+                    raise ValueError(f'unexpected Shade marker gate on {sc.sid(gid)}')
+                dash = True
+            else:
+                raise ValueError(f'unknown Shade marker FSM on {sc.sid(gid)}')
+        if offset is None:
+            raise ValueError(f'missing Spawn Offset on {sc.sid(gid)}')
+        if not dash and not sc.active(gid):
+            continue
+        x, y, z = sc.point(gid)
+        if abs(z) > 0.0001 or offset['Special Type'] not in (0, 1):
+            raise ValueError(f'unsupported Shade marker on {sc.sid(gid)}')
+        markers.append(dict(source=sc.sid(gid), position=[x, y], offset=[offset['X'], offset['Y']],
+                            requires_dash=dash, special=offset['Special Type']))
+    return markers
+
+
 def scene_metadata(sc, info):
-    result=dict(info, gates=[], camera_locks=[])
+    result=dict(info, gates=[], camera_locks=[], shade_markers=shade_markers(sc))
     result['grass_state_count']=sum(typ=='GrassCut' for typ,_ in sc.objects.values())
     for sid,(typ,tree) in sc.objects.items():
         if typ not in ('TransitionPoint','CameraLockArea'):

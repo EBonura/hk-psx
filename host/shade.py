@@ -289,7 +289,17 @@ def _audit_fireball(source, resources, fsm, states):
                    and _scalar(g.get('lessThan')) == 'FINISHED' for g in gates):
             raise ValueError('Shade spell branch is no longer gated on its level: ' + state)
     hero = source.read(resources.objects[HERO_DEATH_FSM])['fsm']
-    _check_actions(hero, 'Set Shade', {'SetPlayerDataInt': {'intName': 'shadeFireballLevel'}})
+    _check_actions(hero, 'Set Shade', {
+        'SetPlayerDataInt': {'intName': 'shadeFireballLevel'},
+        'FindClosest': {'withTag': 'Shade Marker', 'ignoreOwner': True, 'mustBeVisible': False},
+        'GetFsmInt': {'fsmName': 'Spawn Offset', 'variableName': 'Special Type'},
+        'Vector3AddXYZ': {'addX': 'Shade Offset X', 'addY': 'Shade Offset Y'},
+    })
+    for axis in ('X', 'Y'):
+        _check_actions(hero, 'Set Shade', {
+            'GetFsmFloat': {'fsmName': 'Spawn Offset', 'variableName': axis},
+            'SetPlayerDataFloat': {'floatName': 'shadePosition' + axis, 'value': 'Shade ' + axis},
+        })
     switch = _fields(hero, 'Check MP', 'IntSwitch')
     if len(switch) != 1 or [_scalar(switch[0].get(str(k))) for k in range(5, 10)] != [0, 33, 66, 99, 132]:
         raise ValueError('Check MP no longer maps MPReserveMax 0 to 132 onto five casts')

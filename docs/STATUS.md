@@ -1,3 +1,18 @@
+## 2026-12-14 · Shade placement at death
+
+The scene cooker now reads tagged markers, transforms and Spawn Offset
+variables. The guest selects a marker before resetting the scene. Four
+coordinate pairs fit in the unused metadata header. Eight of the 87 base
+scenes need extra point storage, at most 80 bytes. Old banks have zero
+markers and retain the previous fallback. Recook regions and world metadata
+together before testing.
+
+Run `python3 -B -m unittest discover -s tests -p 'test_world_metadata*.py'`
+and the hk-format world_meta tests. Thirteen Python tests and eight isolated
+Rust tests passed. On disc verify King's Pass death, Shaman temple offset,
+the Cloak gate and a saved Shade after Continue. The Lake special effect
+and the Hornet arena's Shade art reservation remain open.
+
 ## 2026-12-14 · Greenpath encounter timing outside the camera
 
 Hornet's first two sightings now run every scene update, including GP1's

@@ -8,6 +8,13 @@
 use crate::{i32_at, u16_at, u32_at, Error};
 
 const HEADER: usize = 160;
+// The last 36 header bytes hold a count, three one-based indices (dash
+// gate, offset, Lake) and four XY pairs. The optional offset follows all
+// marker positions. Pairs beyond four live at the end of the point table.
+const SHADE: usize = 124;
+fn shade_pairs(bytes: &[u8]) -> usize {
+    usize::from(bytes[SHADE]) + usize::from(bytes[SHADE + 2] != 0)
+}
 const SECTIONS: usize = 5;
 const REGION_STRIDE: usize = 76;
 const OBJECT_STRIDE: usize = 48;
@@ -168,6 +175,7 @@ impl<'a> WorldMeta<'a> {
             offsets[section] = u32_at(bytes, 64 + section * 12) as usize;
             counts[section] = u32_at(bytes, 68 + section * 12) as usize;
         }
+        counts[3] -= shade_pairs(bytes).saturating_sub(4);
         Self {
             bytes,
             offsets,
@@ -184,9 +192,9 @@ impl<'a> WorldMeta<'a> {
         if u32_at(bytes, 52) as usize != bytes.len()
             || u32_at(bytes, 56) != 0
             || u32_at(bytes, 60) as usize != SECTIONS
-            || bytes[64 + SECTIONS * 12..HEADER]
-                .iter()
-                .any(|&byte| byte != 0)
+            || bytes[SHADE + 1..SHADE + 4].iter().any(|&id| id > bytes[SHADE])
+            || bytes[SHADE + 4 + shade_pairs(bytes).min(4) * POINT_STRIDE..HEADER]
+                .iter().any(|&byte| byte != 0)
         {
             return Err(Error::Header);
         }
@@ -234,13 +242,67 @@ impl<'a> WorldMeta<'a> {
         if aligned != bytes.len() || bytes[next..].iter().any(|&byte| byte != 0) {
             return Err(Error::Truncated);
         }
-        Ok(Self {
+        // Exclude the suffix from polygon and neighbour reference checks.
+        let pairs = shade_pairs(bytes);
+        counts[3] = counts[3].checked_sub(pairs.saturating_sub(4)).ok_or(Error::Reference)?;
+        let view = Self {
             bytes,
             offsets,
             counts,
             scene_id: u32_at(bytes, 8),
             raw_fnv: u32_at(bytes, 12),
-        })
+        };
+        for i in 0..pairs {
+            if view.shade_pair(i).iter().any(|v| v.unsigned_abs() > 512 << 16) {
+                return Err(Error::Geometry);
+            }
+        }
+        if bytes[SHADE + 2] != 0 {
+            let base = view.shade_pair(usize::from(bytes[SHADE + 2]) - 1);
+            let offset = view.shade_pair(pairs - 1);
+            if (0..2).any(|i| (base[i] + offset[i]).unsigned_abs() > 512 << 16) {
+                return Err(Error::Geometry);
+            }
+        }
+        Ok(view)
+    }
+
+    fn shade_pair(&self, i: usize) -> [i32; 2] {
+        let at = if i < 4 {
+            SHADE + 4 + i * POINT_STRIDE
+        } else {
+            self.offsets[3] + (self.counts[3] + i - 4) * POINT_STRIDE
+        };
+        [i32_at(self.bytes, at), i32_at(self.bytes, at + 4)]
+    }
+
+    /// Hero Death Anim selects the nearest active marker before applying its
+    /// spawn offset. All admitted markers have the same world Z. Positions
+    /// and death coordinates are Q16 within the 512-unit scene bounds.
+    pub fn shade_spawn(&self, death: [i32; 2], has_dash: bool) -> [i32; 2] {
+        use psx_math::Wide;
+        let count = self.bytes[SHADE];
+        let mut best = Wide::MAX;
+        let mut result = death;
+        for id in 1..=count {
+            if !has_dash && self.bytes[SHADE + 1] == id {
+                continue;
+            }
+            let pos = self.shade_pair(usize::from(id) - 1);
+            let dx = pos[0] - death[0];
+            let dy = pos[1] - death[1];
+            let distance = Wide::mul(dx, dx).mul_add(dy, dy);
+            if distance < best {
+                best = distance;
+                result = pos;
+                if self.bytes[SHADE + 2] == id {
+                    let offset = self.shade_pair(usize::from(count));
+                    result[0] += offset[0];
+                    result[1] += offset[1];
+                }
+            }
+        }
+        result
     }
 
     fn span(&self, section: usize, first: usize, count: usize) -> Result<(usize, usize), Error> {
@@ -837,6 +899,31 @@ mod tests {
         }
         bytes
     }
+    #[test]
+    fn shade_uses_the_active_marker_before_adding_its_offset() {
+        let mut bytes = fixture();
+        let death = [11 << 16, 0];
+        assert_eq!(WorldMeta::parse(&bytes).unwrap().shade_spawn(death, false), death);
+        bytes[SHADE..SHADE + 4].copy_from_slice(&[2, 1, 1, 0]);
+        put(&mut bytes, 128, 10 << 16);
+        put(&mut bytes, 136, 14 << 16);
+        put(&mut bytes, 144, 4 << 16);
+        put(&mut bytes, 148, 10 << 16);
+        let bank = WorldMeta::parse(&bytes).unwrap();
+        assert_eq!(bank.shade_spawn(death, false), [14 << 16, 0]);
+        assert_eq!(bank.shade_spawn(death, true), [14 << 16, 10 << 16]);
+        assert_eq!(bank.shade_spawn([14 << 16, 0], true), [14 << 16, 0]);
+        bytes[SHADE + 1] = 3;
+        assert!(WorldMeta::parse(&bytes).is_err());
+        bytes[SHADE + 1] = 1;
+        put(&mut bytes, 128, 510 << 16);
+        assert!(WorldMeta::parse(&bytes).is_err());
+        // A forged overflow cannot borrow the fixture's polygon vertices.
+        put(&mut bytes, 128, 10 << 16);
+        bytes[SHADE] = 5;
+        assert_eq!(WorldMeta::parse(&bytes).err(), Some(Error::Reference));
+    }
+
     #[test]
     fn checked_views_decode_wire_scalars() {
         let bytes = fixture();

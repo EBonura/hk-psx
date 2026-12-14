@@ -58,6 +58,13 @@ fn admitted_bank() -> Option<hk_format::WorldMeta<'static>> {
     let bytes = TEST_BANK.with(|bank| bank.get());
     (!bytes.is_empty()).then(|| hk_format::WorldMeta::parse(bytes).expect("test bank"))
 }
+
+pub fn shade_spawn(scene: usize, death: [i32; 2], has_dash: bool) -> [i32; 2] {
+    admitted_bank()
+        .filter(|bank| bank.scene_id() as usize == scene)
+        .map_or(death, |bank| bank.shade_spawn(death, has_dash))
+}
+
 /// Bank region of a catalogue region. The last resolution is remembered
 /// because uncached edge reads ask once per edge.
 #[inline(never)]

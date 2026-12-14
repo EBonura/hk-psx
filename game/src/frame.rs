@@ -1544,9 +1544,12 @@ fn death_respawn(game: &mut Game, r: &world::Region, target: &mut Option<usize>)
             i32::from(persist::level(persist::FIREBALL_LEVEL)),
         );
     }
+    // Resolve before the respawn gate replaces the dying scene's metadata.
+    let death = [game.player.x, game.player.y];
+    let position = world::shade_spawn(r.scene, death, persist::player(persist::HAS_DASH));
     game.shade.record_death(
         r.scene,
-        [game.player.x, game.player.y],
+        position,
         shade::death_health(params.max_health, params.nail_damage),
         game.geo.wallet(),
     );

@@ -8,14 +8,22 @@ records and CIL are in .hkpsx/shade/CONTRACT.md.
 ## Death
 
 Hero Death Anim drains SOUL to zero, moves the whole wallet into `geoPool`,
-records the Shade (scene, position, and `shadeHealth` = clamp(maxHealth / 2,
-1, 99), whose own HP is `nailDamage` times that, so 10 here), saves the game
-and starts the soul limiter. A second death overwrites the pool, so the
-earlier Shade's Geo is forfeit, exactly as in the source. No object in the 45
-admitted scenes carries the `Shade Marker` tag, so the Shade always appears
-at the death position through the FSM's own fallback. Death now writes the
-memory card even when no bench has been rested; that save points Continue at
-the new-game spawn.
+records the Shade (scene, position and `shadeHealth` = clamp(maxHealth / 2,
+1, 99), whose own HP is `nailDamage` times that, so 10 here) and starts the
+soul limiter. A second death forfeits the earlier Shade's Geo.
+
+The Windows build has 266 tagged objects across 77 of the 87 base scenes.
+The cook reads each marker's world position and Spawn Offset. At death the
+guest compares squared Q16 distances, then applies the winning offset.
+All markers have world Z zero. Exact ties keep the first cooked object.
+The death position is the fallback when no marker is active. Only the
+resolved position goes into the existing save fields, so an old save keeps
+its recorded coordinates.
+
+Fungus1_04's lower marker requires `hasDash`. While Hornet lives the port
+still defers the Shade in this room (see HORNET.md). Crossroads_ShamanTemple
+has one marker with offset (4, 10). Fungus1_26's special marker is identified
+in the bank but the Lake presentation remains open.
 
 ## The Shade
 
@@ -101,7 +109,7 @@ system, the death orbs and Soul Orb HUD event, all Shade audio, the light
 effect, the parry's FreezeMoment(3), NailParryRecover and Nail Clash Effect, and the map compass,
 journal and story records. The Slash polygon becomes its axis-aligned bounds
 and the retreat iTween path a straight line. The Quake, Scream, Friendly, Lake
-and Jar branches are not implemented (the first part reaches none of them).
+and Jar branches are not implemented.
 
 ## When the card is written
 
@@ -109,7 +117,7 @@ Never on its own. The source autosaves on a bench rest and again on death;
 this port asks instead. Sitting heals and sets the respawn marker as the source
 does, then a "Save game?" prompt takes Yes or No, and only Yes writes. Death
 records the Shade, the Geo pool and the soul limiter in memory alone, so they
-reach the card at the next bench the player chooses to save at. That is a
+reach the card on the next confirmed bench save or Save and Quit. That is a
 deliberate departure from the source, at the project owner's request, not an
 unimplemented autosave.
 
@@ -132,15 +140,12 @@ loadable save every time.
 `kings-death` kills the Knight for real: it walks the King's Pass traversal
 with the nail silent past the fifth breakable, so the Crawler there survives
 and the sixth obstacle stays unbroken, leaving the Knight standing beside both
-until it dies. It proves death records a Shade at the death position with
-nailDamage times clamp(maxHealth / 2, 1, 99) health and writes the card with no
-bench rested. Its wallet is zero, so the Geo transfer is the other route's job.
+until it dies. Check the new marker position before the Shade starts moving.
+The wallet is zero, so the Geo transfer is the other route's job.
 
-`kings-return` closes the loop on real data: it boots from the card
-`kings-death` itself wrote, so the Shade it meets was recorded by an actual
-death rather than seeded by hand, and walking the same traversal back must find
-it waiting and recover it without dying again. That is the quit, reload and
-recover path end to end.
+The old `kings-return` recipe assumed that dying wrote a card. For a
+reload check, use Save and Quit after respawning, then Continue and
+recover the Shade. Verify that a second death replaces the stored record.
 
 `town-shade` boots from `tools/cards/town-shade.mcd`, a card whose save record
 already carries a Shade six units from the Dirtmouth bench with a 99-Geo pool,
