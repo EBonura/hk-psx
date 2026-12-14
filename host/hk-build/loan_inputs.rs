@@ -1,5 +1,10 @@
 //! Rebuild the experimental cold planner's inputs from the actual scene banks
 //! and finalized module transports. No guest writes or overrides of the pool guard.
+//! With --verify-guest, compare the regenerated placement against both the
+//! linked ELF and the assembled runtime before emitting any planner inputs.
+mod loan_guest;
+#[allow(dead_code)]
+mod loan_layout;
 use psx_residency::overlay::Package;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -203,8 +208,14 @@ fn read_chunks(config: &Value, dir: &Path, rooms: &mut [Room]) -> Result<([usize
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let [config, dir, root, coverage] = args.as_slice() else {
-        return Err("usage: hk-loan-inputs CONFIG CHUNKS BANK_ROOT COVERAGE_REPORT".into());
+    let usage = "usage: hk-loan-inputs CONFIG CHUNKS BANK_ROOT COVERAGE_REPORT [--verify-guest ELF RUNTIME_EXE]";
+    let [config, dir, root, coverage, options @ ..] = args.as_slice() else {
+        return Err(usage.into());
+    };
+    let guest = match options {
+        [] => None,
+        [flag, elf, exe] if flag == "--verify-guest" => Some((elf, exe)),
+        _ => return Err(usage.into()),
     };
     let root = Path::new(root);
     let source = fs::read(root.join(".hkpsx/packed-scenes.json"))?;
@@ -318,6 +329,21 @@ fn main() -> Result<()> {
     }
     if max_coverage != cap || cap > number(&coverage["arena_ceiling"])? {
         return Err("coverage capacity mismatch".into());
+    }
+    if let Some((elf, exe)) = guest {
+        let plan = loan_layout::plan(&rows)?;
+        let expected: Vec<u8> = plan.into_iter().flatten().collect();
+        let remaining = loan_guest::verify(
+            &fs::read(elf)?,
+            &fs::read(exe)?,
+            base.try_into()?,
+            cap.try_into()?,
+            &expected,
+        )?;
+        eprintln!(
+            "verified cold placement {}, {remaining} resident bytes free",
+            digest(&expected)
+        );
     }
     eprintln!("{} scenes, coverage arena {cap} bytes", scenes.len());
     print!("{rows}");

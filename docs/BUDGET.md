@@ -736,3 +736,12 @@ can change the code sizes and grants. This is a host-side estimate. It
 does not verify that a particular guest executable contains the same
 descriptors, prove that the full resident image fits or change the guest's
 allocator.
+
+On a diagnostic guest with a compiled placement table, append
+`--verify-guest "$ELF" "$RUNTIME_EXE"` to the hk-loan-inputs invocation.
+The checker recomputes the cold plan before printing any rows. It checks
+the arena sizes and ordering against the linked symbols, then compares all
+descriptor bytes in both the ELF section and the declared PS-X EXE load.
+Missing or ambiguous symbols and truncated loads fail. The supported pool
+starts at 0x801d6f00. This check complements the warm handoff test. It
+does not authorize a publisher override or certify the disc.

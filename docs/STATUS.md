@@ -1,3 +1,11 @@
+## 2026-12-14 · Verify the linked room loan table
+
+`hk-loan-inputs` now accepts the final ELF and runtime EXE as described
+in docs/BUDGET.md. On the isolated image the 87 regenerated records matched
+both files and left 296 resident bytes free. A changed EXE byte and a link
+without the table both failed before emitting rows. Bring the warm
+transition proof into the build before changing the flat-pool guard.
+
 ## 2026-12-14 · Bound packet storage without lowering the frame limits
 
 The guest now alternates two 576-word pages plus packet padding while

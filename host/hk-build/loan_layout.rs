@@ -5,7 +5,7 @@
 
 const SECTOR: usize = 2048;
 const POOL: usize = 54;
-const SCENE: usize = 423936;
+pub(crate) const SCENE: usize = 423936;
 const COVERAGE: usize = 45240;
 const SHADE: usize = 0;
 const DEATH: usize = 1;
@@ -217,7 +217,7 @@ fn parse_room(line: &str) -> Option<Room> {
     })
 }
 
-fn plan(input: &str) -> Result<Vec<[u8; 11]>, String> {
+pub(crate) fn plan(input: &str) -> Result<Vec<[u8; 11]>, String> {
     let mut lines = input.lines().peekable();
     // The cook reserves exactly the largest aligned coverage bank. A complete
     // report can establish that capacity, but a single hand-entered row cannot.
