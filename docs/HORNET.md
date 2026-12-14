@@ -144,6 +144,7 @@ Her clips come from her own library through each scene's actor bank (GP1 23 fram
 for 23 frames, 18,192). Two things the table above leaves out and the port does: the trigger children mirror with her `SetScale`, so after
 GP1's `Turn` its `Evade Range` stands in front of her; and GP1 has a global transition, `HERO CAST SPELL` to `Evade Antic`, so any spell
 (fireball launch, Scream Burst 1, the Dive's landing) makes her evade, from `Idle` too, without counting. `CameraLockArea H` is camera lock
-flag 16 and is left out of Fungus1_02's lock list when the scene loads with the counter above 0. Not presented: GP1's `Grass` burst. The
-walk is tools/walks/walk-hornet-sightings.walk. Fungus1_19's sighting (a 30.2 s Mecanim cutscene behind `Hornet_Activate`, skipped by
+flag 16 and is left out of Fungus1_02's lock list when the scene loads with the counter above 0. Not presented: GP1's `Grass` burst. GP1 and GP2 keep advancing through their waits anywhere in the current
+scene without borrowing terrain. GP3 resolves her jump in her own collision view and continues Jump Out above the last view.
+The walk is tools/walks/walk-hornet-sightings.walk. Fungus1_19's sighting (a 30.2 s Mecanim cutscene behind `Hornet_Activate`, skipped by
 `hornet_f19`) is a different system and is not ported.

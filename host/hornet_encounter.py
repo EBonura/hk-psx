@@ -322,9 +322,8 @@ def recognize(sc, actor, fsm):
         'art_bindings': art,
         'limitations': [
             "GP1's `Grass` particle burst (`PlayParticleEmitter` in `Evade`) is not presented.",
-            'A sighting that leaves the actor neighbourhood freezes where it is instead of finishing'
-            ' its wait, and the guest removes one that reaches the edge of the validated coordinate'
-            ' range; both happen outside the room she runs from.',
+            'GP3 needs resident terrain through her landing. A sighting is removed at the edge'
+            ' of the validated coordinate range.',
             "GP3's jump is integrated at 60 Hz against the source's 50 Hz fixed step, on the guest's"
             ' bounded actor terrain solver; her landing is the step ending on a floor.',
             'The objects have no HealthManager, so the nail, spells and the Dream Nail pass through'

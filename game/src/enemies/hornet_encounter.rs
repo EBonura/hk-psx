@@ -171,8 +171,8 @@ fn apply(actor: &Actor, h: &mut Sighted, spec: &ActorSpec, actions: hk_sim::horn
                 };
                 sfx::play_at(event, [actor.x, actor.y]);
             }
-            // `CameraLockArea H` is cooked as an authored lock area and not switched per save,
-            // and GP1's `Grass` burst is not presented (host/hornet_encounter.py limitations).
+            // The camera applies Init's saved counter when entering the scene.
+            // GP1's Grass burst is still missing.
             Action::RemoveCameraLock | Action::Grass => {}
         }
     }

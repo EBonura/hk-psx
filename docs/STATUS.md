@@ -1,3 +1,17 @@
+## 2026-12-14 · Greenpath encounter timing outside the camera
+
+Hornet's first two sightings now run every scene update, including GP1's
+global spell response. Both bypass terrain lookups. GP3 follows her own
+collision view after launch and can finish Jump Out above the last view.
+
+Run `python3 -B -m unittest discover -s tests -p test_hornet_encounter.py`
+with HKD pointing at the installed game. All 13 tests passed. An isolated
+Miri check of the guest update and scene scheduling branches passed the
+three exit timers using simulated terrain contacts and recorded sound
+events. Replay `tools/walks/walk-hornet-sightings.walk` and check a cast
+outside GP1's view, GP3's landing and the room module size on a fresh disc.
+GP1's Grass effect and the separate Fungus1_19 sequence remain open.
+
 ## 2026-12-14 · Conversation audio and gesture timing
 
 The six cursor-based NPCs have 31 conversations including optional choice

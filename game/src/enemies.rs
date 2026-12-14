@@ -9088,10 +9088,21 @@ impl EnemyWorld {
             {
                 continue;
             }
-            // Hornet's sighting the same way once `Destroy` (or `Init`'s gate) has removed her.
-            if actor.hornet_encounter().is_some_and(|h| h.controller.gone()) {
-                continue;
-            }
+            // Sightings belong to the scene. GP1 can receive HERO CAST SPELL
+            // even before her view is reached. Neither runner has a collider,
+            // so skip the region lookup and edge copy for their entire lives.
+            let gp3 = if let Some(h) = actor.hornet_encounter() {
+                if h.controller.gone() {
+                    continue;
+                }
+                if !h.controller.sighting().has_body() {
+                    actor.advance_body(spec, room, 0, terrain(&[]), context, &mut runner_event);
+                    continue;
+                }
+                Some(h.controller.phase())
+            } else {
+                None
+            };
             // WalkLeftRight keeps running independently of the Knight/camera.
             // A cooked view boundary is not a source scene or FSM boundary.
             let (x, y) = actor.corpse.map_or((actor.x, actor.y), |c| (c.x, c.y));
@@ -9103,6 +9114,7 @@ impl EnemyWorld {
             // two dozen units into the room below, out of range of a hero still
             // standing on what is left: it keeps falling there, as it does in
             // the source, rather than hanging where the range ends.
+            // GP3 needs the terrain of her own view for the landing, even off camera.
             let near = crate::world::contains(
                 [
                     b[0] - NEAR[0],
@@ -9114,7 +9126,7 @@ impl EnemyWorld {
                 y,
             ) || actor.false_knight().is_some_and(|boss| {
                 boss.controller.phase() == hk_sim::false_knight::Phase::DeathFall
-            });
+            }) || gp3.is_some_and(|phase| phase != hk_sim::hornet_encounter::Phase::Idle);
             // A far actor never advances, so its view is looked up only if the
             // nail reaches it below; the lookup has no side effects to reorder.
             let in_view = crate::world::contains(region.bounds, x, y);
@@ -9159,6 +9171,10 @@ impl EnemyWorld {
                     context,
                     &mut runner_event,
                 );
+            } else if gp3 == Some(hk_sim::hornet_encounter::Phase::JumpOut) {
+                // Above the last collision view the two-second Jump Out
+                // continues to Destroy. Never fabricate a floor in In Air.
+                actor.advance_body(spec, room, 0, terrain(&[]), context, &mut runner_event);
             } else if deferred
                 && far_on
                 && (far_tick.wrapping_add(slot as u32)) % FAR_RATE == 0
