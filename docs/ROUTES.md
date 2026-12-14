@@ -14,6 +14,13 @@ matching walk build. To run just the walks on a development disc, use
 `HK_VALIDATE_ONLY=walks cargo hk-build routes --library "$walk_library"`.
 The latter leaves the tape journeys untested.
 
+For a diagnostic walk on a disc without `walk-lockstep`, use
+`cargo hk-build walk-realtime SCRIPT LIBRARY OUT`. It leaves the pad in
+normal play, honors the script's sync directives and times masked reaction
+limits against live input polls. Loads count too, so timing depends on disc
+layout. It refuses gameplay poll counts in checkpoints or loop budgets.
+Keep the standard `walk` and `validate` commands for lockstep comparisons.
+
 The driver records `route_input` with the disc when it builds the guest.
 `routes`, `measure` and `validate` reject selected tapes before starting
 replays if the disc record includes movies or declares `route_input = false`.

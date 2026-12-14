@@ -2887,6 +2887,7 @@ fn usage() -> ! {
          cook-memo report|prune --keep-gb N [--apply]  the cook memos (HK_COOK_MEMO, else .hkpsx/cook-memo)\n          \
          (HK_COOK_STORE=DIR; docs/COOK-STORE.md): restore exits 3 when it holds no snapshot for this checkout\n\
          scene-specs cut the ActorSpec statics out of data/regions.rs and pack them (data/scene-specs, data/scene_specs.rs,\n          data/regions_guest.rs; a build does this itself, after the asset stage)\n         intro-cook  encode the install's Prologue and Intro clips into .hkpsx/intro (host/hk-intro-cook; --recook\n          cooks again) and compile the player into data/intro.exe\n\
+         walk-realtime SCRIPT LIBRARY OUT  compile a live pad diagnostic without the dev lockstep counter\n\
          walk-compile  compile every walk script into tests/<name>.toml (git-ignored), the gate journey for the disc in --library\n          (its link map as <library>/game.map), for psoxide-test to play"
     );
     std::process::exit(2)
@@ -3000,7 +3001,7 @@ fn main() {
         }
         return;
     }
-    if action == "walk" {
+    if action == "walk" || action == "walk-realtime" {
         // walk SCRIPT LIBRARY OUT: compile a walk script (docs/ROUTES.md, Walks) to a psoxide-gate journey for the disc in LIBRARY.
         let (script, library, out) = (args.next(), args.next(), args.next());
         let (Some(script), Some(library), Some(out)) = (script, library, out) else {
@@ -3012,7 +3013,12 @@ fn main() {
             let map = library.join("game.map");
             let text = walk::expand(std::path::Path::new(&script))?;
             let cards = root().join("tools/cards");
-            let toml = walk::compile(&text, &walk::Setup { disc: &cue, symbols: &map, cards: &cards })?;
+            let setup = walk::Setup { disc: &cue, symbols: &map, cards: &cards };
+            let toml = if action == "walk-realtime" {
+                walk::compile_from(&text, &setup, walk::StartSync::Realtime)?
+            } else {
+                walk::compile(&text, &setup)?
+            };
             std::fs::write(&out, toml)?;
             Ok(())
         })();
