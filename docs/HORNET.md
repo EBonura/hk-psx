@@ -153,5 +153,39 @@ The existing particle pool schedules ten blades per tick for six ticks. It proje
 launch position at takeoff while the later blades spawn. Check this against the moving emitter, especially at low frame rates.
 The material uses PS1 palette coverage. Pool saturation and the room's optional art budget can still suppress particles.
 
-The walk is tools/walks/walk-hornet-sightings.walk. Fungus1_19's sighting (a 30.2 s Mecanim cutscene behind `Hornet_Activate`, skipped by
-`hornet_f19`) is a different system and is not ported.
+The counter walk is tools/walks/walk-hornet-sightings.walk.
+
+### The crossing before GP2 (Fungus1_19)
+
+The route from Fungus1_07 to Fungus1_10 passes through a separate sighting. `Hornet_Activate` watches
+the Knight's body at x 64.61–85.92 and y 9.06–26.26. The persistent Activated flag belongs to this
+trigger. The separate `hornet_f19` field can suppress the sighting after Fungus1_17. Neither action
+advances `hornetGreenpath`. Check both orders and a save and Continue after the crossing.
+
+The installed `Hornet_Greenpath_Cutscene` lasts 30.2 seconds. Its last key disables a non-looping
+sound which finished long before. The port samples Hornet's world-space movement through tick 150,
+by which time she is left of the room. The Knight stays under player control. `host/hornet_crossing.py`
+bakes the two layers into adjacent ordinary room clips. All nine views share the same clip indices,
+so changing views does not restart the animation. At 60 Hz the timeline is
+
+| Tick | Event |
+| --- | --- |
+| 2 | Grass rustle and Grass Explode 1 |
+| 6 | Hornet appears |
+| 30 | Landing and Dust Land Large |
+| 60 | Needle throw and yell |
+| 62–91 | Thread layer |
+| 86 | Dash |
+
+Recook the rooms, triggers, scene audio and break effects together. Set HKD to the Windows install
+and run the following with the project virtual environment.
+
+```sh
+HK_CROSSING_COOK=.hkpsx HK_GP1_FX=.hkpsx/break-effects/scene_48.hkfx.z python -B -m unittest discover -s tests -p test_hornet_encounter.py
+```
+
+Replay tools/walks/fungus1-19-chain.walk and test entering from the opposite side. Check the
+simultaneous sounds, streaming and visibility while the Knight moves, the two effects under pool
+pressure and the exact first frame after scene entry. The port uses the first body overlap on an
+unpaused tick, while the source also has a NextFrameEvent on entry. The sprite pass uses the actor
+plane and its draw limits. A fresh disc and physical checks are outstanding.

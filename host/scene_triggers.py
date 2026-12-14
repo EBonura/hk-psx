@@ -54,6 +54,7 @@ TICKS = 60
 REMINDERS = {'REMINDER ATTACK': 1, 'REMINDER JUMP': 2, 'REMINDER INTERACT': 3, 'REMINDER FOCUS': 4,
              'REMINDER LOOK DOWN': 5}
 KIND_REMIND, KIND_RESPAWN, KIND_TURN, KIND_CALL = 1, 2, 3, 4
+KIND_CROSSING = 5
 # Remind flags.
 DWELL, PERSIST, HOLD_AFTER_TITLE = 1, 2, 4
 # Respawn flags.
@@ -499,7 +500,37 @@ def opening_credits(source, sc):
     return cards
 
 
+def hornet_crossing(sc, rows):
+    """Use a local Activated slot independently of the global skip flag."""
+    gate, = [gid for gid, obj in sc.gos.items() if obj['m_Name'] == 'Hornet_Activate']
+    from actors import _component_records
+    components = _component_records(sc, gate)
+    item, = [d for _, k, d in components if k == 'PersistentBoolItem']
+    fsms = [d['fsm'] for _, k, d in components if k == 'PlayMakerFSM' and d['m_Enabled']]
+    states = {st['name']: st for f in fsms for st in f['states']}
+    actions = dict(_actions(states['Activate']))
+    detect = dict(_actions(states['Detect']))
+    skip = dict(_actions(states['Check']))['PlayerDataBoolTest']
+    names = [v['value'] for f in fsms for v in f['variables']['stringVariables']]
+    if (not sc.active(gate) or item['semiPersistent'] or item['dontSave']
+            or names != ['hornet_f19'] or skip['isTrue'] != 'DESTROY' or skip['isFalse']
+            or detect['BoolTest']['boolVariable']['name'] != 'Activated'
+            or detect['BoolTest']['isTrue'] != 'ACTIVATE'
+            or detect['Trigger2dEvent']['sendEvent'] != 'ENTER'
+            or not actions['ActivateAllChildren']['activate']
+            or actions['SetCollider']['active']['value']
+            or actions['SetBoolValue']['boolVariable']['name'] != 'Activated'
+            or not actions['SetBoolValue']['boolValue']['value']):
+        raise ValueError('unexpected Hornet_Activate persistence or trigger')
+    clips = {row.get('hornet_crossing_clip') for row in rows}
+    if len(clips) != 1 or None in clips:
+        raise ValueError('recook all Fungus1_19 views with the Hornet crossing')
+    return dict(kind=KIND_CROSSING, object='Hornet_Activate', bounds=_trigger_box(sc, gate),
+                a=clips.pop(), b=0, c=0, persistent=True, gate=_gate(names[0]))
+
+
 def survey(source, report):
+    from hornet_crossing import FAST_SCENE
     from scene import Scene
     import activation
     rows, refused, benches, credits, glows = [], [], [], None, []
@@ -525,6 +556,9 @@ def survey(source, report):
                         found.append(dict(row, object=f'Elderbug/{row["name"]}', npc=gid))
             except (ValueError, KeyError) as error:
                 refused.append({'scene': entry['scene_name'], 'object': name, 'error': str(error)})
+        # Append after existing persistent slots so older saves keep their identities.
+        if entry['scene_name'] == FAST_SCENE:
+            found.append(hornet_crossing(sc, [r for r in report['regions'] if r['scene_id'] == scene_id]))
         for row in found:
             row['scene'] = scene_id
             row['scene_name'] = entry['scene_name']

@@ -10986,6 +10986,22 @@ pub struct Draws {
     shade: u8,
 }
 impl Draws {
+    /// World-space boxes are baked at 60 Hz, so neither layer needs a
+    /// separate actor or a runtime animation curve evaluator.
+    pub fn crossing(&mut self, room: &Room, camera: (i32, i32), first: u8, tick: u8) {
+        self.shade = 128;
+        for (layer, start) in [(0, 6), (1, 62)] {
+            if tick < start {
+                continue;
+            }
+            let clip = room.clip(first as usize + layer);
+            let index = (tick - start) as u32;
+            if index < clip[1] {
+                push_frame_if_room(self, room, (clip[0] + index) as usize, (0, 0), -1, camera);
+            }
+        }
+    }
+
     #[inline(never)]
     fn can_push(&self, texture: u16) -> bool {
         self.len < MAX_DRAWS && (self.keys < MAX_VISIBLE

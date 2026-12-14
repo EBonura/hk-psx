@@ -1128,8 +1128,9 @@ def _actor_bank_scenes(report, source, scenes, infos, provenance_update):
         from props import drip_sources,drip_art,bind_drip_art
         # The Grubfather's freed grubs too (host/grubfather.py home_art).
         from grubfather import home_sources,home_art,bind_home_art
+        import hornet_crossing
         if not actors and not bank_actors and not pickups.present(sc) and not gate_sources(sc) and not drip_sources(sc) \
-                and not home_sources(sc)[0]:continue
+                and not home_sources(sc)[0] and info['scene_name']!=hornet_crossing.FAST_SCENE:continue
         scene_rows=[row for row in report['regions'] if row['scene_id']==info['scene_id']]
         # The False Knight's art is its own bank (host/false_knight_art.py):
         # the generic path cooks only its barrel and a Blank for every body
@@ -1190,6 +1191,8 @@ def _actor_bank_scenes(report, source, scenes, infos, provenance_update):
               gate_record=append_gate_art(source,sc,atlas,frames)
               drip_record=drip_art(source,sc,atlas,frames)
               home_record=home_art(source,sc,atlas,frames,clips)
+              crossing = (hornet_crossing.fast_art(source,sc,atlas,frames,clips)
+                          if info['scene_name']==hornet_crossing.FAST_SCENE else None)
               atlas.pack()
               if atlas.pages and boss is None and mawlek is None and gruz is None and not knights and king is None and mega is None:raise ValueError('Scene actor bank unexpectedly requires resident pages')
               # Actor clips start at one scene-wide clip index so every region of the
@@ -1221,6 +1224,7 @@ def _actor_bank_scenes(report, source, scenes, infos, provenance_update):
                   row['pickups']=pickups.bind(pickup_record,row,nf+pickup_base)
                   row['battle_gate_art']=bind_gate_art(gate_record,row,nf)
                   row['drip_art']=bind_drip_art(drip_record,row,nf)
+                  if crossing is not None:row['hornet_crossing_clip']=clip_base+crossing
                   if home_record is not None:row['grub_homes']=bind_home_art(home_record,clip_base)
                   if row['chunk_id']==1:
                       (ROOT/'data/room.hk').write_bytes(pack)

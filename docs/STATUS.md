@@ -27,7 +27,7 @@ Miri check of the guest update and scene scheduling branches passed the
 three exit timers using simulated terrain contacts and recorded sound
 events. Replay `tools/walks/walk-hornet-sightings.walk` and check a cast
 outside GP1's view, GP3's landing and the room module size on a fresh disc.
-GP1's evade now raises Grass. The separate Fungus1_19 sequence remains open.
+GP1's evade now raises Grass. The separate [Fungus1_19 crossing](HORNET.md#the-crossing-before-gp2-fungus1_19) now uses the scene trigger and actor banks. Check all three reports and the new image before release.
 The installed source check passed, as did isolated conversion, packing and both
 takeoff paths. Rebuild break effects and the guest together. Set HKD to the
 Windows install and run the following with the project virtual environment.

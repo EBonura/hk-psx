@@ -71,6 +71,8 @@ pub const FX_HORNET_GHOSTS_2: i64 = FX_OWNER | 0x4f;
 /// King's Pass's opening fall: the crows of `Initial Fall Impact`'s `Flock` (cooked in place).
 pub const FX_OPENING_FLOCK: i64 = FX_OWNER | 0x50;
 const FX_GP1_GRASS: i64 = FX_OWNER | 0x51;
+const FX_CROSSING_GRASS: i64 = FX_OWNER | 0x52;
+const FX_CROSSING_DUST: i64 = FX_OWNER | 0x53;
 /// Crossroads_10, the False Knight's arena (host/quality.py `scene_id`).
 pub const FK_SCENE_ID: i64 = 11;
 
@@ -105,6 +107,7 @@ pub struct Kinds {
     /// Greenpath's Hornet (`Hornet Boss 1`) is here (`collect_hornet`).
     pub hornet: bool,
     pub gp1: bool,
+    pub crossing: bool,
 }
 impl Kinds {
     pub fn any(self) -> bool {
@@ -119,6 +122,7 @@ impl Kinds {
             || self.opening
             || self.hornet
             || self.gp1
+            || self.crossing
     }
 }
 
@@ -135,6 +139,7 @@ pub fn detect(sc: &Scene) -> Kinds {
                 Some("Initial Fall Impact") => k.opening = true,
                 Some("Hornet Boss 1") => k.hornet = true,
                 Some("Hornet Encounter GP1") => k.gp1 = true,
+                Some("Hornet_Fast_Encounter") => k.crossing = true,
                 Some("Grub Bottle") => k.jar = true,
                 Some(name) if name.starts_with("Geo Rock") => k.rocks = true,
                 _ => {}
@@ -871,6 +876,25 @@ pub fn collect(
     }
     if kinds.gp1 {
         collect_gp1(source, sc, scene_id, gravity, c)?;
+    }
+    if kinds.crossing {
+        // These are stationary children. Keep their authored world positions
+        // and let the animation trigger them independently of Hornet's path.
+        let root = named_go(sc, "Hornet_Fast_Encounter").ok_or("missing crossing")?;
+        let children = kids(sc, root)?;
+        for (name, owner, count) in [
+            ("Grass Explode 1", FX_CROSSING_GRASS, 150),
+            ("Dust Land Large", FX_CROSSING_DUST, 12),
+        ] {
+            let gid = kid(&children, name).ok_or("missing crossing effect")?;
+            let Found::Emitter(e) = part_emitter(source, sc, gid, gravity, true, true, None, false, false)? else {
+                return err(format!("missing crossing emitter {name}"));
+            };
+            if e.style.count != count {
+                return err(format!("changed crossing count for {name}"));
+            }
+            push_found(c, scene_id, owner, vec![*e], name, [0.0; 3])?;
+        }
     }
     Ok(())
 }

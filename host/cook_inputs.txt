@@ -103,6 +103,9 @@ host/ability_art.py
 # reads the conversation chain it cooks. quality.py is the catalog, and the four
 # budget constants a region actually depends on are hashed by value.
 host/regions.py
+# Postpacked Hornet crossing and the shared streamed curve reader.
+host/hornet_crossing.py
+host/scene_triggers.py
 host/world.py
 # Receipts for the cook memo's actor bank and entry terrain entries (postpasses).
 host/cook_receipt.py

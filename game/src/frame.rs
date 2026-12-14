@@ -417,7 +417,10 @@ pub fn render(
         }
     }
     let door_frame = game.door.frame(game.region_id, camera);
-    let enemy_draws = game.enemies.prepare_draws(r, room, camera);
+    let mut enemy_draws = game.enemies.prepare_draws(r, room, camera);
+    if let Some((first, tick)) = crate::scene_triggers::crossing(r.scene) {
+        enemy_draws.crossing(room, camera, first, tick);
+    }
     // Vengeful Spirit's projectile carries its own frame and key.
     let ball_frame = game
         .cast

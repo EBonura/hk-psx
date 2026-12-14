@@ -67,6 +67,7 @@ const REMIND: u8 = 1;
 const RESPAWN: u8 = 2;
 const TURN: u8 = 3;
 const CALL: u8 = 4;
+const CROSSING: u8 = 5;
 /// Remind flags (`c` low byte); the title wait in ticks is `c >> 8`.
 const DWELL: i32 = 1;
 const PERSIST: i32 = 2;
@@ -106,6 +107,8 @@ struct State {
     hold: u16,
     /// The credits' scene tick, while they play.
     credits: Option<u16>,
+    /// First of two adjacent room clips and the 60 Hz age since ENTER.
+    crossing: Option<(u8, u8)>,
     previous_bits: u16,
     health: u16,
     /// The clip slot a `Turn Range` last played on its NPC (`TURN_LEFT`, `TURN_RIGHT`, or 0 for `Idle`), `NO_TURN`
@@ -129,6 +132,7 @@ static mut STATE: State = State {
     timer: [0; COUNT],
     hold: 0,
     credits: None,
+    crossing: None,
     previous_bits: 0,
     health: 0,
     turn: NO_TURN,
@@ -214,6 +218,50 @@ pub struct Respawn {
     pub ground: bool,
 }
 
+/// The animation has no control lock. Its long tail only turns off the
+/// already silent grass AudioSource. Hornet is outside the room at tick 150.
+pub fn crossing(scene: usize) -> Option<(u8, u8)> {
+    let s = state();
+    if s.scene == scene { s.crossing } else { None }
+}
+
+fn tick_crossing(s: &mut State, t: &Trigger, entered: bool) {
+    use crate::scene_sfx as sound;
+    let age = match s.crossing {
+        None => {
+            if !entered || activated(t) || gate_holds(t.gate) {
+                return;
+            }
+            activate(t);
+            0
+        }
+        Some((_, 150)) => {
+            s.crossing = None;
+            return;
+        }
+        Some((_, tick)) => tick + 1,
+    };
+    s.crossing = Some((t.a as u8, age));
+    // Audio children are stationary, independent of the animated sprite.
+    let at = [4693688, 813957];
+    match age {
+        2 => {
+            crate::fx::raise(t.scene, crate::fx::CROSSING_GRASS, [0, 0]);
+            sound::play_at(sound::GRASS_CUT_2, [4747428, 1249772]);
+        }
+        30 => {
+            crate::fx::raise(t.scene, crate::fx::CROSSING_DUST, [0, 0]);
+            sound::play_at(sound::HORNET_LAND, at);
+        }
+        60 => {
+            sound::play_at(sound::HORNET_NEEDLE_THROW, at);
+            sound::play_at(sound::HORNET_YELL_03, at);
+        }
+        86 => sound::play_at(sound::HORNET_DASH, at),
+        _ => {}
+    }
+}
+
 /// One simulation tick.
 #[inline(never)]
 #[cfg_attr(not(test), optimize(size))]
@@ -230,6 +278,7 @@ pub fn tick(i: &Inputs) -> Option<Respawn> {
             timer: [0; COUNT],
             hold: 0,
             credits: None,
+            crossing: None,
             previous_bits: i.bits,
             health: i.health,
             turn: NO_TURN,
@@ -325,6 +374,7 @@ pub fn tick(i: &Inputs) -> Option<Respawn> {
             continue;
         }
         match t.kind {
+            CROSSING => tick_crossing(s, t, entered),
             REMIND => {
                 if s.fired & bit != 0 || activated(t) || gate_holds(t.gate) {
                     s.inert |= bit;

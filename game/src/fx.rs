@@ -40,6 +40,8 @@ pub const HORNET_GHOSTS_2: usize = 0xD04F;
 /// King's Pass's opening crows (`Initial Fall Impact`'s `Flock`), cooked in place: raised at no offset.
 pub const OPENING_FLOCK: usize = 0xD050;
 pub const GP1_GRASS: usize = 0xD051;
+pub const CROSSING_GRASS: usize = 0xD052;
+pub const CROSSING_DUST: usize = 0xD053;
 /// A TinkEffect's `Block Hit v2` spark (frame.rs `tink_answer`), cooked in the scenes that hold a
 /// TinkEffect where their effect art has room: `TINK | turn`, turned 0, 90, 180 or 270 degrees
 /// (turn 0 to 3: a right, up, left or down slash), raised where the spark stands.

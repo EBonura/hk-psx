@@ -186,6 +186,77 @@ class PackedGrassTests(unittest.TestCase):
 HKD = os.environ.get('HKD')
 
 
+@unittest.skipUnless(os.environ.get('HK_CROSSING_COOK'), 'set HK_CROSSING_COOK to a cooked .hkpsx')
+class CookedCrossingTests(unittest.TestCase):
+    def test_trigger_and_both_banks_admit_the_crossing(self):
+        import json
+        root = Path(os.environ['HK_CROSSING_COOK'])
+        with self.subTest(bank='triggers'):
+            rows = json.loads((root / 'scene-triggers.json').read_text())['rows']
+            found = [row for row in rows if row['object'] == 'Hornet_Activate' and row['scene'] == 58]
+            self.assertEqual(len(found), 1)
+            self.assertEqual((found[0]['kind'], found[0]['gate'], found[0]['local']), (5, [1, 41], 0))
+        with self.subTest(bank='audio'):
+            audio = json.loads((root / 'scene-sfx.json').read_text())['scenes']['58']
+            required = {'grass_cut_2', 'hornet_land', 'hornet_needle_throw', 'hornet_yell_03', 'hornet_dash'}
+            self.assertFalse(required - {entry['event'] for entry in audio['entries']})
+            self.assertFalse(audio['refused'])
+        with self.subTest(bank='particles'):
+            room = json.loads((root / 'break-effects/report.json').read_text())['scenes']['58']
+            counts = {row['owner']: room['styles'][row['style']]['count'] for row in room['emitters']}
+            self.assertEqual((counts.get(0xD052), counts.get(0xD053)), (150, 12))
+
+
+@unittest.skipUnless(HKD and Path(HKD, 'hollow_knight_Data').is_dir(), 'needs the install (HKD)')
+class CrossingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from scene import Scene
+        from shops import Catalog
+        from source import Source
+        cls.source = Source(Path(HKD, 'hollow_knight_Data'))
+        from hornet_crossing import FAST_SCENE
+        cls.scene = Scene(cls.source, Catalog(cls.source).files[FAST_SCENE])
+
+    def test_two_layers_have_their_own_clock_and_world_positions(self):
+        from cook import Atlas
+        from regions import append_room_bank
+        from texture_dedup import deduplicate_room
+        import struct
+        atlas, frames, clips = Atlas(), [], []
+        from hornet_crossing import fast_art
+        self.assertEqual(fast_art(self.source, self.scene, atlas, frames, clips), 0)
+        atlas.pack()
+        self.assertFalse(atlas.pages)
+        self.assertEqual([c['count'] for c in clips], [145, 30])
+        self.assertEqual(frames[0]['sprite'], 'sharedassets147.assets:36')
+        self.assertAlmostEqual(frames[0]['box'][0], 72.84593, places=3)
+        self.assertEqual(frames[30-6]['sprite'], 'sharedassets147.assets:53')
+        self.assertEqual(frames[82-6]['sprite'], 'sharedassets147.assets:41')
+        self.assertLess(frames[144]['box'][2], 0)
+        self.assertEqual(frames[145]['sprite'], 'sharedassets147.assets:55')
+        self.assertEqual(frames[-1]['sprite'], 'sharedassets147.assets:63')
+        # The same first clip must survive remapping in the room format.
+        base = b'HKROOM02' + struct.pack('<8I', 0, 0, 0, 0, 0, 0, 0, 0)
+        raw, _ = append_room_bank(base, atlas, frames, clips, 0, 'crossing')
+        packed, _ = deduplicate_room(bytes(raw))
+        nt = struct.unpack_from('<I', packed, 12)[0]
+        offset = 40 + nt * 16 + 20 * len(frames)
+        self.assertEqual(struct.unpack_from('<8I', packed, offset), (0, 145, 60*ONE, 2, 145, 30, 60*ONE, 2))
+
+    def test_one_shot_uses_both_gates_and_refuses_stale_views(self):
+        from scene_triggers import hornet_crossing, GATE_FIELD
+        row = dict(hornet_crossing_clip=43)
+        trigger = hornet_crossing(self.scene, [row, row])
+        self.assertTrue(trigger['persistent'])
+        self.assertEqual(trigger['gate'], (GATE_FIELD, 41))
+        self.assertEqual(trigger['a'], 43)
+        self.assertEqual([round(x, 2) for x in trigger['bounds']], [64.61, 9.06, 85.92, 26.26])
+        for stale in ({}, dict(hornet_crossing_clip=42)):
+            with self.assertRaisesRegex(ValueError, 'recook'):
+                hornet_crossing(self.scene, [row, stale])
+
+
 @unittest.skipUnless(HKD and Path(HKD, 'hollow_knight_Data').is_dir(), 'needs the install (HKD)')
 class InstallTests(unittest.TestCase):
     """The recognizer against the install: all three admitted, and a changed number refused."""
