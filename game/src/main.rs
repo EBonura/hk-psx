@@ -192,12 +192,6 @@ const TIGHT_RADIUS: i32 = match option_env!("HK_TIGHT_RADIUS") {
 };
 #[no_mangle]
 pub static mut HK_RUNNER_DUST_EVENTS: u32 = 0;
-#[no_mangle]
-pub static mut HK_CLIMBER_X: i32 = 0;
-#[no_mangle]
-pub static mut HK_CLIMBER_Y: i32 = 0;
-#[no_mangle]
-pub static mut HK_CLIMBER_HP: i32 = 0;
 /// Runner presentation: audio through the resident Runner bank. Charge Dust is
 /// counted, not drawn (recorded omission); Destroy releases the actor's voice.
 fn runner_event(event: enemies::RunnerEvent) {
@@ -566,12 +560,6 @@ static mut PROPS_WORLD: props::World = props::World::new();
 static mut PICKUPS_WORLD: pickups::World = pickups::World::new();
 #[no_mangle]
 pub static mut HK_HAZARD_RESPAWNS: u32 = 0;
-#[no_mangle]
-pub static mut HK_CRAWLER_X: i32 = 0;
-#[no_mangle]
-pub static mut HK_CRAWLER_Y: i32 = 0;
-#[no_mangle]
-pub static mut HK_CRAWLER_HP: i32 = 0;
 #[no_mangle]
 pub static mut HK_ENEMY_HITS: u32 = 0;
 /// The damage of the last nail swing built (Fury of the Fallen included), Thorns of Agony's strikes, and the enemy hits
@@ -1711,21 +1699,6 @@ fn main() {
                     }
                     game.enemies.publish_walk_words(r.scene, game.player.x, game.player.y);
                     publish_walk_senses(&game);
-                    if let Some((x, y, hp)) = game.enemies.actor_state(0, 12546) {
-                        unsafe {
-                            HK_CRAWLER_X = x;
-                            HK_CRAWLER_Y = y;
-                            HK_CRAWLER_HP = hp as i32;
-                        }
-                    }
-                    // Crossroads_01 "Climber" (HealthManager level37:5145), for route telemetry.
-                    if let Some((x, y, hp)) = game.enemies.actor_state(2, 5145) {
-                        unsafe {
-                            HK_CLIMBER_X = x;
-                            HK_CLIMBER_Y = y;
-                            HK_CLIMBER_HP = hp as i32;
-                        }
-                    }
                     let mut cut = 0u32;
                     for (i, p) in world::region_grass(r).take(32).enumerate() {
                         if game.state.cut(p.state) {

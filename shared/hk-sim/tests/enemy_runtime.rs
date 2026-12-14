@@ -1137,6 +1137,35 @@ fn tick(
     )
 }
 #[test]
+fn walk_probes_keep_unloaded_values_and_match_cross_scene_lookups() {
+    const CLIMBER: hk_sim::ActorPlacement = hk_sim::ActorPlacement {
+        source_id: 5145,
+        x: 3 * ONE,
+        ..PLACEMENT
+    };
+    let mut w = enemies::EnemyWorld::new();
+    w.sync_region(&region());
+    w.sync_region(&world::Region {
+        scene: 2,
+        actors: &[(CLIMBER, &SPEC)],
+        ..region()
+    });
+    let expected = [w.actor_state(0, 12546).unwrap(), w.actor_state(2, 5145).unwrap()];
+    let read = || unsafe {
+        [
+            (enemies::HK_CRAWLER_X, enemies::HK_CRAWLER_Y, enemies::HK_CRAWLER_HP as i16),
+            (enemies::HK_CLIMBER_X, enemies::HK_CLIMBER_Y, enemies::HK_CLIMBER_HP as i16),
+        ]
+    };
+    w.publish_walk_words(2, 0, 0);
+    assert_eq!(read(), expected);
+    w.reset_scene(0);
+    w.reset_scene(2);
+    w.publish_walk_words(3, 0, 0);
+    assert_eq!(read(), expected);
+}
+
+#[test]
 fn grid_swap_keeps_position_and_dead_health_until_scene_reset() {
     let bytes = room();
     let room = hk_format::Room::parse(&bytes).unwrap();

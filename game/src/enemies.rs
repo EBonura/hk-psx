@@ -7827,6 +7827,18 @@ pub struct EnemyWorld {
     arena: Option<ArenaRuntime>,
 }
 const NO_PLACEMENT: u8 = u8::MAX;
+#[no_mangle]
+pub static mut HK_CRAWLER_X: i32 = 0;
+#[no_mangle]
+pub static mut HK_CRAWLER_Y: i32 = 0;
+#[no_mangle]
+pub static mut HK_CRAWLER_HP: i32 = 0;
+#[no_mangle]
+pub static mut HK_CLIMBER_X: i32 = 0;
+#[no_mangle]
+pub static mut HK_CLIMBER_Y: i32 = 0;
+#[no_mangle]
+pub static mut HK_CLIMBER_HP: i32 = 0;
 /// `HK_FK_DX` when the scene has no live False Knight.
 pub const FOE_NO_BOSS: i32 = i32::MAX;
 /// Where the False Knight stands from the Knight (Q16, `i32::MAX` with no live boss) and what he is doing
@@ -8292,7 +8304,8 @@ impl EnemyWorld {
             arena: None,
         }
     }
-    /// Compact read-only state for route validation/telemetry.
+    /// Also the reference lookup for the two route probes below.
+    #[cfg(test)]
     pub fn actor_state(&self, scene: usize, source_id: u32) -> Option<(i32, i32, i16)> {
         self.actors
             .iter()
@@ -8309,7 +8322,18 @@ impl EnemyWorld {
     pub fn publish_walk_words(&self, scene: usize, x: i32, y: i32) {
         let (mut boss_dx, mut boss_phase) = (FOE_NO_BOSS, 0);
         let mut corpse = [ACT_NONE, 0, 0];
+        // Share the actor walk with both route probes. As in actor_state,
+        // take the first matching slot even if dead or outside the current
+        // scene. Absent probes retain the last published values.
+        let (mut crawler, mut climber) = (None, None);
         for (slot, entry) in self.actors.iter().enumerate() {
+            if let Some(a) = entry {
+                match (a.scene, a.source_id) {
+                    (0, 12546) if crawler.is_none() => crawler = Some(a),
+                    (2, 5145) if climber.is_none() => climber = Some(a),
+                    _ => {}
+                }
+            }
             if let Some(body) = entry.as_ref().filter(|a| a.scene == scene).and_then(|a| a.corpse) {
                 let phase = match body.phase {
                     hk_sim::CorpsePhase::Air => 1,
@@ -8360,6 +8384,16 @@ impl EnemyWorld {
         }
         self.publish_walk_shots(scene, [x, y]);
         unsafe {
+            if let Some(a) = crawler {
+                HK_CRAWLER_X = a.x;
+                HK_CRAWLER_Y = a.y;
+                HK_CRAWLER_HP = i32::from(a.health.hp);
+            }
+            if let Some(a) = climber {
+                HK_CLIMBER_X = a.x;
+                HK_CLIMBER_Y = a.y;
+                HK_CLIMBER_HP = i32::from(a.health.hp);
+            }
             HK_FK_DX = boss_dx;
             HK_FK_PHASE = boss_phase;
             HK_CORPSE = corpse;
