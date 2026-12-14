@@ -25,7 +25,7 @@ wait 6
 wait until HK_WALK_READY == 1 timeout 300
 at 46.55 6.39
 guard 3
-leap 48.35 right 60 56.65 6.39 cross 24
+leap 48.35 right 60 56.65 6.39 cross 24 strike       # catch the Buzzer that closes after the guard, before take-off
 guard 3
 leap 56.75 right 33 61.31 9.39 cross 24
 leap 61.31 right 48 68.0 12.39 cross 24

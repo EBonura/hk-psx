@@ -1035,8 +1035,9 @@ fn definitions(text: &str) -> Result<String> {
 /// hop   X Y [lead F] [apex A]  jump to a platform at x X, knight height Y: across F (0.75) of the way while
 ///                            rising, up until Y clears (or knight height A, for a gap),
 ///                            steer to X, land
-/// leap  TX left|right N X Y [cross C]  walk to take-off x TX, jump with the direction held for N ticks in all
-///                            (24, or C, of them with the jump), land at x X, knight height Y
+/// leap  TX left|right N X Y [cross C] [strike]  walk to take-off x TX, optionally swinging during the run-up,
+///                            jump with the direction held for N ticks in all (24, or C, with the jump),
+///                            land at x X, knight height Y
 /// bash  [N]                  N rounds (6) of leaning on whatever is ahead and swinging at it: a breakable wall
 /// strike                     swing at a foe in reach on either side (nothing happens with none)
 /// snipe                      jump at a foe above the swing's reach and swing at the top (a ledge with room under it; not part of `guard`)
@@ -1235,10 +1236,14 @@ pub fn macros(text: &str) -> Result<String> {
                 at_y = Some(to_y);
             }
             ["leap", tx, dir, ticks, x, y, rest @ ..] => {
+                let (rest, swing) = match rest {
+                    [args @ .., "strike"] => (args, "+square"),
+                    _ => (rest, ""),
+                };
                 let cross = match rest {
                     [] => 24,
                     ["cross", c] => number(Some(c))? as u64,
-                    _ => return Err(located("leap TX left|right N X Y [cross C]".into())),
+                    _ => return Err(located("leap TX left|right N X Y [cross C] [strike]".into())),
                 };
                 let (take_x, to_x, to_y) = (number(Some(tx))?, number(Some(x))?, number(Some(y))?);
                 let held = match *dir {
@@ -1257,7 +1262,7 @@ pub fn macros(text: &str) -> Result<String> {
                     let op = if held == "left" { "le" } else { "ge" };
                     let _ = writeln!(
                         out,
-                        "hold {held} until x {op} {} timeout 200 # {label}: to the take-off",
+                        "hold {held}{swing} until x {op} {} timeout 200 # {label}: to the take-off",
                         units(early)
                     );
                 }
@@ -1706,6 +1711,18 @@ mod tests {
         let land = toml.find("value = 605553\nvalue_hi = 625213").expect("a landing band");
         let jump = toml.find("press = [\"right\", \"cross\"]").expect("a jump");
         assert!(land < jump, "{toml}");
+    }
+
+    #[test]
+    fn leap_strike_only_swings_on_the_run_up() {
+        let route = "name t\nat 46.55 6.39\nleap 48.35 right 60 56.65 6.39 cross 24";
+        let plain = compile_text(route).unwrap();
+        let swing = compile_text(&format!("{route} strike")).unwrap();
+        let run = swing.find("press = [\"right\", \"square\"]").unwrap();
+        let jump = swing.find("press = [\"right\", \"cross\"]").unwrap();
+        assert!(run < jump && swing[run..jump].contains("value = 3149005\n"));
+        assert_eq!(swing.matches("\"square\"").count(), 1);
+        assert!(!plain.contains("\"square\""));
     }
 
     #[test]
