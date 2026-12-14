@@ -15,7 +15,7 @@ pub static mut HK_DECOR_GROUPS: u32 = 0;
 /// Show one frame of every decor group of `view`, `ticks` (60 Hz) after its
 /// scene started. Runs after the view's visibility reset, beside props::apply.
 #[inline(never)]
-pub fn apply(view: usize, ticks: u32) {
+pub fn apply(view: usize, ticks: u32, drawn: bool) {
     let Ok(at) = VIEWS.binary_search_by_key(&(view as u16), |&(slot, _, _)| slot) else {
         return;
     };
@@ -23,6 +23,10 @@ pub fn apply(view: usize, ticks: u32) {
     for &(draw, draws, fps, wrap, loop_start, step, steps) in
         &GROUPS[first as usize..(first + count) as usize]
     {
+        // A single drawing can never hide a sibling, even on a multi-step clip.
+        if draws == 1 {
+            continue;
+        }
         let shown = STEPS[step as usize + frame(ticks, fps, wrap, loop_start, steps)] as usize;
         for k in 0..draws as usize {
             if k != shown {
@@ -30,7 +34,9 @@ pub fn apply(view: usize, ticks: u32) {
             }
         }
     }
-    unsafe { HK_DECOR_GROUPS = HK_DECOR_GROUPS.wrapping_add(count as u32) }
+    if drawn {
+        unsafe { HK_DECOR_GROUPS = HK_DECOR_GROUPS.wrapping_add(count as u32) }
+    }
 }
 
 /// The clip step at an age, as tk2d plays loop (0), loop section (1) and once

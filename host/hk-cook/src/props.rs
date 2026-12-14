@@ -1375,6 +1375,25 @@ fn cook(root: &Path, source: &Source, report: &J) -> Result<String> {
     ))
 }
 
+// The guest skips frame selection for a one-draw group. Every step must
+// resolve to a draw, so the only possible offset for such a group is zero.
+fn valid_decor_steps(draws: usize, sequence: &[i64]) -> bool {
+    (1..=255).contains(&draws)
+        && (1..=255).contains(&sequence.len())
+        && sequence.iter().all(|&i| (0..draws as i64).contains(&i))
+}
+
+#[test]
+fn decor_clips_resolve_every_step() {
+    assert!(valid_decor_steps(1, &[0, 0, 0]));
+    assert!(valid_decor_steps(2, &[1, 0, 1]));
+    assert!(!valid_decor_steps(0, &[0]));
+    assert!(!valid_decor_steps(1, &[]));
+    assert!(!valid_decor_steps(1, &[1]));
+    assert!(!valid_decor_steps(2, &[-1]));
+    assert!(!valid_decor_steps(2, &[0; 256]));
+}
+
 /// data/decor.rs: per view, the animated tk2d scenery host/cook.py cooked.
 fn generate_decor(root: &Path, report: &J) -> Result<String> {
     let (mut views, mut groups, mut steps) = (Vec::new(), Vec::new(), Vec::<i64>::new());
@@ -1396,8 +1415,8 @@ fn generate_decor(root: &Path, report: &J) -> Result<String> {
                 .as_array()
                 .ok_or("decor without draws")?
                 .iter()
-                .map(|v| v.as_i64().unwrap_or(0))
-                .collect();
+                .map(|v| v.as_i64().ok_or("invalid decor index"))
+                .collect::<std::result::Result<_, _>>()?;
             if draws
                 .iter()
                 .enumerate()
@@ -1412,9 +1431,11 @@ fn generate_decor(root: &Path, report: &J) -> Result<String> {
                 .as_array()
                 .ok_or("decor without sequence")?
                 .iter()
-                .map(|v| v.as_i64().unwrap_or(0))
-                .collect();
-            if draws.len() > 255 || draws[0] > 65535 || sequence.len() > 255 {
+                .map(|v| v.as_i64().ok_or("invalid decor index"))
+                .collect::<std::result::Result<_, _>>()?;
+            if !valid_decor_steps(draws.len(), &sequence)
+                || draws.iter().any(|&draw| !(0..=65535).contains(&draw))
+            {
                 return err(format!(
                     "decor {} does not fit the table",
                     jstr(g, "source")

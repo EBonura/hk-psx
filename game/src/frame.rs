@@ -293,6 +293,30 @@ fn raise_fk_dust() {
 }
 #[cfg(test)]
 fn raise_fk_dust() {}
+/// Bind the same ordered set of draw changes for the spare-time prefix and
+/// the actual frame. The prefix key includes visibility, gain and opacity,
+/// including which draw was touched first. Only drawn frames count for stats.
+#[inline(never)]
+pub(super) fn apply_view(game: &mut Game, view: &world::Region, drawn: bool) {
+    game.state.apply(view);
+    apply_reveal_masks(&game.reveals, view);
+    geo_render::apply(game.geo, &mut game.state, game.region_id, game.view);
+    lifeblood::apply(game.life, &mut game.state, game.region_id, game.view);
+    props::apply(game.view);
+    lift::hide(game.view);
+    crate::scene_triggers::apply_glows(game.view);
+    pickups::apply(game.view);
+    decor::apply(game.view, game.scene_ticks, drawn);
+    great_door::apply(&game.door, &mut game.state, game.region_id);
+    // After the Lifeblood refresh, which is what clears the exclusion list, and
+    // beside the door's for the same reason. A gate that lifts inside a
+    // simulation tick reaches the terrain on the next frame's rebuild, which is
+    // two seconds after the boss dies with nothing standing in the doorway.
+    battle_gates::apply(&mut game.state, game.region_id, game.view);
+    blocker_terrain::apply(&mut game.state, game.region_id);
+    lift::apply(&mut game.state, game.region_id);
+}
+
 pub fn render(
     game: &mut Game,
     r: &world::Region,
@@ -308,23 +332,7 @@ pub fn render(
     // NPC was read (game/src/stag.rs).
     let npc = npc.filter(|n| !crate::stag::gone(r.scene, n.source_id));
     let other_npc = other_npc.filter(|(n, _)| !crate::stag::gone(r.scene, n.source_id));
-    game.state.apply(view);
-    apply_reveal_masks(&game.reveals, view);
-    geo_render::apply(game.geo, &mut game.state, game.region_id, game.view);
-    lifeblood::apply(game.life, &mut game.state, game.region_id, game.view);
-    props::apply(game.view);
-    lift::hide(game.view);
-    crate::scene_triggers::apply_glows(game.view);
-    pickups::apply(game.view);
-    decor::apply(game.view, game.scene_ticks);
-    great_door::apply(&game.door, &mut game.state, game.region_id);
-    // After the Lifeblood refresh, which is what clears the exclusion list, and
-    // beside the door's for the same reason. A gate that lifts inside a
-    // simulation tick reaches the terrain on the next frame's rebuild, which is
-    // two seconds after the boss dies with nothing standing in the doorway.
-    battle_gates::apply(&mut game.state, game.region_id, game.view);
-    blocker_terrain::apply(&mut game.state, game.region_id);
-    lift::apply(&mut game.state, game.region_id);
+    apply_view(game, view, true);
     // Build and start kicking the back pass now, before the actors, the
     // working set and its uploads below, so the GPU starts drawing while the
     // CPU does that work. Only where nothing bound below can change one of its

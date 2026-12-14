@@ -1771,20 +1771,7 @@ fn main() {
                     && psx_rt::present::is_flip_pending()
                 {
                     coverage_clock = sim_clock;
-                    game.state.apply(&rv);
-                    apply_reveal_masks(&game.reveals, &rv);
-                    geo_render::apply(game.geo, &mut game.state, game.region_id, game.view);
-                    lifeblood::apply(game.life, &mut game.state, game.region_id, game.view);
-                    // The same bindings, in the same order, as frame::render: a
-                    // view with a prop or pickup otherwise snapshots a different
-                    // set of hidden draws here and its prefix can never match.
-                    props::apply(game.view);
-                    lift::hide(game.view);
-                    pickups::apply(game.view);
-                    great_door::apply(&game.door, &mut game.state, game.region_id);
-                    battle_gates::apply(&mut game.state, game.region_id, game.view);
-                    blocker_terrain::apply(&mut game.state, game.region_id);
-                    lift::apply(&mut game.state, game.region_id);
+                    frame::apply_view(&mut game, &rv, false);
                     let next_camera = game.camera.position();
                     // begin_deferred_swap already selected the future draw side.
                     // No draw-target writes, uploads or GPU kicks occur here.
