@@ -462,6 +462,12 @@ pub fn npc_motion() -> Option<(i32, i32)> {
     unsafe { CONVO.approach.map(|walk| (walk.direction(), walk.facing())) }
 }
 
+pub fn approach_pose() -> Option<(usize, u32)> {
+    let (turn, age) = unsafe { CONVO.approach? }.pose();
+    let clip = if turn { crate::ability_art::TURN } else { crate::ability_art::WALK };
+    crate::ability_art::ready(clip).then_some((clip, age))
+}
+
 /// One tick of the NPC panel. `in_range` is the cooked NPC whose talk trigger
 /// the hero body is inside; the state machine is npc_state.rs. `body` is the
 /// hero body (left, bottom, right, top; Q16), for Cornifer's `Encounter Range`.

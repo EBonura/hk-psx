@@ -56,6 +56,7 @@ EFFECT_CLIPS = (('Focus Effect', 'Lines Anim', 6629), ('Focus Effect End', 'Line
 # `LookUpEnd` / `LookDownEnd` before Idle). Appended last so no earlier clip index moves. The two
 # look clips loop from frame 1 (tk2d loopStart), the two ends play once.
 LOOK_CLIPS = ('LookUp', 'LookDown', 'LookUpEnd', 'LookDownEnd')
+APPROACH_CLIPS = ('Walk', 'Turn')
 # The crouch of a hard landing (HeroAnimationController.UpdateAnimation: `HardLand` while the actor
 # state is hard_landing). Ten frames of five sprites at 12.5 fps, played once: 0.8 s, which is
 # HeroController.HARD_LANDING_TIME to the frame. Appended after the look clips so no index moves.
@@ -162,7 +163,9 @@ STREAM_PACKS = (('art_death', 'data/art-death.hk', ('Death',)),
                 ('art_thorns', 'data/art-thorns.hk', THORN_CLIPS),
                 ('art_womb', 'data/art-womb.hk', (WOMB_CLIP,)),
                 ('art_late', 'data/art-late.hk', ('DN Start', 'DN Charge', 'DN Slash Antic', 'DN Slash',
-                                                  'SD Charge Ground', 'SD Wall Charge', 'SD Dash', 'SD Hit Wall')))
+                                                  'SD Charge Ground', 'SD Wall Charge', 'SD Dash', 'SD Hit Wall')),
+                # A room package, loaded only in scenes with conversation rows.
+                ('art_approach', 'data/art-approach.hk', APPROACH_CLIPS))
 # One streamed frame's record at the head of its pack: offset into the pack's coded texels (u32), width and
 # height (u16), palette (u32) and the four bounds (i32, Q16): the guest's `Frame` field for field.
 STREAM_RECORD = '<IHHIiiii'
@@ -794,13 +797,24 @@ def cook():
         sprite({'m_FileID': file_id, 'm_PathID': path_id}, sprite_id)
     clips.append(dict(name=WOMB_CLIP, start=start, count=len(womb_sprites), fps=12, wrap=0, loop=0))
 
+    # Append after every carried pack so existing clip and frame ids remain stable.
+    for name, timing in zip(APPROACH_CLIPS, ((7, 10, 0), (2, 20, 2))):
+        clip = by_name[name]
+        if (len(clip['frames']), clip['fps'], clip['wrapMode']) != timing:
+            raise ValueError(f'{name} changed, check the npc_control movement and turn timing')
+        start = len(images)
+        for frame in clip['frames']:
+            sprite(frame['spriteCollection'], frame['spriteId'])
+        clips.append(dict(name=name, start=start, count=len(clip['frames']),
+                          fps=int(clip['fps']), wrap=clip['wrapMode'], loop=int(clip.get('loopStart', 0))))
+
     # One CLUT per group of clips that fits a single 256x256 quantizer sheet, so
     # every frame of one animation keeps one palette.
     effect_names = {name for name, _, _ in EFFECT_CLIPS} | {'Soul Burst', 'Heal Flash'} | {name for name, _, _, _ in EFFECT_LIBRARY_CLIPS}
     groups, current = [], []
     corpse_names = {name for name, _, _ in CORPSE_CLIPS}
     for clip in clips:
-        if clip['name'] in effect_names or clip['name'] in fx_names or clip['name'] in SPELL_CLIPS + THORN_CLIPS + (WOMB_CLIP, HIT_CRACK, HIT_GLOW) or clip['name'] in corpse_names:
+        if clip['name'] in effect_names or clip['name'] in fx_names or clip['name'] in SPELL_CLIPS + THORN_CLIPS + APPROACH_CLIPS + (WOMB_CLIP, HIT_CRACK, HIT_GLOW) or clip['name'] in corpse_names:
             continue
         indices = list(range(clip['start'], clip['start'] + clip['count']))
         if shelf([images[i].size for i in current + indices]) is None:
@@ -948,7 +962,7 @@ def cook():
     # `quantize_alpha_coverage` decides it, then the nearest colour of that class in the palette.
     anchor = by_clip[SPELL_PALETTE_CLIP]['start']
     spell_clut = next(k for k, group in enumerate(groups) if anchor in group)
-    for name in SPELL_CLIPS + THORN_CLIPS + (WOMB_CLIP,):
+    for name in SPELL_CLIPS + THORN_CLIPS + (WOMB_CLIP,) + APPROACH_CLIPS:
         clip = by_clip[name]
         for i in range(clip['start'], clip['start'] + clip.get('parts', clip['count'])):
             image = images[i]

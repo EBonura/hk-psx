@@ -89,6 +89,14 @@ class DebrisInventoryTest(unittest.TestCase):
 
 
 class SceneTableTest(unittest.TestCase):
+    def test_approach_art_only_in_dialogue_rooms_including_runtime_speakers(self):
+        packed = {'scenes': [{'scene_id': sid} for sid in (65, 3, 1)]}
+        table = cm.scene_table(packed, '', npc_lines=[{'scene': 1}, {'scene': 65}, {'scene': 1}])
+        art = cm.all_names().index('art_approach')
+        self.assertEqual([table.get(i, []).count(art) for i in range(3)], [1, 0, 1])
+        self.assertNotIn('art_approach', cm.CARRIED)
+        self.assertEqual([i for kind, i, ids in cm.package_chunks(table) if kind == 'art' and art in ids], [0, 2])
+
     REGIONS = ('static SCENE_ACTORS_7: &[hk_sim::ActorSpec] = &[hk_sim::ActorSpec {controller:hk_sim::ActorController::FalseKnight {x:1}}];\n'
                'static SCENE_ACTORS_9: &[hk_sim::ActorSpec] = &[hk_sim::ActorSpec {controller:hk_sim::ActorController::Runner {x:1}},'
                'hk_sim::ActorSpec {controller:hk_sim::ActorController::HuskGuard {x:1}},hk_sim::ActorSpec {controller:hk_sim::ActorController::ZombieShield {x:1}}];\n')
@@ -172,6 +180,7 @@ class PropsArtTest(unittest.TestCase):
         self.assertEqual(sum(len(b) for b in blobs.values()), len(self.hk) - palettes)
         self.assertIn('pub const PART_ART:', rust)
         self.assertEqual(set(blobs), set(cm.DATA_MODULES))
+        self.assertEqual(blobs['art_approach'], b'')
 
     def test_rooms_that_place_props_carry_their_art(self):
         scenes = cm.props_scenes(self.rs)

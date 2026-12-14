@@ -25,7 +25,7 @@ static DATA: &[u8] = include_bytes!(concat!(
 /// and Howling Wraiths' art, Thorns of Agony's counter, Glowing Womb's hatchlings, then the Dream
 /// Nail's and the Crystal Heart's poses. The movement abilities' poses lead `art_fx`.
 #[cfg(not(test))]
-const STREAMS: [usize; 8] = [
+const STREAMS: [usize; 9] = [
     crate::modules::ART_DEATH,
     crate::modules::ART_WAKE,
     crate::modules::ART_FX,
@@ -34,6 +34,7 @@ const STREAMS: [usize; 8] = [
     crate::modules::ART_THORNS,
     crate::modules::ART_WOMB,
     crate::modules::ART_LATE,
+    crate::modules::ART_APPROACH,
 ];
 /// Bytes of one streamed frame record at the head of a pack: the guest `Frame` field for field
 /// (offset u32, width and height u16, palette u32, four bounds i32).
@@ -128,7 +129,10 @@ pub const THORN_ATTACK: usize = 53;
 /// Glowing Womb's hatchling (the `art_womb` pack): every distinct sprite of its clips once, which `WOMB_CLIPS` and
 /// `WOMB_SEQUENCE` play (game/src/womb.rs).
 pub const KNIGHT_HATCHLING: usize = 54;
-const _: () = assert!(ABILITY_CLIPS.len() == KNIGHT_HATCHLING + 1 && STREAM_PACKS.len() == 8);
+/// npc_control carries these frames with the speaking room, including the rescue prefab.
+pub const WALK: usize = 55;
+pub const TURN: usize = 56;
+const _: () = assert!(ABILITY_CLIPS.len() == TURN + 1 && STREAM_PACKS.len() == 9);
 
 /// Above every Shade key, which are themselves above every room texture table.
 pub const KEY_BASE: u16 = crate::shade::KEY_BASE + crate::shade::SHADE_FRAMES.len() as u16;
@@ -208,6 +212,7 @@ fn pack(k: usize) -> Option<&'static [u8]> {
             &include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/art-thorns.hk"))[..],
             &include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/art-womb.hk"))[..],
             &include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/art-late.hk"))[..],
+            &include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/art-approach.hk"))[..],
         ]
         .get(k)
         .copied()
@@ -271,6 +276,26 @@ pub fn texel_bytes(index: usize) -> Option<usize> {
 fn coded(index: usize) -> Option<&'static [u8]> {
     let (frame, base) = locate(index)?;
     Some(&base[frame.offset..])
+}
+
+#[test]
+fn approach_frames_fit_the_slot_and_turn_once_after_a_looping_walk() {
+    assert_eq!((clip_ticks(WALK), clip_ticks(TURN)), (42, 6));
+    let first = frame_index(WALK, 0);
+    for age in 0..=42 {
+        assert_eq!(frame_index(WALK, age), first + (age as usize / 6) % 7);
+    }
+    for age in 0..=6 {
+        assert_eq!(frame_index(TURN, age), first + 7 + (age as usize / 3).min(1));
+    }
+    for index in first..first + 9 {
+        let (w, h) = size(index).unwrap();
+        assert!((1..=64).contains(&w) && (1..=64).contains(&h));
+        let len = texel_bytes(index).unwrap();
+        let mut words = 0;
+        crate::unpack::decode_words(coded(index).unwrap(), len, |_| words += 1);
+        assert_eq!(words, len.div_ceil(4));
+    }
 }
 #[cfg(not(test))]
 mod presentation {

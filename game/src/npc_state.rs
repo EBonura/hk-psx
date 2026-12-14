@@ -184,6 +184,14 @@ impl Approach {
         if self.remaining == 0 { 0 } else { i32::from(self.side) }
     }
 
+    pub fn pose(self) -> (bool, u32) {
+        if self.remaining == 0 {
+            (true, u32::from(TURN_TICKS - self.turn))
+        } else {
+            (false, u32::from(MOVE_TIMEOUT - self.remaining))
+        }
+    }
+
     pub fn facing(self) -> i32 {
         if self.remaining == 0 { -i32::from(self.side) } else { i32::from(self.side) }
     }
@@ -506,8 +514,10 @@ mod tests {
             let walk = convo.approach.unwrap();
             if x > 8 * unit {
                 assert_eq!((walk.direction(), walk.facing()), (-1, -1));
+                assert_eq!(walk.pose(), (false, ticks));
             } else {
                 assert_eq!((walk.direction(), walk.facing()), (0, 1));
+                assert_eq!(walk.pose(), (true, ticks - 31));
             }
             x += walk.direction() * WALK_SPEED / 60;
             ticks += 1;
@@ -533,6 +543,7 @@ mod tests {
         assert!(Approach::start(0, -3, 1, 0, 2, 0).is_none());
         let away = Approach::start(0, -3, -1, 0, 2, 0).unwrap();
         assert_eq!((away.direction(), away.facing()), (0, 1));
+        assert_eq!(away.pose(), (true, 0));
         assert_eq!(Approach::start(0, -3, 1, 0, 2, 1).unwrap().direction(), 1);
     }
 

@@ -285,7 +285,7 @@ def npc_sources(scene_name, sc, activation):
         animator = _component(sc, art, 'tk2dSpriteAnimator')
         gates = _gates(sc, gid)
         limitations = [f'{" / ".join(dict.fromkeys(binding))} only: the other clips, the '
-                       'prompt marker art, the dedicated Knight Walk and Turn clips and the name plate '
+                       'prompt marker art and the name plate '
                        'are not cooked']
         if binding[1] == binding[2]:
             limitations.append('one talk clip for both sides: the source mirrors the NPC '

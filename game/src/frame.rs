@@ -356,7 +356,9 @@ pub fn render(
         (None, Some(parts))
     } else {
         (
-            ability_pose(&game.player, &game.dream, &game.cast).or_else(|| game.look.pose()),
+            ability_pose(&game.player, &game.dream, &game.cast)
+                .or_else(dialogue::approach_pose)
+                .or_else(|| game.look.pose()),
             None,
         )
     };

@@ -319,7 +319,7 @@ import enemy_family
 import json
 # `art_fsm_state` is the room's state block for family actors (zeroed bytes, `FSM_STATE_BYTES` of data/regions.rs): each placement's
 # tree memory sits at the offset the cook gave it, and only the rooms that place a family actor carry it.
-DATA_MODULES = ('art_grub', 'art_stalactite', 'art_goam') + (('art_hornet',) if HORNET else ()) + ('art_fsm_state',) + tuple(actor_bank.packages())
+DATA_MODULES = ('art_grub', 'art_stalactite', 'art_goam') + (('art_hornet',) if HORNET else ()) + ('art_fsm_state',) + tuple(actor_bank.packages()) + ('art_approach',)
 # Carried data: packages no room's static table needs, which gameplay asks for
 # at run time with `modules::carry` (the Shade's art follows the scene the
 # Knight died in). Each ships in its own chunk, in the disc's last group, and
@@ -583,11 +583,16 @@ def carried_blobs(root):
     return {name: (Path(root) / path).read_bytes() for name, path in CARRIED.items()}
 
 
-def scene_table(packed, regions_rs, props_rs=None, debris=()):
+def scene_table(packed, regions_rs, props_rs=None, debris=(), npc_lines=None):
     """Manifest index -> sorted module ids its rooms need (code and art)."""
     index = {r['scene_id']: i for i, r in enumerate(packed['scenes'])}
     names = all_names()
     need = scene_modules(regions_rs, debris)
+    # Include runtime speakers such as Zote. Their scene is in the dialogue
+    # table even though they have no placement in the room's NPC bank.
+    if npc_lines is not None:
+        for row in npc_lines:
+            need.setdefault(row['scene'], set()).add('art_approach')
     if props_rs is not None:
         for sid, arts in props_scenes(props_rs).items():
             need.setdefault(sid, set()).update(arts)
