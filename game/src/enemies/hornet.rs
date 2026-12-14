@@ -495,10 +495,9 @@ pub fn draw(_draws: &mut Draws, room: &Room, camera: (i32, i32)) {
             let frame = if e.frame >= 0 { (e.frame as usize).min(c.count as usize - 1) } else { c.frame(e.clip_from as u32) };
             let sprite = bank.sprite(bank.seq_sprite(c.first as usize + frame));
             let (pos, scale, rot) = (x.pos, x.scale, x.rot);
-            let authored = (sx, sy);
             let ratio = (
-                if authored.0 != 0 { hk_sim::fixed::mul_div_floor(scale[0].unsigned_abs(), crate::ONE as u32, authored.0 as u32) as i32 } else { crate::ONE },
-                if authored.1 != 0 { hk_sim::fixed::mul_div_floor(scale[1].unsigned_abs(), crate::ONE as u32, authored.1 as u32) as i32 } else { crate::ONE },
+                hk_sim::fixed::sprite_scale(scale[0], sx),
+                hk_sim::fixed::sprite_scale(scale[1], sy),
             );
             // The art faces left at scale +1: a mirrored object takes the other facing.
             let facing = if scale[0] < 0 { 1 } else { -1 };

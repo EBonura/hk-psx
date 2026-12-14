@@ -61,6 +61,34 @@ pub fn mul_div_floor(a: u32, b: u32, d: u32) -> u32 {
     psx_math::WideU::mul(a, b).div_rem_u32(d).0.low()
 }
 
+/// Unsigned sprite magnification in Q16. Facing is applied at projection.
+/// Most Hornet sprites were cooked at unit scale, so the factor of ONE
+/// cancels exactly even when the animation changes the sprite's size.
+#[inline(always)]
+pub fn sprite_scale(scale: i32, authored: i32) -> i32 {
+    let magnitude = scale.unsigned_abs();
+    match authored {
+        crate::ONE => magnitude as i32,
+        0 => crate::ONE,
+        _ => mul_div_floor(magnitude, crate::ONE as u32, authored as u32) as i32,
+    }
+}
+
+#[test]
+fn mirrored_sprite_scales_match_the_wide_quotient() {
+    use crate::ONE;
+    for authored in [0, 1, ONE - 1, ONE, ONE + 1, 68_813, 90_761, 152_314, i32::MAX] {
+        for scale in [i32::MIN, -ONE - 1, -ONE, -1, 0, 1, ONE - 1, ONE, ONE + 1, i32::MAX] {
+            let expected = if authored == 0 {
+                ONE
+            } else {
+                mul_div_floor(scale.unsigned_abs(), ONE as u32, authored as u32) as i32
+            };
+            assert_eq!(sprite_scale(scale, authored), expected, "{scale}/{authored}");
+        }
+    }
+}
+
 /// The sign (-1, 0 or 1) of [`cross`]: what the segment and polygon tests compare against zero.
 #[inline(always)]
 pub fn cross_sign(a: [i32; 2], b: [i32; 2], p: [i32; 2]) -> i32 {
