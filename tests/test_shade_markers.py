@@ -1,0 +1,47 @@
+"""Check exceptional Shade marker records against the installed Windows game."""
+import os
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / 'host'), str(ROOT / 'tools')]
+HKD = os.environ.get('HKD')
+
+
+@unittest.skipUnless(HKD and Path(HKD, 'hollow_knight_Data').is_dir(), 'needs the install (HKD)')
+class MarkerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from shops import Catalog
+        from source import Source
+        cls.source = Source(Path(HKD, 'hollow_knight_Data'))
+        cls.files = Catalog(cls.source).files
+
+    def markers(self, name):
+        from regions import shade_markers
+        from scene import Scene
+        return shade_markers(Scene(self.source, self.files[name]))
+
+    def test_cloak_gate(self):
+        rows = self.markers('Fungus1_04')
+        self.assertEqual([(m['source'], m['requires_dash']) for m in rows],
+                         [('level132:1222', True), ('level132:1328', False)])
+
+    def test_shaman_offset_in_tail(self):
+        from world_metadata import shade_records
+        rows = self.markers('Crossroads_ShamanTemple')
+        header, tail = shade_records(rows)
+        self.assertEqual(rows[header[2] - 1]['source'], 'level76:788')
+        self.assertEqual(len(tail), 10)
+        self.assertEqual(tail[-1], (4 << 16, 10 << 16))
+
+    def test_lake(self):
+        rows = self.markers('Fungus1_26')
+        self.assertEqual([(m['source'], m['special']) for m in rows], [('level154:771', 1)])
+
+    def test_kings_pass(self):
+        rows = self.markers('Tutorial_01')
+        self.assertEqual(len(rows), 10)
+        self.assertAlmostEqual(rows[0]['position'][0], 143.55, places=4)
+        self.assertAlmostEqual(rows[0]['position'][1], 14.01, places=4)

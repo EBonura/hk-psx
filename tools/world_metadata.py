@@ -127,6 +127,14 @@ def secret_rows(row):
             or any(entry.get("draw") is not None for entry in record.get("moving_draws", []))]
 
 
+def check_shade_report(report):
+    """A fresh cook records an explicit empty list in scenes without markers."""
+    if report.get('format') == 'HKREGIONS01':
+        for scene in report['scenes']:
+            if not isinstance(scene.get('shade_markers'), list):
+                raise ValueError(f"scene {scene['scene_id']} lacks Shade markers, recook regions")
+
+
 def shade_records(markers):
     """Four Q16 pairs fit the header padding. Additional pairs end the point section."""
     fields = bytearray(36)
@@ -748,6 +756,7 @@ def main():
     parser.add_argument("--scene", type=int, action="append")
     args = parser.parse_args()
     report = json.loads(args.regions.read_text())
+    check_shade_report(report)
     wanted = set(args.scene) if args.scene is not None else {s["scene_id"] for s in report["scenes"]}
     args.output_root.mkdir(parents=True, exist_ok=True)
     result = {"format": MAGIC.decode(), "source_regions_sha256": hashlib.sha256(args.regions.read_bytes()).hexdigest(), "banks": []}

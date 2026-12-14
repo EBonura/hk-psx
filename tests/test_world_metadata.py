@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from world_metadata import encode_scene
+from world_metadata import check_shade_report, encode_scene
 
 
 class WorldMetadataTests(unittest.TestCase):
@@ -25,6 +25,13 @@ class WorldMetadataTests(unittest.TestCase):
         self.assertEqual(section[2], 76)
         object_section = struct.unpack_from("<3I", payload, 76)
         self.assertEqual(struct.unpack_from("<i", payload, object_section[0] + 12)[0], 0)
+
+    def test_stale_regions_require_a_recook_but_marker_free_rooms_are_valid(self):
+        report = dict(format='HKREGIONS01', scenes=[dict(scene_id=1, shade_markers=[]), dict(scene_id=2)])
+        with self.assertRaisesRegex(ValueError, 'scene 2 lacks Shade markers'):
+            check_shade_report(report)
+        report['scenes'][1]['shade_markers'] = []
+        check_shade_report(report)
 
     def test_shade_markers_share_the_header_then_extend_only_the_point_tail(self):
         scene = {"scene_id": 1, "scene_name": "Test", "file": "level7"}

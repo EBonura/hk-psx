@@ -565,6 +565,8 @@ def pack_scenes(metadata=ROOT/'data/regions.json',output_dir=ROOT/'data/scenes',
     metadata=Path(metadata);output_dir=Path(output_dir);report_path=Path(report_path);manifest_path=Path(manifest_path)
     source=metadata.read_bytes();meta=json.loads(source)
     if not meta.get('complete')or meta.get('pending_regions'):raise ValueError('Source region cook is incomplete')
+    from world_metadata import check_shade_report
+    check_shade_report(meta)
     from world import generate
     if generate_world:generate(meta)
     entries=[];bodies={}
