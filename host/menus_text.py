@@ -80,6 +80,7 @@ ITEMS = [
 PANES = ('PANE_INVENTORY', 'PANE_CHARMS', 'PANE_JOURNAL', 'PANE_MAP')
 # Scene name -> the `Area Event` its NPC's conversation raises (MS-14).
 NPC_TITLES = {
+    'Fungus1_20_v02': 'ZOTE',  # sharedassets148.assets:195 Buzzer 1 B and Buzzer 2
     'Town': 'ELDERBUG', 'Room_shop': 'SLY', 'Room_ruinhouse': 'SLY', 'Room_mapper': 'ISELDA',
     'Room_Charm_Shop': 'CHARM_SLUG', 'Crossroads_ShamanTemple': 'SHAMAN', 'Fungus1_08': 'HUNTER',
     'Crossroads_47': 'STAG', 'Fungus1_16_alt': 'STAG', 'Room_Town_Stag_Station': 'STAG',

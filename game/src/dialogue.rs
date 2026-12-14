@@ -390,6 +390,16 @@ pub fn npc_speaking() -> Option<u32> {
         .or_else(crate::salubra::speaking)
         .or_else(crate::hunter::speaking)
 }
+/// Buzzer 1 speaks before Zote introduces himself. Only Buzzer 1 B (the second page)
+/// and Buzzer 2 raise his title. The speaker is active throughout, including the first page.
+pub fn npc_title_visible() -> bool {
+    match npc_speaking() {
+        None => false,
+        Some(ZOTE_SOURCE) => unsafe { matches!(ZOTE, None) || CONVO.entry != 0 || CONVO.page != 0 },
+        Some(_) => true,
+    }
+}
+
 // Zote's prefab is spawned by the King's death sequence at the actual landing position.
 // Only his conversation cursor survives leaving the scene. The trigger and Prompt Marker
 // are local to the prefab, unlike the world coordinates of every placed NPC.

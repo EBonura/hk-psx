@@ -1036,7 +1036,7 @@ pub fn interact(
     // The NPC title follows whoever is speaking (title_card.rs `npc_tick`).
     title_card::npc_tick(
         r.scene,
-        dialogue::npc_speaking().is_some()
+        dialogue::npc_title_visible()
             || crate::stag::open()
             || crate::shaman::open()
             || game.shop_screen.talk.is_some(),

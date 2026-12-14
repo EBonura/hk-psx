@@ -40,15 +40,19 @@ walk 47.83
 press up rest 10
 check waiting HK_NPC_SOURCE == 0 ; HK_NPC_OPENED == 0
 wait 230
+# Scene bank event counters 214..216 are Stand, Buzzer 1 and Buzzer 2 (four bytes per counter).
+check get-up expr u32(HK_SCENE_SFX + 856) == 1
 # The first talk writes zote=2 on entry. Buzzer 1 B is its second page; Buzzer 2 repeats thereafter.
 press up rest 20
-check zote-first HK_NPC_SOURCE == 35 ; HK_NPC_CONVERSATION == 1 ; HK_NPC_PAGE == 0
+check zote-first HK_NPC_SOURCE == 35 ; HK_NPC_CONVERSATION == 1 ; HK_NPC_PAGE == 0 ; HK_NPC_TITLE == 0
+check first-voice expr u32(HK_SCENE_SFX + 860) == 1 && u32(HK_SCENE_SFX + 864) == 0
 press cross rest 30
-check zote-intro HK_NPC_SOURCE == 35 ; HK_NPC_PAGE == 1
+check zote-intro HK_NPC_SOURCE == 35 ; HK_NPC_PAGE == 1 ; HK_NPC_TITLE == 66
 press cross rest 30
-check zote-close HK_NPC_SOURCE == 0
+check zote-close HK_NPC_SOURCE == 0 ; HK_NPC_TITLE == 0
 press up rest 20
-check zote-repeat HK_NPC_SOURCE == 35 ; HK_NPC_CONVERSATION == 2 ; HK_NPC_PAGE == 0 ; HK_NPC_OPENED == 2
+check zote-repeat HK_NPC_SOURCE == 35 ; HK_NPC_CONVERSATION == 2 ; HK_NPC_PAGE == 0 ; HK_NPC_OPENED == 2 ; HK_NPC_TITLE == 66
+check repeat-voice expr u32(HK_SCENE_SFX + 860) == 1 && u32(HK_SCENE_SFX + 864) == 1
 press cross rest 30
 press cross rest 30
-check rescued HK_NPC_SOURCE == 0 ; HK_VK_RESCUED == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+check rescued HK_NPC_SOURCE == 0 ; HK_NPC_TITLE == 0 ; HK_VK_RESCUED == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0

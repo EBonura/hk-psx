@@ -671,6 +671,7 @@ mod scene_sfx {
     pub const VK_GUSHING: u8 = 76;
     pub const ZOTE_LAND: u8 = 77;
     pub const ZOTE_BATTLE_WOUND_02: u8 = 78;
+    pub const ZOTE_GET_UP: u8 = 214;
     pub const ZOMBIE_GUARD_AWAKE: u8 = 31;
     pub const ZOMBIE_GUARD_CLUB_PREPARE: u8 = 32;
     pub const ZOMBIE_GUARD_CLUB_PREPARE_2: u8 = 33;

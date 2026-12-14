@@ -199,6 +199,9 @@ fn tick_followers(actor: &Actor, k: &mut King, count: usize, edge: &impl Fn(usiz
     } else if k.zote_state == ZOTE_LANDED {
         k.zote_tick = k.zote_tick.saturating_add(1);
         if k.controller.dead() {
+            if k.zote_tick == vk::ZOTE_STAND {
+                crate::scene_sfx::play(crate::scene_sfx::ZOTE_GET_UP);
+            }
             if k.zote_tick == vk::ZOTE_CONVO {
                 #[cfg(not(test))]
                 crate::dialogue::seat_zote(Some(k.zote));

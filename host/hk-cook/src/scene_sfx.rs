@@ -2564,6 +2564,39 @@ pub const EVENTS: &[Event] = &[
         206,
         None,
     ),
+    // Zote's Stand (sharedassets148.assets:190) and Conversation Control (:195, Buzzer 1 and
+    // Buzzer 2). Late rows after this room's existing clips, in playback order. Append the ids
+    // so no earlier scene's route counters move. Keep the full tails through the rate allocator.
+    ev(
+        "zote_get_up",
+        "sharedassets148.assets",
+        11,
+        "zote_get_up",
+        5512,
+        &["scene", "Fungus1_20_v02"],
+        124,
+        None,
+    ),
+    ev(
+        "zote_02",
+        "sharedassets7.assets",
+        96,
+        "Zote_02",
+        5512,
+        &["scene", "Fungus1_20_v02"],
+        125,
+        None,
+    ),
+    ev(
+        "zote_01",
+        "sharedassets7.assets",
+        102,
+        "Zote_01",
+        5512,
+        &["scene", "Fungus1_20_v02"],
+        126,
+        None,
+    ),
 ];
 
 /// Gruz Mother's and Hornet's arena gates sound like every other arena's. The Husk Guard of Crossroads_21 plays the

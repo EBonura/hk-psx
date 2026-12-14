@@ -239,7 +239,7 @@ def recognize(sc, actor):
             'The hurt box is the box tk2d writes from the frame showing; the body is the serialized box.',
             'A Buzzer Summon\'s descent and fade-in are not drawn: its fly appears where the tween ends, a second'
             ' later, the second spawner of a summon one tick after the first.',
-            'Zote speaks at his landing position; the scripted walk into place, voice and title are not presented.',
+            'Zote speaks at his landing position; the scripted walk into place is not presented.',
             'Random draws (Accel, Chooser, WaitRandom, the spawner roll) are a per-actor deterministic sample.'],
     }
 
