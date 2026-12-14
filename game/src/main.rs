@@ -1324,7 +1324,7 @@ fn main() {
         game.geo.restore_wallet(s.geo, geo::GEO_PARAMS);
         game.door.restore(s.door_hits);
         game.shade.restore(s.shade);
-        game.shade.carry(None);
+        let _ = game.shade.carry(None);
     } else if world::scene_of(NEW_GAME_ENTRY.2) == 0 && !menu::skip_drop() {
         // A new game enters King's Pass the way the source does: `GameManager.OnWillActivateFirstLevel`
         // sets the entry gate to `top1` (Tutorial_01, (34.5, 93.5)) and the Knight drops down the
@@ -1775,10 +1775,10 @@ fn main() {
             frame = frame.wrapping_add(1);
             // Install the approached room's code from its prefetched chunk,
             // a slice per frame (modules.rs).
-            game.shade.carry(Some(r.scene));
+            let shade_scene = game.shade.carry(Some(r.scene));
             game.carry_streamed_art(r.scene);
             // Into the scene a gate leads to as soon as the Knight has chosen it, so the gate reads it.
-            game.carry_ability_art(target.map_or(r.scene, world::scene_of));
+            game.carry_ability_art(target.map_or(r.scene, world::scene_of), shade_scene);
             modules::service();
             // A room whose stream is read after its gate checks it a slice per frame (disc.rs `tail_service`).
             disc::tail_service(4096);

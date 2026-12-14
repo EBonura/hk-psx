@@ -208,31 +208,31 @@ impl World {
     pub fn restore(&mut self, record: Record) {
         self.record = record;
         self.live = None;
+        self.ball = None;
+        self.ring = None;
         self.publish();
     }
-    /// The soul limiter runs exactly while a Shade is owed.
-    /// Keep the Shade's art carried into the scene it waits in, so that
-    /// scene's gate loads it; with no Shade waiting, into a boss fight's scene
-    /// (`current`, a catalogue id): XA holds the drive for the whole fight,
-    /// so a Shade born in it must find its art already in.
-    #[cfg(not(test))]
-    pub fn carry(&self, current: Option<usize>) {
+    /// The saved Shade belongs to its gate. After recovery its projectile
+    /// and cast ring still draw from the same package until their last frame.
+    /// During boss XA, preload before the music takes the drive.
+    fn art_scene(&self, current: Option<usize>, boss: bool) -> Option<usize> {
         let scene = if self.record.present {
             Some(self.record.scene as usize)
         } else {
-            current.filter(|_| crate::music::boss_active())
+            current.filter(|_| self.active_here() || boss)
         };
-        let scene = scene.filter(|&s| !waits_for_hornet(s));
-        crate::modules::carry(
-            crate::modules::ART_SHADE,
-            scene.and_then(crate::disc::manifest_index),
-        );
+        scene.filter(|&s| !waits_for_hornet(s))
     }
+    /// Return the exact manifest index requested so the ability budget
+    /// follows the same pin even when a gate targets a different scene.
     #[cfg(not(test))]
-    /// Whether `carry` asks for the Shade's art into the scene `current` (`modules::fx_fit`'s light or full row).
-    pub fn art_wanted(&self, current: usize) -> bool {
-        (self.record.present && self.record.scene as usize == current) || crate::music::boss_active()
+    pub fn carry(&self, current: Option<usize>) -> Option<usize> {
+        let index = self.art_scene(current, crate::music::boss_active())
+            .and_then(crate::disc::manifest_index);
+        crate::modules::carry(crate::modules::ART_SHADE, index);
+        index
     }
+    /// The soul limiter runs exactly while a Shade is owed.
     pub fn soul_limited(&self) -> bool {
         self.record.present
     }
@@ -761,6 +761,36 @@ mod tests {
         w.record_death(7, [0, 0], 10, 0);
         assert_eq!(w.record().geo_pool, 0, "the earlier pool is forfeit");
         assert_eq!(w.record().scene, 7);
+    }
+    #[test]
+    fn recovery_keeps_art_through_the_last_projectile_or_ring_frame() {
+        let mut w = World::new();
+        assert_eq!(w.art_scene(Some(3), false), None);
+        assert_eq!(w.art_scene(Some(3), true), Some(3));
+        w.record_death(7, [0, 0], 10, 41);
+        assert_eq!(w.art_scene(None, false), Some(7));
+        assert_eq!(w.art_scene(Some(3), true), Some(7));
+        w.record = Record::default();
+        for ball in [false, true] {
+            w.ring = Some(Ring { position: [0, 0], facing: 1, age: 0 });
+            let duration = if ball {
+                w.ball = Some(ShadowBall::new([0, 0], 1));
+                hk_sim::shade::BALL_TICKS + hk_sim::shade::BALL_END_TICKS
+            } else {
+                hk_sim::shade::RING_TICKS
+            };
+            for _ in 0..duration {
+                assert!(!w.soul_limited());
+                assert_eq!(w.art_scene(Some(7), false), Some(7));
+                w.tick([0, 0], [0; 4], 0, |_| [0; 4]);
+            }
+            assert_eq!(w.art_scene(Some(7), false), None);
+        }
+        w.ball = Some(ShadowBall::new([0, 0], 1));
+        w.ring = Some(Ring { position: [0, 0], facing: 1, age: 0 });
+        w.restore(Record::default());
+        assert!(!w.active_here());
+        assert_eq!(w.art_scene(Some(7), false), None);
     }
     #[test]
     fn the_shade_only_spawns_in_the_scene_that_recorded_it() {

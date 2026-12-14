@@ -206,7 +206,7 @@ impl Game {
     /// every frame it is one compare.
     #[cfg(not(test))]
     #[inline(never)]
-    pub fn carry_ability_art(&self, current: usize) {
+    pub fn carry_ability_art(&self, current: usize, shade_scene: Option<usize>) {
         static mut ASKED: (usize, u8) = (usize::MAX, 0);
         let here = crate::disc::manifest_index(current);
         let wants = u8::from(ability_fx::wants_move(&self.player))
@@ -218,7 +218,7 @@ impl Game {
             | u8::from(ability_fx::wants_quake_scream(&self.cast)) << 4
             // The Dream Nail or the Crystal Heart owned: their poses (`art_late`).
             | u8::from(self.dream.has_dream_nail || self.player.has_super_dash) << 5;
-        let wants = here.map_or(0, |scene| crate::modules::fx_fit(scene, self.shade.art_wanted(current), wants));
+        let wants = here.map_or(0, |scene| crate::modules::fx_fit(scene, shade_scene == Some(scene), wants));
         if unsafe { ASKED } == (current, wants) {
             return;
         }
