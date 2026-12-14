@@ -11,3 +11,9 @@ check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_VK_PHASE == 14 ; HK_VK_ZOTE_LAN
 include vk-climb.walk
 wait 120
 check gone HK_VK_PHASE == 14 ; HK_VK_ZOTE_LANDED == 0 ; HK_DEATHS == 0 ; x between 47.6 48.6 ; y between 13.2 13.6 ; expr !any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && abs(ax - 3152282) < 196608 && abs(ay - 1316618) < 196608)
+
+# Encounter Control destroys the King before Unfurl, so a rescue in the save
+# does not recreate the conversation prefab after another eight seconds.
+wait 520
+press up rest 10
+check no-zote HK_NPC_SOURCE == 0 ; HK_NPC_OPENED == 0 ; HK_VK_PHASE == 14

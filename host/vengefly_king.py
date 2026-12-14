@@ -13,7 +13,7 @@ library), which is what the Vengefly port admits; the spawned prefab's `chaser` 
 one's only in `Start Alert`, which the guest gives a released fly by startling it at once.
 
 The art is a boss bank (docs/BOSS-ART.md, the Moss Knight's path): the eight clips `Big Buzzer` and the
-corpse play, and Zote's `Land`, cut into parts that live in the scene's own texture pages.
+corpse play, and Zote's rescue and conversation clips, cut into parts that live in the scene's own texture pages.
 """
 import copy
 import hashlib
@@ -37,8 +37,10 @@ CORPSE_SHA256 = '43c99981b36ac8d7'
 # Bank clips in `vengefly_king::Clip` order: (name, frames, fps, wrapMode, loopStart); Zote's last.
 CLIPS = (('Idle', 5, 10, 0, 0), ('Fly', 5, 12, 0, 0), ('Startle', 6, 12, 2, 0), ('Roar', 15, 12, 2, 0),
          ('Turn Fly', 8, 12, 1, 3), ('Swoop Antic', 4, 10, 2, 0), ('Swoop', 11, 10, 0, 0), ('Death', 8, 12, 0, 0))
-ZOTE_CLIP = ('Land', 6, 12, 2, 0)
-BANK_CLIPS = tuple(c[0] for c in CLIPS) + ('Zote Land',)
+ZOTE_CLIPS = (('Land', 6, 12, 2, 0), ('Stand', 7, 12, 2, 0), ('Idle', 5, 12, 0, 0),
+              ('Talk L', 14, 12, 1, 9), ('Talk R', 14, 12, 1, 9),
+              ('Look Left', 6, 12, 1, 1), ('Look Right', 6, 12, 1, 1))
+BANK_CLIPS = tuple(c[0] for c in CLIPS) + tuple('Zote ' + c[0] for c in ZOTE_CLIPS)
 # Scene objects `Big Buzzer` reads, world units (vengefly_king.rs reads them from data/vengefly_king_art.rs).
 MARKERS = ('Marker R1', 'Marker R2')
 RANGE = 'Buzzer Range'
@@ -158,11 +160,19 @@ def _zote(s, sc, fsm):
     if body['m_BodyType'] != 0 or not _near(body['m_GravityScale'], 1) or box['m_IsTrigger'] or len(control) != 1 \
             or fsm_digest(control[0]['fsm'])[:16] != ZOTE_SHA256 or sprite['_scale'] != {'x': 1., 'y': 1., 'z': 1.}:
         raise ValueError('unsupported Zote Buzzer Encounter')
+    idle = next(st for st in control[0]['fsm']['states'] if st['name'] == 'Idle')
+    created = [s.sid(s.ref(o.assets_file, p['value'])) for p in idle['actionData']['fsmGameObjectParams']
+               if not p['useVariable'] and p['value']['m_PathID']]
+    if created != ['sharedassets148.assets:35']:
+        raise ValueError('Zote Idle no longer creates the conversation prefab')
     off, size = box['m_Offset'], box['m_Size']
     local = [_q16(off['x'] - size['x'] / 2), _q16(off['y'] - size['y'] / 2),
              _q16(off['x'] + size['x'] / 2), _q16(off['y'] + size['y'] / 2)]
     animator_o, animator = parts['tk2dSpriteAnimator'][0]
-    return o, local, s.ref(animator_o.assets_file, animator['library'])
+    library = s.ref(animator_o.assets_file, animator['library'])
+    if s.sid(library) != 'sharedassets7.assets:659':
+        raise ValueError('Zote landing and conversation no longer share a library')
+    return o, local, library
 
 
 def _corpse(s, sc, death):
@@ -222,16 +232,37 @@ def recognize(sc, actor):
         # The stand-in clip the common spec slots hold (`Snap`, which no FSM here plays); the bank draws it.
         'art_bindings': {'walk': 'Snap', 'turn': 'Snap'},
         'limitations': [
-            'The art is a boss bank of the eight clips Big Buzzer and its corpse play and Zote\'s Land; the roar wave,'
+            'The art is a boss bank of the eight clips Big Buzzer and its corpse play and Zote\'s rescue; the roar wave,'
             ' blood, the swoop dust and Death Fall are not presented; the corpse\'s Steam and Blow are the scene\'s boss'
             ' effects (host/hk-cook break_effects/fx.rs collect_vengefly_king).',
             'Its sounds (the buzz loop, roars, swoop) are not played.',
             'The hurt box is the box tk2d writes from the frame showing; the body is the serialized box.',
             'A Buzzer Summon\'s descent and fade-in are not drawn: its fly appears where the tween ends, a second'
             ' later, the second spawner of a summon one tick after the first.',
-            'Zote stays where he lands: Save sets zoteRescuedBuzzer; Stand and the Zote NPC are not ported.',
+            'Zote speaks at his landing position; the scripted walk into place, voice and title are not presented.',
             'Random draws (Accel, Chooser, WaitRandom, the spawner roll) are a per-actor deterministic sample.'],
     }
+
+
+def zote_conversation(source, scene_id):
+    """Idle creates a prefab at the landing actor, so both its box and marker are relative to him."""
+    from scene import Scene
+    from npc_sources import _child, _trigger
+    from npcs import _fsms, fsm_variables
+    sc = Scene(source, 'sharedassets148.assets')
+    gid = _named(sc, 'Zote Buzzer Convo')
+    fsms = _fsms(sc, gid)
+    control = fsm_variables(fsms['npc_control'][1])
+    if not control['Can Talk'] or fsm_digest(fsms['Conversation Control'][1]) != \
+            '44784e0de49378756b1b8e30b0c2627a78e08adfe82bf62f4aa75e66808c6552':
+        raise ValueError('unsupported Zote Buzzer Convo')
+    animator = next(t for kind, t in sc.objects.values() if kind == 'tk2dSpriteAnimator'
+                    and t['m_GameObject']['m_PathID'] == gid)
+    if source.sid(source.ref(sc.file, animator['library'])) != 'sharedassets7.assets:659':
+        raise ValueError('Zote Buzzer Convo no longer shares the landing library')
+    return sc, {'scene_id': scene_id, 'game_object': gid, 'name': sc.gos[gid]['m_Name'],
+                'source': sc.sid(gid), 'marker': sc.point(_child(sc, gid, 'Prompt Marker'))[:2],
+                'bounds': [_q16(v) for v in _trigger(sc, gid)], 'prompt': control['Prompt Name']}
 
 
 def reserves(sc, king, actors):
@@ -269,7 +300,7 @@ def _source_art(s, sc, actor):
     king_lib = s.ref(sc.file, actor['tk2dSpriteAnimator']['library'])
     big = _fsms(_component_records(sc, actor['game_object']))['Big Buzzer']['fsm']
     _, _, zote_lib = _zote(s, sc, big)
-    for clip_name, spec, lib_o in [(c[0], c, king_lib) for c in CLIPS] + [('Zote Land', ZOTE_CLIP, zote_lib)]:
+    for clip_name, spec, lib_o in [(c[0], c, king_lib) for c in CLIPS] + [('Zote ' + c[0], c, zote_lib) for c in ZOTE_CLIPS]:
         by_name = {c['name']: c for c in s.read(lib_o)['clips'] if c['name']}
         name, frames, fps, wrap, loop = spec
         clip = by_name.get(name)
@@ -290,7 +321,7 @@ def _source_art(s, sc, actor):
                     raise ValueError(f'Vengefly King frame {key} {w}x{h} exceeds the texture axis')
                 sprites[key] = (image, box, max(1, w), max(1, h))
                 d = collections[sid]['spriteDefinitions'][frame['spriteId']]
-                if d['colliderType'] == 2 and clip_name != 'Zote Land':
+                if d['colliderType'] == 2 and lib_o is king_lib:
                     (cx, cy), (hx, hy) = [(v['x'], v['y']) for v in d['colliderVertices'][:2]]
                     boxes[key] = [_q16(cx - hx), _q16(cy - hy), _q16(cx + hx), _q16(cy + hy)]
                 else:

@@ -4,8 +4,8 @@
 //! - `Encounter Control`: once `zoteRescuedBuzzer` is set the King is never seated.
 //! - `Unfurl` drops `Zote Buzzer Encounter` from its jaws. Zote's `Fall` hands straight to `Land`,
 //!   so he plays `Land` once while gravity 1 takes him to the floor, and waits there for `SAVE`,
-//!   the King's `deathBroadcastEvent`: `Save` sets `zoteRescuedBuzzer`. What follows (`Stand`, the
-//!   Zote NPC) is not ported: he stays where he landed for the rest of the visit.
+//!   the King's `deathBroadcastEvent`: `Save` sets `zoteRescuedBuzzer`. After `Stand`, the
+//!   same body presents the spawned conversation prefab until the scene unloads.
 //! - Each `Buzzer Summon` is one of the twenty `Buzzer`s seated parked below the room
 //!   (host/vengefly_king.py): a second after the summon the fly is released where the spawner's
 //!   tween ends, alert. The spawner's own descent and fade-in are not drawn.
@@ -78,6 +78,9 @@ fn bank(spec: &ActorSpec) -> crate::boss_art::Bank {
 /// `Encounter Control`'s `State 1`: a rescue already made destroys the King on load.
 #[inline(never)]
 pub(super) fn seat(seed: u32) -> King {
+    // A same-scene reload can reseat the King without changing the scene number.
+    #[cfg(not(test))]
+    crate::dialogue::seat_zote(None);
     let rescued = crate::persist::player(crate::player_data::ZOTE_RESCUED_BUZZER as u32);
     let controller = if rescued { VengeflyKing::gone() } else { VengeflyKing::new(seed) };
     unsafe { HK_VK_PHASE = controller.phase() as u32 }
@@ -188,10 +191,23 @@ fn tick_followers(actor: &Actor, k: &mut King, count: usize, edge: &impl Fn(usiz
         k.zote_vy = body.vy;
         if body.grounded {
             k.zote_state = ZOTE_LANDED;
+            if k.controller.dead() {
+                k.zote_tick = 0;
+            }
             unsafe { HK_VK_ZOTE_LANDED = 1 }
         }
     } else if k.zote_state == ZOTE_LANDED {
         k.zote_tick = k.zote_tick.saturating_add(1);
+        if k.controller.dead() {
+            if k.zote_tick == vk::ZOTE_CONVO {
+                #[cfg(not(test))]
+                crate::dialogue::seat_zote(Some(k.zote));
+            }
+            // Idle loops five frames at 12 fps, even on a very long visit.
+            if k.zote_tick == vk::ZOTE_CONVO + 25 {
+                k.zote_tick = vk::ZOTE_CONVO;
+            }
+        }
     }
 }
 
@@ -287,6 +303,9 @@ pub(super) fn died(actor: &mut Actor) {
     let actions = k.controller.die();
     apply(actor, &mut k, actions);
     if k.zote_state != ZOTE_NONE {
+        if k.zote_state == ZOTE_LANDED {
+            k.zote_tick = 0;
+        }
         crate::persist::set_player(crate::player_data::ZOTE_RESCUED_BUZZER as u32);
         unsafe { HK_VK_RESCUED = 1 }
     }
@@ -324,7 +343,14 @@ pub(super) fn draw(draws: &mut Draws, room: &Room, actor: &Actor, k: &King, spec
         }
     }
     if k.zote_state != ZOTE_NONE {
-        if let Some(sprite) = b.frame(Clip::ZoteLand as usize, k.zote_tick as u32) {
+        let pose = if k.zote_state == ZOTE_LANDED && k.controller.dead() {
+            vk::rescued_pose(k.zote_tick)
+        } else {
+            (Clip::ZoteLand, k.zote_tick as u32)
+        };
+        #[cfg(not(test))]
+        let pose = if pose.0 == Clip::ZoteIdle { crate::dialogue::zote_pose().unwrap_or(pose) } else { pose };
+        if let Some(sprite) = b.frame(pose.0 as usize, pose.1) {
             // Zote's sprite faces right as authored.
             draw_bank_parts(draws, room, &b, sprite, (k.zote[0], k.zote[1]), -1, camera, 0);
         }

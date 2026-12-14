@@ -68,8 +68,29 @@ pub enum Clip {
     Death,
     /// Zote's `Land` (his own library), drawn from the same bank.
     ZoteLand,
+    ZoteStand,
+    ZoteIdle,
+    ZoteTalkL,
+    ZoteTalkR,
+    ZoteLookLeft,
+    ZoteLookRight,
 }
-pub const CLIPS: usize = 9;
+pub const CLIPS: usize = 15;
+
+/// sharedassets148.assets:190 Save waits eight seconds, then sharedassets7.assets:659 Stand (7 frames at 12 Hz)
+/// must complete before Idle creates Zote Buzzer Convo.
+pub const ZOTE_STAND: u16 = 8 * 60;
+pub const ZOTE_CONVO: u16 = ZOTE_STAND + 7 * 5;
+
+pub fn rescued_pose(age: u16) -> (Clip, u32) {
+    if age < ZOTE_STAND {
+        (Clip::ZoteLand, 30) // hold Land's last frame
+    } else if age < ZOTE_CONVO {
+        (Clip::ZoteStand, (age - ZOTE_STAND) as u32)
+    } else {
+        (Clip::ZoteIdle, (age - ZOTE_CONVO) as u32)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -513,6 +534,13 @@ mod tests {
     const MARKERS: [[i32; 2]; 2] = [[3734241, 1228144], [3153920, 1014497]];
     fn senses(position: [i32; 2], hero: [i32; 2], in_range: bool) -> Senses {
         Senses { position, hero, in_range, markers: MARKERS }
+    }
+    #[test]
+    fn rescue_waits_for_stand_completion_before_the_conversation() {
+        assert_eq!(rescued_pose(479), (Clip::ZoteLand, 30));
+        assert_eq!(rescued_pose(480), (Clip::ZoteStand, 0));
+        assert_eq!(rescued_pose(514), (Clip::ZoteStand, 34));
+        assert_eq!(rescued_pose(515), (Clip::ZoteIdle, 0));
     }
     #[test]
     fn it_hangs_until_hit_then_unfurls_drops_zote_and_roars_with_the_hero_locked() {

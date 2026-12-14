@@ -42,7 +42,7 @@ MAX_SLOTS = 32 // CURSOR_BITS
 # Each cooked NPC's cursor slot, by its source object, in slot order. Append only, as player_data ids are: a slot is a
 # position in the saved cursor word, so admitting an NPC must not move anyone else's progress (Sly in Room_shop came
 # after Iselda and Quirrel had their slots).
-SLOTS = ('level7:1001', 'level73:177', 'level12:8', 'level36:92', 'level17:13')
+SLOTS = ('level7:1001', 'level73:177', 'level12:8', 'level36:92', 'level17:13', 'sharedassets148.assets:35')
 
 
 # The visited bools a choice may read, and the title card whose area they name (game/src/title_card.rs keeps
@@ -294,6 +294,14 @@ def cook(source, scenes, npcs):
     # A scripted NPC (npc_sources.SCRIPTED) speaks through its own module; it
     # takes no chain and no cursor slot, so the slots of the others hold.
     ordered = [n for n in npcs if not n.get('scripted')]
+    # Zote is created at runtime, outside the static NPC placement bank. His prefab has its own
+    # object namespace; use that for dialogue and audio references, keeping the King's scene id.
+    zote = None
+    for scene_id, sc in scenes.items():
+        if sc.sid(1239) == 'level148:1239':  # Giant Buzzer
+            from vengefly_king import zote_conversation
+            prefab, zote = zote_conversation(source, scene_id)
+            ordered.append(zote)
     unslotted = [n['source'] for n in ordered if n['source'] not in SLOTS]
     if unslotted:
         raise ValueError(f'NPCs {unslotted} have no cursor slot: append them to npc_dialogue.SLOTS')
@@ -303,7 +311,7 @@ def cook(source, scenes, npcs):
     runtime, latches, events = runtime_fields(), {}, voice_events()
     for npc in ordered:
         slot = SLOTS.index(npc['source'])
-        scene = scenes[npc['scene_id']]
+        scene = prefab if npc is zote else scenes[npc['scene_id']]
         chain = conversations(source, scene, npc, advances, sheets, defaults)
         rows, extra = choices(source, scene, npc, chain, advances, sheets, defaults,
                               runtime, latches)
@@ -365,6 +373,8 @@ def cook(source, scenes, npcs):
                       round(record['marker'][0] * 65536), round(record['marker'][1] * 65536),
                       record['slot'], record['look'], chain, rows))
     out.append('];')
+    out.append(f"const ZOTE_TRIGGER:[i32;4]={zote['bounds'] if zote else [0]*4};")
+    out.append(f"const ZOTE_SOURCE:u32={zote['game_object'] if zote else 0};")
     witness = [r['slot'] for r in records if r['writes_met_elderbug']]
     # The town-elderbug route asserts the source field by name; this is the slot
     # its cursor lives in, so HK_MET_ELDERBUG stays a real answer.

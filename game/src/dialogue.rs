@@ -338,6 +338,7 @@ pub fn reset() {
         HK_READ_SOURCE = 0;
         HK_READ_PAGE = 0;
         CONVO = Convo::new();
+        ZOTE = None;
         CURSORS = Cursors::new();
         HK_NPC_SOURCE = 0;
         HK_NPC_PAGE = 0;
@@ -389,12 +390,50 @@ pub fn npc_speaking() -> Option<u32> {
         .or_else(crate::salubra::speaking)
         .or_else(crate::hunter::speaking)
 }
+// Zote's prefab is spawned by the King's death sequence at the actual landing position.
+// Only his conversation cursor survives leaving the scene. The trigger and Prompt Marker
+// are local to the prefab, unlike the world coordinates of every placed NPC.
+use hk_sim::vengefly_king::Clip as ZoteClip;
+#[derive(Clone, Copy)]
+struct Zote {
+    at: [i32; 2],
+    pose: Option<(ZoteClip, u32)>,
+}
+static mut ZOTE: Option<Zote> = None;
+
+pub fn seat_zote(at: Option<[i32; 2]>) {
+    unsafe { ZOTE = at.map(|at| Zote { at, pose: None }) }
+}
+pub fn zote_pose() -> Option<(ZoteClip, u32)> {
+    unsafe { ZOTE.and_then(|z| z.pose) }
+}
+
+impl Zote {
+    fn touches(self, body: [i32; 4]) -> bool {
+        let [x, y] = self.at;
+        let [l, b, r, t] = ZOTE_TRIGGER;
+        x + l <= body[2] && x + r >= body[0] && y + b <= body[3] && y + t >= body[1]
+    }
+    fn animate(&mut self, body: [i32; 4], event: &npc_state::Event) {
+        // Conversation Control: RIGHT plays Talk L on entry, Look Right on exit.
+        let right = body[0] + (body[2] - body[0]) / 2 >= self.at[0];
+        if event.opened {
+            self.pose = Some((if right { ZoteClip::ZoteTalkL } else { ZoteClip::ZoteTalkR }, 0));
+        } else if event.closed {
+            self.pose = Some((if right { ZoteClip::ZoteLookRight } else { ZoteClip::ZoteLookLeft }, 0));
+        } else if let Some((_, age)) = &mut self.pose {
+            *age = age.wrapping_add(1);
+        }
+    }
+}
+
 /// A scene has loaded: the NPCs that read PlayerData once as their scene
 /// loads decide whether they are there (Sly's `Active?`, Cornifer's `Init`).
 // Out of line and at size (dev 8 MiB fit, 12-05): once a scene entry.
 #[inline(never)]
 #[cfg_attr(not(test), optimize(size))]
 pub fn npc_enter_scene(scene: usize) {
+    unsafe { ZOTE = None }
     crate::sly::enter_scene(scene);
     crate::mapper::enter_scene(scene);
     crate::stag::enter_scene(scene);
@@ -477,6 +516,7 @@ pub fn npc_tick(
             && !crate::salubra::open()
             && !crate::hunter::open();
         let convo = &mut *(&raw mut CONVO);
+        let in_range = if ZOTE.is_some_and(|z| z.touches(body)) { Some(ZOTE_SOURCE) } else { in_range };
         let event = convo.step(
             NPC_LINES,
             &mut *(&raw mut CURSORS),
@@ -486,6 +526,9 @@ pub fn npc_tick(
             eligible,
             bits,
         );
+        if let Some(zote) = &mut *(&raw mut ZOTE) {
+            zote.animate(body, &event);
+        }
         HK_NPC_OPENED += u32::from(event.opened);
         if let Some(i) = convo.active.filter(|_| event.opened) {
             // The voice the chosen conversation's states play (Iselda's `Meet` `Iselda_Shop_talk_01`).
@@ -850,7 +893,12 @@ pub fn prepare(
         } else if let Some(id) = STATE.prompt {
             prompt_marker(camera, POINTS[id].marker, POINTS[id].label);
         } else if let Some(id) = CONVO.prompt {
-            prompt_marker(camera, NPC_LINES[id].marker, NPC_LINES[id].label);
+            let mut marker = NPC_LINES[id].marker;
+            if let Some(z) = ZOTE.filter(|_| NPC_LINES[id].source_id == ZOTE_SOURCE) {
+                marker[0] += z.at[0];
+                marker[1] += z.at[1];
+            }
+            prompt_marker(camera, marker, NPC_LINES[id].label);
         } else if let Some(p) = unsafe { BENCH_PROMPT } {
             // Bench Control's `In Range`: ShowPromptMarker `Rest` at the bench's own `Prompt Marker`.
             prompt_marker(camera, p, "Rest");
