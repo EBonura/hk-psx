@@ -787,7 +787,7 @@ pub fn warm_step(count: usize) {
 fn derive_draw(d: &Draw) -> u16 {
     unsafe {
         let texture = d.texture();
-        let bounds = scenery_bounds::local_indices(&d.xy) as u16;
+        let bounds = scenery_bounds::projection_key(&d.xy) as u16;
         let mut flags = u8::from(d.front != 0) * FRONT
             | u8::from(scenery_geometry::legal_extent_q8(&d.xy)) * LEGAL_EXTENT
             | u8::from(d.black == 1) * BLACK_AVERAGE;
@@ -797,7 +797,7 @@ fn derive_draw(d: &Draw) -> u16 {
             return bounds | ((flags | EMPTY_TEXTURE) as u16) << 8;
         }
         let xy = &d.xy;
-        let axis = xy[1] == xy[3] && xy[0] == xy[4] && xy[2] == xy[6] && xy[5] == xy[7];
+        let axis = bounds == scenery_bounds::AXIS as u16;
         if axis && cover[0] <= 4 {
             let uv = uv_rect(&templates()[texture]);
             let full = cover[0] == 1
@@ -2351,19 +2351,11 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
             // The cooker proves the shifted values/subtractions fit i32.
             let cx = psx_math::int32::mul_shr_i32(camera.0 >> 8, d.scale as i32, 12);
             let cy = psx_math::int32::mul_shr_i32(camera.1 >> 8, d.scale as i32, 12);
-            let Some(bbox) = scenery_bounds::project_clipped(&d.xy, DRAW_BOUNDS[i], cx, cy) else {
+            let Some((bbox, v)) = scenery_bounds::visible(&d.xy, DRAW_BOUNDS[i], cx, cy, |bounds| {
+                hidden_by_occluders(bounds, i, front) || tile_hidden(bounds, i, front)
+            }) else {
                 continue;
             };
-            if hidden_by_occluders(&bbox, i, front) || tile_hidden(&bbox, i, front) {
-                continue;
-            }
-            let mut v = [(0i32, 0i32); 4];
-            for k in 0..4 {
-                v[k] = (
-                    160 + ((d.xy[k * 2] - cx) >> 8),
-                    120 - ((d.xy[k * 2 + 1] - cy) >> 8),
-                );
-            }
             if flags & EMPTY_TEXTURE != 0 {
                 #[cfg(feature = "hero-vignette")]
                 let f = if VIGNETTE_ON { VIGNETTE_FACTORS[i] as u32 } else { 256 };

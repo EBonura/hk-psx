@@ -15,6 +15,18 @@ fn check(xy:[i32;8],cx:i32,cy:i32) {
     assert_eq!(candidate::selected(&xy,bits),expected_local);
     let actual=candidate::project_clipped(&xy,bits,cx,cy);
     assert_eq!(actual,expected,"xy={xy:?},offset={cx},{cy}");
+    let key=candidate::projection_key(&xy);
+    assert_ne!(bits,candidate::AXIS);
+    let mut called=false;
+    let visible=candidate::visible(&xy,key,cx,cy,|bbox| {
+        assert_eq!(Some(*bbox),expected);
+        called=true;
+        false
+    });
+    assert_eq!(called,expected.is_some());
+    assert_eq!(visible,expected.map(|b|(b,projection(&xy,cx,cy))));
+    assert_eq!(candidate::visible(&xy,key,cx,cy,|_|true),None);
+    assert_eq!(candidate::project_unclipped(&xy,key,cx,cy),candidate::project_unclipped(&xy,bits,cx,cy));
     if let Some(bb)=actual {
         // Surviving legal and repair paths receive the original four vertices.
         let v=projection(&xy,cx,cy);
@@ -76,4 +88,31 @@ fn rand(s:&mut u64)->u32 {*s=s.wrapping_mul(6364136223846793005).wrapping_add(1)
         let mut xy=[0;8];xy[2*a]=-1000;xy[2*b+1]=-1200;xy[2*c]=2000;xy[2*d+1]=2200;
         check(xy,0,0);
     }}}}
+}
+
+#[test]
+fn axis_projection_preserves_reversed_vertices_and_q8_edges() {
+    for &(cx,cy) in &[(0,0),(-32157,19512)] {
+        for &(x,y,u,v) in &[(-1,0,0,240),(320,240,321,241),(-10000,-300,450,400),
+                             (12,70,12,96),(0,0,320,240),(21,20,94,20)] {
+            for residue in [0,1,127,255] {
+                for (x,u) in [(x,u),(u,x)] {
+                    for (y,v) in [(y,v),(v,y)] {
+                        let x=(x-160)*256+residue+cx;
+                        let u=(u-160)*256+residue+cx;
+                        let y=(120-y)*256+residue+cy;
+                        let v=(120-v)*256+residue+cy;
+                        let xy=[x,y,u,y,x,v,u,v];
+                        assert_eq!(candidate::projection_key(&xy),candidate::AXIS);
+                        check(xy,cx,cy);
+                        // A subpixel skew can disappear at this camera and reappear at the next.
+                        let mut skew=xy;
+                        skew[4]+=1;
+                        assert_ne!(candidate::projection_key(&skew),candidate::AXIS);
+                        check(skew,cx,cy);
+                    }
+                }
+            }
+        }
+    }
 }

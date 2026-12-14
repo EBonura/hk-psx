@@ -12,6 +12,19 @@ pub fn clipped(xy: &[(i32, i32); 4]) -> [i32; 4] {
     [l, t, r, b]
 }
 
+/// Both X extrema cannot select corner 3. Equal Xs always pick
+/// corner 0 because local_indices uses strict comparisons.
+pub const AXIS: u8 = 0xff;
+
+#[inline]
+pub fn projection_key(xy: &[i32; 8]) -> u8 {
+    if xy[1] == xy[3] && xy[0] == xy[4] && xy[2] == xy[6] && xy[5] == xy[7] {
+        AXIS
+    } else {
+        local_indices(xy)
+    }
+}
+
 /// Four two-bit corner IDs in min-X, min-Y, max-X, max-Y order.
 #[inline]
 pub fn local_indices(xy: &[i32; 8]) -> u8 {
@@ -51,15 +64,59 @@ pub fn project_clipped(xy: &[i32; 8], indices: u8, cx: i32, cy: i32) -> Option<[
     let r = 160 + ((bounds[2] - cx) >> 8);
     let t = 120 - ((bounds[3] - cy) >> 8);
     let b = 120 - ((bounds[1] - cy) >> 8);
+    clip([l, t, r, b])
+}
+
+#[inline]
+fn clip([l, t, r, b]: [i32; 4]) -> Option<[i32; 4]> {
     if r < 0 || l > 320 || b < 0 || t > 240 {
         None
     } else {
         Some([l.max(0), t.max(0), r.min(320), b.min(240)])
     }
 }
+/// Two opposite corners determine both the unclipped vertices and
+/// the screen bounds. Keep source order for reversed UV directions.
+#[inline]
+fn diagonal(xy: &[i32; 8], cx: i32, cy: i32) -> [i32; 4] {
+    [160 + ((xy[0] - cx) >> 8), 120 - ((xy[1] - cy) >> 8),
+     160 + ((xy[6] - cx) >> 8), 120 - ((xy[7] - cy) >> 8)]
+}
+
+#[inline]
+fn ordered([x, y, u, v]: [i32; 4]) -> [i32; 4] {
+    [x.min(u), y.min(v), x.max(u), y.max(v)]
+}
+
+/// Invoke the occlusion tests exactly once for each on-screen quad.
+/// Rotated draws still defer full projection until after those tests.
+#[inline(always)]
+pub fn visible(
+    xy: &[i32; 8], key: u8, cx: i32, cy: i32, hidden: impl FnOnce(&[i32; 4]) -> bool,
+) -> Option<([i32; 4], [(i32, i32); 4])> {
+    let mut corners = [0; 4];
+    let bbox = if key == AXIS {
+        corners = diagonal(xy, cx, cy);
+        clip(ordered(corners))?
+    } else {
+        project_clipped(xy, key, cx, cy)?
+    };
+    if hidden(&bbox) { return None; }
+    let vertices = if key == AXIS {
+        let [x, y, u, v] = corners;
+        [(x, y), (u, y), (x, v), (u, v)]
+    } else {
+        core::array::from_fn(|k| (
+            160 + ((xy[2 * k] - cx) >> 8), 120 - ((xy[2 * k + 1] - cy) >> 8),
+        ))
+    };
+    Some((bbox, vertices))
+}
+
 /// The same projected bounds without the viewport cull or clamp.
 #[inline]
 pub fn project_unclipped(xy: &[i32; 8], indices: u8, cx: i32, cy: i32) -> [i32; 4] {
+    if indices == AXIS { return ordered(diagonal(xy, cx, cy)); }
     let bounds = selected(xy, indices);
     [
         160 + ((bounds[0] - cx) >> 8),
