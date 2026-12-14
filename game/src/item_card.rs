@@ -37,6 +37,22 @@ pub fn card_hold(
     }
 }
 
+const CLOAK_TOP_TICKS: u16 = 150;
+const CLOAK_BOT_AND_STOP_TICKS: u16 = 180 + 15;
+
+/// Msg Control sends UP to the name in Top Up. Press, Msg 1, Msg 2 and
+/// Button first receive UP in Bot Up. Keep the full panel height throughout.
+#[inline]
+pub(super) fn visible_lines() -> &'static [&'static str] {
+    unsafe {
+        if matches!(CARD_PHASE, CardPhase::Cloak) && HK_CARD_WAIT > CLOAK_BOT_AND_STOP_TICKS {
+            &[]
+        } else {
+            CARD_LINES
+        }
+    }
+}
+
 /// Shiny Control's Dash state waits for GET ITEM MSG END. At 60 Hz, Msg Control
 /// (sharedassets6.assets:1180) waits 2.5 s in Top Up, 3 s in Bot Up and 0.25 s
 /// in Stop Up before Detect listens for a new cast, jump or attack.
@@ -44,7 +60,7 @@ pub fn cloak_card(lines: &'static [&'static str]) {
     let Some((name, body)) = lines.split_first() else {
         return;
     };
-    card_hold(name, body, 150 + 180 + 15, (0, 0));
+    card_hold(name, body, CLOAK_TOP_TICKS + CLOAK_BOT_AND_STOP_TICKS, (0, 0));
     unsafe { CARD_PHASE = CardPhase::Cloak };
 }
 
@@ -95,8 +111,15 @@ mod item_card_tests {
     fn cloak_waits_for_a_fresh_press_and_holds_until_done() {
         for button in [npc_state::CROSS, npc_state::CIRCLE, CARD_SQUARE] {
             cloak_card(&["Cloak", "Dash"]);
+            assert!(visible_lines().is_empty());
             card_tick(0);
-            for _ in 1..344 {
+            for _ in 1..149 {
+                card_tick(button);
+            }
+            assert!(visible_lines().is_empty());
+            card_tick(button);
+            assert_eq!(visible_lines(), &["Dash"]);
+            for _ in 150..344 {
                 card_tick(button);
             }
             assert_eq!(unsafe { HK_CARD_WAIT }, 1);
@@ -107,6 +130,7 @@ mod item_card_tests {
             assert!(card_modal());
             card_tick(0);
             card_tick(button);
+            assert_eq!(visible_lines(), &["Dash"]);
             for _ in 0..59 {
                 card_tick(0);
             }
@@ -125,6 +149,8 @@ mod item_card_tests {
         cloak_card(&["Cloak", "Dash"]);
         reset();
         assert_eq!(unsafe { HK_CARD_WAIT }, 0);
+        card_hold("Charm", &["Description"], 345, (0, 0));
+        assert_eq!(visible_lines(), &["Description"]);
         // Standard screens still close on the press, without a Down state.
         card_hold("Shard", &[], 2, (1, 4));
         card_tick(0);

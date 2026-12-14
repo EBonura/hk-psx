@@ -42,8 +42,9 @@ corpse's `HORNET LEAVE`. `HK_HORNET_ART=off` leaves her out of a build.
   with the Cloak already taken shows nothing. The original `Msg Control` (`sharedassets6.assets:1180`) waits 2.5, 3 and 0.25 seconds
   in `Top Up`, `Bot Up` and `Stop Up`. The shiny's `inspect` FSM (level132:5141) relinquishes control and disables pause
   until `END INSPECT`. The port holds the Knight throughout the panel, waits for a new Circle, Cross or Square press in
-  `Detect`, then holds for the one-second `Down` state before releasing control. The kneeling animation and staged panel reveal
-  are still missing.
+  `Detect`, then holds for the one-second `Down` state before releasing control. The name appears in `Top Up`. The dash
+  instructions appear 150 ticks later in `Bot Up`, when Press, Msg 1, Msg 2 and Button receive `UP`. The kneeling
+  animation, item icon, name prefix and artwork transitions are still missing.
 
 ## Where it lives (RAM)
 

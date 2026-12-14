@@ -1241,7 +1241,7 @@ pub fn card_prepare() -> bool {
     }
     item_card(CARD_LINE_Y + lines.len() as i16 * ROW);
     caps_text(160 - caps_width(name) / 2, CARD_NAME_Y, name, 0x80);
-    for (i, line) in lines.iter().enumerate() {
+    for (i, line) in item_card_state::visible_lines().iter().enumerate() {
         text(160 - width(line) / 2, CARD_LINE_Y + i as i16 * ROW, line);
     }
     // The pieces: a row of squares above the name, the held ones lit.
