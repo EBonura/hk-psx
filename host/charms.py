@@ -1422,16 +1422,15 @@ def source_charm_values(source, assembly, scenes):
         'assembly_sha256': hashlib.sha256(Path(assembly).read_bytes()).hexdigest(),
         'admitted_scene_count': len(scenes),
         'limitations': [
-            'No charm is obtainable in the admitted scenes except Grubsong, whose Shiny sits '
-            'inactive in Crossroads_38; the pause screen therefore starts from an empty '
-            'collection and the cheat grant is the only way to see the rest.',
+            'This effect table does not establish which charms a player can collect. '
+            'Check shop deliveries and scene pickups separately for each route.',
             'Fragile charms never break here. The source breaks them in Hero Death Anim and '
             'Divine repairs them, and no admitted scene contains Divine, so breaking would be '
             'an unrecoverable loss rather than a reproduced rule.',
             'Charm 36 changes name, description and binding with quest progress. The cooked '
             'row carries its first state only, and the charm is unequippable regardless.',
-            'Notch acquisition is not implemented: the save carries the starting three and '
-            'Salubra, the Shrooms and Fog Canyon are outside the slice.',
+            'Salubra sells additional notches subject to charm ownership requirements. '
+            'The shop inventory alone does not establish which thresholds are reachable.',
             'Dashmaster applies DASH_COOLDOWN_CH only: HeroDash also lets it dash downwards, '
             'and the port has no down-dash state.',
             'Shaman Stone scales Vengeful Spirit\'s collider and damage; the ball\'s sprite '
