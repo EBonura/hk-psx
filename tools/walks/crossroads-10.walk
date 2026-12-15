@@ -2,8 +2,8 @@
 # the arena's right-hand mouth at y 27.4.
 at 74.5 3.4
 guard 3
-walk 52.3
-leap 52.23 left 30 48.08 8.52 cross 24
+walk 52.00
+leap 52.00 left 30 48.08 8.52 cross 24
 guard 3
 leap 48.08 right 20 50.99 12.39 cross 24
 guard 3

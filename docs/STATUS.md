@@ -1,3 +1,37 @@
+## 2026-12-15 · Cached FSM offsets on the 2 MiB diagnostic
+
+The spare FSM header byte now holds a word offset. Large offsets and
+zeroed headers still use the full directory walk. The 21 input files
+contain 47 graphs and 93 FSMs. All fit the cache, including the 18 in
+Hornet's 900-byte runtime block. The host checks covered the 1,020 /
+1,024 / 1,028 byte boundary, and 536 tests passed across the simulation
+library, kernel, Hornet fight and particles.
+
+The 84a18fbc8d49 diagnostic uses the compact 87-room cook from the
+previous entry, with regenerated loans and 296 resident bytes left.
+A 300-poll sample measured 40 guest instructions per layout call versus
+276 on d77bf27df7eb. On the same earned save and reaction script,
+both fights started with three masks and 33 Soul. In the first 9,000
+combat ticks this image presented 1,608 frames versus 1,559. Input
+timing and fight state then diverged. Keep this comparison separate
+from the full victories.
+
+The revised walk guards the Crossroads_03 upper jump longer, clears the
+ceiling in Crossroads_10 and drops past the lip in Fungus1_02. The
+65-poll pause in Fungus1_20_v02 applies on the eastern approach only.
+Keep it inside the loop. Separating clear from loop disables the
+missed-hop guard. The Moss Knight script reserves Soul for Focus.
+
+A fresh walk-new-game-to-hornet reached zero boss HP at tick 88,854
+with one mask and seven spells. The Cloak and dash were verified by
+89,750. A separate Continue from the earned save matched every
+post-reboot state row and the four combat/reward images. PSoXide gate
+d093c2bbf268, real timing, FIFO check and pad audit, recorded 301 passes,
+16 expected telemetry outcomes and one GPU IRQ conformance failure.
+The active fight ran at 10.799 Hz (1,956 frames in 10,857 VBlanks).
+The 20 Hz floor, physical console validation and regular publication
+are still outstanding. The publisher still rejects flat placement.
+
 ## 2026-12-15 · Diagnostic branch only, two fresh guest links
 
 On codex/hk-loan-diagnostic run the --probe command in docs/BUDGET.md

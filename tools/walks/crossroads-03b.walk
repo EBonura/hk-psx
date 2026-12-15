@@ -11,7 +11,7 @@ guard 8
 leap 14.96 right 30 19.11 20.39 cross 24
 guard 8
 leap 19.11 right 30 22.69 24.39 cross 24
-guard 8
+guard 40
 leap 22.69 left 30 20.14 29.39 cross 24
 guard 8
 leap 20.14 left 40 14.82 31.39 cross 24

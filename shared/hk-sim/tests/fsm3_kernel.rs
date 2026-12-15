@@ -1785,3 +1785,28 @@ fn collision_sides_probed_on_another_layer_find_no_terrain_contact() {
     run.tree().step(hk_sim::fsm3::PH_COLLISION_STAY);
     assert_eq!(run.tree().state(0), 2, "the Enemies probe hears nothing; the terrain probe hears the left side");
 }
+
+#[test]
+fn cached_fsm_bases_preserve_offsets_across_the_byte_boundary() {
+    // Two headers and three queue slots put the first cell at 28. The first
+    // FSM also needs a bit byte rounded to a word before the next region.
+    for cells in [247u16, 248, 249] {
+        let mut first = fsm(vec![state(&[], vec![])]);
+        first.cells = cells;
+        let mut run = Run::new(&[first, fsm(vec![state(&[], vec![])])], 1, 3);
+        let second = 28 + usize::from(cells) * 4 + 4;
+        let offset = run.mem[6].to_ne_bytes()[3];
+        assert_eq!(offset, u8::try_from(second / 4).unwrap_or(0));
+        // SAFETY: Run::new initialized the block for this exact bank.
+        let block = unsafe { hk_sim::fsm3::Block::new(Bank::from_verified(run.bank), run.mem.as_mut_ptr().cast()) };
+        block.set_cell(0, 0, 17);
+        block.set_cell(1, 0, 23);
+        assert_eq!(run.mem[second / 4], 23);
+        // A block without a cached base must give the same results.
+        run.mem[6] &= u32::from_ne_bytes([255, 255, 255, 0]);
+        let block = unsafe { hk_sim::fsm3::Block::new(Bank::from_verified(run.bank), run.mem.as_mut_ptr().cast()) };
+        assert_eq!(block.cell(1, 0), 23);
+        assert_eq!(block.cell(0, 0), 17);
+        assert_eq!(run.tree().state(0), 0);
+    }
+}

@@ -14,7 +14,7 @@
 //! ```text
 //! 8 B tree header   rng u32, queue length u8, faults u8, spare u16
 //! queue             4 B each: event u8, target u8 (0xff = every FSM that handles it), delay u16
-//! FSM headers       4 B each: state, previous state, flags, spare
+//! FSM headers       4 B each: state, previous state, flags, data offset in words (zero for a full lookup)
 //! FSM data          cells (i32), scratch bytes, bits, object handles, finished bitset
 //! ```
 //!
@@ -674,8 +674,10 @@ fn fsm_base(bank: Bank<'_>, f: u8) -> usize {
 /// Where FSM `f`'s data regions start, as byte offsets from the block: 0 cells, 1 scratch bytes, 2 bits,
 /// 3 object handles, 4 finished set.
 #[inline(never)]
-fn layout(b: Bank<'_>, f: u8) -> [u16; 5] {
-    let mut at = fsm_base(b, f);
+unsafe fn layout(b: Bank<'_>, mem: *mut u8, f: u8) -> [u16; 5] {
+    let h = mem.add(TREE_HEADER + QUEUE_ENTRY * b.queue_cap() as usize + FSM_HEADER * f as usize);
+    let words = *h.add(3);
+    let mut at = if words == 0 { fsm_base(b, f) } else { usize::from(words) * 4 };
     let mut out = [0u16; 5];
     for k in 0..5 {
         out[k] = at as u16;
@@ -732,7 +734,7 @@ impl<'a> Block<'a> {
                 *h = start;
                 *h.add(1) = start;
                 *h.add(2) &= !(ENTERED | FIN_SENT | INACTIVE);
-                let lay = layout(self.bank, f);
+                let lay = layout(self.bank, self.mem, f);
                 core::ptr::write_bytes(self.mem.add(lay[4] as usize), 0, self.bank.byte(self.bank.dir_at(f) + 3) as usize);
                 true
             } else if !on && !was_off {
@@ -756,31 +758,31 @@ impl<'a> Block<'a> {
     /// Cell `i` of FSM `f` (tests and telemetry; handlers use the operand API).
     #[inline(never)]
     pub fn cell(&self, f: u8, i: usize) -> i32 {
-        unsafe { self.mem.add(layout(self.bank, f)[0] as usize).cast::<i32>().add(i).read_unaligned() }
+        unsafe { self.mem.add(layout(self.bank, self.mem, f)[0] as usize).cast::<i32>().add(i).read_unaligned() }
     }
     pub fn set_cell(&self, f: u8, i: usize, v: i32) {
-        unsafe { self.mem.add(layout(self.bank, f)[0] as usize).cast::<i32>().add(i).write_unaligned(v) }
+        unsafe { self.mem.add(layout(self.bank, self.mem, f)[0] as usize).cast::<i32>().add(i).write_unaligned(v) }
     }
     #[inline(never)]
     pub fn scratch_word(&self, f: u8, off: usize) -> i32 {
-        unsafe { self.mem.add(layout(self.bank, f)[1] as usize).add(off).cast::<i32>().read_unaligned() }
+        unsafe { self.mem.add(layout(self.bank, self.mem, f)[1] as usize).add(off).cast::<i32>().read_unaligned() }
     }
     pub fn bit_value(&self, f: u8, i: usize) -> bool {
-        unsafe { *self.mem.add(layout(self.bank, f)[2] as usize).add(i >> 3) & (1 << (i & 7)) != 0 }
+        unsafe { *self.mem.add(layout(self.bank, self.mem, f)[2] as usize).add(i >> 3) & (1 << (i & 7)) != 0 }
     }
     #[inline(always)]
     pub fn set_bit(&self, f: u8, i: usize, v: bool) {
         unsafe {
-            let byte = self.mem.add(layout(self.bank, f)[2] as usize).add(i >> 3);
+            let byte = self.mem.add(layout(self.bank, self.mem, f)[2] as usize).add(i >> 3);
             *byte = (*byte & !(1 << (i & 7))) | ((v as u8) << (i & 7));
         }
     }
     /// Object handle slot `i` of FSM `f`.
     pub fn obj(&self, f: u8, i: usize) -> u8 {
-        unsafe { *self.mem.add(layout(self.bank, f)[3] as usize).add(i) }
+        unsafe { *self.mem.add(layout(self.bank, self.mem, f)[3] as usize).add(i) }
     }
     pub fn set_obj(&self, f: u8, i: usize, h: u8) {
-        unsafe { *self.mem.add(layout(self.bank, f)[3] as usize).add(i) = h }
+        unsafe { *self.mem.add(layout(self.bank, self.mem, f)[3] as usize).add(i) = h }
     }
 }
 
@@ -803,6 +805,8 @@ impl<'a> Tree<'a> {
             *h = d.start;
             *h.add(1) = d.start;
             let cells = fsm_base(bank, f);
+            // Cache the aligned base in the spare header byte. Zero keeps the full walk for large offsets.
+            *h.add(3) = if cells < 1024 { (cells >> 2) as u8 } else { 0 };
             let bits = cells + 4 * d.cells as usize + d.scratch as usize;
             let objs = bits + (d.bits as usize).div_ceil(8);
             // Initial images: non-zero cells, then the bit image (if any), then the object handles.
@@ -846,7 +850,7 @@ impl<'a> Tree<'a> {
     /// One of FSM `f`'s data regions, see `layout`.
     #[inline(never)]
     unsafe fn region(&self, f: u8, k: usize) -> *mut u8 {
-        self.mem.add(layout(self.bank, f)[k] as usize)
+        self.mem.add(layout(self.bank, self.mem, f)[k] as usize)
     }
 
     #[inline(always)]
@@ -972,7 +976,7 @@ impl<'a> Tree<'a> {
         let b = self.bank;
         let h = self.fh(f);
         let rec = self.bank.state(f, *h);
-        let lay = layout(self.bank, f);
+        let lay = layout(self.bank, self.mem, f);
         let fin = self.mem.add(lay[4] as usize);
         let mut at = rec.block as usize + 2 * rec.transitions as usize;
         for i in 0..rec.actions {

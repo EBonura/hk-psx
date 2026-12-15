@@ -56,6 +56,9 @@ retreat 137.75 160.66
 heal
 clear d20-h005-arc 135.570 6.390 137.75 160.66
 loop d20-h005 until expr (abs(i32(HK_PLAYER_X) - 8884716) <= 58982 || (i32(HK_PLAYER_X) >= 8246889 && i32(HK_PLAYER_X) <= 8996773)) && abs(i32(HK_PLAYER_Y) - 418775) <= 19661 max 3 timeout 900
+if expr i32(HK_PLAYER_X) >= 9830400
+wait 65
+end
 walk 142.76
 walk 143.19   # run-up
 walk 142.76   # take-off
