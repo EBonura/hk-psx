@@ -45,7 +45,7 @@ fn opening_once_emits_exactly_two_bugs_no_contact_health_and_startup_hit_lock() 
         Strike {
             opened: true,
             hit_bugs: 0,
-            hit_at: None
+            hit_at: [None; 2]
         }
     );
     assert_eq!(w.bugs.iter().flatten().count(), 2);
@@ -56,7 +56,7 @@ fn opening_once_emits_exactly_two_bugs_no_contact_health_and_startup_hit_lock() 
     tick(&mut w, p);
     let struck = w.strike_with(p, 0, &POLY);
     assert_eq!((struck.opened, struck.hit_bugs), (false, 2));
-    assert!(struck.hit_at.is_some(), "the blood is raised where a Scuttler was struck");
+    assert!(struck.hits().next().is_some(), "the blood is raised where a Scuttler was struck");
     assert_eq!(w.strike_with(p, 0, &POLY), Strike::default());
     assert_eq!(w.granted, 0);
     for _ in 0..71 {
