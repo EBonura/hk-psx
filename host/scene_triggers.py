@@ -523,10 +523,22 @@ def hornet_crossing(sc, rows):
             or not actions['SetBoolValue']['boolValue']['value']):
         raise ValueError('unexpected Hornet_Activate persistence or trigger')
     clips = {row.get('hornet_crossing_clip') for row in rows}
-    if len(clips) != 1 or None in clips:
+    paths = [[list(p) for p in row.get('hornet_crossing_path') or []] for row in rows]
+    if len(clips) != 1 or None in clips or not paths[0] or any(p != paths[0] for p in paths):
         raise ValueError('recook all Fungus1_19 views with the Hornet crossing')
     return dict(kind=KIND_CROSSING, object='Hornet_Activate', bounds=_trigger_box(sc, gate),
-                a=clips.pop(), b=0, c=0, persistent=True, gate=_gate(names[0]))
+                a=clips.pop(), b=0, c=0, persistent=True, gate=_gate(names[0]), path=paths[0])
+
+
+def crossing_path(rows):
+    """The crossing's world positions, one per frame of both layers, in 1/256 units."""
+    found = [r['path'] for r in rows if r['kind'] == KIND_CROSSING]
+    if len(found) > 1:
+        raise ValueError('more than one Hornet crossing')
+    out = [[round(v * 256) for v in p] for p in (found[0] if found else [])]
+    if any(not -32768 <= v < 32768 for p in out for v in p):
+        raise ValueError('Hornet crossing path outside the i16 range')
+    return out
 
 
 def survey(source, report):
@@ -599,6 +611,9 @@ def rust(rows, benches, credits, glows, glow_rows):
     out.append(f'pub static GLOW_DRAWS:[(u16,u8,u8,u16);{len(glow_rows)}]=[')
     out.extend(f'({s},{g},{m},{d}),' for s, g, m, d in glow_rows)
     out.append('];')
+    path = crossing_path(rows)
+    out.append('/// The Hornet crossing sprite positions (`hornet_crossing.fast_art`), 1/256 units.')
+    out.append(f'pub static CROSSING_PATH:[[i16;2];{len(path)}]=[' + ''.join(f'[{x},{y}],' for x, y in path) + '];')
     out.append(f'pub const CREDITS_SCENE:usize={credits["scene"]};')
     out.append(f'pub static CREDIT_CARDS:[CreditCard;{len(credits["cards"])}]=[')
     for c in credits['cards']:
