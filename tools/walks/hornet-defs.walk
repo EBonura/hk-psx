@@ -22,10 +22,24 @@ def needle_out i32(HK_HORNET_NEEDLE) != 2147483647
 def nrel ($hdx < 0 ? i32(HK_HORNET_NEEDLE) - $px : $px - i32(HK_HORNET_NEEDLE))
 # Outward leg: a jump (0.26 a tick up, above 1.3 units from its 5th tick to its 19th) from 8 units ahead of it has him high as it passes.
 # Past 16.3 units the needle stops short of him (13.8 and 2.4): no jump, which drifting in would only carry under the hover (b2h14, 12-06).
-def needle_jump_out $hlive && $needle_out && ($hs == 36 || ($hs == 37 && $age < 34)) && $nrel > -524288 && $nrel < 157286 && $adx < 1068237
+# A poll sees the last simulation state. Project the outward leg through the
+# pending samples at 0.76 units/tick. If the last consumed direction was
+# closing, include the Knight's 9065 Q16 units/tick. Keep the returning
+# needle's decelerating/accelerating timing model separate.
+def pending (i32(HK_INPUT_PENDING) > 1 ? i32(HK_INPUT_PENDING) - 1 : 0)
+def closing (($hdx > 0 && (u32(HK_SIM_PAD) & 32) != 0) || ($hdx < 0 && (u32(HK_SIM_PAD) & 128) != 0))
+def needle_lead ($pending * ($closing ? 58872 : 49807))
+def needle_jump_out $hlive && $needle_out && ($hs == 36 || ($hs == 37 && $age < 34)) && $nrel > -524288 - $needle_lead && $nrel < 157286 && $adx < 1068237
 # Way back: it starts slowly, so the jump waits until it is near in time, not in space (the hover at 2.5 units past him wants a jump at
 # tick 36, the hover at 4 one at tick 41).
-def needle_jump_back $hlive && $needle_out && $hs == 37 && $age >= 34 && $nrel > -157286 && (($age >= 36 && $nrel < 196608) || ($age >= 41 && $nrel < 301466) || ($age >= 44 && $nrel < 458752))
+# The return accelerates after the hover around age 40. From 41 to 51
+# measured displacements fit 0.0225 * (age-40)^2 world units. Predict
+# the return at the next controllable sample rather than assuming the
+# outward flight's constant speed, with no prediction during hover.
+def return_dt ($age >= 41 ? $pending + 1 : 0)
+def return_age ($age + $return_dt)
+def return_rel ($nrel - 1475 * $return_dt * (2 * ($age - 40) + $return_dt))
+def needle_jump_back $hlive && $needle_out && $hs == 37 && $age >= 34 && $nrel > -157286 && (($return_age >= 36 && $return_rel < 196608) || ($return_age >= 41 && $return_rel < 301466) || ($return_age >= 44 && $return_rel < 458752))
 # From close in the outward leg arrives before a jump begun in Thrown is high. The wind-up is 47 ticks and Throw as short as 1, and a full
 # jump is above 1.3 units from its 5th tick to about its 33rd, so a jump from wind-up tick 37 is high as the needle crosses any Knight 2.4 to
 # 13 units from her (hf3c/hf3d, 12-06: a jump the round got to at tick 46 was struck at Thrown 1 to 3).
