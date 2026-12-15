@@ -42,7 +42,9 @@ fi
     echo "card $PWD/save.mcd"
     echo "include continue-title.walk"
     if [[ $1 == death ]]; then
-        section '' 'hold left until x le 28.8 '
+        # Keep the original corner position for the deliberate death and saved Shade.
+        section '' 'hold left until x le 25.6 timeout 200 ' |
+            sed 's/^hold left until x le 25\.6 /hold left until x le 28.8 /'
         cat "$here/death.walk"
     else
         echo 'check persisted HK_SAVE_LOADED == 1 ; HK_SAVE_ERRORS == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_SHADE_PRESENT == 1 ; HK_SHADE_GEO_POOL gt 0 ; HK_GEO_WALLET == 0 ; HK_SHADE_HP gt 0'
