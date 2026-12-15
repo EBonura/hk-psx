@@ -124,7 +124,7 @@ static mut PREFETCH:Prefetch=Prefetch{hint:EMPTY,scene:EMPTY,total:0,sectors:0,s
 fn prefetch_state()->&'static mut Prefetch{unsafe{&mut *(&raw mut PREFETCH)}}
 mod cd_stream{pub fn cancel(){panic!("resident traversal touched transport");}}
 // Rooms without streamed code: planning a code read is a no-op here.
-mod modules{pub fn plan_code(_:usize){} pub fn code_chunk(_:usize)->Option<usize>{None} pub fn chunk_len(_:usize)->usize{0} pub fn gave_up(_:usize)->bool{false}}
+mod modules{pub fn plan_code(_:usize){} pub fn code_chunk(_:usize)->Option<usize>{None} pub fn chunk_len(_:usize)->usize{0} pub fn gave_up(_:usize)->bool{false} pub fn cancel_lease(){} pub fn lease_bytes()->usize{0} pub fn open_lease(_:usize)->bool{true}}
 const CODE_FIRST:bool=false;
 struct Cache{loaded_scenes:usize,loaded_atlases:usize,selected:usize,resident_scene:usize,atlas_scene:usize,coverage_scene:usize,coverage_len:usize,metadata_scene:usize,metadata_len:usize,effect_scene:usize,ready:bool}
 impl Cache{
@@ -253,7 +253,7 @@ mod ambience{pub fn missing(_:usize)->u8{0}}
 mod gate_probe{pub const SCENE_CHECK:u8=0;pub const RELOCATE:u8=0;pub const HASH_RAW:u8=0;pub const VALIDATE:u8=0;pub fn set(_:u8){}pub fn event(_:u8,_:u32,_:u32){}pub fn decoder(_:u32)->u8{0}}
 // Rooms without streamed code or art: the module calls are no-ops, and the
 // admission never touches the drive for art.
-mod modules{pub fn gate_begin(_:usize){} pub fn art_missing(_:usize)->bool{false} pub fn art_begin(_:usize)->bool{false} pub fn admit_art(_:usize)->bool{true}}
+mod modules{pub fn gate_begin(_:usize){} pub fn art_missing(_:usize)->bool{false} pub fn art_begin(_:usize)->bool{false} pub fn admit_art(_:usize)->bool{true} pub fn cancel_lease(){} pub fn lease_bytes()->usize{0} pub fn open_lease(_:usize)->bool{true}}
 mod cd_stream{pub enum Status{Busy,Done} pub fn status()->Status{Status::Done} pub fn received()->usize{0}}
 static mut GATE_VERIFIED:psx_math::Mask64=psx_math::Mask64::EMPTY;
 static mut GATE_SCENE:usize=EMPTY;
@@ -599,7 +599,7 @@ struct Drive{music:bool,clip:bool,pool:bool,fight:bool}
 static mut DRIVE:Drive=Drive{music:false,clip:false,pool:false,fight:false};
 mod scene_sfx{pub fn fight_done(ok:bool){assert!(!ok);}}
 // A pool read in flight is dropped with the transport, like the clip.
-mod modules{pub fn pool_landed(ok:bool){assert!(!ok);}}
+mod modules{pub fn pool_landed(ok:bool){assert!(!ok);} pub fn cancel_lease(){} pub fn lease_bytes()->usize{0} pub fn open_lease(_:usize)->bool{true}}
 // A background ambience clip read in flight is dropped with the transport.
 static mut CLIP_DROPPED:bool=false;
 mod ambience{pub fn abort_prefetch(){}pub fn prefetch_done(ok:bool){assert!(!ok);unsafe{super::CLIP_DROPPED=true;}}}
