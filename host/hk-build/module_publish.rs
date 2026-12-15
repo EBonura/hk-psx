@@ -612,8 +612,8 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
     // The Shade's art and the larger of the other carried packages (the Death clip, the respawn clips) can be in the
     // pool at once: the guest never wants the Death clip and the respawn clips together (game/src/frame.rs
     // `carry_streamed_art`), and a package nobody asks for any more is evicted for the next one. Each is read in whole
-    // sectors after its 20-byte header. Greenpath's Hornet's room carries no Shade (game/src/shade.rs
-    // `waits_for_hornet`): her module, her trees and her state leave no room for 30 KB of it.
+    // sectors after its 20-byte header. Hornet has no room for the Shade in this ordinary pool.
+    // Diagnostic room loans place that art separately and are rejected for publication below.
     let names = config["names"].as_array().ok_or("names")?;
     let carried_of = |without_shade: bool| -> std::result::Result<u32, Box<dyn std::error::Error>> {
         let (mut shade, mut other) = (0, 0);
@@ -813,7 +813,7 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
                 .filter(|id| retire.contains(id))
                 .map(|id| sizes.get(id as usize).copied().unwrap_or(0))
                 .sum();
-            // A room without a Shade (Hornet's) never carries it: both rows are the light one.
+            // Hornet's two ordinary-pool budgets exclude the separately placed Shade.
             let full = if shadeless { light } else { carried };
             let mut word = 0u32;
             for (row, (beside, need)) in [(light, need), (full, need), (light, need - given)].into_iter().enumerate() {

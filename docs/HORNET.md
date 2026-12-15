@@ -68,10 +68,15 @@ edge and lists it), so the fight's tick exports every visible object's composed 
 drawing module to read, and her terrain is read through the actors' shared edge copy (`State::edge` would have kept 1,768 bytes of
 resident code alive for her alone).
 
-**The Shade in her arena** (a deviation). A room with her module, her trees, her state and the carried death art has no room for the
-Shade's 30 KB art as well. While `hornet1Defeated` is clear no Shade is born in her room and none is carried into it
-(`game/src/shade.rs waits_for_hornet`; the publisher counts her room's carried packages without it). A Shade recorded when the Knight
-dies to her therefore waits, with its Geo, and appears on the first visit after she is beaten.
+**The Shade in her arena.** The ordinary pool cannot fit another 30 KB beside Hornet, her trees, state and death art.
+The room-loan diagnostic can carry a saved Shade into the live arena when the linked table assigns it a slot.
+The gate checks the slot bounds before opening the room. With no assignment the Shade and its Geo still wait for a visit
+after victory. An empty arena makes no speculative Shade request when boss music starts. After recovery, a surviving
+Shadow Ball or Cast Ring keeps the same artwork pinned through its last frame.
+
+The loan diagnostic still requires verified bindings and is excluded from publication. On a fresh matching disc, test
+death, Continue, arena re-entry, a single Geo return, SOUL recovery, an immediate ability upload and Hornet's retirement.
+Also check the no-death approach, a Shade recorded elsewhere and normal play after the Cloak.
 
 ## Her art
 

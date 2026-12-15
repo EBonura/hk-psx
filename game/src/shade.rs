@@ -170,15 +170,25 @@ pub struct World {
     seed: u32,
 }
 const HIT_COOLDOWN: u16 = 12;
-/// Greenpath's Hornet fills her room's pool (her module, her trees and state, the death and respawn art), so no Shade is
-/// born there, and none carried into it, while she lives: a Shade recorded in her arena waits for her defeat and appears on
-/// the visit after it (docs/HORNET.md, "The Shade in her arena").
+/// Hornet fills the ordinary pool. Only an owed Shade or its remaining effects
+/// may use the arena's dedicated art loan. Skip speculative XA preloads.
+#[cfg(any(feature = "hornet", test))]
+fn defer_arena_art(required: bool, placement: impl FnOnce() -> Option<u8>) -> bool {
+    // Kind 3 includes the absent marker 255. open_lease checks the bounds of
+    // all assigned placements before code or art can use the room.
+    !required || !placement().is_some_and(|slot| slot >> 6 != 3)
+}
 #[cfg(all(feature = "hornet", not(test)))]
-fn waits_for_hornet(scene: usize) -> bool {
-    scene == crate::enemies::hornet::HORNET_ART_SCENE && !crate::persist::player(crate::persist::HORNET_1_DEFEATED)
+fn waits_for_hornet(scene: usize, required: bool) -> bool {
+    scene == crate::enemies::hornet::HORNET_ART_SCENE
+        && !crate::persist::player(crate::persist::HORNET_1_DEFEATED)
+        && defer_arena_art(required, || {
+            // ART_SHADE is the first carried module in the linked table.
+            crate::disc::manifest_index(scene).map(|index| crate::modules::HK_ROOM_LOANS[index][0])
+        })
 }
 #[cfg(any(not(feature = "hornet"), test))]
-fn waits_for_hornet(_scene: usize) -> bool {
+fn waits_for_hornet(_scene: usize, _required: bool) -> bool {
     false
 }
 /// Source `shadeHealth` is clamp(maxHealth / 2, 1, 99) and the Shade's own HP
@@ -221,7 +231,7 @@ impl World {
         } else {
             current.filter(|_| self.active_here() || boss)
         };
-        scene.filter(|&s| !waits_for_hornet(s))
+        scene.filter(|&s| !waits_for_hornet(s, self.record.present || self.active_here()))
     }
     /// Return the exact manifest index requested so the ability budget
     /// follows the same pin even when a gate targets a different scene.
@@ -254,7 +264,7 @@ impl World {
     pub fn enter_scene(&mut self, scene: usize, spells: Spells, lake_at: impl FnOnce([i32; 2]) -> bool) {
         self.ball = None;
         self.ring = None;
-        self.live = if self.record.present && self.record.scene as usize == scene && !waits_for_hornet(scene) {
+        self.live = if self.record.present && self.record.scene as usize == scene && !waits_for_hornet(scene, true) {
             self.seed = NrLcg::step(self.seed);
             Some(Live {
                 alert: if lake_at(self.record.position) { Alert::Lake { inside: false } } else { Alert::Circle },
@@ -761,6 +771,47 @@ mod tests {
         w.record_death(7, [0, 0], 10, 0);
         assert_eq!(w.record().geo_pool, 0, "the earlier pool is forfeit");
         assert_eq!(w.record().scene, 7);
+    }
+    #[test]
+    fn arena_shade_survives_continue_and_returns_geo_once() {
+        let arena = 62; // Fungus1_04
+        let at = [26 * ONE, 28 * ONE];
+        let mut dead = World::new();
+        dead.record_death(arena, at, 10, 41);
+        let mut w = World::new();
+        w.restore(dead.record());
+        assert_eq!(w.art_scene(None, false), Some(arena));
+        w.enter_scene(3, Spells::default(), |_| false);
+        assert_eq!(w.position(), None);
+        assert_eq!(w.art_scene(Some(3), false), Some(arena));
+        w.enter_scene(arena, Spells::default(), |_| false);
+        assert_eq!(w.position(), Some(at));
+        assert!(w.soul_limited());
+        assert_eq!(w.art_scene(Some(arena), true), Some(arena));
+        let hit = [[at[0] - ONE, at[1]], [at[0] + ONE, at[1]], [at[0], at[1] + ONE]];
+        assert!(w.strike(&hit, 10));
+        assert!(!w.strike(&hit, 10));
+        let mut returned = 0;
+        for _ in 0..120 {
+            let event = w.tick([0; 2], [0; 4], 0, |_| unreachable!());
+            if event.returned_geo > 0 {
+                assert_eq!(event.returned_geo, 41);
+                returned += 1;
+            }
+        }
+        assert_eq!(returned, 1);
+        assert!(!w.soul_limited());
+        assert_eq!(w.art_scene(Some(arena), false), None);
+        w.enter_scene(arena, Spells::default(), |_| false);
+        assert_eq!(w.position(), None);
+    }
+    #[test]
+    fn live_arena_requires_a_real_shade_and_an_assigned_loan() {
+        assert!(defer_arena_art(false, || panic!("no speculative preload")));
+        assert!(defer_arena_art(true, || None));
+        for slot in 0..=u8::MAX {
+            assert_eq!(defer_arena_art(true, || Some(slot)), slot >= 192);
+        }
     }
     #[test]
     fn recovery_keeps_art_through_the_last_projectile_or_ring_frame() {
