@@ -10986,19 +10986,22 @@ pub struct Draws {
     shade: u8,
 }
 impl Draws {
-    /// World-space boxes are baked at 60 Hz, so neither layer needs a
+    /// Poses are baked at 60 Hz, a local box per frame and its world position
+    /// in `CROSSING_PATH` (both layers in clip order), so neither layer needs a
     /// separate actor or a runtime animation curve evaluator.
     pub fn crossing(&mut self, room: &Room, camera: (i32, i32), first: u8, tick: u8) {
         self.shade = 128;
+        let mut path = 0;
         for (layer, start) in [(0, 6), (1, 62)] {
-            if tick < start {
-                continue;
-            }
             let clip = room.clip(first as usize + layer);
-            let index = (tick - start) as u32;
-            if index < clip[1] {
-                push_frame_if_room(self, room, (clip[0] + index) as usize, (0, 0), -1, camera);
+            let index = tick.wrapping_sub(start) as u32;
+            if tick >= start && index < clip[1] {
+                if let Some(&[x, y]) = crate::scene_triggers::CROSSING_PATH.get(path + index as usize) {
+                    let at = ((x as i32) << 8, (y as i32) << 8);
+                    push_frame_if_room(self, room, (clip[0] + index) as usize, at, -1, camera);
+                }
             }
+            path += clip[1] as usize;
         }
     }
 

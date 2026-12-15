@@ -5,8 +5,11 @@ FAST_SCENE = 'Fungus1_19'
 
 
 def fast_art(source, sc, atlas, frames, clips):
-    """Bake movement into ordinary room frame boxes. Only the changing sprite
-    pictures cost texels. The guest indexes frames directly at simulation rate.
+    """Bake each layer's 60 Hz pose into ordinary room frames, with the box local
+    to the sprite and the sprite's world position in a path beside it, one entry
+    per frame of both clips in order. Room frames hold local boxes only (the
+    room format bounds them), so the position cannot ride in the box. Only the
+    changing sprite pictures cost texels. Returns the first clip and the path.
     """
     from cook import native_sprite, FOCAL, CAM_Z
     from scene_triggers import _clip_alpha, _sample
@@ -52,6 +55,7 @@ def fast_art(source, sc, atlas, frames, clips):
                 f'crossing sound {paths[index-3]}')
     _expect(round(segments[0][-1][0] * 60) == 150, 'crossing motion length')
     first = len(clips)
+    path = []
     for name, curve, start, stop in [('Hornet', 12, 6, 151), ('Thread', 13, 62, 92)]:
         gid = child(root, name)
         renderer = component(gid, 'SpriteRenderer')
@@ -75,10 +79,10 @@ def fast_art(source, sc, atlas, frames, clips):
                 x, y, _ = sc.point(root, *[_sample(segments[j], t) for j in range(3)])
             else:
                 x, y = matrix[0][3], matrix[1][3]
-            l, b, r, top = boxes[key]
-            poses.append((key, [x+l, y+b, x+r, y+top]))
+            poses.append((key, list(boxes[key])))
+            path.append((x, y))
         textures = dict(zip(images, atlas.add_frames_shared(list(images.values()))))
         clips.append(dict(name='Hornet_Fast_Encounter/' + name, start=len(frames), count=len(poses),
                           fps=60, wrap=2, loopStart=0))
         frames.extend(dict(texture=textures[key], box=box, sprite=key, event={}) for key, box in poses)
-    return first
+    return first, path

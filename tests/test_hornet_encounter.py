@@ -225,15 +225,21 @@ class CrossingTests(unittest.TestCase):
         import struct
         atlas, frames, clips = Atlas(), [], []
         from hornet_crossing import fast_art
-        self.assertEqual(fast_art(self.source, self.scene, atlas, frames, clips), 0)
+        first, path = fast_art(self.source, self.scene, atlas, frames, clips)
+        self.assertEqual(first, 0)
         atlas.pack()
         self.assertFalse(atlas.pages)
         self.assertEqual([c['count'] for c in clips], [145, 30])
         self.assertEqual(frames[0]['sprite'], 'sharedassets147.assets:36')
-        self.assertAlmostEqual(frames[0]['box'][0], 72.84593, places=3)
+        # Room frames hold local boxes (hk-format bounds them to 16 units);
+        # the world position rides in the path, one entry per frame.
+        self.assertEqual(len(path), len(frames))
+        for frame in frames:
+            self.assertLessEqual(max(abs(v) for v in frame['box']), 16)
+        self.assertAlmostEqual(frames[0]['box'][0] + path[0][0], 72.84593, places=3)
         self.assertEqual(frames[30-6]['sprite'], 'sharedassets147.assets:53')
         self.assertEqual(frames[82-6]['sprite'], 'sharedassets147.assets:41')
-        self.assertLess(frames[144]['box'][2], 0)
+        self.assertLess(frames[144]['box'][2] + path[144][0], 0)
         self.assertEqual(frames[145]['sprite'], 'sharedassets147.assets:55')
         self.assertEqual(frames[-1]['sprite'], 'sharedassets147.assets:63')
         # The same first clip must survive remapping in the room format.
@@ -246,13 +252,15 @@ class CrossingTests(unittest.TestCase):
 
     def test_one_shot_uses_both_gates_and_refuses_stale_views(self):
         from scene_triggers import hornet_crossing, GATE_FIELD
-        row = dict(hornet_crossing_clip=43)
+        row = dict(hornet_crossing_clip=43, hornet_crossing_path=[(72.5, 19.25)])
         trigger = hornet_crossing(self.scene, [row, row])
+        self.assertEqual(trigger['path'], [[72.5, 19.25]])
         self.assertTrue(trigger['persistent'])
         self.assertEqual(trigger['gate'], (GATE_FIELD, 41))
         self.assertEqual(trigger['a'], 43)
         self.assertEqual([round(x, 2) for x in trigger['bounds']], [64.61, 9.06, 85.92, 26.26])
-        for stale in ({}, dict(hornet_crossing_clip=42)):
+        for stale in ({}, dict(hornet_crossing_clip=42), dict(hornet_crossing_clip=43),
+                      dict(hornet_crossing_clip=43, hornet_crossing_path=[(72.5, 19.5)])):
             with self.assertRaisesRegex(ValueError, 'recook'):
                 hornet_crossing(self.scene, [row, stale])
 

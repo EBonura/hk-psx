@@ -1224,7 +1224,8 @@ def _actor_bank_scenes(report, source, scenes, infos, provenance_update):
                   row['pickups']=pickups.bind(pickup_record,row,nf+pickup_base)
                   row['battle_gate_art']=bind_gate_art(gate_record,row,nf)
                   row['drip_art']=bind_drip_art(drip_record,row,nf)
-                  if crossing is not None:row['hornet_crossing_clip']=clip_base+crossing
+                  if crossing is not None:
+                      row['hornet_crossing_clip']=clip_base+crossing[0];row['hornet_crossing_path']=crossing[1]
                   if home_record is not None:row['grub_homes']=bind_home_art(home_record,clip_base)
                   if row['chunk_id']==1:
                       (ROOT/'data/room.hk').write_bytes(pack)
