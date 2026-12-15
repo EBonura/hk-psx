@@ -126,3 +126,27 @@ fn translated_i32_extremes_and_one_bit_gaps_keep_exact_behavior() {
         check(&[[0, 0]; 17][..len], [0, 0, 1, 1]);
     }
 }
+
+#[test]
+fn concave_trigger_parity_and_reversed_perimeter() {
+    let notch = [[-8, -8], [0, 0], [8, -8], [8, 8], [-8, 8]];
+    assert!(!polygon_hits_box(&notch, [-1, -4, 1, -2]));
+    assert!(polygon_hits_box(&notch, [-1, -4, 1, -1]));
+    assert!(polygon_hits_box(&notch, [-1, 1, 1, 2]));
+    assert!(!polygon_hits_box(&notch, [9, 9, -9, -9]));
+    assert!(polygon_hits_box(&notch, [8, 9, -9, -9]));
+    assert!(polygon_hits_box(&notch, [1, 2, -1, 1]));
+}
+
+#[test]
+fn largest_representable_differences_keep_exact_orientation() {
+    for offset in [i32::MIN, 0] {
+        let end = offset + i32::MAX;
+        let poly = [[offset, offset], [end, offset], [offset, end]];
+        for delta in [-1, 0, 1] {
+            let x = offset + 1;
+            let y = end - 1 + delta;
+            check(&poly, [x, y, x, y]);
+        }
+    }
+}

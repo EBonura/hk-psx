@@ -260,33 +260,78 @@ pub fn polygon_hits_box(poly: &[[i32; 2]], bounds: [i32; 4]) -> bool {
         extent[2] = extent[2].max(p[0]);
         extent[3] = extent[3].max(p[1]);
     }
-    // Most trigger polygons are distant from the player. Reuse the vertex
-    // scan to reject them once, before four segment tests per polygon edge.
-    // Strict separation preserves all touching cases. Reversed legacy bounds
-    // retain the old exact path rather than changing their interpretation.
-    if x0 <= x1
-        && y0 <= y1
-        && (extent[2] < x0 || extent[0] > x1 || extent[3] < y0 || extent[1] > y1)
+    let (l, r, t, bottom) = (x0.min(x1), x0.max(x1), y0.min(y1), y0.max(y1));
+    // The separating-axis test relies on exact coordinate differences.
+    // Keep the original edge tests for out-of-room inputs where a signed
+    // subtraction could wrap and invalidate the extreme-corner ordering.
+    if extent[2].max(r).abs_diff(extent[0].min(l)) > i32::MAX as u32
+        || extent[3].max(bottom).abs_diff(extent[1].min(t)) > i32::MAX as u32
+    {
+        if x0 <= x1
+            && y0 <= y1
+            && (extent[2] < x0 || extent[0] > x1 || extent[3] < y0 || extent[1] > y1)
+        {
+            return false;
+        }
+        let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        let mut inside = false;
+        let q = corners[0];
+        for i in 0..poly.len() {
+            let a = poly[i];
+            let b = poly[(i + 1) % poly.len()];
+            for j in 0..4 {
+                if segments_intersect(a, b, corners[j], corners[(j + 1) % 4]) {
+                    return true;
+                }
+            }
+            if (a[1] > q[1]) != (b[1] > q[1]) {
+                let side = cross(a, b, q);
+                if (b[1] > a[1] && side.is_positive()) || (b[1] < a[1] && side.is_negative()) {
+                    inside = !inside;
+                }
+            }
+        }
+        return inside;
+    }
+    if extent[2] < l || extent[0] > r || extent[3] < t || extent[1] > bottom {
+        return false;
+    }
+    // Reversed legacy boxes test the perimeter, but their vertex ranges
+    // are empty. A polygon strictly inside never touches that perimeter.
+    if (x0 > x1 || y0 > y1) && extent[0] > l && extent[1] > t && extent[2] < r && extent[3] < bottom
     {
         return false;
     }
-    let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+
     let mut inside = false;
-    let q = corners[0];
-    for i in 0..poly.len() {
-        let a = poly[i];
-        let b = poly[(i + 1) % poly.len()];
-        for j in 0..4 {
-            if segments_intersect(a, b, corners[j], corners[(j + 1) % 4]) {
+    let mut a = poly[poly.len() - 1];
+    for &b in poly {
+        // A segment and a closed rectangle have just three possible
+        // separating axes. Check X and Y, then the segment normal using
+        // only the two box corners with extreme signed distance.
+        let straddles = (a[1] > y0) != (b[1] > y0);
+        if a[0] > r && b[0] > r {
+            inside ^= straddles;
+        } else if !((a[0] < l && b[0] < l)
+            || (a[1] < t && b[1] < t)
+            || (a[1] > bottom && b[1] > bottom))
+        {
+            let rising = b[1] > a[1];
+            let (lo_x, hi_x) = if rising { (r, l) } else { (l, r) };
+            let (lo_y, hi_y) = if b[0] > a[0] {
+                (t, bottom)
+            } else {
+                (bottom, t)
+            };
+            let positive = cross(a, b, [lo_x, lo_y]).is_positive();
+            if !positive && !cross(a, b, [hi_x, hi_y]).is_negative() {
                 return true;
             }
+            // The entire box lies on one side of the line. Reuse that
+            // sign for the ray from (x0, y0) instead of a third cross.
+            inside ^= straddles && (rising == positive);
         }
-        if (a[1] > q[1]) != (b[1] > q[1]) {
-            let side = cross(a, b, q);
-            if (b[1] > a[1] && side.is_positive()) || (b[1] < a[1] && side.is_negative()) {
-                inside = !inside;
-            }
-        }
+        a = b;
     }
     inside
 }
