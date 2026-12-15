@@ -311,6 +311,15 @@ mod fk_art {
         )
     }
 }
+/// Particle bursts are drawn by the guest; the simulation only names them.
+mod fx {
+    pub const GP1_GRASS: usize = 0xD051;
+    pub fn raise(_scene: usize, _owner: usize, _at: [i32; 2]) {}
+}
+/// The cooked Hornet crossing path (data/scene_triggers.rs); no fixture scene has one.
+mod scene_triggers {
+    pub static CROSSING_PATH: [[i16; 2]; 0] = [];
+}
 mod world {
     #[derive(Clone, Copy)]
     pub struct Region {
