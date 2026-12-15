@@ -50,12 +50,26 @@ pub struct World {
     pub granted: u32,
     pub struck: u32,
 }
+impl Strike {
+    /// Record one struck Scuttler. There are two bugs, so a third never comes.
+    pub fn add_hit(&mut self, at: [i32; 2]) {
+        if let Some(slot) = self.hit_at.iter_mut().find(|s| s.is_none()) {
+            *slot = Some(at);
+        }
+        self.hit_bugs += 1;
+    }
+    /// The positions of the Scuttlers struck, in strike order.
+    pub fn hits(&self) -> impl Iterator<Item = [i32; 2]> + '_ {
+        self.hit_at.iter().flatten().copied()
+    }
+}
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Strike {
     pub opened: bool,
     pub hit_bugs: u16,
-    /// Where the last Scuttler this swing struck was: its blood is raised there.
-    pub hit_at: Option<[i32; 2]>,
+    /// Where each Scuttler this swing struck was, in strike order: `ScuttlerControl.Hit` runs once
+    /// per bug, so each gets its own blood, sounds and shake there.
+    pub hit_at: [Option<[i32; 2]>; 2],
 }
 #[no_mangle]
 pub static mut HK_LIFEBLOOD_OPENED: u32 = 0;
@@ -151,8 +165,7 @@ impl World {
                 bug.timer = spec.heal_ticks;
                 bug.vx = 0;
                 bug.body.vy = 0;
-                event.hit_bugs += 1;
-                event.hit_at = Some([bug.body.x, bug.body.y]);
+                event.add_hit([bug.body.x, bug.body.y]);
                 self.struck += 1;
             }
         }

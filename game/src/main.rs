@@ -710,8 +710,9 @@ fn strike_lifeblood(
             out.opened = true;
             by_spell = Some(ball.centre());
         }
-        out.hit_bugs += hit.hit_bugs;
-        out.hit_at = hit.hit_at.or(out.hit_at);
+        for at in hit.hits() {
+            out.add_hit(at);
+        }
     }
     (out, by_spell)
 }

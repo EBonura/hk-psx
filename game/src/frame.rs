@@ -2474,11 +2474,19 @@ pub fn simulate(
         // `deathSound2`. The second is `enemy_damage`, the resident enemy-hit
         // clip; the first is not identified here, so it stays silent. The
         // cocoon's own `health_cocoon_break` plays from the world bank.
-        if life_strike.hit_bugs > 0 {
+        // `ScuttlerControl.Hit` runs once per struck bug: its sound, the nail's strike and slash
+        // impact where it was, `EnemyKillShake` and the blue blood, for each of them.
+        for at in life_strike.hits() {
             audio::enemy_hit();
-        }
-        // `ScuttlerControl.Hit`: `EnemyKillShake` and the blue blood.
-        if let Some(at) = life_strike.hit_at {
+            if attacks.slash().is_some() {
+                let quarter = hk_sim::ONE / 4;
+                game.state.hit_impact(
+                    r,
+                    game.attacks as usize,
+                    [at[0] - quarter, at[1] - quarter, at[0] + quarter, at[1] + quarter],
+                    game.player.x,
+                );
+            }
             camera::request(camera::Shake::Kill);
             fx::raise(r.scene, fx::SCUTTLER_BLOOD, at);
         }
