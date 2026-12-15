@@ -11,6 +11,28 @@ from cook_scene_pack import envelope, layout, split, read_summaries, mandatory_p
 import struct
 
 
+class StubTagManager:
+    """The one globalgamemanagers object regions.shade_markers reads."""
+
+    class type:
+        name = 'TagManager'
+
+
+class StubSource:
+    """Enough of host.source.Source for regions.shade_markers: a tag list with
+    `Shade Marker` in it and no object carrying that tag."""
+
+    class _File:
+        objects = {1: StubTagManager()}
+
+    def file(self, name):
+        assert name == 'globalgamemanagers'
+        return self._File()
+
+    def read(self, obj):
+        return {'tags': ['Shade Marker']}
+
+
 class StubScene:
     """Minimal host.scene.Scene surface used by regions.scene_metadata."""
 
@@ -21,11 +43,12 @@ class StubScene:
         self.inactive = set()
         self.errors = []
         self.next = 1
+        self.source = StubSource()
 
     def add(self, name, typ, tree, position=(0.0, 0.0, 0.0), collider=None, active=True):
         gid = self.next
         self.next += 1
-        self.gos[gid] = {'m_Name': name}
+        self.gos[gid] = {'m_Name': name, 'm_Tag': 0}
         self.positions[gid] = position
         if not active:
             self.inactive.add(gid)
