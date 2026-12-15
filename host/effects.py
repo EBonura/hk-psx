@@ -23,6 +23,9 @@ def corpse_source(source, scene, actor):
     if kind=='EggSac':return _egg_sac_corpse_source(source,scene,actor)
     if kind=='HuskGuard':return _guard_corpse_source(source,scene,actor)
     if kind=='MossKnight':return _moss_knight_corpse_source(source,scene,actor)
+    if kind=='Blocker':return _guard_corpse_source(source,scene,actor)
+    family=actor.get('movement_control',{}).get('family') if kind=='FsmActor' else kind
+    if family in PREFAB_CORPSES:return _prefab_corpse_source(source,scene,actor,PREFAB_CORPSES[family])
     # A controller whose recognizer states it leaves no corpse is answered, not
     # refused. The False Knight is admitted invincible because Check Health
     # restores its body rather than letting it die, so nothing of it ever falls.
@@ -215,7 +218,7 @@ def _breaker_corpse_source(source,scene,actor,kind):
         raise ValueError('unsupported corpse animation events/loop start')
     return {'source':source.sid(obj),'library':source.sid(library_o),'library_object':library_o,'clips':selected,'scale':[sx,sy],'bounds':[round(v*65536)for v in bounds],
             'spawn_offset':[0,0],'gravity':42*65536,'breaker':True,'smash_bounces':3 if gruzzer else 0,'fling_speed':round(death['corpseFlingSpeed']*65536),'bounce_factor':round(bounce*65536),'land_delay_ticks':0,
-            'limitations':['Break pieces, spatter and infected wave on landing are not presented; the corpse is removed',
+            'limitations':['Break pieces on landing are not presented',
                            'Fixed-point terrain solver is not complete Box2D']}
 
 def _fat_fly_corpse_source(source,scene,actor):
@@ -382,8 +385,67 @@ def _egg_sac_corpse_source(source,scene,actor):
             'limitations':['No rigid body or collider: the corpse holds the first clip in place and is removed when the second completes',
                            'The Shiny it releases (Trinket Num, the Rancid Egg) is a pickup that host/pickups.py places on the floor under the corpse and the guest frees at Burst, coming down on a fixed arc rather than its own fling; the EnemyKillShake, one shot, looping audio and particles are not presented']}
 
+# Corpses read straight from their prefab: the prefab's name, its Corpse part (None when an FSM of its own runs it), the
+# flags that part may set and the clips it flies and lies in. Every number comes from the prefab.
+PREFAB_CORPSES={
+    'Hatcher':('Corpse Hatcher v2','CorpseHatcher',('breaker','hatcher'),('Death Air','Death Land')),
+    'acid_walker':('Corpse Acid Walker','Corpse',(),('Death Air','Death Land')),
+    'grass_hopper':('Corpse GrassHopper','Corpse',(),('Death Air','Death Land')),
+    # Its `corpse` FSM flies in Death Spurt, spurting, and lies in Death; the acid half needs a pool under it.
+    'plant_turret':('Corpse Plant Turret',None,(),('Death Spurt','Death')),
+}
+CORPSE_FLAGS=('breaker','bigBreaker','chunker','deathStun','fungusExplode','goopExplode','hatcher','instantChunker','massless','spineBurst','zomHive','resetRotation')
+
+def _prefab_corpse_source(source,scene,actor,contract):
+    """A flung corpse with nothing special but the flags its contract allows."""
+    name,part,flags,clips=contract
+    deaths=[d for _,typ,d in _components(scene,actor['game_object']) if typ=='EnemyDeathEffects']
+    if len(deaths)!=1:raise ValueError('actor needs exactly one EnemyDeathEffects')
+    death=deaths[0]
+    if any(death[k] for k in ('isCorpseRecyclable','corpseFacesRight','lowCorpseArc','rotateCorpse')) or not 1<=death['corpseFlingSpeed']<=64:
+        raise ValueError('unsupported corpse launch')
+    obj=source.ref(scene.file,death['corpsePrefab']);go=source.read(obj)
+    if go['m_Name']!=name:raise ValueError('unvalidated corpse identity: '+go['m_Name'])
+    parts={}
+    for ref in go['m_Component']:
+        component=source.ref(obj.assets_file,ref['component']);parts[source.typename(component)]=(component,source.read(component))
+    if part is not None:
+        corpse=parts[part][1]
+        if [k for k in CORPSE_FLAGS if corpse.get(k)]!=[k for k in CORPSE_FLAGS if k in flags] or corpse['smashBounces'] or corpse['landEffects']['m_PathID']:
+            raise ValueError('unsupported special corpse')
+    body=parts['Rigidbody2D'][1]
+    if body['m_BodyType']!=0 or not 0<body['m_GravityScale']<=2:raise ValueError('unsupported corpse body')
+    bounce=parts['ObjectBounce'][1]['bounceFactor'] if 'ObjectBounce' in parts else 0.
+    sprite=parts['tk2dSprite'][1];transform=parts['Transform'][1]
+    if sprite['_color']!={'r':1.0,'g':1.0,'b':1.0,'a':1.0} or sprite['_scale']!={'x':1.0,'y':1.0,'z':1.0} or transform['m_LocalScale']!={'x':1.0,'y':1.0,'z':1.0}:
+        raise ValueError('unsupported corpse scale/color')
+    matrix=scene.world(scene.go_transform[actor['game_object']]);sx=abs(matrix[0][0]);sy=abs(matrix[1][1])
+    if actor.get('movement_control',{}).get('kind')=='FsmActor':
+        # A placement turned a quarter swaps its axes in the matrix; the corpse is spawned unturned at the prefab's scale.
+        sx=sy=1.
+    solid=[(k,d) for k,(_,d) in parts.items() if k.endswith('Collider2D') and d['m_Enabled'] and not d['m_IsTrigger']]
+    # The Plant Turret's carries its box and an outline; its box is the body the port solves.
+    shape,box=next((x for x in solid if x[0]=='BoxCollider2D'),solid[0]);off=box['m_Offset']
+    if shape=='BoxCollider2D':lo=[-box['m_Size'][k]/2 for k in 'xy'];hi=[box['m_Size'][k]/2 for k in 'xy']
+    elif shape=='CircleCollider2D':lo=[-box['m_Radius']]*2;hi=[box['m_Radius']]*2
+    elif shape=='PolygonCollider2D':
+        points=[p for path in box['m_Points']['m_Paths'] for p in path]
+        lo=[min(p[k] for p in points) for k in 'xy'];hi=[max(p[k] for p in points) for k in 'xy']
+    else:raise ValueError('unsupported corpse collider '+shape)
+    bounds=[(off['x']+lo[0])*sx,(off['y']+lo[1])*sy,(off['x']+hi[0])*sx,(off['y']+hi[1])*sy]
+    library_o=source.ref(obj.assets_file,parts['tk2dSpriteAnimator'][1]['library']);library=source.read(library_o)
+    selected=[next(c for c in library['clips'] if c['name']==n) for n in clips]
+    spawn=death['corpseSpawnPoint']
+    return {'source':source.sid(obj),'library':source.sid(library_o),'library_object':library_o,'clips':selected,'scale':[sx,sy],
+            'bounds':[round(v*65536) for v in bounds],'spawn_offset':[round(spawn['x']*65536),round(spawn['y']*65536)],
+            'gravity':round(body['m_GravityScale']*60*65536),'breaker':'breaker' in flags,'smash_bounces':0,
+            'fling_speed':round(death['corpseFlingSpeed']*65536),'bounce_factor':round(bounce*65536),'tiled':True,'shared':True,
+            'limitations':['The body is drawn upright: the free ones do not spin','The spore and bubble clouds are not presented']}
+
 def _guard_corpse_source(source,scene,actor):
-    """`Corpse Zombie Guard`: its own FSM, no Corpse component.
+    """`Corpse Zombie Guard` and `Corpse Blocker`: an FSM of their own, no Corpse component.
+
+    The Blocker's has no body at all: `Death Stun` jitters for its `Wait`, then `Stun End` plays `Death`, which stays.
 
     `Death Stun` holds for `Wait` 1 s with velocity zeroed, then `Stun End`
     plays `Death Air` until the body lands and `Landed` plays `Death Land`,
@@ -396,10 +458,11 @@ def _guard_corpse_source(source,scene,actor):
     from focus import action_fields
     components=list(_components(scene,actor['game_object']))
     deaths=[d for _,typ,d in components if typ=='EnemyDeathEffects']
-    if len(deaths)!=1 or deaths[0]['playerDataName']!='ZombieGuard' or deaths[0]['corpseSpawnPoint']!={'x':0.,'y':0.,'z':0.}:
-        raise ValueError('unsupported Husk Guard death')
+    blocker=actor['movement_control']['kind']=='Blocker'
+    if len(deaths)!=1 or deaths[0]['playerDataName']!=('Blocker' if blocker else 'ZombieGuard') or deaths[0]['corpseSpawnPoint']!={'x':0.,'y':0.,'z':0.}:
+        raise ValueError('unsupported held corpse death')
     obj=source.ref(scene.file,deaths[0]['corpsePrefab']);go=source.read(obj)
-    if go['m_Name']!='Corpse Zombie Guard':raise ValueError('unvalidated Husk Guard corpse identity')
+    if go['m_Name']!=('Corpse Blocker' if blocker else 'Corpse Zombie Guard'):raise ValueError('unvalidated held corpse identity')
     parts={}
     for ref in go['m_Component']:
         component=source.ref(obj.assets_file,ref['component']);parts[source.typename(component)]=(component,source.read(component))
@@ -408,15 +471,16 @@ def _guard_corpse_source(source,scene,actor):
     waits=[action_fields(data,i) for i,n in enumerate(data['actionNames']) if n.endswith('.Wait') and data['actionEnabled'][i]]
     if len(waits)!=1 or waits[0]['time']['useVariable']:raise ValueError('unsupported Husk Guard corpse stun')
     anim=parts['tk2dSpriteAnimator'][1];library_o=source.ref(obj.assets_file,anim['library']);library=source.read(library_o)
-    if source.sid(library_o)!=actor['movement_control']['library_source']:
+    if not blocker and source.sid(library_o)!=actor['movement_control']['library_source']:
         raise ValueError('Husk Guard corpse library differs from the actor library')
     if library['clips'][anim['defaultClipId']]['name']!='Death Stun':raise ValueError('unsupported Husk Guard corpse start')
-    selected=[next(c for c in library['clips'] if c['name']==name) for name in ('Death Stun','Death Land')]
+    selected=[next(c for c in library['clips'] if c['name']==name) for name in ('Death Stun','Death' if blocker else 'Death Land')]
     matrix=scene.world(scene.go_transform[actor['game_object']]);sx=abs(matrix[0][0]);sy=abs(matrix[1][1])
     return {'source':source.sid(obj),'library':source.sid(library_o),'library_object':library_o,'clips':selected,'scale':[sx,sy],
             'bounds':[0,0,0,0],'spawn_offset':[0,0],'gravity':0,'breaker':False,'smash_bounces':0,'fling_speed':0,'bounce_factor':0,
-            'hold_ticks':ticks(waits[0]['time']['value']),'remove_after_land':0,'tiled':True,
-            'limitations':['Hold form: Death Stun for the source wait, then Death Land held; the Death Air fall, the thrown club and the steam are not presented']}
+            'hold_ticks':ticks(waits[0]['time']['value']),'remove_after_land':0,'tiled':True,'shared':blocker,
+            'limitations':['Hold form: Death Stun for the source wait, then Death held; the jitter, the steam and the flames are not presented' if blocker else
+                           'Hold form: Death Stun for the source wait, then Death Land held; the Death Air fall, the thrown club and the steam are not presented']}
 
 def append_guard_art(source,actors,cooker):
     """The Husk Guard's pooled `Shockwave Spurt` and `Slam Effect R`, cooked
@@ -435,6 +499,21 @@ class _ClipCooker:
     def __init__(self,source,atlas,frames,clips):
         self.source=source;self.atlas=atlas;self.frames=frames;self.clips=clips
         self.textures={};self.collections={};self.images={};self.cooked={}
+    def share(self,library_o,clips,sx,sy):
+        """Cook every frame of `clips` on one palette, for the `clip` calls that follow."""
+        from cook import tk_sprite,FOCAL,CAM_Z
+        keys=[];items=[]
+        for clip in clips:
+            for frame in clip['frames']:
+                co=self.source.ref(library_o.assets_file,frame['spriteCollection']);sid=self.source.sid(co)
+                if sid not in self.collections:self.collections[sid]=self.source.read(co)
+                key=(sid,frame['spriteId'],sx,sy)
+                if key in self.images or key in [k for k,_ in keys]:continue
+                image,box=tk_sprite(self.source,co.assets_file,self.collections[sid],frame['spriteId'],self.textures)
+                box=(box[0]*sx,box[1]*sy,box[2]*sx,box[3]*sy)
+                keys.append((key,box));items.append((image,(box[2]-box[0])*FOCAL/-CAM_Z,(box[3]-box[1])*FOCAL/-CAM_Z))
+        if items:
+            for (key,box),texture in zip(keys,self.atlas.add_frames_shared(items)):self.images[key]=(texture,box)
     def clip(self,library_sid,library_o,clip,sx,sy,tiled=False):
         """`tiled` admits a frame wider or taller than one animation slot
         (Atlas.add_tiled); a frame inside one slot cooks the same either way."""
@@ -558,12 +637,17 @@ def _acid_flyer_corpse_source(source,scene,actor):
 
 def append_corpse_art(source,scene,actors,atlas,frames,clips):
     cooker=_ClipCooker(source,atlas,frames,clips)
+    from combat import ticks
     for actor in actors:
         if not actor['movement_supported']:continue
         record=corpse_source(source,scene,actor)
         if record is None:continue
+        if record['breaker']:
+            # `Corpse.Smash` plays Death Land where the body fell and hides it at the clip's end.
+            record['remove_after_land']=ticks(len(record['clips'][1]['frames'])/record['clips'][1]['fps'])
         library_o=record.pop('library_object');selected=record.pop('clips');sx,sy=record['scale']
         tiled=record.pop('tiled',False)
+        if record.pop('shared',False):cooker.share(library_o,selected,sx,sy)
         for kind,clip in zip(('air','land'),selected):
             record[kind+'_clip']=cooker.clip(record['library'],library_o,clip,sx,sy,tiled)
         actor['corpse']=record
