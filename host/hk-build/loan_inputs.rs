@@ -222,6 +222,9 @@ fn main() -> Result<()> {
         if flag == "--probe" {
             return loan_probe::run(python, Path::new(work), banks, report);
         }
+        if flag == "--publish" || flag == "--publish-dev" {
+            return loan_probe::publish(python, Path::new(work), banks, report, flag == "--publish-dev");
+        }
     }
     let usage = "usage: hk-loan-inputs CONFIG CHUNKS BANK_ROOT COVERAGE_REPORT [--verify-guest ELF RUNTIME_EXE [--history]]";
     let [config, dir, root, coverage, options @ ..] = args.as_slice() else {
