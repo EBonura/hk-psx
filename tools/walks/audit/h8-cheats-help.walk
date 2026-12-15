@@ -1,0 +1,22 @@
+name audit-h8-cheats-help
+title H8 Cheats help versus pause rows on the CD guest: title Cheats page help says Pause > Cheats; the shipping pause list
+# Expected to fail on the shipping build until the finding in the HK lane audit of 2026-12-15 is fixed (see the check names).
+hold down until HK_MENU_ROW == 1 timeout 4000   # the title's menu reads the pad
+hold down until HK_MENU_ROW == 3 timeout 600
+wait 20
+check title-row-cheats HK_MENU_ROW == 3
+hold cross until HK_MENU_PAGE == 3 timeout 300
+wait 150
+check title-cheats-page HK_MENU_PAGE == 3
+show title-cheats-flags HK_PAUSE_ROWS HK_CHEATS
+hold circle until HK_MENU_PAGE == 0 timeout 300
+wait 30
+hold up until HK_MENU_ROW == 0 timeout 600
+wait 20
+check title-back HK_MENU_ROW == 0
+include ../new-game.walk
+at 34.5 11.39
+press start for 4 rest 40
+check pause-open HK_PAUSED == 1
+show pause-rows HK_PAUSE_ROWS HK_CHEATS
+check pause-has-cheats-row expr (u8(HK_PAUSE_ROWS) & 4) != 0

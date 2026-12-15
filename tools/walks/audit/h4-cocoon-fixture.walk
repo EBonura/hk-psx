@@ -1,0 +1,27 @@
+name audit-h4-cocoon-fixture
+title H4 King's Pass cocoon on the CD guest: open with the nail, both Health Scuttlers struck by one swing, grant timing, then a second cocoon visit
+# Expected to fail on the shipping build until the finding in the HK lane audit of 2026-12-15 is fixed (see the check names).
+card cocoon-open.mcd
+include ../title-continue.walk
+check start HK_REGION_ID == 44 ; HK_LIFEBLOOD_OPENED == 0 ; HK_CHEATS == 0 ; HK_BLUE_HEALTH == 0
+hold cross for 18
+press up+square for 4
+wait 4
+show opened-burst HK_LIFEBLOOD_OPENED HK_PARTICLES_SPAWNED HK_PARTICLES_ACTIVE
+check cap-flung HK_PARTICLES_SPAWNED > 49
+wait 160
+show bugs-settled HK_LIFEBLOOD_ACTIVE HK_LIFEBLOOD_DRAWN
+at 57.15 58.39
+walk 61.5 tol 0.15
+press square for 4
+wait 2
+show strike-plus2 HK_LIFEBLOOD_STRUCK HK_LIFEBLOOD_ACTIVE HK_LIFEBLOOD_DRAWN HK_PARTICLES_SPAWNED HK_BLUE_HEALTH
+wait 34
+show strike-plus36 HK_LIFEBLOOD_STRUCK HK_LIFEBLOOD_GRANTED HK_BLUE_HEALTH
+check healing-bugs-still-drawn HK_LIFEBLOOD_DRAWN >= 2
+wait 40
+show strike-plus76 HK_LIFEBLOOD_STRUCK HK_LIFEBLOOD_GRANTED HK_BLUE_HEALTH
+check both-struck-one-swing HK_LIFEBLOOD_STRUCK == 2 ; HK_LIFEBLOOD_GRANTED == 2 ; HK_BLUE_HEALTH == 2
+check blood-per-bug HK_PARTICLES_SPAWNED >= 79
+check shake-per-bug HK_CAMERA_SHAKES >= 3
+wait 60
