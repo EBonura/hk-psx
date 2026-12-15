@@ -1,7 +1,8 @@
 //! Art linked into the executable as packbits code (game/build.rs `code_linked_art`, the format of
 //! unpack.rs), decoded straight into VRAM when a screen needs it.
 
-// The dialogue ornaments and journal portraits, coded per tile by game/build.rs `code_linked_art`:
+// The dialogue ornaments, the journal portraits (in nibble_code.rs's code) and the quick map's second page, coded
+// per tile by game/build.rs `code_linked_art`:
 // `DIALOGUE_CODED`/`DIALOGUE_CODED_AT`, `PORTRAIT_CODED`/`PORTRAIT_CODED_AT`, `MAP_2_CODED`/`MAP_2_CODED_AT`.
 include!(concat!(env!("OUT_DIR"), "/linked_art.rs"));
 
@@ -14,10 +15,23 @@ pub fn coded_tile(coded: &'static [u8], at: &[u16], index: usize) -> Option<&'st
 /// staging buffer is needed. The caller has drained the GPU's DMA channel. Returns the decoded byte count.
 #[inline(never)]
 pub fn upload(rect: psx_vram::VramRect, src: &[u8], len: usize) -> u32 {
+    begin(&rect);
+    crate::unpack::decode_words(src, len, psx_io::gpu::write_command);
+    len as u32
+}
+
+/// `upload` for a tile in `nibble_code.rs`'s code, `rect` its size.
+#[inline(never)]
+pub fn upload_nibbles(rect: psx_vram::VramRect, src: &[u8]) -> u32 {
+    begin(&rect);
+    let (width, height) = (usize::from(rect.w) * 4, usize::from(rect.h));
+    crate::nibble_code::decode_words(src, width, height, psx_io::gpu::write_command);
+    (width * height / 2) as u32
+}
+
+fn begin(rect: &psx_vram::VramRect) {
     psx_io::gpu::wait_command_ready();
     psx_io::gpu::write_command(psx_hw::gpu::gp0::COPY_CPU_TO_VRAM);
     psx_io::gpu::write_command(psx_hw::gpu::pack_xy(rect.x, rect.y));
     psx_io::gpu::write_command(psx_hw::gpu::pack_xy(rect.w, rect.h));
-    crate::unpack::decode_words(src, len, psx_io::gpu::write_command);
-    len as u32
 }
