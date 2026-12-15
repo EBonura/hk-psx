@@ -580,7 +580,17 @@ fn draw_menu(menu: &State, v: View, slots: &[&str; 4], fault: &str) {
             if first + WINDOW < total {
                 text(288, TOP + (WINDOW as i16 - 1) * PITCH, "v", gain);
             }
-            centered(194, "Toggles last the session. More in Pause > Cheats", gain);
+            // The pause list has a Cheats row only on development and test discs (pause::CHEATS);
+            // the help names it only where it is.
+            centered(
+                194,
+                if crate::pause::cheats_row() {
+                    "Toggles last the session. More in Pause > Cheats"
+                } else {
+                    "Toggles last the session."
+                },
+                gain,
+            );
         }
     }
     // BRIGHTNESS over the whole screen, text included (display.rs).
