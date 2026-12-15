@@ -452,7 +452,10 @@ fn pipeline(elf: &Path, map: &Path, declarations: &Path, work: &Path, tools: &Pa
     Ok(())
 }
 // Bind transport bytes only after the SDK has finalized code and imports.
-fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Path) -> Result<()> {
+fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Path, prepare: bool) -> Result<()> {
+    if prepare && ["runtime.exe", "modules.json", "transport.json"].iter().any(|file| output.join(file).exists()) {
+        return Err("chunk preparation needs an unpublished work directory".into());
+    }
     let elf_bytes = fs::read(elf_path)?;
     let elf = Elf::parse(&elf_bytes)?;
     let config: Value = serde_json::from_slice(&fs::read(config_path)?)?;
@@ -600,6 +603,11 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
         let path = output.join("chunks").join(format!("{stem}.hkmd"));
         fs::write(&path, stored.as_deref().unwrap_or(&raw))?;
         chunks.push(json!({"kind":kind,"scene_index":chunk["scene_index"],"modules":ids,"bytes":raw.len(),"stored_bytes":stored.as_ref().map_or(raw.len(),|b|b.len()),"path":path}));
+    }
+    // Compression needs the complete raw chunks before the publisher can
+    // determine any final sizes. This stage emits no launchable image.
+    if prepare {
+        return Ok(());
     }
     // The Shade's art and the larger of the other carried packages (the Death clip, the respawn clips) can be in the
     // pool at once: the guest never wants the Death clip and the respawn clips together (game/src/frame.rs
@@ -907,6 +915,9 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
             }
         }
     }
+    if symbols.iter().any(|s| s.name == "HK_ROOM_LOANS") {
+        return Err("diagnostic room loan guest cannot be published".into());
+    }
     fs::write(output.join("runtime.exe"), runtime)?;
     let report = serde_json::to_vec_pretty(
         &json!({"chunks":chunks,"module_sizes":sizes,"carried_bytes":carried,"pool_bytes":pool,"pool_limit":limit,"owned_guarantee":guarantee,"rooms":report_rooms}),
@@ -919,7 +930,8 @@ fn main() {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let result = match args.as_slice() {
         [command, root, work, library] if command == "pack" => disc::package(Path::new(root), &Path::new(work).join("runtime.exe"), Path::new(work), Path::new(library), &disc::Songs { xa:vec![Path::new(root).join("data/music.xa")], cdda:Vec::new() }, None, None),
-        [command, elf, config, publication, output] if command == "assemble" => assemble(Path::new(elf),Path::new(config),Path::new(publication),Path::new(output)),
+        [command, elf, config, publication, output] if command == "prepare" || command == "assemble" =>
+            assemble(Path::new(elf), Path::new(config), Path::new(publication), Path::new(output), command == "prepare"),
         [command, elf, declaration, output] if command == "describe" => describe(Path::new(elf), Path::new(declaration), Path::new(output)),
         [command, composer, elf, config, output] if command == "publish" => publish(Path::new(composer), Path::new(elf), Path::new(config), Path::new(output), None),
         [command, composer, elf, config, output, guard] if command == "publish" => publish(Path::new(composer), Path::new(elf), Path::new(config), Path::new(output), Some(Path::new(guard))),

@@ -2707,6 +2707,7 @@ impl Cache {
     /// admissions before it runs, so the retry uploads every affected page.
     /// Exclusive &mut self ensures no Room/Scene view survives this reset.
     pub fn reset_bootstrap(&mut self) {
+        crate::modules::cancel_lease();
         prefetch_discard();
         cd_stream::cancel();
         while matches!(cd_stream::status(), cd_stream::Status::Busy) {
@@ -2761,7 +2762,9 @@ impl Cache {
         // Before any read or slide moves the prefetched bytes: finish a
         // background code install for this room, or drop one for another.
         crate::gate_probe::set(crate::gate_probe::RELOCATE);
-        crate::modules::gate_begin(wanted);
+        if !self.early && (self.loaded_scenes == 0 || self.resident_scene != wanted) {
+            crate::modules::gate_begin(wanted);
+        }
         crate::gate_probe::set(crate::gate_probe::HASH_RAW);
         self.prepare_runner_audio(wanted)?;
         // A map bank read ahead goes up now, before the gate stages anything over it; otherwise this
@@ -2943,6 +2946,9 @@ impl Cache {
         // Last: the bank decodes inside the arena tail beyond the resident
         // scene, which no later decode touches until the next admission.
         self.prepare_metadata(wanted, st)?;
+        if !crate::modules::open_lease(wanted) {
+            return Err(LoadError::RoomMismatch);
+        }
         unsafe {
             GATE_VERIFIED = psx_math::Mask64::EMPTY;
             GATE_SCENE = EMPTY;
@@ -3074,7 +3080,7 @@ impl Cache {
         if total == 0 {
             return Ok(());
         }
-        let resident = ((SCENE_MANIFEST[self.resident_scene].raw_len + 3) & !3) + self.metadata_len;
+        let resident = ((SCENE_MANIFEST[self.resident_scene].raw_len + 3) & !3) + self.metadata_len + crate::modules::lease_bytes();
         // A room whose code is resident needs none of its code chunk. One
         // whose code is not gets its code chunk read on its own first, so the
         // modules install while the Knight walks and the group's prefix then
@@ -3265,7 +3271,7 @@ impl Cache {
         if self.loaded_scenes != 1 || self.resident_scene >= SCENE_COUNT {
             return false;
         }
-        let resident = ((SCENE_MANIFEST[self.resident_scene].raw_len + 3) & !3) + self.metadata_len;
+        let resident = ((SCENE_MANIFEST[self.resident_scene].raw_len + 3) & !3) + self.metadata_len + crate::modules::lease_bytes();
         ARENA_TOTAL.saturating_sub(resident) / SECTOR_BYTES <= SPILL_SLACK_MAX
     }
     pub fn prefetch_regions(&mut self, _regions: &[usize]) {}
@@ -5163,4 +5169,22 @@ pub fn cdda_acquire() -> bool {
 pub fn cdda_release() {
     let d = unsafe { &mut *(&raw mut DRIVE) };
     d.cdda = false;
+}
+
+/// Half-open interval available after this scene's resident bytes.
+pub fn suffix(scene: usize, coverage: bool) -> (usize, usize) {
+    let (base, used, capacity) = if coverage {
+        (
+            (&raw mut COVERAGE_BUFFER) as usize,
+            COVERAGE_MANIFEST[scene].raw_len,
+            COVERAGE_ARENA_BYTES,
+        )
+    } else {
+        (
+            (&raw mut BUFFERS) as usize,
+            ((SCENE_MANIFEST[scene].raw_len + 3) & !3) + WORLD_META_MANIFEST[scene].raw_len,
+            ARENA_TOTAL,
+        )
+    };
+    (base + used, base + capacity)
 }

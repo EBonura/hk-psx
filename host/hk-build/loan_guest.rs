@@ -34,7 +34,7 @@ pub(super) fn verify(
     pool: u32,
     capacity: u32,
     expected: &[u8],
-) -> Result<u32> {
+) -> Result<(u32, [u32; 2])> {
     let elf = Elf::parse(linked)?;
     let symbols = elf.symbols()?;
     let start = unique(&symbols, "__heap_start")?.address;
@@ -85,7 +85,7 @@ pub(super) fn verify(
         return Err("linked room loan table mismatch".into());
     }
     runtime_matches(exe, table.address, expected)?;
-    Ok(end - start)
+    Ok((end - start, [scene.address, cover.address]))
 }
 
 #[cfg(test)]

@@ -1,3 +1,18 @@
+## 2026-12-15 · Diagnostic branch only, two fresh guest links
+
+On codex/hk-loan-diagnostic run the --probe command in docs/BUDGET.md
+with a new work path. It requires the supplied compact cook. Both links
+used the normal driver, SDK pipeline and compressed chunks. The second
+matched all finalized modules, all chunk files and the guarded runtime
+from the cold victory. The generated warm model passed 33,792 grant
+states, 14,964 room pairs and 250,000 handoffs. All 24 host tests across
+hk-loan-inputs, hk-loan-layout and hk-module-publish passed from Git.
+
+This branch requires a generated table. The placeholder is deliberately
+invalid. Keep the normal publishing block until the asset stages bind
+the compact banks end to end, the runtime proof is reviewed and the
+remaining frame-time and hardware checks pass.
+
 ## 2026-12-14 · Verify the linked room loan table
 
 `hk-loan-inputs` now accepts the final ELF and runtime EXE as described

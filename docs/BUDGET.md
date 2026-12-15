@@ -745,3 +745,47 @@ descriptor bytes in both the ELF section and the declared PS-X EXE load.
 Missing or ambiguous symbols and truncated loads fail. The supported pool
 starts at 0x801d6f00. This check complements the warm handoff test. It
 does not authorize a publisher override or certify the disc.
+
+### Rebuild the loan diagnostic from a clean guest target
+
+Use a dedicated checkout of the diagnostic branch. Start with the SDK
+snapshot and local cook described in BOOTSTRAP.md. Set HK_OVERLAY_SDK
+to a clean checkout of the host SDK revision in host/shared_publish.py.
+This trial needs the 87-room HKSCNE03 cook produced with
+`host/pack_scenes.py --residency scene_gate --shared-refs`, the matching
+`hk-cook scene-certificates` output and the repacked guest manifest
+from `cargo hk-build scene-specs`. Keep the usual intro, Hornet, SFX,
+world metadata, NPC dialogue and carried art inputs. Do not mix different
+builds of those banks. The probe uses the existing cooked inputs and
+the standard --no-prepass driver. It does not cook game assets.
+
+From the project root, choose an unused WORK path with an existing parent.
+Set BANK_ROOT to the directory holding .hkpsx/packed-scenes.json and
+COVERAGE_REPORT to its matching scene-certificates.json. Existing asset
+paths in those reports must still resolve. For example, with a local cook
+and the project's Python environment under .venv, run
+
+```sh
+export CARGO_BUILD_JOBS=3
+cargo run --locked --release --manifest-path host/hk-build/Cargo.toml \
+  --bin hk-loan-inputs -- --probe "$PWD/.venv/bin/python" "$WORK" \
+  "$PWD" "$PWD/.hkpsx/scene-certificates.json"
+```
+
+The command creates reserve and relink directories with separate build
+logs. Set CARGO_TARGET_DIR explicitly to share the host compiler cache.
+The driver derives each guest target from the new output directory.
+An invalid, nonuniform placeholder keeps the first table from being
+constant folded. The first link derives the grants from the finalized
+packages. The second link includes that table through HK_ROOM_LOANS_RS.
+Both passes require the same planner inputs and placements. Neither uses
+an earlier map, guest binary, handwritten table or archived test program.
+
+The prepare command writes raw chunks for compression without emitting
+a runtime. Both normal assembly attempts must still reject the flat pool.
+The probe verifies the descriptor bytes in the second ELF and the SDK's
+guarded runtime, then compiles and runs relink/history.rs with overflow
+checks. The model uses the guest's allocation and lease functions. It
+models handoffs synchronously and cannot prove actual DMA timing.
+Success covers source links, layout and modeled transitions. The command
+cannot stage or install a playable disc.

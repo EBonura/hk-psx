@@ -1,0 +1,347 @@
+// The simulation substitutes host buffers and synchronous transitions for disc DMA.
+// The allocator and lease functions come from the guest at compile time.
+fn bytes(c: usize) -> (usize, usize, usize) {
+    *CHUNKS
+        .iter()
+        .find(|v| MODULE_CHUNK[v.0] as usize == c)
+        .unwrap()
+}
+fn chunk_len(c: usize) -> usize {
+    if c >= 1000 {
+        ART[c - 1000] as usize
+    } else {
+        bytes(c).1
+    }
+}
+fn stored_len(c: usize) -> usize {
+    if c >= 1000 {
+        0
+    } else {
+        bytes(c).2
+    }
+}
+#[derive(Copy, Clone)]
+struct Slot {
+    offset: u32,
+    bytes: u32,
+    used: u32,
+}
+static mut S: [Slot; MODULE_COUNT] = [Slot {
+    offset: 0,
+    bytes: 0,
+    used: 0,
+}; MODULE_COUNT];
+// The guest tracks residency outside its slots. Allocation can query
+// this bitmap while it walks the slots without aliasing the slot borrow.
+static mut PRESENT: [bool; MODULE_COUNT] = [false; MODULE_COUNT];
+fn slots() -> &'static mut [Slot; MODULE_COUNT] {
+    unsafe { &mut *(&raw mut S) }
+}
+fn evict(m: usize) {
+    unsafe { PRESENT[m] = false }
+}
+fn is_resident(m: usize) -> bool {
+    unsafe { PRESENT[m] }
+}
+fn pool_gate(_: usize) {}
+
+mod disc {
+    use super::*;
+    pub fn suffix(i: usize, coverage: bool) -> (usize, usize) {
+        let t = coverage as usize;
+        let start = BASE[t] + END[i][t];
+        (start, BASE[t] + [423936, 45240][t])
+    }
+}
+#[derive(Clone, Copy)]
+struct Mods(u64);
+impl Mods {
+    const EMPTY: Self = Self(0);
+    fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+    fn set(&mut self, m: usize) {
+        self.0 |= 1 << m;
+    }
+    fn test(self, m: usize) -> bool {
+        self.0 >> m & 1 != 0
+    }
+}
+fn data_of(ms: Mods) -> Mods {
+    Mods(ms.0 & (u64::MAX << CODE_MODULES))
+}
+fn reclaim() -> bool {
+    let c = unsafe { CLAIM.1 != 0 };
+    unsafe { CLAIM = (0, 0) };
+    c
+}
+fn release() {
+    unsafe { RESERVE = (0, 0) }
+}
+fn scene_modules(i: usize) -> Mods {
+    let mut m = Mods::EMPTY;
+    for &k in CODE_MODS[i].iter().chain(ART_MODS[i]) {
+        m.set(k)
+    }
+    m
+}
+impl Mods {
+    fn and_not(self, b: Mods) -> Mods {
+        Mods(self.0 & !b.0)
+    }
+}
+fn resident() -> Mods {
+    let mut m = Mods::EMPTY;
+    for k in 0..MODULE_COUNT {
+        if is_resident(k) {
+            m.set(k)
+        }
+    }
+    m
+}
+fn all_code_resident(i: usize) -> bool {
+    CODE_MODS[i].iter().all(|&m| is_resident(m))
+}
+fn art_chunk(i: usize) -> Option<usize> {
+    (ART[i] > 0).then_some(1000 + i)
+}
+static mut PIN: Mods = Mods::EMPTY;
+fn pinned() -> Mods {
+    unsafe { PIN }
+}
+
+static mut CLAIM: (u32, u32) = (0, 0);
+static mut RESERVE: (u32, u32) = (0, 0);
+fn put(m: usize, at: u32, age: u32) {
+    unsafe { PRESENT[m] = true }
+    slots()[m] = Slot {
+        offset: at,
+        bytes: SIZES[m],
+        used: age,
+    };
+}
+fn transition(i: usize, age: u32, mode: u32) -> Result<(), usize> {
+    close_lease(i);
+    let mut code = Mods::EMPTY;
+    for &m in CODE_MODS[i] {
+        code.set(m)
+    }
+    let mut room = code;
+    for &m in ART_MODS[i] {
+        room.set(m)
+    }
+    let mut keep = room;
+    for m in ART_SHADE..MODULE_COUNT {
+        if mode & (1 << ((m - ART_SHADE) as u32)) != 0 {
+            keep.set(m)
+        }
+    }
+    unsafe { PIN = keep };
+    for m in 0..MODULE_COUNT {
+        if keep.test(m) && is_resident(m) {
+            slots()[m].used = age;
+        }
+    }
+    let mut art = if (CODE_MODULES..MODULE_COUNT).any(|m| keep.test(m) && !is_resident(m)) {
+        ART[i]
+    } else {
+        0
+    };
+    for restart in 0..2 {
+        let mut ok = true;
+        for &m in CODE_MODS[i] {
+            if is_resident(m) {
+                continue;
+            }
+            if art > SIZES[m] {
+                if let Some(at) = allocate_in(art, keep, false) {
+                    unsafe {
+                        RESERVE = (at, art);
+                    }
+                }
+                art = 0;
+            }
+            if let Some(at) = allocate(SIZES[m], code) {
+                put(m, at, age)
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        unsafe { RESERVE = (0, 0) }
+        if ok && room_ready(i) {
+            break;
+        }
+        if restart == 1 {
+            return Err(100);
+        }
+        for m in 0..MODULE_COUNT {
+            evict(m)
+        }
+        art = ART[i];
+    }
+    assert!(open_lease(i));
+    if ART_MODS[i].iter().any(|&m| !is_resident(m)) {
+        let mut at = allocate_in(ART[i], keep, false)
+            .or_else(|| allocate_in(ART[i], room, false))
+            .ok_or(101usize)?;
+        for &m in ART_MODS[i] {
+            if !is_resident(m) {
+                put(m, at + 20, age)
+            }
+            at += SIZES[m] + 20;
+        }
+    }
+    for m in ART_SHADE..MODULE_COUNT {
+        if keep.test(m) && !is_resident(m) {
+            let at = lease(i, MODULE_CHUNK[m] as usize)
+                .unwrap()
+                .or_else(|| allocate_in(RES[m], keep, false))
+                .ok_or(m)?;
+            put(m, at + 20, age);
+        }
+    }
+    for m in 0..MODULE_COUNT {
+        if keep.test(m) {
+            assert!(is_resident(m))
+        }
+    }
+    Ok(())
+}
+fn main() {
+    let mut fail = [0; 102];
+    let mut checked = 0;
+    for i in 0..ROOM_COUNT {
+        cancel_lease();
+        for m in 0..MODULE_COUNT {
+            evict(m)
+        }
+        transition(i, 1, 0).unwrap();
+        let mut age = 1;
+        for &mask in MODES[i] {
+            age += 1;
+            let mut keep = scene_modules(i);
+            for m in ART_SHADE..MODULE_COUNT {
+                if mask & (1 << (m - ART_SHADE)) != 0 {
+                    keep.set(m)
+                }
+            }
+            unsafe { PIN = keep };
+            for m in ART_SHADE..MODULE_COUNT {
+                if !keep.test(m) {
+                    continue;
+                }
+                if !is_resident(m) {
+                    let at = lease(i, MODULE_CHUNK[m] as usize)
+                        .expect("no overlapping live slots")
+                        .expect("static placement");
+                    for j in 0..MODULE_COUNT {
+                        if is_resident(j) {
+                            let s = slots()[j];
+                            assert!(
+                                s.offset + s.bytes <= at || at + RES[m] <= s.offset,
+                                "scene {i} {j} {m}"
+                            );
+                        }
+                    }
+                    put(m, at + 20, age);
+                }
+                assert_eq!(fixed(i, m), Some(slots()[m].offset - 20));
+            }
+            assert!(keep.and_not(resident()).is_empty());
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 33_792);
+    println!("{} grant states including in-scene swaps", checked);
+    for mask in [219, 0] {
+        for i in 0..ROOM_COUNT {
+            cancel_lease();
+            for m in 0..MODULE_COUNT {
+                evict(m)
+            }
+            transition(i, 1, mask).unwrap_or_else(|e| panic!("cold {i} cannot fit {e}"));
+            let cold = *slots();
+            let cold_mask = unsafe { PRESENT };
+            for j in 0..ROOM_COUNT {
+                if i == j {
+                    continue;
+                }
+                *slots() = cold;
+                unsafe { PRESENT = cold_mask };
+                if let Err(n) = transition(j, 2, 219) {
+                    if fail[n] < 2 {
+                        println!("source mask {mask}, {i} to {j} failed at {n}");
+                    }
+                    fail[n] += 1;
+                }
+            }
+        }
+    }
+    println!(
+        "2x87x86 warm scenarios, {} failed",
+        fail.iter().sum::<u32>()
+    );
+    assert!(fail.iter().all(|&n| n == 0));
+    let mut state = 1408347u32;
+    let mut rnd = |max: usize| {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        (state as usize >> 8) % max
+    };
+    let mut claims = 0;
+    let mut prefetched = 0;
+    let mut current = Mods::EMPTY;
+    cancel_lease();
+    for m in 0..MODULE_COUNT {
+        evict(m)
+    }
+    for age in 0..250_000 {
+        let j = rnd(ROOM_COUNT);
+        let mode = MODES[j][rnd(MODES[j].len())];
+        let predicted = if rnd(3) == 0 { rnd(ROOM_COUNT) } else { j };
+        // Simulate any subset of code prefetch completing before a gate.
+        for &m in CODE_MODS[predicted] {
+            if rnd(2) == 0 || is_resident(m) {
+                continue;
+            }
+            if let Some(at) = allocate(SIZES[m], current) {
+                put(m, at, age);
+                prefetched += 1;
+            }
+        }
+        let top = POOL_BYTES as u32 - 16384;
+        if (0..MODULE_COUNT).all(|m| {
+            !is_resident(m)
+                || slots()[m].offset >= POOL_BYTES as u32
+                || slots()[m].offset + slots()[m].bytes <= top
+        }) && rnd(2) == 0
+        {
+            unsafe { CLAIM = (top, 16384) }
+            claims += 1;
+        }
+        if let Err(m) = transition(j, age, mode) {
+            panic!("failed scene {j} age {age} pack {m} mask {mode}")
+        }
+        current = unsafe { PIN };
+        for m in 0..MODULE_COUNT {
+            if !is_resident(m) {
+                continue;
+            }
+            let v = slots()[m];
+            for k in 0..m {
+                if !is_resident(k) {
+                    continue;
+                }
+                let s = slots()[k];
+                assert!(v.offset + v.bytes <= s.offset || s.offset + s.bytes <= v.offset);
+            }
+        }
+        unsafe { CLAIM = (0, 0) }
+    }
+    println!("250000 continuous handoffs, {prefetched} simulated speculative code placements, {claims} top claims");
+    for (m, n) in fail.iter().enumerate() {
+        if *n > 0 {
+            println!("module {m} {n}")
+        }
+    }
+}

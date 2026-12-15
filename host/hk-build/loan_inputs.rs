@@ -3,8 +3,10 @@
 //! With --verify-guest, compare the regenerated placement against both the
 //! linked ELF and the assembled runtime before emitting any planner inputs.
 mod loan_guest;
+mod loan_history;
 #[allow(dead_code)]
 mod loan_layout;
+mod loan_probe;
 use psx_residency::overlay::Package;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -105,7 +107,12 @@ fn pack_start(config: &Value) -> Result<usize> {
     Ok(first)
 }
 
-fn read_chunks(config: &Value, dir: &Path, rooms: &mut [Room]) -> Result<([usize; 9], [usize; 3])> {
+fn read_chunks(
+    config: &Value,
+    dir: &Path,
+    rooms: &mut [Room],
+    history: &mut loan_history::Inputs,
+) -> Result<([usize; 9], [usize; 3])> {
     let first = pack_start(config)?;
     let mut packs = [0; 9];
     let mut legacy = [0; 3];
@@ -164,6 +171,7 @@ fn read_chunks(config: &Value, dir: &Path, rooms: &mut [Room]) -> Result<([usize
                 return Err(format!("inconsistent module {id} in {stem}").into());
             }
             let bytes = pkg.image.len() * 4;
+            *history.sizes.get_mut(id).ok_or("module out of range")? = bytes;
             if id != pkg.id as usize
                 || pkg.anywhere
                 || (id >= CODE && (pkg.code_end != 0 || !pkg.fixups.is_empty()))
@@ -187,6 +195,8 @@ fn read_chunks(config: &Value, dir: &Path, rooms: &mut [Room]) -> Result<([usize
                         return Err("duplicate carried package".into());
                     }
                     packs[i] = reserve;
+                    history.chunks[i] =
+                        (id, raw.len(), if raw == stored { 0 } else { stored.len() });
                     // The legacy publisher charges raw sectors for Shade and the two clips.
                     if i < 3 {
                         legacy[i] = (bytes + 20).div_ceil(SECTOR);
@@ -208,13 +218,21 @@ fn read_chunks(config: &Value, dir: &Path, rooms: &mut [Room]) -> Result<([usize
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let usage = "usage: hk-loan-inputs CONFIG CHUNKS BANK_ROOT COVERAGE_REPORT [--verify-guest ELF RUNTIME_EXE]";
+    if let [flag, python, work, banks, report] = args.as_slice() {
+        if flag == "--probe" {
+            return loan_probe::run(python, Path::new(work), banks, report);
+        }
+    }
+    let usage = "usage: hk-loan-inputs CONFIG CHUNKS BANK_ROOT COVERAGE_REPORT [--verify-guest ELF RUNTIME_EXE [--history]]";
     let [config, dir, root, coverage, options @ ..] = args.as_slice() else {
         return Err(usage.into());
     };
     let guest = match options {
         [] => None,
-        [flag, elf, exe] if flag == "--verify-guest" => Some((elf, exe)),
+        [flag, elf, exe] if flag == "--verify-guest" => Some((elf, exe, false)),
+        [flag, elf, exe, mode] if flag == "--verify-guest" && mode == "--history" => {
+            Some((elf, exe, true))
+        }
         _ => return Err(usage.into()),
     };
     let root = Path::new(root);
@@ -249,7 +267,8 @@ fn main() -> Result<()> {
         return Err("coverage does not bind the packed scenes".into());
     }
     let mut rooms: Vec<Room> = (0..scenes.len()).map(|_| Room::default()).collect();
-    let (packs, legacy) = read_chunks(&config, Path::new(dir), &mut rooms)?;
+    let mut history = loan_history::Inputs::new(names.len());
+    let (packs, legacy) = read_chunks(&config, Path::new(dir), &mut rooms, &mut history)?;
     let mut expected = vec![Vec::new(); scenes.len()];
     let indices = list(&config["room_scenes"])?;
     let sets = list(&config["rooms"])?;
@@ -313,6 +332,14 @@ fn main() -> Result<()> {
             |size| budget(need - size, clips).to_string(),
         );
         let art = room.art_sectors * SECTOR;
+        history.room(
+            [used, cert.len()],
+            art,
+            light,
+            full,
+            hornet.map(|size| budget(need - size, clips)),
+            packs,
+        );
         rows.push_str(&format!(
             "{base} {used} {} {art} {light} {full} {retired}",
             cert.len()
@@ -330,10 +357,10 @@ fn main() -> Result<()> {
     if max_coverage != cap || cap > number(&coverage["arena_ceiling"])? {
         return Err("coverage capacity mismatch".into());
     }
-    if let Some((elf, exe)) = guest {
+    if let Some((elf, exe, warm)) = guest {
         let plan = loan_layout::plan(&rows)?;
-        let expected: Vec<u8> = plan.into_iter().flatten().collect();
-        let remaining = loan_guest::verify(
+        let expected: Vec<u8> = plan.iter().flatten().copied().collect();
+        let (remaining, addresses) = loan_guest::verify(
             &fs::read(elf)?,
             &fs::read(exe)?,
             base.try_into()?,
@@ -344,6 +371,9 @@ fn main() -> Result<()> {
             "verified cold placement {}, {remaining} resident bytes free",
             digest(&expected)
         );
+        if warm {
+            return history.emit(&config, &plan, addresses, cap);
+        }
     }
     eprintln!("{} scenes, coverage arena {cap} bytes", scenes.len());
     print!("{rows}");

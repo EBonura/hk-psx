@@ -127,8 +127,6 @@ const EMPTY: Slot = Slot {
     used: 0,
 };
 static mut SLOTS: [Slot; MODULE_COUNT] = [EMPTY; MODULE_COUNT];
-/// Modules the resident room needs: never evicted.
-static mut PINNED: Mods = Mods::EMPTY;
 /// The resident room (manifest index), for its art.
 static mut CURRENT: usize = usize::MAX;
 /// Modules the resident room's boss has given back (`retire_boss`): not wanted, not pinned, so the pool may reuse them. Empty from
@@ -138,6 +136,10 @@ static mut RETIRED: Mods = Mods::EMPTY;
 static mut RESERVE: (u32, u32) = (0, 0);
 static mut CLOCK: u32 = 0;
 
+fn pinned() -> Mods {
+    let scene = unsafe { CURRENT };
+    if scene == usize::MAX { Mods::EMPTY } else { wanted(scene) }
+}
 fn pool() -> usize {
     unsafe { &raw const POOL_BASE as usize }
 }
@@ -214,7 +216,6 @@ pub fn retire_boss() {
             PF_GAVE_UP = (0, usize::MAX);
         }
         RETIRED = RETIRED.or(RETIRE_AFTER_BOSS);
-        PINNED = PINNED.and_not(RETIRE_AFTER_BOSS);
     }
 }
 /// Carried data: (module, manifest scene) pairs gameplay asked for, which the
@@ -256,7 +257,9 @@ pub fn fx_fit(scene: usize, shade: bool, wants: u8) -> u8 {
             room -= u32::from(sectors);
         }
     }
-    granted
+    // The placement guarantees the first four (owned) effects, including
+    // combinations the old flat-pool budget could not admit.
+    granted | (wants & 15)
 }
 /// Ask for carried data module `m` (one with its own chunk, host/code_modules.py
 /// `CARRIED`) to be resident whenever manifest scene `scene` is, or for no scene
@@ -327,7 +330,7 @@ pub fn bytes(m: usize) -> Option<&'static [u8]> {
     let s = slots()[m];
     Some(unsafe {
         core::slice::from_raw_parts(
-            core::ptr::with_exposed_provenance::<u8>(pool() + s.offset as usize),
+            core::ptr::with_exposed_provenance::<u8>(address(s.offset)),
             s.bytes as usize,
         )
     })
@@ -340,13 +343,13 @@ pub fn data_mut(m: usize) -> Option<*mut u8> {
         return None;
     }
     let s = slots()[m];
-    Some(core::ptr::with_exposed_provenance_mut::<u8>(pool() + s.offset as usize))
+    Some(core::ptr::with_exposed_provenance_mut::<u8>(address(s.offset)))
 }
 /// The family actors' room state block (`art_fsm_state`), zeroed by its install: None while the room's package is not resident.
 #[inline(never)]
 pub fn fsm_state_block() -> Option<*mut u8> {
     let s = slots()[ART_FSM_STATE];
-    is_resident(ART_FSM_STATE).then(|| core::ptr::with_exposed_provenance_mut::<u8>(pool() + s.offset as usize))
+    is_resident(ART_FSM_STATE).then(|| core::ptr::with_exposed_provenance_mut::<u8>(address(s.offset)))
 }
 /// The chunk that carries boot module `m` (the title's code), or None when the build links it resident.
 pub const fn boot_chunk(m: usize) -> Option<usize> {
@@ -559,7 +562,7 @@ pub fn claim_top(bytes: u32) -> Option<*mut u32> {
     }
     if unsafe { CLAIM.1 } != 0 {
         return (unsafe { CLAIM } == (at, bytes))
-            .then(|| core::ptr::with_exposed_provenance_mut::<u32>(pool() + at as usize));
+            .then(|| core::ptr::with_exposed_provenance_mut::<u32>(address(at)));
     }
     for (m, s) in slots().iter().enumerate() {
         if is_resident(m) && s.offset < at + bytes && at < s.offset + s.bytes {
@@ -573,7 +576,7 @@ pub fn claim_top(bytes: u32) -> Option<*mut u32> {
     unsafe {
         CLAIM = (at, bytes);
     }
-    Some(core::ptr::with_exposed_provenance_mut::<u32>(pool() + at as usize))
+    Some(core::ptr::with_exposed_provenance_mut::<u32>(address(at)))
 }
 /// Whether the pool's top `bytes` are free of resident modules and reads now.
 #[inline(never)]
@@ -630,7 +633,7 @@ fn gap_in(bytes: u32, fenced: bool) -> Option<u32> {
     let mut at = 0u32;
     loop {
         let mut moved = false;
-        let start = pool() as u32 + at;
+        let start = address(at) as u32;
         if fenced && window_of(start) != window_of(start + bytes - 1) {
             // Move to the next window's first byte.
             at = window_of(start)
@@ -658,7 +661,7 @@ fn gap_in(bytes: u32, fenced: bool) -> Option<u32> {
             break;
         }
     }
-    (at + bytes <= POOL_BYTES as u32).then_some(at)
+    (at + bytes <= limit()).then_some(at)
 }
 /// Room for `bytes`, evicting least recently used modules outside `keep`.
 #[inline(never)]
@@ -728,9 +731,10 @@ struct Place {
 impl Place {
     #[inline(never)]
     fn consider(&mut self, at: u32, bytes: u32, keep: Mods) {
-        let start = pool() as u32 + at;
+        let start = address(at) as u32;
         if bytes == 0
-            || at + bytes > POOL_BYTES as u32
+            || at >= POOL_BYTES as u32
+            || at + bytes > limit()
             || (self.fenced && window_of(start) != window_of(start + bytes - 1))
         {
             return;
@@ -812,7 +816,9 @@ fn evict(m: usize) {
     flush_instruction_cache_idle();
     unsafe {
         HK_MODULE_RESIDENT.clear(m);
-        HK_MODULE_POOL_USED -= slots()[m].bytes;
+        if slots()[m].offset < POOL_BYTES as u32 {
+            HK_MODULE_POOL_USED -= slots()[m].bytes;
+        }
         HK_MODULE_EVICTIONS = HK_MODULE_EVICTIONS.saturating_add(1);
     }
 }
@@ -828,9 +834,9 @@ struct Install {
 impl Install {
     /// Up to `budget` words of work; true when the module is resident.
     fn run(&mut self, budget: usize) -> Result<bool, psx_residency::overlay::Error> {
-        let dst = core::ptr::with_exposed_provenance_mut::<u32>(pool() + self.at as usize);
+        let dst = core::ptr::with_exposed_provenance_mut::<u32>(address(self.at));
         let words = self.pkg.words;
-        let address = (pool() as u32) + self.at;
+        let address = address(self.at) as u32;
         if words != 0 {
             psx_residency::overlay::placement(
                 address,
@@ -881,7 +887,9 @@ impl Install {
                 used: CLOCK,
             };
             HK_MODULE_RESIDENT.set(self.module);
-            HK_MODULE_POOL_USED += (words * 4) as u32;
+            if self.at < POOL_BYTES as u32 {
+                HK_MODULE_POOL_USED += (words * 4) as u32;
+            }
             HK_MODULE_POOL_PEAK = HK_MODULE_POOL_PEAK.max(HK_MODULE_POOL_USED);
             HK_MODULE_INSTALLS = HK_MODULE_INSTALLS.saturating_add(1);
         }
@@ -1061,7 +1069,7 @@ fn next_background(scene: usize, gen: u32, chunk: &[u32]) {
         return;
     };
     // Never evict the room the Knight is in, nor what this room needs.
-    match find(chunk, m).and_then(|p| begin(p, unsafe { PINNED }.or(want))) {
+    match find(chunk, m).and_then(|p| begin(p, pinned().or(want))) {
         Some(job) => {
             unsafe {
                 INSTALLING = (job.at, (job.pkg.words * 4) as u32);
@@ -1087,6 +1095,7 @@ pub fn gate_begin(scene: usize) {
         AT_GATE = true;
     }
     gate_begin_run(scene);
+    close_lease(scene);
     unsafe {
         AT_GATE = false;
     }
@@ -1120,7 +1129,6 @@ pub fn admit(scene: usize, chunk: impl FnOnce() -> Option<&'static [u8]>) -> boo
     }
     let want = scene_modules(scene).and(CODE_MASK);
     unsafe {
-        PINNED = wanted(scene);
         CURRENT = scene;
         CLOCK += 1;
         GAVE_UP = usize::MAX;
@@ -1225,7 +1233,7 @@ fn install_missing(scene: usize, want: Mods, words: &[u32]) -> bool {
     // The room's own art is read after the gate (`admit_art`), but takes its place here, in size order among the code,
     // held as the reservation (the pool fetch is idle) until the code is in; `admit` frees it. Placed after the code it
     // found the code spread over what earlier rooms left (12-05: the False Knight's husks found no place in his arena and
-    // his minions never came). Not held after a restart: the build proves the code packs alone.
+    // his minions never came). Reapply the same art reservation after a restart.
     let mut art = match art_chunk(scene) {
         Some(c) if pf().state == Pf::Idle && art_missing(scene) => {
             reserve_bytes(c)
@@ -1236,14 +1244,25 @@ fn install_missing(scene: usize, want: Mods, words: &[u32]) -> bool {
     loop {
         let missing = want.and_not(resident());
         if missing.is_empty() {
-            return true;
+            release();
+            if room_ready(scene) {
+                return true;
+            }
+            if restarted {
+                fail(AdmitFail::NoPlace);
+                return false;
+            }
+            restarted = true;
+            clear_room();
+            art = art_chunk(scene).map_or(0, reserve_bytes);
+            continue;
         }
         let Some(pkg) = largest(words, missing).and_then(|m| find(words, m)) else {
             fail(AdmitFail::NotInChunk);
             return false;
         };
         if art > (pkg.words * 4) as u32 {
-            if let Some(at) = allocate_in(art, unsafe { PINNED }, false) {
+            if let Some(at) = allocate_in(art, pinned(), false) {
                 unsafe {
                     RESERVE = (at, art);
                 }
@@ -1256,16 +1275,8 @@ fn install_missing(scene: usize, want: Mods, words: &[u32]) -> bool {
                 return false;
             }
             restarted = true;
-            art = 0;
-            if pf().state == Pf::Idle {
-                release();
-            }
-            for r in 0..MODULE_COUNT {
-                if is_resident(r) {
-                    evict(r);
-                }
-            }
-            reclaim();
+            clear_room();
+            art = art_chunk(scene).map_or(0, reserve_bytes);
             continue;
         };
         loop {
@@ -1380,8 +1391,12 @@ fn plan(kind: Kind, scene: usize, c: usize, gate: bool) {
         return;
     }
     let bytes = reserve_bytes(c);
-    let keep = unsafe { PINNED }.or(wanted(scene));
-    let mut at = allocate_in(bytes, keep, kind == Kind::Code);
+    let keep = pinned().or(wanted(scene));
+    let mut at = match if kind == Kind::Art { lease(scene, c) } else { Ok(None) } {
+        Err(()) => return,
+        Ok(Some(offset)) => Some(offset),
+        Ok(None) => allocate_in(bytes, keep, kind == Kind::Code),
+    };
     // At a gate the room's own art comes before what is carried into it: when the carried packs already resident (the
     // Shade's art, the Knight's ability art) leave no place for it, they may go too, and the gate reads them back after it
     // where they fit (`admit_art`). Hornet's art found no place beside them on the way in from Fungus1_21, and her fight
@@ -1435,7 +1450,7 @@ pub fn pool_want(code: bool) -> Option<(*mut u32, usize, usize)> {
     };
     let skip = bytes as usize - sectors * 2048;
     Some((
-        core::ptr::with_exposed_provenance_mut::<u32>(pool() + at as usize + skip),
+        core::ptr::with_exposed_provenance_mut::<u32>(address(at) + skip),
         sectors,
         p.chunk,
     ))
@@ -1460,6 +1475,9 @@ pub fn pool_landed(ok: bool) {
 fn pool_service(budget: usize) {
     let p = pf();
     if p.state == Pf::Idle {
+        if unsafe { AT_GATE } {
+            return;
+        }
         // After a gate, the room's own art; ahead of one, the next room's.
         let current = unsafe { CURRENT };
         if current != usize::MAX && art_missing(current) {
@@ -1480,9 +1498,10 @@ fn pool_service(budget: usize) {
     }
     let (at, _) = unsafe { RESERVE };
     let len = chunk_len(p.chunk);
-    let words = unsafe {
+    // Only borrow the verified raw extent after the DMA/decode phases.
+    let raw_words = || unsafe {
         core::slice::from_raw_parts(
-            core::ptr::with_exposed_provenance::<u32>(pool() + at as usize),
+            core::ptr::with_exposed_provenance::<u32>(address(at)),
             len / 4,
         )
     };
@@ -1514,7 +1533,7 @@ fn pool_service(budget: usize) {
                 let end = bytes - stored.div_ceil(2048) * 2048 + stored;
                 let arena = unsafe {
                     core::slice::from_raw_parts_mut(
-                        core::ptr::with_exposed_provenance_mut::<u8>(pool() + at as usize),
+                        core::ptr::with_exposed_provenance_mut::<u8>(address(at)),
                         end,
                     )
                 };
@@ -1556,6 +1575,7 @@ fn pool_service(budget: usize) {
                 }
             }
             Pf::Verify { done, h } => {
+                let words = raw_words();
                 let n = left.min(words.len() - done);
                 let h = hash(&words[done..done + n], h);
                 left -= n;
@@ -1574,6 +1594,7 @@ fn pool_service(budget: usize) {
                 p.state = Pf::Install { at: 0 };
             }
             Pf::Install { at: w } => {
+                let words = raw_words();
                 if let Some(job) = p.job.as_mut() {
                     let done = match job.run(left) {
                         Ok(done) => done,
@@ -1610,11 +1631,16 @@ fn pool_service(budget: usize) {
                     return;
                 };
                 let (m, n) = (pkg.module, pkg.words);
+                if at >= limit() && (w != 0 || consumed != words.len() || pkg.count != 0 ||
+                    m >= MODULE_COUNT || m < CODE_MODULES || MODULE_CHUNK[m] as usize != p.chunk) {
+                    pf_idle();
+                    return;
+                }
                 p.state = Pf::Install { at: w + consumed };
                 if is_resident(m) {
                     continue;
                 }
-                let image = pool() as u32 + at + 4 * (w as u32 + 5);
+                let image = address(at) as u32 + 4 * (w as u32 + 5);
                 p.job = if n == 0
                     || m >= CODE_MODULES
                     || window_of(image) == window_of(image + 4 * n as u32 - 1)
@@ -1622,12 +1648,12 @@ fn pool_service(budget: usize) {
                     // In place: the image is already where it will run.
                     Some(Install {
                         module: m,
-                        at: image - pool() as u32,
+                        at: image.wrapping_sub(pool() as u32),
                         step: n,
                         pkg,
                     })
                 } else {
-                    begin(pkg, unsafe { PINNED }.or(wanted(p.scene)))
+                    begin(pkg, pinned().or(wanted(p.scene)))
                 };
                 if p.job.is_none() {
                     let (k, s) = (p.kind, p.scene);
@@ -1757,4 +1783,144 @@ pub fn admit_art(scene: usize) -> bool {
         HK_MODULE_GATE_ART_HBLANKS = hblanks().wrapping_sub(t0) as u32;
     }
     !art_missing(scene)
+}
+
+// Diagnostic linker input only. A first pass reserves this exact table with
+// invalid descriptors. Bind the second pass to the final transports and
+// require hk-loan-inputs --verify-guest before running a diagnostic.
+#[no_mangle]
+pub static HK_ROOM_LOANS: [[u8; 11]; SCENE_MODULES.len()] =
+    include!(env!("HK_ROOM_LOANS_RS"));
+static mut OPEN_SCENE: usize = usize::MAX;
+static mut LIMIT: u32 = POOL_BYTES as u32;
+#[inline(always)]
+fn address(at: u32) -> usize {
+    // Offsets into the two lower arenas wrap at the guest pointer width.
+    (pool() as u32).wrapping_add(at) as usize
+}
+fn limit() -> u32 {
+    unsafe { LIMIT }
+}
+pub fn lease_bytes() -> usize {
+    let i = unsafe { OPEN_SCENE };
+    if i == usize::MAX {
+        0
+    } else {
+        HK_ROOM_LOANS[i][10] as usize * 2048
+    }
+}
+#[inline(never)]
+#[cfg_attr(target_arch = "mips", optimize(size))]
+fn fixed(scene: usize, m: usize) -> Option<u32> {
+    let item = HK_ROOM_LOANS[scene][m - ART_SHADE];
+    let (base, end) = match item >> 6 {
+        0 => (pool(), pool() + POOL_BYTES),
+        1 => crate::disc::suffix(scene, false),
+        2 => crate::disc::suffix(scene, true),
+        _ => return None,
+    };
+    let start = base + 2048 * (item as usize & 63);
+    let c = MODULE_CHUNK[m] as usize;
+    if start + reserve_bytes(c) as usize > end || (item < 64 && start < pool() + limit() as usize) {
+        return None;
+    }
+    Some(start.wrapping_sub(pool()) as u32)
+}
+#[inline(never)]
+#[cfg_attr(target_arch = "mips", optimize(size))]
+fn lease(scene: usize, c: usize) -> Result<Option<u32>, ()> {
+    for m in ART_SHADE..MODULE_COUNT {
+        if MODULE_CHUNK[m] as usize != c {
+            continue;
+        }
+        if unsafe { OPEN_SCENE } != scene {
+            return Err(());
+        }
+        let at = fixed(scene, m).ok_or(())?;
+        if at < POOL_BYTES as u32 {
+            let bytes = reserve_bytes(c);
+            let (a, n) = unsafe { CLAIM };
+            if n != 0 && a < at + bytes && at < a + n {
+                reclaim();
+            }
+            // Death and wake use the same place. In two scenes the Shade
+            // shares space with cheat-only art. Refuse a live conflict.
+            for j in ART_SHADE..MODULE_COUNT {
+                let s = slots()[j];
+                if is_resident(j) && s.offset < at + bytes && at < s.offset + s.bytes {
+                    if pinned().test(j) {
+                        return Err(());
+                    }
+                    evict(j);
+                }
+            }
+        }
+        return Ok(Some(at));
+    }
+    Ok(None)
+}
+fn clear_room() {
+    release();
+    reclaim();
+    for m in 0..MODULE_COUNT {
+        if is_resident(m) {
+            evict(m)
+        }
+    }
+}
+#[inline(never)]
+fn room_ready(scene: usize) -> bool {
+    let Some(c) = art_chunk(scene) else {
+        return true;
+    };
+    let room = scene_modules(scene);
+    data_of(room).and_not(resident()).is_empty()
+        || allocate_in(reserve_bytes(c), room, false).is_some()
+}
+#[inline(never)]
+#[cfg_attr(target_arch = "mips", optimize(size))]
+fn close_lease(scene: usize) {
+    unsafe {
+        OPEN_SCENE = usize::MAX;
+        LIMIT = if scene == usize::MAX {
+            POOL_BYTES as u32
+        } else {
+            HK_ROOM_LOANS[scene][9] as u32 * 2048
+        };
+    }
+    for m in 0..MODULE_COUNT {
+        if !is_resident(m) {
+            continue;
+        }
+        let s = slots()[m];
+        if m >= ART_SHADE {
+            if scene == usize::MAX
+                || s.offset >= POOL_BYTES as u32
+                || fixed(scene, m) != Some(s.offset - 20)
+            {
+                evict(m);
+            }
+        } else if s.offset + s.bytes > limit() {
+            evict(m)
+        }
+    }
+    // Before the disc decides whether it can skip the code chunk.
+    if scene != usize::MAX && all_code_resident(scene) && !room_ready(scene) {
+        clear_room();
+    }
+}
+pub fn cancel_lease() {
+    pool_gate(usize::MAX);
+    close_lease(usize::MAX);
+}
+pub fn open_lease(scene: usize) -> bool {
+    for m in ART_SHADE..MODULE_COUNT {
+        if HK_ROOM_LOANS[scene][m - ART_SHADE] != 255 && fixed(scene, m).is_none() {
+            return false;
+        }
+    }
+    unsafe {
+        OPEN_SCENE = scene;
+    }
+    true
 }
