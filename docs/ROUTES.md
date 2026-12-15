@@ -354,3 +354,30 @@ A game fault the walks found: as Hornet's fight ended the boss music still playe
 **`walk-greenpath-tablet`** (seeded card `f19-tablet.mcd`, Fungus1_19 over GREEN_TABLET_02's trigger): the `inspect_region` tablets read (`HK_READ_OPENED`, `HK_READ_SOURCE` 4993, closed with Cross). A seeded record proves the tablet, not the way to it. **`walk-last-mask-death`** (card `hornet-04-entry.mcd`, as `walk-hornet-death`): the Knight runs from Hornet without striking; checkpoints at the first lost mask (the HUD's break), at the hit that leaves one mask and a second later, at the killing tick and after it, then the respawn. Its checkpoints are the stills of those effects (the burst, steam, flare and thrown parts only on a build with the `last-mask-fx` and `death-fx` features).
 
 **`walk-shut-door`** (continue from `crossroads-47-bench.mcd`): at Crossroads_47's `door_stagExit` (its room is not on the disc) no prompt shows and UP opens nothing.
+
+## Hornet arena death and return
+
+Use a fresh directory for each stage and an absolute library path. Start with the
+Fungus1_31 card earned at the bench power cycle in walk-new-game-to-hornet.
+The stage script copies the walk sources and links the input save. Keep the
+original card available. Use staging paths without spaces.
+
+```sh
+bash tools/arena-retry/stage.sh death "$bench_card" "$scratch/death"
+cargo hk-build walk-realtime "$scratch/death/arena.walk" "$library" "$scratch/death.toml"
+```
+
+Play that journey with psoxide-gate. Check the wallet loss, explicit save
+prompt, Cross confirmation and Continue. Set `death_card` to the resulting
+`cards/card-step-*.mcd` from that run, then compile and play the return.
+
+```sh
+bash tools/arena-retry/stage.sh return "$death_card" "$scratch/return"
+cargo hk-build walk-realtime "$scratch/return/arena.walk" "$library" "$scratch/return.toml"
+```
+
+The return adapts three approaches in the staged walks. It checks the Shade
+appears and is recovered while Hornet is alive, then plays the fight, Cloak
+and dash. Inspect the wallet trace separately for the exact amount returned.
+Both journeys are real-time diagnostics. Report expected failures and GPU
+interrupt failures separately from gameplay assertions.

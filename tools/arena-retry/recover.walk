@@ -1,0 +1,33 @@
+check assigned resident ART_SHADE
+if expr u32(HK_HORNET_ENCOUNTERS) == 1
+include greeting-retry.walk
+end
+walk 27
+wait until expr (u32(HK_ARENA_GATES) & 196608) == 196608 timeout 900
+check refight HK_HORNET_ENCOUNTERS == 0 ; HK_HERO_LOCK == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_SHADE_PRESENT == 1
+wait until HK_SHADE_DRAWN gt 0 timeout 600
+check visible HK_SHADE_DRAWN gt 0 ; HK_SHADE_HP gt 0 ; HK_SHADE_KILLS == 0 ; HK_HORNET_HP gt 0 ; HK_SHADE_GEO_POOL gt 0
+loop recover-arena-shade until expr u32(HK_SHADE_KILLS) >= 1 || u32(HK_DEATHS) != 0 max 90 timeout 4000
+hold left until expr i32(HK_PLAYER_X) <= i32(HK_SHADE_X) + 196608 || u32(HK_SHADE_PRESENT) == 0 timeout 420
+hold right until expr i32(HK_PLAYER_X) >= i32(HK_SHADE_X) - 196608 || u32(HK_SHADE_PRESENT) == 0 timeout 420
+if expr i32(HK_SHADE_X) < i32(HK_PLAYER_X)
+press left for 2
+end
+if expr i32(HK_SHADE_X) >= i32(HK_PLAYER_X)
+press right for 2
+end
+press square for 3
+if expr u32(HK_SHADE_HP) > 0 && i32(HK_SHADE_X) > i32(HK_PLAYER_X)
+hold left until expr i32(HK_SHADE_X) - i32(HK_PLAYER_X) >= 196608 || i32(HK_PLAYER_X) < 1245184 || u32(HK_SHADE_HP) == 0 timeout 90
+end
+if expr u32(HK_SHADE_HP) > 0 && i32(HK_SHADE_X) < i32(HK_PLAYER_X)
+hold right until expr i32(HK_PLAYER_X) - i32(HK_SHADE_X) >= 196608 || i32(HK_PLAYER_X) > 2228224 || u32(HK_SHADE_HP) == 0 timeout 90
+end
+if expr u32(HK_SHADE_HP) == 0
+wait until HK_SHADE_KILLS ge 1 timeout 300
+end
+wait until HK_NAIL_BUSY == 0 timeout 90
+end
+check recovered HK_SHADE_KILLS == 1 ; HK_SHADE_PRESENT == 0 ; HK_SHADE_GEO_POOL == 0 ; HK_HORNET_HP gt 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold left for 24
+include hornet-defs.walk

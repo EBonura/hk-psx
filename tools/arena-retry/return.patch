@@ -1,0 +1,43 @@
+--- fungus1-31b-chain.walk
++++ fungus1-31b-chain.walk
+@@ -2397,6 +2397,11 @@
+ guard 2
+ retreat 15.28 27.25
+ heal
++# Pull back from the platform edge before lining up the jump under Obble fire.
++walk 23.75
++guard 4
++snipe
++heal
+ clear d31b-h027-arc 28.890 123.390 15.28 27.25
+ loop d31b-h027 until expr (abs(i32(HK_PLAYER_X) - 1893335) <= 58982 || (i32(HK_PLAYER_X) >= 1817538 && i32(HK_PLAYER_X) <= 2213887)) && abs(i32(HK_PLAYER_Y) - 8086487) <= 19661 max 3 timeout 900
+ if expr i32(HK_PLAYER_X) >= 732536 && i32(HK_PLAYER_X) <= 866000 && abs(i32(HK_PLAYER_Y) - 7900802) <= 19661   # d31b-h027: back from the floor at y 120.56 (x 11.2 to 13.2)
+--- fungus1-32-chain.walk
++++ fungus1-32-chain.walk
+@@ -81,9 +81,9 @@
+ # Battle Scene v2 (x 45.2 to 48.4): the floor hops above end on the floor, so the Knight walks into its trigger here; both Bone Gates
+ # (x 18.05, x 54.69; gates 18 and 19) shut and Moss Knight B wakes; the Knight fights him on the arena floor until the gates open two
+ # seconds after he dies, then goes on.
+-walk 46.8
+-wait until expr (u32(HK_ARENA_GATES) & 786432) == 786432 timeout 300
+-loop c32-moss-knight until expr (u32(HK_ARENA_GATES) & 786432) == 0 || u32(HK_DEATHS) > 0 max 400 timeout 18000
++walk 29.0
++check moss-won expr (u32(HK_ARENA_GATES) & 786432) == 0
++loop c32-moss-knight until expr !any(i in 0..33: let ax = i32($row), ay = i32($row + 4) in $live && ax != 2147483647 && ax >= 1179648 && ax <= 3604480 && ay >= 0 && ay <= 458752) || u32(HK_DEATHS) > 0 max 400 timeout 18000
+ # Low on masks with the Knight near him: walk off him (or jump over him from a floor's end), then Focus once he is 9 units away.
+ if expr $mk_low && $mk_r9 && i32(HK_PLAYER_X) - 1245184 > 196608
+ hold left until expr !$mk_r9 || i32(HK_PLAYER_X) <= 1310720 || (u32(HK_WALK_POLLS) & 127) == 0 timeout 200
+--- fungus1-21-chain.walk
++++ fungus1-21-chain.walk
+@@ -57,6 +57,11 @@
+ guard 2
+ retreat 2.75 44.25
+ heal
++# Get away from the eastern edge before trying to Focus again.
++if expr u32(HK_HEALTH) < 5 && u32(HK_SOUL) >= 33
++walk 30.2
++heal
++end
+ clear c21-h004-arc 40.260 25.390 2.75 44.25
+ loop c21-h004 until expr (abs(i32(HK_PLAYER_X) - 2638479) <= 58982 || (i32(HK_PLAYER_X) >= 140902 && i32(HK_PLAYER_X) <= 2939290)) && abs(i32(HK_PLAYER_Y) - 1663959) <= 19661 max 3 timeout 900
+ walk 31.82
