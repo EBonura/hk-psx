@@ -555,7 +555,7 @@ pub fn render(
     let hatchlings = womb::request(&mut needed, &mut needed_len);
     let crack = hit_fx::request_crack(&mut needed, &mut needed_len);
     let slashes = hit_fx::request(&mut needed, &mut needed_len);
-    let motes = hit_fx::request_motes(&mut needed, &mut needed_len);
+    let motes = hit_fx::request_motes(camera, &mut needed, &mut needed_len);
     let corpse_parts = crate::hurt_fx::request(&mut needed, &mut needed_len);
     if early {
         render::bind_animation(room, &needed[..needed_len], true);

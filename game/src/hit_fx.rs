@@ -36,6 +36,12 @@
 //! twentieth each 50 Hz step to no less than a half; the disc is 5.95 units wide times one plus four times the timer
 //! and fades as it nears 1. A breaker corpse that lands throws its own blood (`smash`).
 //!
+//! An enemy's own particle systems (the dust its charge raises, the leaves it throws when it wakes) are `Grains`: a small
+//! record of the system's count, life, speed, direction, gravity and drag, thrown at once (`throw`) or kept going while
+//! a clip plays (`stream`). `particle_grass_01` is a near black leaf and `rock_particles` near black chips, drawn as small
+//! turning solid quads; `hot_spring_smoke` is a soft white puff at about 0.4 opacity, added. The largest bursts throw
+//! fewer grains than the original's hundreds (each record gives the source's count).
+//!
 //! The low-health burst and leak and what the death throws are hurt_fx.rs.
 use psx_fx::NrLcg;
 use crate::ability_art;
@@ -135,8 +141,23 @@ enum MoteKind {
     Splash,
     /// `Hit Flash Orange`: the glow, fading to nothing over its life.
     Flash,
+    /// A leaf: solid, turning as it flies. Every kind from here on is a `Grains`' and keeps its drag in `rgb[0]` and
+    /// where its turn began in `rgb[1]`.
+    Blade,
+    /// A chip of rock.
+    Rock,
+    /// A puff of dust that shrinks away.
+    Dust,
+    /// A puff that spreads as it fades.
+    Cloud,
 }
-const MAX_MOTES: usize = 48;
+impl MoteKind {
+    /// Thrown by `Grains`.
+    fn grain(self) -> bool {
+        self as u8 >= MoteKind::Blade as u8
+    }
+}
+const MAX_MOTES: usize = 64;
 /// Of each `Hit Pt` system's 45 dots, the ones thrown.
 const PT_COUNT: usize = 12;
 const NO_MOTE: Mote = Mote {
@@ -162,12 +183,86 @@ const fn per_tick(units_per_second: i32) -> i32 {
 const fn per_tick2(units_per_second2: i32) -> i32 {
     units_per_second2 * 65536 / 3600
 }
-/// Take a free mote (one whose life is over), or none when all are busy.
+/// Take a free mote (one whose life is over); with none free, blood and the light of a hit take a grain's place.
 #[inline(never)]
 #[cfg_attr(not(test), optimize(size))]
 fn spawn(mote: Mote) {
-    if let Some(m) = motes().iter_mut().find(|m| m.age >= m.life) {
-        *m = mote;
+    let free = motes().iter().position(|m| m.age >= m.life);
+    let taken = || motes().iter().position(|m| m.kind.grain()).filter(|_| !mote.kind.grain());
+    if let Some(i) = free.or_else(taken) {
+        motes()[i] = mote;
+    }
+}
+/// One particle system of an enemy's, as thrown here. Places are sixteenths of a unit from the object, for an object
+/// facing right on a floor.
+pub struct Grains {
+    pub kind: MoteKind,
+    /// How many `throw` throws, over the 0.1 s such systems last; how many a second `stream` does.
+    pub count: u8,
+    /// Ticks, units a second and sixteenths of a unit, each between two values.
+    pub life: (u8, u8),
+    pub speed: (u8, u8),
+    pub size: (u8, u8),
+    /// Whole degrees, counter-clockwise from ahead.
+    pub angle: (i16, i16),
+    pub at: (i8, i8),
+    /// Half the width they start across.
+    pub half: u8,
+    /// The change of the vertical speed, units a second each second.
+    pub fall: i8,
+    /// The share of the speed lost each tick, in 256ths.
+    pub drag: u8,
+}
+/// The camera of the last frame drawn: grains that nobody could see are not thrown.
+static mut VIEW: [i32; 2] = [0; 2];
+/// Ticks, modulo a second: what `stream` spreads its count over.
+static mut SECOND: u8 = 0;
+/// Throw `grains` from an object at `at` facing `facing`, turned `quarter` quarter turns from the floor.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+pub fn throw(grains: &Grains, at: [i32; 2], facing: i32, quarter: i32) {
+    emit(grains, at, facing, quarter, i32::from(grains.count), 6);
+}
+/// Keep `grains` going this tick, `count` a second.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+pub fn stream(grains: &Grains, at: [i32; 2], facing: i32, quarter: i32) {
+    let (t, count) = (unsafe { i32::from(SECOND) }, i32::from(grains.count));
+    emit(grains, at, facing, quarter, (t + 1) * count / 60 - t * count / 60, 0);
+}
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+fn emit(g: &Grains, at: [i32; 2], facing: i32, quarter: i32, count: i32, over: i32) {
+    let view = unsafe { VIEW };
+    if (at[0] - view[0]).abs() > 20 * 65536 || (at[1] - view[1]).abs() > 14 * 65536 {
+        return;
+    }
+    let pair = |(a, b): (u8, u8)| (i32::from(a), i32::from(b));
+    for i in 0..count {
+        let half = i32::from(g.half);
+        let x = (i32::from(g.at.0) + random(-half, half)) * 4096 * facing.signum();
+        let y = i32::from(g.at.1) * 4096;
+        let turned = match quarter & 3 {
+            0 => [x, y],
+            1 => [-y, x],
+            2 => [-x, -y],
+            _ => [y, -x],
+        };
+        let mirrored = |a: i16| if facing < 0 { 180 - i32::from(a) } else { i32::from(a) };
+        let (a, b) = (mirrored(g.angle.0) + 90 * quarter, mirrored(g.angle.1) + 90 * quarter);
+        let life = pair(g.life);
+        let size = pair(g.size);
+        spawn(Mote {
+            at: [at[0] + turned[0], at[1] + turned[1]],
+            velocity: launch((a.min(b), a.max(b)), pair(g.speed)),
+            fall: per_tick2(i32::from(g.fall)) as i16,
+            delay: (i * over / count) as u8,
+            age: 0,
+            life: random(life.0, life.1) as u8,
+            size: random(size.0, size.1) as u8,
+            kind: g.kind,
+            rgb: [g.drag, random(0, 255) as u8, 0],
+        });
     }
 }
 /// A launch of `speed` units a second (range) at `degrees` (range, counter-clockwise from +X), as a Q16 velocity a tick.
@@ -442,7 +537,8 @@ impl Floor {
 fn mote_level(m: &Mote) -> i32 {
     let (age, life) = (i32::from(m.age), i32::from(m.life).max(1));
     match m.kind {
-        MoteKind::Dark | MoteKind::Drop | MoteKind::Splash => 128,
+        MoteKind::Dark | MoteKind::Drop | MoteKind::Splash | MoteKind::Blade | MoteKind::Rock | MoteKind::Dust => 128,
+        MoteKind::Cloud => 128 * (life - age) / life,
         MoteKind::Flash => 128 * (life - age) / life,
         MoteKind::Puff => {
             // 0.45 to 1 over the first ninth, held to three quarters, then to 0.39 at the end.
@@ -464,6 +560,11 @@ fn mote_size(m: &Mote) -> i32 {
     match m.kind {
         // The size module's curve, 1 to 0.473 over the life.
         MoteKind::Dark => size - size * 527 * i32::from(m.age) / (1000 * i32::from(m.life).max(1)),
+        MoteKind::Dust => size * i32::from(m.life - m.age) / i32::from(m.life).max(1),
+        // Its size module's curve, 0.62 to 1.
+        MoteKind::Cloud => size * 5 / 8 + size * 3 * i32::from(m.age) / (8 * i32::from(m.life).max(1)),
+        // Whole until the last quarter of its life, where the original's fades.
+        MoteKind::Blade | MoteKind::Rock => size * (4 * i32::from(m.life - m.age)).min(i32::from(m.life)) / i32::from(m.life).max(1),
         _ => size,
     }
 }
@@ -486,6 +587,9 @@ fn tick_motes(count: usize, edge: &impl Fn(usize) -> [i32; 4]) {
         m.at[0] += m.velocity[0];
         m.at[1] += m.velocity[1];
         m.velocity[1] += i32::from(m.fall);
+        if m.kind.grain() {
+            m.velocity = m.velocity.map(|v| v - v / 256 * i32::from(m.rgb[0]));
+        }
         m.age += 1;
         // Half the drops each tick, over the two steps since their last turn.
         if m.kind == MoteKind::Drop && (usize::from(m.age) + i) % 2 == 0 {
@@ -518,8 +622,9 @@ fn mote_lights() -> [bool; 2] {
     used[0] |= wave().shows();
     used
 }
-/// Ask for the lights the motes need, all or none, as `request` does for the slashes.
-pub fn request_motes(needed: &mut [u16], needed_len: &mut usize) -> bool {
+/// Ask for the lights the motes need, all or none, as `request` does for the slashes. Called every frame, with its camera.
+pub fn request_motes(camera: (i32, i32), needed: &mut [u16], needed_len: &mut usize) -> bool {
+    unsafe { VIEW = [camera.0, camera.1] };
     let used = mote_lights();
     let wanted = used.iter().filter(|&&u| u).count();
     if wanted == 0 || *needed_len + wanted > hk_cache::SLOTS.min(needed.len()) {
@@ -535,6 +640,10 @@ pub fn request_motes(needed: &mut [u16], needed_len: &mut usize) -> bool {
 #[cfg(not(test))]
 pub fn draw_motes(camera: (i32, i32)) -> u32 {
     let mut drawn = 0;
+    const LEAF: (u8, u8, u8) = (5, 13, 15);
+    const CHIP: (u8, u8, u8) = (18, 20, 24);
+    /// `hot_spring_smoke`'s white at its colour module's 0.39.
+    const SMOKE: (u8, u8, u8) = (50, 50, 50);
     let w = wave();
     if w.shows() {
         // The sprite's orange, (0.93, 0.52, 0), by one less the timer.
@@ -545,6 +654,19 @@ pub fn draw_motes(camera: (i32, i32)) -> u32 {
     }
     for m in motes().iter().filter(|m| mote_shows(m)) {
         let level = mote_level(m);
+        if m.kind.grain() {
+            let dot = ability_art::glow_frame(ability_art::HIT_GLOW_DOT);
+            let turn = (i32::from(m.rgb[1]) * 16 + i32::from(m.age) * 96) as u16;
+            drawn += match m.kind {
+                MoteKind::Blade => ability_art::draw_chip(dot, m.at, mote_size(m), 10, turn, camera, LEAF),
+                MoteKind::Rock => ability_art::draw_chip(dot, m.at, mote_size(m), 14, turn, camera, CHIP),
+                _ => {
+                    let smoke = (i32::from(SMOKE.0) * level / 128) as u8;
+                    ability_art::draw_glow(dot, m.at, mote_size(m), camera, (smoke, smoke, smoke), false)
+                }
+            };
+            continue;
+        }
         let rgb = m.rgb.map(|c| (i32::from(c) * level / 128) as u8);
         let light = if m.kind == MoteKind::Flash { ability_art::HIT_GLOW_FLASH } else { ability_art::HIT_GLOW_DOT };
         if m.kind == MoteKind::Drop {
@@ -647,6 +769,7 @@ pub fn tick(count: usize, edge: impl Fn(usize) -> [i32; 4]) {
     let c = crack();
     c.age = (c.age + 1).min(CRACK_TICKS);
     unsafe { BLOW = [4, BLOW[0]] };
+    unsafe { SECOND = (SECOND + 1) % 60 };
     wave().tick();
     tick_motes(count, &edge);
     let b = burst();

@@ -404,6 +404,40 @@ mod presentation {
         });
         submit(index, frame, vertices, BlendMode::Add, rgb)
     }
+    /// A solid quad standing on its point at `at`, `scale` sixteenths of a unit long and `width` sixteenths of that across,
+    /// turned by `turn`, in the one colour `rgb`: every corner is the middle texel of the hit light `index`, unblended.
+    #[inline(never)]
+    #[optimize(size)]
+    pub fn draw_chip(index: usize, at: [i32; 2], scale: i32, width: i32, turn: u16, camera: (i32, i32), rgb: (u8, u8, u8)) -> u32 {
+        let Some(frame) = frame_record(index) else {
+            return 0;
+        };
+        let (s, c) = (psx_math::sincos::sin_q12(turn), psx_math::sincos::cos_q12(turn));
+        // Half the length and half the width, Q16 units over the Q12 turn.
+        let (long, across) = (scale / 2, (scale * width) >> 5);
+        let point = |x: i32, y: i32| {
+            (
+                (160 + hk_sim::fixed::project(at[0] + x, camera.0, crate::KNIGHT_SCALE as i32, 28)) as i16,
+                (120 - hk_sim::fixed::project(at[1] + y, camera.1, crate::KNIGHT_SCALE as i32, 28)) as i16,
+            )
+        };
+        let quad = [
+            point(long * c, long * s),
+            point(-across * s, across * c),
+            point(across * s, -across * c),
+            point(-long * c, -long * s),
+        ];
+        if quad.iter().all(|p| p.0 < 0) || quad.iter().all(|p| p.0 >= 320) || quad.iter().all(|p| p.1 < 0) || quad.iter().all(|p| p.1 >= 240) {
+            return 0;
+        }
+        let (u, v) = crate::render::animation_uv(KEY_BASE + index as u16);
+        let middle = (u + frame.width as u8 / 2, v + frame.height as u8 / 2);
+        let clut = Clut::new(CLUT_RECT.0, CLUT_Y[frame.clut as usize]).uv_word();
+        let tpage = crate::render::animation_tpage_word(KEY_BASE + index as u16);
+        let template = QuadTextured::with_material([(0, 0); 4], [middle; 4], TextureMaterial::opaque(clut, tpage, rgb));
+        crate::render::resident_quad_tinted(&template, quad, rgb);
+        1
+    }
     /// A disc of `radius` (Q16 units) added in the one colour `rgb`: sixteen sides, the outer fifteenth at half light. Every
     /// corner samples the middle texel of the hit light `index`, its full level.
     #[inline(never)]

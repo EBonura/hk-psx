@@ -11,6 +11,8 @@ pub(crate) mod hornet;
 mod moss_knight;
 #[path = "enemies/vengefly_king.rs"]
 mod vengefly_king;
+#[path = "enemies/grains.rs"]
+mod grains;
 #[path = "enemies/mega_moss_charger.rs"]
 mod mega_moss_charger;
 #[path = "enemies/hornet_encounter.rs"]
@@ -982,6 +984,13 @@ struct FsmRuntime {
 const FSM_HIDDEN: u8 = 1;
 const FSM_NO_COLLIDER: u8 = 2;
 const FSM_KINEMATIC: u8 = 4;
+/// The compact-tier families with particles and the clip slots that raise them (host/enemy_families.json).
+const FAMILY_PLANT_TRAP: u8 = 0;
+const CLIP_SNAP_READY: u8 = 1;
+const FAMILY_PLANT_TURRET: u8 = 1;
+const CLIP_TURRET_WAKE: u8 = 1;
+const FAMILY_GRASS_HOPPER: u8 = 4;
+const CLIP_HOPPER_JUMP: u8 = 2;
 impl FsmRuntime {
     /// Apply what the trees asked of the object's components this step (`fsm_actor::Out`); the sounds are `sound`'s. A
     /// SendMessage reaches no modelled script.
@@ -1061,6 +1070,7 @@ fn fsm_clip_event(clip: &str) -> Option<u8> {
         "acid_walker_walk_loop" => sfx::ACID_WALKER_WALK_LOOP,
         "hatcher_give_birth" => sfx::HATCHER_GIVE_BIRTH,
         "spitter_spit" => sfx::ASPID_SPIT,
+        "grass_hopper_jump" => sfx::GRASS_HOPPER_JUMP,
         _ => return None,
     })
 }
@@ -3305,7 +3315,7 @@ impl Actor {
         }
         // The Acid Flyer's shell relays it to the root (`Block Bounce`) when its trees drive it.
         if let Runtime::AcidFlyer(f) = &mut self.runtime {
-            if let Some(t) = f.tree() {
+            if let Some(t) = f.tree().filter(|_| crate::modules::require(crate::modules::MOSQUITO)) {
                 t.blocked_down([self.x, self.y], [self.x, self.y]);
             }
         }
@@ -4542,6 +4552,7 @@ impl Actor {
                 runner.controller.step(senses, |w, e| RunnerRuntime::choose(&mut runner.rng, w, e))
             };
             self.apply_runner_actions(&mut runner, actions, emit);
+            self.runner_grains(&runner);
             let vx = runner.vx;
             self.runtime = Runtime::Runner(runner);
             vx
@@ -4634,6 +4645,7 @@ impl Actor {
     ) -> i32 {
         shield.animation_tick = shield.animation_tick.saturating_add(1);
         let senses = self.shield_senses(shield, spec, room, context, count, edge);
+        let was = shield.controller.clip();
         let actions = shield
             .controller
             .tick(senses, |e| ZombieShieldRuntime::counter(&mut shield.rng, e));
@@ -4645,7 +4657,21 @@ impl Actor {
             // plays through the resident Runner bank's loop voices.
             use hk_sim::zombie_shield::Action;
             match action {
-                Action::Play(_) => shield.animation_tick = 0,
+                Action::Play(a) => {
+                    use hk_sim::zombie_shield::Clip;
+                    shield.animation_tick = 0;
+                    use crate::scene_sfx as sfx;
+                    let at = [self.x, self.y];
+                    // `Shield *` raise or move it, and every lunge swings a sword, each at 0.9 to 1.1.
+                    if a.clip == Clip::ShieldFront || a.clip == Clip::ShieldTop {
+                        let raised = was == Clip::ShieldFront || was == Clip::ShieldTop;
+                        sfx::play_at_pitch(if raised { sfx::ZOMBIE_SHIELD_MOVE } else { sfx::ZOMBIE_SHIELD_RAISE }, at, 3686, 4506);
+                    }
+                    if a.clip == Clip::A1Lunge || a.clip == Clip::A3Lunge1 || a.clip == Clip::A3Lunge2 || a.clip == Clip::A3Lunge3 {
+                        sfx::play_any_at(&[sfx::SWORD_1, sfx::SWORD_5], at);
+                        crate::hit_fx::throw(&grains::SHIELD_KICK, [self.x, self.y], -shield.controller.facing(), 0);
+                    }
+                }
                 Action::AudioPlay => self.emit_runner(RunnerEventKind::AudioPlay, emit),
                 Action::AudioStop => self.emit_runner(RunnerEventKind::AudioStop, emit),
                 Action::Velocity(_) => {}
@@ -4702,6 +4728,10 @@ impl Actor {
                 Action::Play(animation) => {
                     guard.animation_tick = 0;
                     husk_guard_sound(animation.clip);
+                    if animation.clip == g::Clip::StompLand {
+                        crate::hit_fx::throw(&grains::GUARD_STOMP_DUST, pos, facing, 0);
+                        crate::hit_fx::throw(&grains::GUARD_STOMP_ROCKS, pos, facing, 0);
+                    }
                 }
                 Action::Swipe => guard.swipe_left = g::SWIPE_TICKS,
                 Action::Slam(p) => {
@@ -4709,6 +4739,8 @@ impl Actor {
                     if guard.controller.clip() == g::Clip::Attack {
                         husk_guard_heard(HG_CLUB);
                         crate::scene_sfx::play(crate::scene_sfx::ZOMBIE_GUARD_CLUB);
+                        crate::hit_fx::throw(&grains::GUARD_CLUB_DUST, pos, facing, 0);
+                        crate::hit_fx::throw(&grains::GUARD_CLUB_ROCKS, pos, facing, 0);
                     }
                     emit(RunnerEvent {
                         scene: self.scene,
@@ -4742,6 +4774,7 @@ impl Actor {
             crate::scene_sfx::loop_offer(crate::scene_sfx::ZOMBIE_GUARD_RUN_LOOP, level, 4096);
             husk_guard_heard(HG_RUN);
             guard.run_loop = true;
+            crate::hit_fx::stream(&grains::GUARD_RUN, pos, facing, 0);
         } else {
             guard.run_loop = false;
         }
@@ -4892,6 +4925,14 @@ impl Actor {
         f.invincible = f.fsm.invincible().map_or(0, |on| 1 + u8::from(on));
         f.apply(&out);
         f.sound(&out, [self.x, self.y]);
+        let (at, quarter) = ([self.x, self.y], self.spawn_quarter as i32);
+        if (f.family, f.clip) == (FAMILY_PLANT_TRAP, CLIP_SNAP_READY) {
+            crate::hit_fx::stream(&grains::TRAP_READY, at, 1, quarter);
+        } else if (f.family, out.play.map(|p| p.0)) == (FAMILY_PLANT_TURRET, Some(CLIP_TURRET_WAKE)) {
+            crate::hit_fx::throw(&grains::TURRET_BURST, at, 1, quarter);
+        } else if (f.family, f.clip) == (FAMILY_GRASS_HOPPER, CLIP_HOPPER_JUMP) {
+            crate::hit_fx::stream(&grains::HOPPER_TRAIL, at, 1, 0);
+        }
         // A body its tree made kinematic (SetIsKinematic2d) moves as a kinematic one, without gravity or terrain.
         let gravity = hk_sim::fsm_actor::gravity(f.family) && f.switched & FSM_KINEMATIC == 0;
         let gravity_scale = f.gravity_scale;
@@ -5234,6 +5275,13 @@ impl Actor {
             if footsteps {
                 sfx::loop_near(sfx::MOSS_WALKER_FOOTSTEP_LOOP, pos, 4096, 4096);
             }
+            // `Shake` sets its `Shake Grass` going, `Wake` stops it; `Hide` throws its `Hide Grass`.
+            let quarter = self.spawn_quarter as i32;
+            if tree.as_ref().map_or_else(|| m.controller.clip(), |t| t.clip()) == mw::Clip::Shake {
+                crate::hit_fx::stream(&grains::WALKER_SHAKE, pos, -m.facing(), quarter);
+            } else if step.play == Some(mw::Clip::Bury) {
+                crate::hit_fx::throw(&grains::WALKER_HIDE, pos, -m.facing(), quarter);
+            }
         }
         m.animation_tick = if step.play.is_some() {
             0
@@ -5501,6 +5549,23 @@ impl Actor {
                 sfx::loop_near(sfx::MOSS_CHARGER_CHARGING, at, 4096, 4096);
             } else if looping == Some(Clip::TurnRun) {
                 sfx::loop_near(sfx::MOSS_CHARGER_SMALL_RUN, at, 4096, 4096);
+            }
+            let dir = m.dir();
+            if step.play == Some(Clip::Appear) {
+                crate::hit_fx::throw(&grains::CHARGER_BURST, at, dir, 0);
+            } else if step.sound == Some(Sound::Burst) {
+                crate::hit_fx::throw(&grains::CHARGER_EXPLODE, at, dir, 0);
+            }
+            let phase = m.controller.phase();
+            if looping == Some(Clip::Charge) {
+                crate::hit_fx::stream(&grains::CHARGER_CHARGE, at, dir, 0);
+            } else if phase == Phase::SubmergeGrass {
+                crate::hit_fx::stream(&grains::CHARGER_SUBMERGE, at, dir, 0);
+            } else if phase == Phase::Dig {
+                crate::hit_fx::stream(&grains::CHARGER_DIG, at, dir, 0);
+            } else if phase == Phase::Hidden {
+                // The one sign of where it waits: leaves stirring along its range.
+                crate::hit_fx::stream(&grains::CHARGER_RANGE, at, dir, 0);
             }
         }
         m.animation_tick = match &tree {
@@ -7118,6 +7183,7 @@ impl Actor {
         // `Left or right?` keys `roller_rolling` until `Stop` or a `Collide *`, which plays `roller_hit_wall`.
         if roller.rolling() {
             crate::scene_sfx::loop_near(crate::scene_sfx::ROLLER_ROLLING, pos, 4096, 4096);
+            crate::hit_fx::stream(&grains::ROLL_DUST, pos, 1, 0);
         }
         let was_wall = roller.wall;
         let mut body = Player::spawn(self.x + offset, self.y);
@@ -7224,7 +7290,13 @@ impl Actor {
         }
         for action in actions.iter() {
             match action {
-                Action::Play(_) => blocker.animation_tick = 0,
+                Action::Play(a) => {
+                    blocker.animation_tick = 0;
+                    // `Close2` and `Sleep 2`.
+                    if a.clip == hk_sim::blocker::Clip::Close2 {
+                        crate::hit_fx::throw(&grains::BLOCKER_CLOSE, [self.x, self.y], -self.walk.direction, 0);
+                    }
+                }
                 Action::Fire { offset, velocity } => emit(RunnerEvent {
                     scene: self.scene,
                     source_id: self.source_id,
@@ -7687,6 +7759,37 @@ impl Actor {
             facing: self.walk.direction,
             kind,
         });
+    }
+    /// The walking husks' particles and the attack sounds the Runner bank does not carry: `Lunge` keeps its dust going until `Cooldown`, the Mossman's roll throws leaves for its
+    /// system's 0.3 s, and the Leaper's landing throws dust once.
+    #[inline(never)]
+    fn runner_grains(&self, runner: &RunnerRuntime) {
+        use hk_sim::runner::{Attack, Clip, Params};
+        let at = [self.x, self.y];
+        let Some(clip) = runner.animation().map(|a| a.clip) else { return };
+        match runner.controller.attack_kind() {
+            Attack::Leap { .. } if clip == Clip::Cooldown && runner.animation_tick == 0 => {
+                crate::hit_fx::throw(&grains::LEAPER_LAND, at, -runner.facing(), 0)
+            }
+            Attack::SwipeCalm if clip == Clip::Lunge && runner.animation_tick < grains::MOSSMAN_ROLL_TICKS => {
+                if runner.animation_tick == 0 {
+                    crate::scene_sfx::play_at(crate::scene_sfx::MOSSMAN_ROLL_ATTACK, at);
+                }
+                crate::hit_fx::stream(&grains::MOSSMAN_ROLL, at, -runner.facing(), 0)
+            }
+            // `Attack Antic`'s and `Attack`'s.
+            Attack::Gas { .. } if clip == Clip::Anticipate && runner.animation_tick == 0 => {
+                crate::scene_sfx::play_at(crate::scene_sfx::MOSSMAN_SHAKER_EXPLODE_PREPARE, at)
+            }
+            Attack::Gas { .. } if runner.controller.gas_age() == Some(0) => {
+                crate::scene_sfx::play_at(crate::scene_sfx::ZOMBIE_FUNGUS_A_EXPLODE, at)
+            }
+            Attack::Swipe if clip == Clip::Lunge => {
+                let slow = runner.controller.lunge_speed() <= Params::RUNNER.lunge_speed;
+                crate::hit_fx::stream(if slow { &grains::RUNNER_DUST } else { &grains::BARGER_DUST }, at, -runner.facing(), 0)
+            }
+            _ => {}
+        }
     }
     fn apply_runner_actions(
         &mut self,

@@ -409,6 +409,10 @@ impl Runner {
     pub fn attack_kind(&self) -> Attack {
         self.params.attack
     }
+    /// The FSM's `Lunge Speed`.
+    pub fn lunge_speed(&self) -> i32 {
+        self.params.lunge_speed
+    }
     /// Gas: ticks since the gas hit box went on while it is on, else None.
     pub fn gas_age(&self) -> Option<u16> {
         (self.swipe == Swipe::Lunge && matches!(self.params.attack, Attack::Gas { .. })).then_some(self.gas_age)
