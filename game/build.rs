@@ -8,7 +8,11 @@
 //! in that order. The file is copied under a content-hashed name to force a
 //! relink when it changes. `PSOXIDE_LINK_ORDER` (psoxide-pgo's `+order`)
 //! replaces the built-in list, as the SDK's hook asks.
+#[path = "src/nibble_code.rs"]
+mod nibble_code;
+
 fn main() {
+    println!("cargo:rerun-if-changed=src/nibble_code.rs");
     code_linked_art();
     println!("cargo:rerun-if-env-changed=PSOXIDE_LINK_ORDER");
     if let Some(order) = std::env::var_os("PSOXIDE_LINK_ORDER") {
@@ -45,8 +49,9 @@ fn main() {
 /// Run-length coding of the texels the animation cache streams from linked RAM (dialogue ornaments, journal
 /// portraits, the quick map's second page), in `unpack.rs`'s format (host/ability_art.py `packbits`): a token below 0x80 is a literal of
 /// token + 1 bytes, from 0x80 a run of (token & 0x7f) + 2 copies of the next byte. Each tile is coded on its
-/// own, so `unpack::upload` streams one straight into the GPU. Raw, the three were 52 KB of resident data;
-/// coded about 33 KB with a greedy parse (dev 8 MiB fit, 12-05), less with the shortest one. Writes `$OUT_DIR/linked_art.rs`.
+/// own, so `linked_art::upload` streams one straight into the GPU. Raw, the three were 52 KB of resident data;
+/// coded about 33 KB with a greedy parse (dev 8 MiB fit, 12-05), less with the shortest one. The portraits, one tile at a
+/// time and only when an entry is chosen, take the smaller `nibble_code.rs` code. Writes `$OUT_DIR/linked_art.rs`.
 fn code_linked_art() {
     let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data");
     let dialogue_table = data.join("dialogue_art.rs");
@@ -81,7 +86,7 @@ fn code_linked_art() {
     emit(&mut out, "DIALOGUE", &art, &tiles);
     // Journal portraits: `portrait:(offset,width,height)` of ENTRIES, and the PORTRAIT_ART literal.
     let text = std::fs::read_to_string(&journal).expect("data/journal.rs");
-    let portraits: Vec<(usize, usize)> = text
+    let portraits: Vec<(usize, usize, usize)> = text
         .split("portrait:(")
         .skip(1)
         .map(|row| {
@@ -92,7 +97,7 @@ fn code_linked_art() {
                 .split(',')
                 .map(|f| f.trim().parse().expect("a portrait field"))
                 .collect();
-            (fields[0], tile_bytes(fields[1], fields[2]))
+            (fields[0], fields[1], fields[2])
         })
         .collect();
     let literal = text
@@ -102,7 +107,11 @@ fn code_linked_art() {
         .and_then(|rest| rest.split(']').next())
         .expect("PORTRAIT_ART in data/journal.rs");
     let raw: Vec<u8> = literal.split(',').map(|b| b.trim().parse().expect("a portrait byte")).collect();
-    emit(&mut out, "PORTRAIT", &raw, &portraits);
+    let coded: Vec<Vec<u8>> = portraits
+        .iter()
+        .map(|&(offset, width, height)| nibble_encode(&raw[offset..offset + tile_bytes(width, height)], width, height))
+        .collect();
+    emit_coded(&mut out, "PORTRAIT", &coded);
     // The quick map's second page (game_map.rs `restore_second`): its rows, then its 32-byte palette.
     let map_2 = data.join("game-map-2.bin");
     println!("cargo:rerun-if-changed={}", map_2.display());
@@ -119,10 +128,15 @@ fn tile_bytes(width: usize, height: usize) -> usize {
 
 /// `NAME_CODED` (every tile coded, in order) and `NAME_CODED_AT` (where tile i starts; one more entry ends it).
 fn emit(out: &mut String, name: &str, raw: &[u8], tiles: &[(usize, usize)]) {
-    let mut coded = Vec::new();
+    let coded: Vec<Vec<u8>> = tiles.iter().map(|&(offset, len)| packbits(&raw[offset..offset + len])).collect();
+    emit_coded(out, name, &coded);
+}
+
+fn emit_coded(out: &mut String, name: &str, tiles: &[Vec<u8>]) {
+    let mut coded: Vec<u8> = Vec::new();
     let mut at = vec![0u16];
-    for &(offset, len) in tiles {
-        coded.extend(packbits(&raw[offset..offset + len]));
+    for tile in tiles {
+        coded.extend(tile);
         at.push(u16::try_from(coded.len()).expect("coded art under 64 KB"));
     }
     let list = |v: &mut dyn Iterator<Item = String>| v.collect::<Vec<_>>().join(",");
@@ -133,6 +147,77 @@ fn emit(out: &mut String, name: &str, raw: &[u8], tiles: &[(usize, usize)]) {
         at.len(),
         list(&mut at.iter().map(|b| b.to_string())),
     ));
+}
+
+/// `nibble_code.rs`'s code of a 4bpp tile, read back through its decoder. A range coder that carries into the
+/// bytes already out; trailing zeros are dropped, which the decoder reads past the end.
+fn nibble_encode(raw: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let stride = width.div_ceil(4) * 4;
+    assert!(stride <= nibble_code::MAX_WIDTH, "a portrait row");
+    let texel = |x: usize, y: usize| {
+        let at = y * stride + x;
+        usize::from(raw[at / 2] >> (4 * (at & 1)) & 15)
+    };
+    let mut model = nibble_code::Model::new();
+    let (mut out, mut low, mut range) = (Vec::<u8>::new(), 0u32, u32::MAX);
+    for y in 0..height {
+        for x in 0..stride {
+            let left = if x > 0 { texel(x - 1, y) } else { 0 };
+            let up = if y > 0 { texel(x, y - 1) } else { 0 };
+            let mut node = 1;
+            for shift in (0..4).rev() {
+                let bit = texel(x, y) >> shift & 1 != 0;
+                let bound = (range >> 12) * model.chance(left, up, node);
+                if bit {
+                    let (sum, carry) = low.overflowing_add(bound);
+                    low = sum;
+                    if carry {
+                        carry_into(&mut out);
+                    }
+                    range -= bound;
+                } else {
+                    range = bound;
+                }
+                while range < 1 << 24 {
+                    out.push((low >> 24) as u8);
+                    low <<= 8;
+                    range <<= 8;
+                }
+                model.learn(left, up, node, bit);
+                node = node << 1 | usize::from(bit);
+            }
+        }
+    }
+    // The shortest bytes whose value, zeros after them, lies in the last interval.
+    let end = u64::from(low) + u64::from(range);
+    let keep = (0..=4).find(|&n| {
+        let unit = 1u64 << (32 - 8 * n);
+        u64::from(low).div_ceil(unit) * unit < end
+    });
+    let keep = keep.expect("four bytes name the interval");
+    let unit = 1u64 << (32 - 8 * keep);
+    let value = u64::from(low).div_ceil(unit) * unit;
+    if value >> 32 != 0 {
+        carry_into(&mut out);
+    }
+    out.extend(&(value as u32).to_be_bytes()[..keep]);
+    while out.last() == Some(&0) {
+        out.pop();
+    }
+    let mut back = Vec::new();
+    nibble_code::decode_words(&out, stride, height, |word| back.extend(word.to_le_bytes()));
+    assert_eq!(back[..raw.len()], *raw, "a portrait reads back");
+    out
+}
+
+fn carry_into(out: &mut [u8]) {
+    for byte in out.iter_mut().rev() {
+        *byte = byte.wrapping_add(1);
+        if *byte != 0 {
+            return;
+        }
+    }
+    unreachable!("a carry past the first byte");
 }
 
 /// host/ability_art.py `packbits`, byte for byte: the tokens are chosen for the fewest coded bytes (a

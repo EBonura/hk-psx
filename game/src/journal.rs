@@ -311,13 +311,12 @@ mod presentation {
         let (x, y, w, h) = crate::charms::ICON_CLUT_RECT;
         VramRect::new(x, y, w, h)
     }
-    /// Portrait `index`, run-length coded (game/build.rs `code_linked_art`), for the animation cache's upload
-    /// closure: the coded bytes, the texel bytes they decode to, width and height.
-    pub fn coded(index: usize) -> Option<(&'static [u8], usize, u16, u16)> {
+    /// Portrait `index` in nibble_code.rs's code (game/build.rs `code_linked_art`), for the animation cache's upload
+    /// closure: the coded bytes, width and height.
+    pub fn coded(index: usize) -> Option<(&'static [u8], u16, u16)> {
         let (_, w, h) = ENTRIES.get(index)?.portrait;
-        let len = (usize::from(w) + 3) / 4 * 2 * usize::from(h);
         let src = crate::linked_art::coded_tile(&crate::linked_art::PORTRAIT_CODED, &crate::linked_art::PORTRAIT_CODED_AT, index)?;
-        Some((src, len, u16::from(w), u16::from(h)))
+        Some((src, u16::from(w), u16::from(h)))
     }
     /// The chosen portrait's key, for the frame's working set; nothing unless the page is up.
     #[inline(never)]
