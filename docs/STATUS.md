@@ -1,3 +1,29 @@
+## 2026-12-15 · Root transforms and particle damping on the 2 MiB diagnostic
+
+World composition now starts at the root. In a 600-poll Hornet sample
+on the preceding image, 6,453 lookups had depth one and 4,715 had depth
+two. Starting with that root removes 11,168 sincos(0) calls and 89,344
+identity products for this workload. The break particle path reuses
+the exact Q31 ratio helper. The simulation library, FSM kernel, Hornet
+and particle suites passed 537 tests including 28,800 transforms against
+the identity-first oracle.
+
+Diagnostic bdf0b5eb3cd6 has 1,192 resident bytes free, up from 296.
+The 87-room placement, 33,792 grant states, 14,964 warm transitions
+and 250,000 continuous handoffs passed. Flat placement still fails.
+The old cold walk took a hit on d19-h008 and died. Waiting 40 polls
+before clearing the jump let the player reach the bench and reboot
+with a freshly earned save at tick 63,968.
+
+On the same pinned gate and settings as the previous entry, the new
+walk reached zero Hornet HP at tick 88,907 with two masks, 39 Soul and
+seven spell hits. The cloak and dash were verified by tick 89,772.
+The gate recorded 302 passes, 16 expected telemetry outcomes and one
+GPU IRQ conformance failure. Active combat ran at 10.977 Hz (1,859
+frames in 10,151 VBlanks). A second run using the preceding image's
+earned save averaged 11.034 Hz. Different combat states prevent a
+direct speedup claim. The 20 Hz floor and hardware checks remain open.
+
 ## 2026-12-15 · Cached FSM offsets on the 2 MiB diagnostic
 
 The spare FSM header byte now holds a word offset. Large offsets and

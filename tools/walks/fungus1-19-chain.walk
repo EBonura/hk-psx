@@ -258,6 +258,7 @@ snipe
 guard 2
 retreat 33.98 35.89
 heal
+wait 40
 clear d19-h008-arc 24.350 6.390 33.98 35.89
 loop d19-h008 until expr (abs(i32(HK_PLAYER_X) - 1595802) <= 58982 || (i32(HK_PLAYER_X) >= 1492810 && i32(HK_PLAYER_X) <= 1716924)) && abs(i32(HK_PLAYER_Y) - 418775) <= 19661 max 3 timeout 900
 if expr i32(HK_PLAYER_X) >= 1979187 && i32(HK_PLAYER_X) <= 2739405 && abs(i32(HK_PLAYER_Y) - 222208) <= 19661   # d19-h008: back from the floor at y 3.39 (x 30.2 to 41.8)

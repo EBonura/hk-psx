@@ -1020,9 +1020,7 @@ fn tick_specs_with_tracks(
                 }
             } else if s.limit >= 0 && speed > s.limit {
                 let limited = speed - mulq(speed - s.limit, s.dampen);
-                for v in &mut p.velocity {
-                    *v = scale_velocity(*v, limited, speed);
-                }
+                super::damp_velocity(&mut p.velocity, limited, speed);
             }
             for j in 0..3 {
                 moved[j] += p.velocity[j];

@@ -332,11 +332,14 @@ impl World {
                 None => break,
             }
         }
-        // Fold from the root down.
-        let mut pos = [0i32; 3];
-        let mut scale = [crate::ONE; 2];
-        let mut rot = 0i32;
-        for i in (0..depth).rev() {
+        // The root is already in world coordinates. Start there to avoid
+        // a sincos(0) and eight Q16 products with identity factors.
+        if depth == 0 {
+            return ([0; 3], [crate::ONE; 2], 0);
+        }
+        let root = &self.ent[chain[depth - 1] as usize];
+        let (mut pos, mut scale, mut rot) = (root.pos, root.scale, root.rot);
+        for i in (0..depth - 1).rev() {
             let e = self.ent[chain[i] as usize];
             let (sx, sy) = (mul(e.pos[0], scale[0]), mul(e.pos[1], scale[1]));
             let (sin, cos) = sincos(rot);
@@ -437,5 +440,51 @@ mod tests {
             w.request(k::AUDIO, 0, 0, [i as i32, 0, 0]);
         }
         assert_eq!((w.req_n as usize, w.lost), (MAX_REQ, 3));
+    }
+}
+
+#[cfg(test)]
+mod composition_checks {
+    use super::*;
+    use crate::ONE;
+
+    // Independent recursive oracle for the original bounded, identity-first fold.
+    fn compose(w: &World, h: u8, remaining: usize) -> ([i32; 3], [i32; 2], i32) {
+        let Some(e) = w.get(h).filter(|_| remaining != 0) else {
+            return ([0; 3], [ONE; 2], 0);
+        };
+        let (p, s, r) = compose(w, e.parent, remaining - 1);
+        let (sin, cos) = sincos(r);
+        let (x, y) = (mul(e.pos[0], s[0]), mul(e.pos[1], s[1]));
+        (
+            [p[0] + mul(x, cos) - mul(y, sin), p[1] + mul(x, sin) + mul(y, cos), p[2] + e.pos[2]],
+            [mul(e.scale[0], s[0]), mul(e.scale[1], s[1])],
+            r.wrapping_add(e.rot),
+        )
+    }
+
+    #[test]
+    fn direct_root_matches_bounded_composition() {
+        assert_eq!(sincos(0), (0, ONE));
+        let mut w = World::new();
+        let mut seed = 7u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            seed as i32
+        };
+        for count in 0..=DEPTH + 2 {
+            w.n = count as u8;
+            for j in 0..640 {
+                for (i, e) in w.ent[..count].iter_mut().enumerate() {
+                    e.parent = if i == 0 { if j % 2 == 0 { NONE8 } else { w.n - 1 } } else { i as u8 - 1 };
+                    e.pos = [next() % (5 * ONE), next() % (5 * ONE), next() % ONE];
+                    e.scale = [next() % (2 * ONE), next() % (2 * ONE)];
+                    e.rot = next();
+                }
+                for h in 0..=w.n {
+                    assert_eq!(w.world_of(h), compose(&w, h, DEPTH));
+                }
+            }
+        }
     }
 }
