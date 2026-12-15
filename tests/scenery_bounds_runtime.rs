@@ -116,3 +116,36 @@ fn axis_projection_preserves_reversed_vertices_and_q8_edges() {
         }
     }
 }
+
+#[test]
+fn pass_ranges_preserve_source_order_and_prefix_resume() {
+    // Compare every front/back pattern through ten sources, including
+    // interleaved views, empty passes, and every possible resume position.
+    for count in 0..=10 {
+        for mask in 0usize..1 << count {
+            let is_front = |i: usize| mask & (1 << i) != 0;
+            let mut passes = candidate::PassBounds::new(count);
+            for i in 0..count {
+                passes.bind(i, is_front(i));
+            }
+            for front in [false, true] {
+                for start in 0..=count {
+                    let old = (start..count).filter(|&i| is_front(i) == front);
+                    let new = passes.range(front, start, count).filter(|&i| is_front(i) == front);
+                    assert!(new.eq(old));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn grouped_draws_only_scan_their_own_pass() {
+    let mut passes = candidate::PassBounds::new(1024);
+    for i in 0..1024 {
+        passes.bind(i, i >= 600);
+    }
+    assert_eq!(passes.range(false, 32, 1024), 32..600);
+    assert_eq!(passes.range(true, 0, 1024), 600..1024);
+    assert!(passes.range(false, 1024, 1024).is_empty());
+}

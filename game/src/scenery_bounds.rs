@@ -1,4 +1,36 @@
 //! Shared screen-clipped bounds for whole-draw and partial occlusion.
+
+/// Trim the opposite pass's leading or trailing draws once per bound view.
+/// The intervals can overlap. Keep the per-draw front test for mixed views.
+#[derive(Clone, Copy)]
+pub struct PassBounds {
+    first_front: u16,
+    back_end: u16,
+}
+
+impl PassBounds {
+    pub const fn new(count: usize) -> Self {
+        Self { first_front: count as u16, back_end: 0 }
+    }
+
+    /// Called in source order. The render pool caps draw indices at 1023.
+    pub fn bind(&mut self, index: usize, front: bool) {
+        if front {
+            self.first_front = self.first_front.min(index as u16);
+        } else {
+            self.back_end = (index + 1) as u16;
+        }
+    }
+
+    pub fn range(self, front: bool, start: usize, count: usize) -> core::ops::Range<usize> {
+        if front {
+            start.max(self.first_front as usize)..count
+        } else {
+            start..self.back_end as usize
+        }
+    }
+}
+
 /// Call after rejecting quads wholly x<0/x>320/y<0/y>240. That strict cull
 /// retains viewport-edge and zero-area quads, and proves these clipped values
 /// fit i16 even when the original coordinates require geometry repair. Keep

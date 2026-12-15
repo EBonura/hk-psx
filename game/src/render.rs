@@ -423,6 +423,7 @@ pub unsafe fn bind_scratch(scratch: *mut RenderScratch) {
 #[path = "scenery_bounds.rs"]
 mod scenery_bounds;
 static mut DRAW_COUNT: usize = 0;
+static mut PASS_BOUNDS: scenery_bounds::PassBounds = scenery_bounds::PassBounds::new(0);
 static mut ACTIVE_BANK: usize = 0;
 static mut TEXTURE_COUNT: usize = 0;
 static mut STREAMED: [u32; MAX_TEXTURES / 32] = [0; MAX_TEXTURES / 32];
@@ -537,6 +538,7 @@ pub fn release_scene() {
         ATTRIBUTES = &[];
         TEXTURE_COUNT = 0;
         DRAW_COUNT = 0;
+        PASS_BOUNDS = scenery_bounds::PassBounds::new(0);
         POOL_COUNT = 0;
         TILE_DRAW_COUNT = 0;
         TILE_GROUP_COUNT = 0;
@@ -689,6 +691,7 @@ pub fn init(
         SOLID_CORE_DRAW_COUNT = 0;
         let mut next_scissor = 0;
         let scissors = scissor_cache();
+        let mut passes = scenery_bounds::PassBounds::new(DRAW_COUNT);
         for i in 0..DRAW_COUNT {
             if i & 31 == 0 {
                 crate::input::checkpoint_scratch();
@@ -719,6 +722,7 @@ pub fn init(
                 scissors.bind(i, &mut next_scissor);
             }
             let front = flags & FRONT != 0;
+            passes.bind(i, front);
             let streamed = STREAMED[texture / 32] & (1 << (texture % 32)) != 0;
             if !front {
                 PREFIX_TEXTURES[texture / 32] |= 1 << (texture % 32);
@@ -757,6 +761,7 @@ pub fn init(
                 SOLID_CORE_DRAW_COUNT += 1;
             }
         }
+        PASS_BOUNDS = passes;
         // The front entries, in draw order, after the back ones.
         let tiles = tile_draws();
         tiles[MAX_DRAWS - tile_fronts..].reverse();
@@ -2330,9 +2335,12 @@ pub fn scenery(camera: (i32, i32), front: bool) -> u32 {
 #[inline(never)]
 fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: bool) -> (u32, usize) {
     let mut n = 0;
-    let mut next = start;
+    let mut next;
     let mut visited = 0u32;
     unsafe {
+        // A complete back prefix still covers the entire source list, even
+        // when we skip a suffix of foreground draws.
+        next = DRAW_COUNT;
         if start == 0 && !front {
             // A back pass from the first draw: the ramp backdrop starts over.
             RAMP_BACKDROP_FRESH = true;
@@ -2340,14 +2348,12 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
         let scratch = occlusion_scratch::base();
         let occluders = (&*Scratch::occluders(scratch)).as_slice();
         let occluder_union = &*Scratch::union(scratch);
-        for i in start..DRAW_COUNT {
+        for i in PASS_BOUNDS.range(front, start, DRAW_COUNT) {
             // Never stop inside a source's repair/scissor group or after its
             // tile event without emitting it. One whole source is atomic.
-            // The other pass's sources first: half of every pass is the other
-            // pass's draws, and they need nothing but stepping over.
+            // Mixed views can contain opposite-pass draws inside the bounds.
             let flags = DRAW_FLAGS[i];
             if (flags & FRONT != 0) != front {
-                next = i + 1;
                 continue;
             }
             // Prebuild never submits GPU work. Stop before a potential
@@ -2357,9 +2363,9 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
             const _: () = assert!(SOURCE_WORDS <= PAGE_WORDS && SOURCE_WORDS >= 3 * (RAMP_WORDS + 1));
             if prebuilding && (flags & LEGAL_EXTENT == 0
                 || NEXT < PAGE_FLOOR + SOURCE_WORDS || !psx_rt::present::is_flip_pending()) {
+                next = i;
                 break;
             }
-            next = i + 1;
             visited = visited.wrapping_add(1);
             if visited & 31 == 0 {
                 crate::input::checkpoint_scratch();
@@ -2375,7 +2381,7 @@ fn scenery_range(camera: (i32, i32), front: bool, start: usize, prebuilding: boo
             // source index; the front pass then retires those owners in its
             // own source order. Invisible sources are still retired when they
             // belong to the active pass, preserving the event protocol.
-            if TILE_MAX_RANK != 0 && (flags & FRONT != 0) == front {
+            if TILE_MAX_RANK != 0 {
                 tile_events_buf().reach(i, front, &mut *Scratch::tile_rows(scratch));
             }
             if flags & DRAW_ENABLED == 0 {
