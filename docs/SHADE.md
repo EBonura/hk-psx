@@ -20,8 +20,9 @@ The death position is the fallback when no marker is active. Only the
 resolved position goes into the existing save fields, so an old save keeps
 its recorded coordinates.
 
-Fungus1_04's lower marker requires `hasDash`. While Hornet lives the port
-still defers the Shade in this room (see HORNET.md). Crossroads_ShamanTemple
+Fungus1_04's lower marker requires `hasDash`. While Hornet lives, a Shade
+can appear there only when the room-loan table assigns its art a slot
+(see HORNET.md). Crossroads_ShamanTemple
 has one marker with offset (4, 10). Fungus1_26's marker selects Special Type 1.
 The Lake state disables Alert Range New and enables Alert Range Lake. The
 box extends 12.51 units left and 0.50 right at spawn. Its parent receives
@@ -47,8 +48,15 @@ then an 8 units/s lunge whose damage box is live for the Slash state alone.
 Drifting more than 25 units (`Max Roam`) from the spawn retreats and resets it
 to Idle: the iTween takes it back over 1 s on easeInOutCubic, and its collider
 is off from Retreat Start to Retreat Reset, so it can neither be hit nor hurt
-the Knight on the way. Contact and the Slash each deal 1. Killing it returns the pool to the
-wallet, clears the record and ends the soul limiter.
+the Knight on the way. Contact and the Slash each deal 1.
+
+The lethal update runs the corpse's Death Start. It returns the pool to the
+wallet and clears the saved record even when the pool is empty. The SOUL
+limit follows that record on the next hero parameter refresh. Saving or
+leaving the room during the death animation cannot revive the Shade. Its
+art stays pinned while the corpse plays out. `HK_SHADE_KILLS` counts
+completed animations, so check the wallet, `HK_SHADE_PRESENT` and
+`HK_SHADE_GEO_POOL` for the earlier recovery.
 
 The nail entering the live Slash parries it once a Slash (`nail_clash_tink`,
 the same FSM as the Mawlek's arms, through `nail_parry`): `NailParry`'s 0.25 s

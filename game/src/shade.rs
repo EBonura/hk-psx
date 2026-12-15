@@ -68,6 +68,7 @@ pub static mut HK_SHADE_PRESENT: u32 = 0;
 pub static mut HK_SHADE_GEO_POOL: u32 = 0;
 #[no_mangle]
 pub static mut HK_SHADE_HP: u32 = 0;
+/// Completed corpse animations. The saved debt clears earlier, on Death Start.
 #[no_mangle]
 pub static mut HK_SHADE_KILLS: u32 = 0;
 /// Shadow Balls the Shade has cast (Shoot R / Shoot L), and the ticks one overlapped the Knight.
@@ -428,9 +429,13 @@ impl World {
                 events.touched = Some(before);
             }
         }
-        if live.control.phase() == Phase::Gone {
+        // Hollow Shade Death, Death Start: EndSoulLimiter, AddGeoQuietly,
+        // clear geoPool and shadeScene. Only the corpse survives the hit.
+        if live.control.phase() == Phase::DeathStart && self.record.present {
             events.returned_geo = self.record.geo_pool;
             self.record = Record::default();
+        }
+        if live.control.phase() == Phase::Gone {
             self.live = None;
             unsafe {
                 HK_SHADE_KILLS = HK_SHADE_KILLS.saturating_add(1);
@@ -456,7 +461,7 @@ impl World {
         live.hp = live.hp.saturating_sub(damage);
         let position = live.position;
         let actions = if live.hp == 0 {
-            // Death Start credits the pool; the caller adds it on the Gone tick.
+            // The caller consumes the Death Start event in this same update.
             live.control.die()
         } else {
             live.control.took_damage(Senses {
@@ -791,19 +796,41 @@ mod tests {
         let hit = [[at[0] - ONE, at[1]], [at[0] + ONE, at[1]], [at[0], at[1] + ONE]];
         assert!(w.strike(&hit, 10));
         assert!(!w.strike(&hit, 10));
-        let mut returned = 0;
-        for _ in 0..120 {
-            let event = w.tick([0; 2], [0; 4], 0, |_| unreachable!());
-            if event.returned_geo > 0 {
-                assert_eq!(event.returned_geo, 41);
-                returned += 1;
-            }
-        }
-        assert_eq!(returned, 1);
+        // strike_shade and tick run in the same update. Death Start credits
+        // the pool before even the first frame of the corpse has played.
+        let first = w.tick([0; 2], [0; 4], 0, |_| unreachable!());
+        assert_eq!(first.returned_geo, 41);
         assert!(!w.soul_limited());
+        assert_eq!(w.record(), Record::default());
+        let mut resumed = World::new();
+        resumed.restore(w.record());
+        resumed.enter_scene(arena, Spells::default(), |_| false);
+        assert!(!resumed.active_here(), "a save during the animation cannot revive the Shade");
+
+        // Losing ownership of the pool must not evict the corpse's art.
+        let duration = hk_sim::shade::DEATH_START_TICKS + hk_sim::shade::DEATH_TICKS;
+        for _ in 1..duration {
+            assert_eq!(w.art_scene(Some(arena), false), Some(arena));
+            assert!(w.frame_index().is_some());
+            let event = w.tick([0; 2], [0; 4], 0, |_| unreachable!());
+            assert_eq!(event.returned_geo, 0);
+        }
         assert_eq!(w.art_scene(Some(arena), false), None);
         w.enter_scene(arena, Spells::default(), |_| false);
         assert_eq!(w.position(), None);
+    }
+    #[test]
+    fn empty_pool_releases_the_limiter_before_leaving_the_scene() {
+        let mut w = World::new();
+        w.record_death(7, [0, 0], 10, 0);
+        w.enter_scene(7, Spells::default(), |_| false);
+        let hit = [[-ONE, 0], [ONE, 0], [0, ONE]];
+        assert!(w.strike(&hit, 10));
+        assert_eq!(w.tick([0; 2], [0; 4], 0, |_| unreachable!()).returned_geo, 0);
+        assert!(!w.soul_limited());
+        w.enter_scene(3, Spells::default(), |_| false);
+        w.enter_scene(7, Spells::default(), |_| false);
+        assert!(!w.active_here());
     }
     #[test]
     fn live_arena_requires_a_real_shade_and_an_assigned_loan() {
