@@ -1115,7 +1115,7 @@ pub fn interact(
         pause_tick(game, r, pad);
     }
     if game.paused
-        || (dialogue::open() && !dialogue::npc_motion().is_some_and(|(dir, _)| dir != 0))
+        || (dialogue::other_panel_open() && !dialogue::npc_motion().is_some_and(|(dir, _)| dir != 0))
         || game.shop_screen.open
         || (game.door.pending() && !game.door.entering())
         || game.vitals.dead
@@ -2002,8 +2002,8 @@ pub fn simulate(
                 game.save_ui.ask();
             }
         }
-        let locked = game.focus.locks_control()
-            || dialogue::open()
+        let other_lock = game.focus.locks_control()
+            || dialogue::other_panel_open()
             || game.shop_screen.open
             || game.door.pending()
             || game.bench.locks_control()
@@ -2016,6 +2016,8 @@ pub fn simulate(
             || game.player.hard_landing()
             // Thorns of Agony's `Counter Start` relinquishes control until `Counter End`.
             || thorns_holding();
+        let map_open = game_map::open();
+        let locked = other_lock || map_open;
         // Take Control: the Dream Nail owns the Knight from Start to End.
         game.dream.has_dream_nail =
             game.settings.cheats.dream || persist::player(persist::HAS_DREAM_NAIL);
@@ -2027,15 +2029,29 @@ pub fn simulate(
         );
         let locked = locked || game.dream.locks_control();
         let npc_motion = dialogue::npc_motion();
+        let axis = i32::from(pad.is_held(button::RIGHT)) - i32::from(pad.is_held(button::LEFT));
+        // Keep the action lock (including jump and dash). Only the map FSM
+        // can request a horizontal step through the normal terrain sweep.
+        let map_dir = if map_open
+            && !other_lock
+            && game.vitals.can_control()
+            && game.player.grounded
+            && game.player.dash_left == 0
+            && !game.dream.locks_control()
+        {
+            game_map::walk(axis, game.player.facing)
+        } else {
+            0
+        };
         let dir = if game.door.entering() {
             game.door.forced_direction()
         } else if let Some((direction, facing)) = npc_motion {
             game.player.facing = facing;
             direction
         } else if locked {
-            0
+            map_dir
         } else {
-            i32::from(pad.is_held(button::RIGHT)) - i32::from(pad.is_held(button::LEFT))
+            axis
         };
         let was_grounded = game.player.grounded;
         let hard_locked = game.player.hard_landing();
@@ -2090,7 +2106,9 @@ pub fn simulate(
             // A bottom entry's drop carries the source's entry speed, not RUN_SPEED.
             // `Move` reads Sprintmaster on the ground only, as the step begins.
             let hero = hero_params::get(game.settings.cheats);
-            let params = if npc_motion.is_some() && !game.door.entering() {
+            let params = if map_dir != 0 && npc_motion.is_none() && !game.door.entering() {
+                hk_sim::Params { speed: game_map::WALK_SPEED, ..PARAMS }
+            } else if npc_motion.is_some() && !game.door.entering() {
                 hk_sim::Params { speed: dialogue::NPC_WALK_SPEED, ..PARAMS }
             } else if game.door.dropping() {
                 hk_sim::Params {
@@ -2167,7 +2185,8 @@ pub fn simulate(
         audio::movement_tick(
             was_grounded || impact,
             game.player.grounded,
-            (game.door.entry_footsteps() || (dir != 0 && (!locked || npc_motion.is_some())))
+            (game.door.entry_footsteps()
+                || (dir != 0 && (!locked || npc_motion.is_some() || map_dir != 0)))
                 && game.vitals.can_control()
                 && game.vitals.recoil_velocity(VITAL_PARAMS).is_none(),
             hard || quake_landed,

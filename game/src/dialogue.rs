@@ -282,6 +282,12 @@ pub fn restore_met(bits: u32) {
 // Out of line: called from a dozen sites a tick, inlined it was 2.9 KB of resident code (fit, 12-05).
 #[inline(never)]
 pub fn open() -> bool {
+    crate::game_map::open() || other_panel_open()
+}
+/// Quick Map has a dedicated horizontal movement state. Any other panel
+/// still takes movement away, including a boss cutscene.
+#[inline(never)]
+pub fn other_panel_open() -> bool {
     #[cfg(feature = "hornet")]
     if crate::enemies::hero_locked() {
         return true;
@@ -294,7 +300,6 @@ pub fn open() -> bool {
         || crate::hunter::open()
         || crate::toll::open()
         || crate::stag::open()
-        || crate::game_map::open()
         || crate::shaman::open()
 }
 // Out of line: called from a dozen sites a tick, inlined it was 2.9 KB of resident code (fit, 12-05).

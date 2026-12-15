@@ -6,8 +6,8 @@
 //! Opening follows `Map Control`: the map button held for `Button Down Time`
 //! (0.1 s) while the Knight could act (`CanQuickMap`), not at a bench and with
 //! a map bought (`hasMap`) opens it; letting go, leaving the ground, a hit or a
-//! scene gate closes it. While it is up the Knight stands (the source lets him
-//! walk slowly, `Map Walk`, which is not reproduced) and the world runs on.
+//! scene gate closes it. While it is up, Map Control owns horizontal movement
+//! at four units per second and the world runs on.
 //! The map button is the original's Quick Map button (L1, `input::bind`). With no
 //! map bought the FSM tests `hasMap` and does nothing, so neither does this.
 //!
@@ -130,23 +130,15 @@ const fn room_clut(page: u8) -> usize {
     }
 }
 
-/// `Map Control`'s `Button Down Time`, 0.1 s at the 60 Hz tick.
-pub const BUTTON_DOWN_TICKS: u16 = 6;
+#[path = "quick_map.rs"]
+mod quick_map;
+pub use quick_map::WALK_SPEED;
 pub const MAP_BUTTON: u16 = crate::input::bind::QUICK_MAP;
 /// `MapScene` item value bits.
 pub const VISITED: u8 = 1;
 pub const MAPPED: u8 = 2;
 
-struct Quick {
-    held: u16,
-    open: bool,
-    release: bool,
-}
-static mut QUICK: Quick = Quick {
-    held: 0,
-    open: false,
-    release: false,
-};
+static mut QUICK: quick_map::Quick = quick_map::Quick::NEW;
 #[no_mangle]
 pub static mut HK_MAP_OPENS: u32 = 0;
 #[no_mangle]
@@ -252,11 +244,7 @@ pub fn open() -> bool {
 /// A hit, a death, a scene gate: `Cancel All`.
 pub fn cancel() {
     unsafe {
-        if QUICK.open {
-            QUICK.release = true;
-        }
-        QUICK.open = false;
-        QUICK.held = 0;
+        (&mut *&raw mut QUICK).cancel();
         HK_MAP_OPEN = 0;
     }
 }
@@ -407,29 +395,18 @@ pub fn publish() {
 /// (`LEFT GROUND`).
 pub fn tick(bits: u16, can_open: bool, grounded: bool) {
     let q = unsafe { &mut *(&raw mut QUICK) };
-    let down = bits & MAP_BUTTON != 0;
-    if !down {
-        q.release = false;
-    }
-    if q.open {
-        if !down || !grounded {
-            q.open = false;
-            q.held = 0;
-        }
-    } else if down && !q.release && can_open && ready() && persist::player(persist::HAS_MAP) {
-        q.held = q.held.saturating_add(1);
-        if q.held >= BUTTON_DOWN_TICKS {
-            q.open = true;
-            unsafe {
-                HK_MAP_OPENS = HK_MAP_OPENS.wrapping_add(1);
-            }
-        }
-    } else {
-        q.held = 0;
-    }
+    let opened = q.tick(bits & MAP_BUTTON != 0, grounded, || {
+        can_open && ready() && persist::player(persist::HAS_MAP)
+    });
     unsafe {
+        if opened {
+            HK_MAP_OPENS = HK_MAP_OPENS.wrapping_add(1);
+        }
         HK_MAP_OPEN = u32::from(q.open);
     }
+}
+pub fn walk(axis: i32, facing: i32) -> i32 {
+    unsafe { (&mut *&raw mut QUICK).walk(axis, facing) }
 }
 
 #[repr(C, align(4))]

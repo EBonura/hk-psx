@@ -10,6 +10,19 @@ area (`data/game_map.rs` `MAP_AREAS`, `owner` is the `player_data` field id; Dir
 new-save default with no field, `OWNED_ALWAYS`). The quick map (`Quick Map`, `Check Area`) shows only the area the
 Knight stands in, and only if that area is owned; otherwise `NO_MAP`.
 
+### Walking with the quick map open
+
+Hold L1 for six simulation ticks with a map owned. After the opening delay, left and right move the Knight
+at four world units per second using normal floor and wall collision. Turning in place costs seven ticks.
+An attack, jump or dash cannot take over from the map. Release L1 to resume normal movement. Walking off
+a ledge closes the map, and a hit requires a fresh button press.
+
+The Knight’s Map Control FSM on object 3916 sets Walk Speed to 4.0 and drives SetVelocity2d in Walk Left
+and Walk Right. Map Open has three frames at 12 Hz and Map Turn has two at 18 Hz on object 3917.
+The fixed 60 Hz simulation rounds the latter up to seven ticks. This covers movement timing only.
+Run `cargo test --offline --locked --manifest-path shared/hk-sim/Cargo.toml --test quick_map_walk`
+for the input sequence and terrain checks.
+
 Who sets an area bool:
 
 | Area | Bool (id) | Cornifer | Iselda |
@@ -80,4 +93,5 @@ ledger: 8,096 B of resident data, no VRAM beyond page 17's sharing.
 
 ## Open
 
-- Markers (bought, not placeable); the cocoon pin (needs `scenesEncounteredCocoon`); the map's `Map Walk`.
+- Purchased markers cannot be placed. The cocoon pin needs `scenesEncounteredCocoon`.
+- The Knight still uses standard movement art and footsteps while reading the map.
