@@ -59,6 +59,9 @@ use std::process::Command;
 /// Gain the scene voice plays every clip at: the source's volume 1.0 scaled
 /// by a third for mix headroom, as every other bank here (cook_audio volume_q14).
 const GAIN: i64 = 5461;
+/// The enemies whose refused blows spawn `Block Hit` (HealthManager's preventInvincibleEffect off): its sound and its spark
+/// (`break_effects::fx::FX_TINK`) go to every scene holding one.
+pub const BLOCKING_ACTORS: [&str; 5] = ["Zombie Shield", "Acid Flyer", "Acid Walker", "Moss Knight", "Blocker"];
 /// An empty scene still owns a chunk, so every scene group has the same shape.
 const EMPTY: [u8; 16] = [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 /// A trimmed clip ends in a linear fade this long, so the cut never clicks.
@@ -3636,17 +3639,14 @@ fn scene_needs(
         })
         .map(scene_of)
         .collect();
-    // The blocks the port plays `sword_hit_reject` for: the Husk Warrior's shield and the Durandoo's shell,
-    // and every TinkEffect the port carries (`scan`).
+    // The blocks the port plays `sword_hit_reject` for: `BLOCKING_ACTORS`, and every TinkEffect the port carries (`scan`).
     let mut nail_reject: HashSet<i64> = scanned.tinks.clone();
     nail_reject.extend(regions
         .iter()
         .filter(|r| {
             r["actors"].as_array().into_iter().flatten().any(|a| {
                 a.get("movement_supported").is_some_and(|m| m.as_bool().unwrap_or(false))
-                    && ["Zombie Shield", "Acid Flyer"]
-                        .iter()
-                        .any(|f| jstr(a, "name").starts_with(f))
+                    && BLOCKING_ACTORS.iter().any(|f| jstr(a, "name").starts_with(f))
             })
         })
         .map(scene_of));

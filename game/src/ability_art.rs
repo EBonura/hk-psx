@@ -438,6 +438,50 @@ mod presentation {
         crate::render::resident_quad_tinted(&template, quad, rgb);
         1
     }
+    /// A soft ring taken from the picture, sixteen sides: full at `level` between a third and two thirds of the way from
+    /// `inner` to `outer` (Q16 units), half that either side. With `spokes` only every other side is drawn.
+    #[inline(never)]
+    #[optimize(size)]
+    pub fn draw_ring(index: usize, at: [i32; 2], inner: i32, outer: i32, spokes: bool, camera: (i32, i32), level: u8) -> u32 {
+        // Past sixteen units all round it has left the screen.
+        let Some(frame) = frame_record(index).filter(|_| inner < 16 * 65536) else {
+            return 0;
+        };
+        let (u, v) = crate::render::animation_uv(KEY_BASE + index as u16);
+        let middle = (u + frame.width as u8 / 2, v + frame.height as u8 / 2);
+        let clut = Clut::new(CLUT_RECT.0, CLUT_Y[frame.clut as usize]).uv_word();
+        let tpage = crate::render::animation_tpage_word(KEY_BASE + index as u16);
+        let full = (level, level, level);
+        let template =
+            QuadTextured::with_material([(0, 0); 4], [middle; 4], TextureMaterial::blended(clut, tpage, full, BlendMode::Subtract));
+        let project = |reach: i32, unit: i32, origin: i32, camera: i32| {
+            hk_sim::fixed::project(origin + (reach >> 12) * unit, camera, crate::KNIGHT_SCALE as i32, 28)
+        };
+        let point = |side: i32, reach: i32| {
+            let turn = (side * 256) as u16;
+            let x = 160 + project(reach, psx_math::sincos::cos_q12(turn), at[0], camera.0);
+            let y = 120 - project(reach, psx_math::sincos::sin_q12(turn), at[1], camera.1);
+            (x.clamp(-340, 660) as i16, y.clamp(-130, 370) as i16)
+        };
+        let mut drawn = 0;
+        for side in (0..16).step_by(if spokes { 2 } else { 1 }) {
+            for band in 0..3 {
+                let reach = |b: i32| inner + (outer - inner) / 3 * b;
+                let (near, far) = (reach(band), reach(band + 1));
+                let quad = [point(side, far), point(side + 1, far), point(side, near), point(side + 1, near)];
+                let off = quad.iter().all(|p| p.0 < 0)
+                    || quad.iter().all(|p| p.0 >= 320)
+                    || quad.iter().all(|p| p.1 < 0)
+                    || quad.iter().all(|p| p.1 >= 240);
+                if !off {
+                    let tint = if band == 1 { full } else { (level / 2, level / 2, level / 2) };
+                    crate::render::resident_quad_tinted(&template, quad, tint);
+                    drawn += 1;
+                }
+            }
+        }
+        drawn
+    }
     /// A disc of `radius` (Q16 units) added in the one colour `rgb`: sixteen sides, the outer fifteenth at half light. Every
     /// corner samples the middle texel of the hit light `index`, its full level.
     #[inline(never)]
@@ -650,5 +694,5 @@ mod presentation {
     }
 }
 #[cfg(not(test))]
-pub use presentation::{draw, draw_additive, draw_disc, draw_glow, draw_light, draw_scaled_light, draw_slash, draw_streak, draw_turned, upload, upload_frame};
+pub use presentation::{draw, draw_additive, draw_chip, draw_disc, draw_glow, draw_light, draw_ring, draw_scaled_light, draw_slash, draw_streak, draw_turned, upload, upload_frame};
 

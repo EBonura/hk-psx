@@ -11,6 +11,8 @@ pub(crate) mod hornet;
 mod moss_knight;
 #[path = "enemies/vengefly_king.rs"]
 mod vengefly_king;
+#[path = "enemies/impacts.rs"]
+mod impacts;
 #[path = "enemies/grains.rs"]
 mod grains;
 #[path = "enemies/mega_moss_charger.rs"]
@@ -6060,6 +6062,7 @@ impl Actor {
                     if self.y >= 30 * 65536 {
                         unsafe { FK_DUST = [fk_dust_kind(effect), self.x, self.scene as i32] };
                     }
+                    impacts::false_knight(self, effect, -self.walk.direction);
                     match effect {
                     Effect::LandingShake => {
                         crate::camera::request(Shake::Average);
@@ -6317,7 +6320,9 @@ impl Actor {
                     boss.blown = true;
                     unsafe { HK_MW_BLOWN = HK_MW_BLOWN.saturating_add(1) }
                 }
-                Action::Effect(effect) => match effect {
+                Action::Effect(effect) => {
+                    impacts::mawlek(self, effect);
+                    match effect {
                     Effect::WakeJump => {
                         crate::camera::request(Shake::Average);
                         sfx::play(sfx::MAWLEK_JUMP_OFFSCREEN);
@@ -6358,7 +6363,8 @@ impl Actor {
                         crate::camera::request(Shake::Big);
                         sfx::play(sfx::BOSS_EXPLODE);
                     }
-                },
+                    }
+                }
             }
         }
     }
@@ -6479,6 +6485,9 @@ impl Actor {
             floor_ahead,
         };
         let actions = boss.controller.tick(senses);
+        if boss.controller.phase() == mw::Phase::WakeRoar {
+            crate::hit_fx::roar([self.x, self.y], Some(crate::hit_fx::Gush::MawlekRoar));
+        }
         self.apply_mawlek(boss, actions, &mut |event| emit(event));
     }
     /// The corpse's life: its FSM on the controller, the arena counting down
@@ -6643,7 +6652,17 @@ impl Actor {
                 Action::Shake(gz::Shake::Average) => crate::camera::request(Shake::Average),
                 Action::Shake(gz::Shake::Big) => crate::camera::request(Shake::Big),
                 Action::Rumble(on) => boss.rumble = on,
-                Action::Impact => unsafe { HK_GZ_IMPACTS = HK_GZ_IMPACTS.saturating_add(1) },
+                Action::Impact(side) => {
+                    use hk_sim::gruzzer::Side;
+                    let turn = match side {
+                        Side::Down => 0,
+                        Side::Right => 1,
+                        Side::Up => 2,
+                        Side::Left => 3,
+                    };
+                    impacts::gruz(self, turn);
+                    unsafe { HK_GZ_IMPACTS = HK_GZ_IMPACTS.saturating_add(1) }
+                }
                 // The corpse's `Music` (the mixer to `Silent` over 2 s) and its
                 // `Init`, which writes the arena's `Activated` at once.
                 Action::Died => {
@@ -7892,6 +7911,21 @@ impl Events {
     }
 }
 /// NailSlash's answer to a strike that reached a target: the recoil and pogo the Knight takes.
+/// `HealthManager.Invincible` where preventInvincibleEffect is off: `Block Hit` spawned on the side of the body the blow
+/// met, opening back toward the Knight, and its `sword_hit_reject`.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+fn block_hit(actor: &Actor, spec: &ActorSpec, cardinal: u8, player: &Player) {
+    let [left, bottom, right, top] = actor.bounds(spec);
+    let at = match cardinal {
+        0 => [left, player.y],
+        1 => [player.x, bottom.max(player.y)],
+        2 => [right, player.y],
+        _ => [player.x, top.min(player.y)],
+    };
+    crate::scene_sfx::nail_reject([actor.x, actor.y]);
+    crate::fx::raise(actor.scene, crate::fx::TINK | usize::from(cardinal), at);
+}
 fn nail_answer(vitals: &Vitals, response: &mut hk_sim::NailResponse, attacks: &HeroAttacks, player: &mut Player) {
     if let (true, Some(hit)) = (vitals.can_control(), attacks.slash()) {
         response.contact(crate::hero_params::nail_response(), hit.kind, hit.facing, player);
@@ -9945,7 +9979,7 @@ impl EnemyWorld {
                         let at = [actor.x, actor.y];
                         if let Runtime::MossKnight(knight) = &mut actor.runtime {
                             knight.controller.blocked_hit();
-                            crate::scene_sfx::nail_reject(at);
+                            block_hit(actor, spec, cardinal, player);
                             events.blocked += 1;
                         }
                         if let Runtime::ZombieShield(shield) = &mut actor.runtime {
@@ -9957,12 +9991,12 @@ impl EnemyWorld {
                             // spawns `Block Hit` and its `sword_hit_reject`. (The Acid Flyer's and the
                             // bosses' set it: their blocks are silent. The Moss Knight's is set only
                             // while it sleeps.)
-                            crate::scene_sfx::nail_reject([actor.x, actor.y]);
+                            block_hit(actor, spec, cardinal, player);
                             events.blocked += 1;
                         }
                         // A shut Blocker's shell rings too.
                         if actor.blocker().is_some() {
-                            crate::scene_sfx::nail_reject([actor.x, actor.y]);
+                            block_hit(actor, spec, cardinal, player);
                             events.blocked += 1;
                         }
                         refused = true;
@@ -9985,7 +10019,7 @@ impl EnemyWorld {
                 // reject sound, as preventInvincibleEffect is off), Block Bounce forwards a down-slash's BLOCKED DOWN to
                 // the object, and the nail answers it as any enemy (a bounce from above).
                 if hit.hits(b) && vitals.can_control() {
-                    crate::scene_sfx::nail_reject([actor.x, actor.y]);
+                    block_hit(actor, spec, hit.cardinal(), player);
                     events.blocked += 1;
                     if hit.cardinal() == 3 {
                         actor.fsm_blocked_down();

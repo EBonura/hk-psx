@@ -2195,6 +2195,8 @@ pub fn simulate(
         // SAFETY: single-threaded; only `nail_parry` sets it.
         if unsafe { core::mem::take(&mut *(&raw mut PARRIED)) } {
             game.nail.parried();
+            // `Nail Clash Effect` at the Knight, turned at random.
+            fx::raise(r.scene, fx::CLASH | (game.attacks as usize & 3), [game.player.x, game.player.y]);
         }
         let attacked = game.nail.tick(
             hero_params::get(game.settings.cheats).attack,

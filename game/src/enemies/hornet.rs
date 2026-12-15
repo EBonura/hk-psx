@@ -44,7 +44,7 @@ const MAX_RAISES: usize = 8;
 /// corpse's `Grass` (5, its `Jump`) and `Grass Escape` (8, its `End`).
 const PARTICLES: [(u8, u8, usize); 3] = [(0, 19, crate::fx::HORNET_DUST), (1, 5, crate::fx::HORNET_GRASS), (1, 8, crate::fx::HORNET_ESCAPE)];
 /// Pool prefabs by (tree, pool handle): `Stun Start`'s `Stun Effect` (fight 20) and `Blow`'s `White Wave` (corpse 4).
-const SPAWNS: [(u8, i32, usize); 2] = [(0, 20, crate::fx::HORNET_STUN), (1, 4, crate::fx::BOSS_BURST)];
+const SPAWNS: [(u8, i32, usize); 2] = [(0, 20, crate::fx::STUN), (1, 4, crate::fx::BOSS_BURST)];
 /// `Blow`'s flings by (tree, prefab handle): `Slash Effect Ghost1` (corpse 2) and `Ghost2` (3).
 const FLINGS: [(u8, i32, usize); 2] = [(1, 2, crate::fx::HORNET_GHOSTS_1), (1, 3, crate::fx::HORNET_GHOSTS_2)];
 /// `Charm Effects/Thorn Hit/Hit R` (and U, L, D): `damages_enemy` `magnitudeMult` 1.5 (resources.assets, read 11-30).

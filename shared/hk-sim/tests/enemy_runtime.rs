@@ -619,11 +619,53 @@ mod hit_fx {
     pub fn blow(_cardinal: u8) {}
     pub fn infected(_at: [i32; 2], _direction: i32) {}
     pub fn died(_at: [i32; 2], _death: Death) {}
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum Gush {
+        ArmourDeath,
+        MawlekRoar,
+        KingRight,
+        KingLeft,
+    }
+    pub fn gush(_at: [i32; 2], _what: Gush) {}
+    pub fn roar(_at: [i32; 2], _blood: Option<Gush>) {}
     pub fn smash(_at: [i32; 2], _hatcher: bool) {}
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum MoteKind {
+        Blade,
+        Rock,
+        Dust,
+        Cloud,
+    }
+    #[allow(dead_code)]
+    pub struct Grains {
+        pub kind: MoteKind,
+        pub count: u8,
+        pub life: (u8, u8),
+        pub speed: (u8, u8),
+        pub size: (u8, u8),
+        pub angle: (i16, i16),
+        pub at: (i8, i8),
+        pub half: u8,
+        pub fall: i8,
+        pub drag: u8,
+    }
+    thread_local! {
+        /// What the enemies threw and kept going: kind, count and whether it was a stream.
+        pub static THROWN: core::cell::RefCell<Vec<(MoteKind, u8, bool)>> = const { core::cell::RefCell::new(Vec::new()) };
+    }
+    pub fn throw(g: &Grains, _at: [i32; 2], _facing: i32, _quarter: i32) {
+        THROWN.with_borrow_mut(|t| t.push((g.kind, g.count, false)));
+    }
+    pub fn stream(g: &Grains, _at: [i32; 2], _facing: i32, _quarter: i32) {
+        THROWN.with_borrow_mut(|t| t.push((g.kind, g.count, true)));
+    }
 }
 /// The scene emitters (game/src/fx.rs) and the Hornet crossing's cooked path (game/src/scene_triggers.rs): drawn only.
 mod fx {
     pub const GP1_GRASS: usize = 0;
+    pub const TINK: usize = 0x70;
+    pub const SLAM: usize = 0x74;
+    pub const STUN: usize = 0x4A;
     pub fn raise(_scene: usize, _owner: usize, _at: [i32; 2]) {}
 }
 mod scene_triggers {
@@ -752,6 +794,24 @@ mod scene_sfx {
     pub const PLANT_TURRET_EMERGE: u8 = 85;
     pub const PLANT_TURRET_SPIT: u8 = 86;
     pub const ACID_WALKER_WALK_LOOP: u8 = 87;
+    pub const MOSSMAN_SHAKER_EXPLODE_PREPARE: u8 = 215;
+    pub const ZOMBIE_FUNGUS_A_EXPLODE: u8 = 216;
+    pub const MOSSMAN_ROLL_ATTACK: u8 = 217;
+    pub const GRASS_HOPPER_JUMP: u8 = 218;
+    pub const SWORD_1: u8 = 219;
+    pub const SWORD_5: u8 = 220;
+    pub const MOSS_KNIGHT_SWORD: u8 = 221;
+    pub const MOSS_KNIGHT_RUSTLE: u8 = 222;
+    pub const MOSS_KNIGHT_SPIT: u8 = 223;
+    pub const MOSS_KNIGHT_ATTACK_01: u8 = 224;
+    pub const MOSS_KNIGHT_ATTACK_04: u8 = 225;
+    pub const MOSS_KNIGHT_ATTACK_02: u8 = 226;
+    pub const MOSS_KNIGHT_ATTACK_03: u8 = 227;
+    pub const MOSS_KNIGHT_JUMP: u8 = 228;
+    pub const MOSS_KNIGHT_LAND: u8 = 229;
+    pub const MOSS_KNIGHT_ATTACK_05: u8 = 230;
+    pub const MOSS_KNIGHT_ATTACK_06: u8 = 231;
+    pub const MIMIC_SPIDER_LAND: u8 = 232;
     pub fn resident(_event: u8) -> bool {
         false
     }

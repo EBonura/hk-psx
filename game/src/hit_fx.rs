@@ -317,6 +317,60 @@ const HITS: [(&[Spray], i32); 4] = [
     (&[spray((3, 4), (10, 15), (30, 60)), spray((8, 10), (15, 25), (120, 150))], 180),
     (&[spray((4, 5), (15, 25), (140, 180)), spray((4, 5), (15, 25), (0, 40))], -72),
 ];
+/// Blood a boss throws of its own accord (`SpawnBlood`, `SpawnBloodTime`).
+#[derive(Clone, Copy)]
+pub enum Gush {
+    /// The False Knight's `Death Anim Start`, with `Death Wave Infected`.
+    ArmourDeath,
+    /// Brooding Mawlek's `Wake Roar`.
+    MawlekRoar,
+    /// The Vengefly King's roars, to the right and to the left.
+    KingRight,
+    KingLeft,
+}
+const GUSHES: [Spray; 4] = [
+    spray((50, 50), (5, 35), (20, 160)),
+    spray((1, 2), (20, 30), (75, 105)),
+    spray((2, 3), (10, 18), (-70, 40)),
+    spray((2, 3), (10, 18), (140, 250)),
+];
+/// Throw `what` at `at`.
+pub fn gush(at: [i32; 2], what: Gush) {
+    blood(at, &GUSHES[what as usize]);
+    if matches!(what, Gush::ArmourDeath) {
+        open_wave(at, 16);
+    }
+}
+/// `Roar Wave Emitter` (sharedassets13:102) while a boss roars: every 0.15 s a dark ring leaves it and the last one goes on
+/// out, two rays of streaks go before them, rubble falls from 11.7 units above and the view rumbles.
+struct Roar {
+    at: [i32; 2],
+    /// Ticks since it began, 0 when none.
+    age: u16,
+    held: bool,
+}
+static mut ROAR: Roar = Roar { at: [0; 2], age: 0, held: false };
+fn roar_state() -> &'static mut Roar {
+    unsafe { &mut *(&raw mut ROAR) }
+}
+/// Its `Rubble Fall`: 15 a second.
+const RUBBLE: Grains =
+    Grains { kind: MoteKind::Rock, count: 15, life: (100, 120), speed: (6, 6), size: (6, 6), angle: (270, 270), at: (0, 0), half: 160, fall: -21, drag: 0 };
+/// Keep the roar going this tick from a mouth at `at`, with `blood` every tenth of a second.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+pub fn roar(at: [i32; 2], blood: Option<Gush>) {
+    let r = roar_state();
+    r.at = at;
+    r.held = true;
+    if r.age % 30 == 1 {
+        crate::camera::request(crate::camera::Shake::Small);
+    }
+    if let (0, Some(blood)) = (r.age % 6, blood) {
+        gush(at, blood);
+    }
+    stream(&RUBBLE, [at[0], at[1] + 766_771], 1, 0);
+}
 /// How an infected enemy dies (`EnemyDeathEffects.enemyDeathType`): what it throws, and how far its wave opens.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Death {
@@ -418,13 +472,10 @@ pub fn died(at: [i32; 2], death: Death) {
         HK_HIT_FX_DEATHS = HK_HIT_FX_DEATHS.saturating_add(1);
     }
     blood(at, &DEATH_SPRAYS[death as usize]);
-    let w = wave();
-    *w = Wave {
-        at,
-        timer: 0,
-        rate: WAVE_RATE,
-        scale: DEATH_WAVES[death as usize],
-    };
+    open_wave(at, DEATH_WAVES[death as usize]);
+}
+fn open_wave(at: [i32; 2], scale: u8) {
+    *wave() = Wave { at, timer: 0, rate: WAVE_RATE, scale };
 }
 /// `Corpse.Smash`: a breaker corpse's blood where it landed, the Hatcher's forty.
 pub fn smash(at: [i32; 2], hatcher: bool) {
@@ -619,7 +670,7 @@ fn mote_lights() -> [bool; 2] {
         used[usize::from(m.kind == MoteKind::Flash)] = true;
     }
     // The wave is drawn with the dot's full texel.
-    used[0] |= wave().shows();
+    used[0] |= wave().shows() || roar_state().age != 0;
     used
 }
 /// Ask for the lights the motes need, all or none, as `request` does for the slashes. Called every frame, with its camera.
@@ -651,6 +702,30 @@ pub fn draw_motes(camera: (i32, i32)) -> u32 {
         let rgb = [119, 67, 0].map(|c: i32| (c * level / 128) as u8);
         let dot = ability_art::glow_frame(ability_art::HIT_GLOW_DOT);
         drawn += ability_art::draw_disc(dot, w.at, w.radius(), camera, (rgb[0], rgb[1], rgb[2]));
+    }
+    let r = roar_state();
+    if r.age != 0 {
+        let dot = ability_art::glow_frame(ability_art::HIT_GLOW_DOT);
+        // The ring's art lies 0.97 to 1.5 units out, the streaks' 0.6 to 1.8; both grow in a straight line, to 5.5 times
+        // (the streaks 6) and the same again, in nine ticks each.
+        let (beat, step) = (i32::from(r.age - 1) / 9, i32::from(r.age - 1) % 9);
+        let grown = |to: i32, again: bool| {
+            let near = 65536 + (to - 65536) / 9 * step;
+            if again { (near >> 8) * (to >> 8) } else { near }
+        };
+        const RING: i32 = 11 * 65536 / 2;
+        const RAYS: i32 = 6 * 65536;
+        let mut ring = |scale: i32, spokes: bool, level: u8| {
+            let (inner, outer) = if spokes { (10, 29) } else { (16, 25) };
+            drawn += ability_art::draw_ring(dot, r.at, (scale >> 4) * inner, (scale >> 4) * outer, spokes, camera, level);
+        };
+        ring(grown(RING, false), false, 69);
+        if beat != 0 {
+            ring(grown(RING, true), false, 69);
+        }
+        if beat < 2 {
+            ring(grown(RAYS, beat == 1), true, 40);
+        }
     }
     for m in motes().iter().filter(|m| mote_shows(m)) {
         let level = mote_level(m);
@@ -759,6 +834,7 @@ pub fn clear() {
     burst().count = 0;
     crack().age = CRACK_TICKS;
     wave().rate = 0;
+    roar_state().age = 0;
     floor().count = 0;
     for m in motes().iter_mut() {
         m.life = 0;
@@ -771,6 +847,8 @@ pub fn tick(count: usize, edge: impl Fn(usize) -> [i32; 4]) {
     unsafe { BLOW = [4, BLOW[0]] };
     unsafe { SECOND = (SECOND + 1) % 60 };
     wave().tick();
+    let r = roar_state();
+    r.age = if core::mem::take(&mut r.held) { r.age + 1 } else { 0 };
     tick_motes(count, &edge);
     let b = burst();
     if b.count == 0 {

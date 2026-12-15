@@ -156,6 +156,8 @@ fn present(m: &Mega, before: Phase, at: [i32; 2]) {
             sfx::play_at(sfx::MOSS_CHARGER_EMERGE, at);
         }
         hit_fx::stream(&grains::MEGA_ROAR, at, dir, 0);
+        // Its `Roar Point`, level156:583.
+        hit_fx::roar([at[0] + dir * 229_376, at[1] - 107_479], None);
     } else if phase == Phase::Emerge || phase == Phase::LeapAntic {
         if entered {
             sfx::play_at(sfx::MOSS_CHARGER_EMERGE, at);

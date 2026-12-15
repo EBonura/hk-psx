@@ -936,6 +936,7 @@ fn collect_gp1(
 /// arena's effect art (nearly full) takes no new texels. The dust is a fan of puffs that rise and
 /// spread from the feet, the mist a few wide, faint discs that drift along the floor and last.
 fn collect_boss(scene_id: i64, gravity: f64, c: &mut Collected) -> Result<()> {
+    stun_effect(c, scene_id, gravity)?;
     push_glow(
         c,
         scene_id,
@@ -1453,6 +1454,43 @@ fn collect_vengefly_king(source: &Source, scene_id: i64, gravity: f64, c: &mut C
     )
 }
 
+/// `Stun Effect` (resources.assets 4091), which Hornet's and the False Knight's `Stun Start` spawn at them.
+fn stun_effect(c: &mut Collected, scene_id: i64, gravity: f64) -> Result<()> {
+    // `Stun Effect`'s seven `stun_impact_effect` frames (resources.assets 2248 and on, 308 x 270 at 64 a unit, times the
+    // prefab's 3.2) did not fit the arena's effect VRAM beside the Knight's own (they pushed out the focus motes even cut
+    // at a unit a cell), so its white burst is the shared light: a flash that swells over the clip's 0.35 s and a ring
+    // of streaks.
+    push_glow(
+        c,
+        scene_id,
+        FX_HORNET_STUN,
+        &Glow { count: 1, life: [21, 21], size: [4.0, 4.0], grow: 2.5, alpha: 0.9, hold: 0.3, front: true, ..Glow::new("disc") },
+        gravity,
+        [0.0; 3],
+        "Stun Effect flash",
+    )?;
+    push_glow(
+        c,
+        scene_id,
+        FX_HORNET_STUN,
+        &Glow {
+            count: 8,
+            life: [18, 21],
+            angle: Some([0.0, 360.0]),
+            speed: [20.0, 30.0],
+            size: [0.3, 0.3],
+            alpha: 0.9,
+            hold: 0.4,
+            stretch: 0.04,
+            front: true,
+            ..Glow::new("bar")
+        },
+        gravity,
+        [0.0; 3],
+        "Stun Effect streaks",
+    )
+}
+
 /// Greenpath's Hornet, read from the install (review 12-04, GHK-4 to GHK-7):
 ///
 /// - `FX_BOSS_HIT`: `Hornet Boss 1`'s `EnemyHitEffectsUninfected` (level133:251) spawns `Uninfected Hit Pt`
@@ -1497,39 +1535,7 @@ fn collect_hornet(source: &Source, scene_id: i64, gravity: f64, c: &mut Collecte
     }
     push_glow(c, scene_id, FX_HORNET_GHOSTS_1, &ghost(8, 23, [2.0, 35.0], [0.0, 360.0]), gravity, [0.0; 3], "Corpse Blow Ghost1 x8")?;
     push_glow(c, scene_id, FX_HORNET_GHOSTS_2, &ghost(3, 20, [2.0, 35.0], [0.0, 360.0]), gravity, [0.0; 3], "Corpse Blow Ghost2 x3")?;
-    // `Stun Effect`'s seven `stun_impact_effect` frames (resources.assets 2248 and on, 308 x 270 at 64 a unit, times the
-    // prefab's 3.2) did not fit the arena's effect VRAM beside the Knight's own (they pushed out the focus motes even cut
-    // at a unit a cell), so its white burst is the shared light: a flash that swells over the clip's 0.35 s and a ring
-    // of streaks.
-    push_glow(
-        c,
-        scene_id,
-        FX_HORNET_STUN,
-        &Glow { count: 1, life: [21, 21], size: [4.0, 4.0], grow: 2.5, alpha: 0.9, hold: 0.3, front: true, ..Glow::new("disc") },
-        gravity,
-        [0.0; 3],
-        "Stun Effect flash",
-    )?;
-    push_glow(
-        c,
-        scene_id,
-        FX_HORNET_STUN,
-        &Glow {
-            count: 8,
-            life: [18, 21],
-            angle: Some([0.0, 360.0]),
-            speed: [20.0, 30.0],
-            size: [0.3, 0.3],
-            alpha: 0.9,
-            hold: 0.4,
-            stretch: 0.04,
-            front: true,
-            ..Glow::new("bar")
-        },
-        gravity,
-        [0.0; 3],
-        "Stun Effect streaks",
-    )?;
+    stun_effect(c, scene_id, gravity)?;
     prefab_owner(source, c, scene_id, FX_HORNET_DUST, "level133", 16, gravity, [0.0; 3], None, "Dust HardLand")?;
     // The corpse's two grass systems: the emitter path refuses their Limit Velocity's drag, so they are opaque bursts of
     // their own `particle_grass_01` (resources.assets:237, 24 x 36 texels, drawn a unit tall) with the limit (1 unit/s,
@@ -1695,27 +1701,85 @@ pub fn collect_hard_land_rocks(
     Ok(())
 }
 
-/// A TinkEffect's `blockEffect`, `Block Hit v2` (resources.assets:4957): one tk2dSprite of the
-/// `EnemyHitEffects` collection (resources.assets:21014) whose animator plays clip 2 of library
-/// resources.assets:21298, `Block` (20 fps, once: `block_effect0000` to `0003`, then
-/// `RecycleAfter2dtkAnimation`). `TinkEffect.OnTriggerEnter2D` spawns it turned 0, 90, 180 or 270
-/// degrees by the slash's direction (right, up, left, down), so each turn is an owner of its own,
-/// `FX_TINK | turn`, the four sharing one sheet. The art lies left of the prefab's origin (the spark
-/// opens back toward the Knight): the frames keep their place against it on one canvas, and each
-/// turn's emitter stands at that canvas's centre turned with it. Drawn as light (`light_frames`),
-/// in every scene that holds a TinkEffect, after every other effect in the art budget, so it never
-/// displaces one.
-pub const FX_TINK: i64 = FX_OWNER | 0x60;
-/// World units the spark's cells are cut for (the art itself is 2.4 on a side).
-const TINK_CELL: f64 = 1.6;
+/// One sprite the game spawns where a blow lands, all tk2dSprites of the `EnemyHitEffects` collection
+/// (resources.assets:21014) whose animator plays one clip of library resources.assets:21298 once and is then recycled.
+/// Its quarter turns are owners of their own, `owner | turn`, sharing one sheet. The frames keep their place against the
+/// prefab's origin on one canvas, and each turn's emitter stands at that canvas's centre turned with it. Drawn as light
+/// (`light_frames`), after every other effect in the art budget, so it never displaces one.
+struct HitSprite {
+    owner: i64,
+    clip: usize,
+    name: &'static str,
+    fps: f64,
+    frames: &'static [usize],
+    scale: f64,
+    /// World units the cells are cut for, less than the size drawn.
+    cell: f64,
+    key: &'static str,
+    what: &'static str,
+}
+/// `Block Hit v2` (resources.assets:4957): a TinkEffect's `blockEffect` and the `blockHitPrefab` of a refused blow. The art
+/// lies left of the origin (the spark opens back toward the Knight); spawned turned by the slash's direction (right, up,
+/// left, down).
+pub const FX_TINK: i64 = FX_OWNER | 0x70;
+/// `Slam Effect` and `Slam Effect R` (resources.assets:5386): the flash along the ground under a boss's slam, turned to the
+/// wall or roof the Gruz Mother hits.
+pub const FX_SLAM: i64 = FX_OWNER | 0x74;
+/// `Nail Clash Effect` (resources.assets:6616): `nail_clash_tink`'s spark where a blade parries the nail, at the Knight, in
+/// a random turn (its RandomRotation).
+pub const FX_CLASH: i64 = FX_OWNER | 0x78;
+const HIT_SPRITES: [HitSprite; 3] = [
+    HitSprite {
+        owner: FX_TINK,
+        clip: 2,
+        name: "Block",
+        fps: 20.0,
+        frames: &[43, 42, 44, 41],
+        scale: 1.0,
+        cell: 1.6,
+        key: "block_hit",
+        what: "TinkEffect blockEffect, Block Hit v2",
+    },
+    HitSprite {
+        owner: FX_SLAM,
+        clip: 5,
+        name: "Slam",
+        fps: 18.0,
+        frames: &[59, 60, 58, 56, 57, 55],
+        scale: 1.0,
+        cell: 3.0,
+        key: "slam",
+        what: "Slam Effect R",
+    },
+    HitSprite {
+        owner: FX_CLASH,
+        clip: 18,
+        name: "Nail Clash",
+        fps: 20.0,
+        frames: &[117, 116, 118, 119],
+        scale: 1.2,
+        cell: 2.2,
+        key: "nail_clash",
+        what: "Nail Clash Effect",
+    },
+];
 
-pub fn collect_tink(source: &Source, gravity: f64, scenes: &[i64], c: &mut Collected) -> Result<()> {
-    if scenes.is_empty() {
-        return Ok(());
+/// The scenes of each of `HIT_SPRITES`, in its order.
+pub type HitScenes = [Vec<i64>; 3];
+
+pub fn collect_hit_sprites(source: &Source, gravity: f64, scenes: &HitScenes, c: &mut Collected) -> Result<()> {
+    for (sprite, scenes) in HIT_SPRITES.iter().zip(scenes) {
+        if !scenes.is_empty() {
+            collect_hit_sprite(source, gravity, scenes, sprite, c)?;
+        }
     }
+    Ok(())
+}
+
+fn collect_hit_sprite(source: &Source, gravity: f64, scenes: &[i64], sprite: &HitSprite, c: &mut Collected) -> Result<()> {
     const FILE: &str = "resources.assets";
     let library = source.read(&prefab_obj(source, FILE, 21298)?).map_err(|e| e.to_string())?;
-    let clip = get(&library, "clips")?.list().and_then(|l| l.get(2)).ok_or("no Block clip")?;
+    let clip = get(&library, "clips")?.list().and_then(|l| l.get(sprite.clip)).ok_or("no such clip")?;
     let frames = get(clip, "frames")?.list().unwrap_or(&[]);
     let ids: Vec<usize> = frames
         .iter()
@@ -1724,13 +1788,13 @@ pub fn collect_tink(source: &Source, gravity: f64, scenes: &[i64], c: &mut Colle
     let same_collection = frames
         .iter()
         .all(|f| get(f, "spriteCollection").ok().and_then(Value::pptr) == Some((0, 21014)));
-    if get(clip, "name")?.str().as_deref() != Some("Block")
-        || get(clip, "fps")?.float() != Some(20.0)
+    if get(clip, "name")?.str().as_deref() != Some(sprite.name)
+        || get(clip, "fps")?.float() != Some(sprite.fps)
         || get(clip, "wrapMode")?.int() != Some(2)
-        || ids != [43, 42, 44, 41]
+        || ids != sprite.frames
         || !same_collection
     {
-        return err("Block Hit v2's clip `Block` changed shape");
+        return err(format!("{}'s clip `{}` changed shape", sprite.what, sprite.name));
     }
     let art = tk2d_ids(source, FILE, 21014, &ids)?;
     // One canvas for every frame, each at its place against the origin (rows run down from the top).
@@ -1749,8 +1813,9 @@ pub fn collect_tink(source: &Source, gravity: f64, scenes: &[i64], c: &mut Colle
         })
         .collect();
     let light = light_frames(&placed);
-    let centre = [(u[0] + u[2]) / 2.0, (u[1] + u[3]) / 2.0];
-    let side = (u[2] - u[0]).max(u[3] - u[1]);
+    let centre = [(u[0] + u[2]) / 2.0 * sprite.scale, (u[1] + u[3]) / 2.0 * sprite.scale];
+    let side = (u[2] - u[0]).max(u[3] - u[1]) * sprite.scale;
+    let life = (60.0 * ids.len() as f64 / sprite.fps).round() as i64;
     for &scene_id in scenes {
         for turn in 0..4i64 {
             let degrees = 90.0 * turn as f64;
@@ -1759,13 +1824,12 @@ pub fn collect_tink(source: &Source, gravity: f64, scenes: &[i64], c: &mut Colle
             push_glow_art(
                 c,
                 scene_id,
-                FX_TINK | turn,
+                sprite.owner | turn,
                 &Glow {
                     count: 1,
-                    // Four frames at 20 fps.
-                    life: [12, 12],
+                    life: [life, life],
                     size: [side, side],
-                    cell: TINK_CELL,
+                    cell: sprite.cell,
                     alpha: 1.0,
                     hold: 1.0,
                     front: true,
@@ -1774,10 +1838,10 @@ pub fn collect_tink(source: &Source, gravity: f64, scenes: &[i64], c: &mut Colle
                     ..Glow::new("block")
                 },
                 &light,
-                "block_hit",
+                sprite.key,
                 gravity,
                 origin,
-                "TinkEffect blockEffect, Block Hit v2",
+                sprite.what,
             )?;
         }
     }
