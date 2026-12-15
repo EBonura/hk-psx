@@ -18,8 +18,9 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
     } else if op == flow::INT_COMPARE {
         int_compare(c)
     } else if op == flow::PLAYER_DATA_BOOL_TEST {
-        // PlayerDataBoolTest [field slot, isTrue, isFalse]
-        let e = if c.pd_read() != 0 { c.event(1) } else { c.event(2) };
+        // PlayerDataBoolTest [gameObject?, field slot, isTrue, isFalse]
+        let b = c.skip();
+        let e = if c.pd_read() != 0 { c.event(b + 1) } else { c.event(b + 2) };
         r_with(r_stateless(c.flags) & R_FIN != 0, e)
     } else if op == flow::BOOL_ALL_TRUE {
         bool_all_true(c)

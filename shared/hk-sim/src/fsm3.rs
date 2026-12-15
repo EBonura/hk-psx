@@ -1399,10 +1399,11 @@ impl<'t, 'a> Ctx<'t, 'a> {
         }
     }
 
-    /// The PlayerData field named by operand 0 (a save-record slot).
+    /// Read the field after any explicit owner operand. This entry stays resident.
+    /// The boss-tier `pd_read_at` lives in an overlay absent from ordinary rooms.
     #[inline(never)]
     pub fn pd_read(&mut self) -> i32 {
-        let slot = self.int(0) as usize;
+        let slot = self.int(self.skip()) as usize;
         let e = self.env();
         if e.pd.is_null() {
             0

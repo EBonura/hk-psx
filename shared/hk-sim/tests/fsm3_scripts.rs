@@ -61,6 +61,25 @@ fn volume_of(scene: usize, source: u32) -> Option<usize> {
     SCRIPT_VOLUMES.iter().position(|v| v.scene as usize == scene && v.source_id == source)
 }
 
+/// The Hornet Encounter Control at the bench reads an explicit object before
+/// the PlayerData field. On death the greeting has already advanced it to 4.
+#[test]
+fn returning_to_the_bench_preserves_the_hornet_refight() {
+    let slot = SCRIPT_FIELD_NAMES.iter().position(|&name| name == "hornetGreenpath").unwrap();
+    for progress in 0..=4 {
+        let mut scripts = Scripts::new();
+        scripts.seat(63); // Fungus1_31
+        let mut fields = [0; SCRIPT_FIELD_NAMES.len()];
+        fields[slot] = progress;
+        let mut expected = fields;
+        expected[slot] = progress.max(3);
+        for _ in 0..8 {
+            assert_eq!(scripts.tick(|_| 0, &mut fields).faults, 0);
+        }
+        assert_eq!(fields, expected, "hornetGreenpath started at {progress}");
+    }
+}
+
 #[test]
 fn every_scene_script_matches_hkscr01_over_a_wandering_hero() {
     let mut scenes: Vec<usize> = SCRIPT_INSTANCES.iter().map(|i| i.scene as usize).collect();

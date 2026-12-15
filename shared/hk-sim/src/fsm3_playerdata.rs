@@ -13,13 +13,15 @@ pub fn entry(c: &mut Ctx<'_, '_>, op: u8) -> u16 {
         let v = c.int(1);
         write(c, v);
     } else if op == playerdata::GET_PLAYER_DATA_BOOL {
-        // GetPlayerDataBool [field slot, store]
+        // GetPlayerDataBool [gameObject?, field slot, store]
+        let b = c.skip();
         let v = c.pd_read() != 0;
-        c.set_bit(1, v);
+        c.set_bit(b + 1, v);
     } else if op == playerdata::GET_PLAYER_DATA_INT {
-        // GetPlayerDataInt [field slot, store]
+        // GetPlayerDataInt [gameObject?, field slot, store]
+        let b = c.skip();
         let v = c.pd_read();
-        c.set(1, v);
+        c.set(b + 1, v);
     } else {
         return R_CONT;
     }
