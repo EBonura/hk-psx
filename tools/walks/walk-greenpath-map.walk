@@ -15,6 +15,12 @@ check mapped HK_MAP_MAPPED == 1 ; expr (u32(HK_MAP_AREAS) & 4) == 4
 wait 30
 hold l1 until HK_MAP_OPEN == 1 timeout 120
 hold l1 for 20
-check greenpath-map HK_MAP_OPENS == 1 ; HK_MAP_ROOMS_DRAWN == 12 ; HK_MAP_PINS_DRAWN == 2 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+check greenpath-map HK_MAP_OPENS == 1 ; HK_MAP_ROOMS_DRAWN == 12 ; HK_MAP_PINS_DRAWN == 2 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; expr i32(HK_PLAYER_X) > 10485760 ; HK_PLAYER_Y == 222208
+# Walk both ways without dismissing the map. Start and finish beyond x=160,
+# turn below x=159. Jump and attack must not move the Knight off this floor.
+hold l1+left+cross+square for 45
+check map-left HK_MAP_OPEN == 1 ; HK_MAP_OPENS == 1 ; HK_DEATHS == 0 ; expr i32(HK_PLAYER_X) < 10420224 ; HK_PLAYER_Y == 222208 ; HK_NAIL_ATTACK_COUNT == 0
+hold l1+right for 45
+check map-right HK_MAP_OPEN == 1 ; HK_MAP_OPENS == 1 ; HK_DEATHS == 0 ; expr i32(HK_PLAYER_X) > 10485760 ; HK_PLAYER_Y == 222208 ; HK_NAIL_ATTACK_COUNT == 0
 wait 30
 check map-closed HK_MAP_OPEN == 0
