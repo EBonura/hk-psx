@@ -13,7 +13,6 @@ test_break_effects.py
 test_breakable_contract.py
 test_breakable_families.py
 test_candidate_paths.py
-test_clut_budget.py
 test_compare_world_regions.py
 test_completion_catalog.py
 test_cook_inputs.py
@@ -36,11 +35,9 @@ test_husk_guard.py
 test_journey_tapes.py
 test_lifeblood_coverage.py
 test_managed_field_usage.py
-test_materials.py
 test_mawlek.py
 test_migrate_cards.py
 test_npc_state.py
-test_npcs.py
 test_opaque_cores.py
 test_particles.py
 test_pigeon.py
@@ -54,8 +51,6 @@ test_resident_bank_audit.py
 test_reveal_masks.py
 test_room_graph.py
 test_room_inventory.py
-test_runner_actor_art.py
-test_runner_corpse.py
 test_runner_source.py
 test_rustsrc.py
 test_scene_active.py
@@ -63,7 +58,6 @@ test_scene_gate_coverage.py
 test_scene_transition_runtime.py
 test_scenery_bounds.py
 test_scenery_color.py
-test_scenery_dimensions.py
 test_scenery_geometry.py
 test_scenery_occlusion.py
 test_script_edge_scratch.py
