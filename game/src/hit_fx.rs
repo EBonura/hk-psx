@@ -27,7 +27,14 @@
 //! (resources.assets 6978), the 10.5-unit `hit_orange` glow fading from full to nothing over its `FadeColour`'s 0.5 s;
 //! `Hit Puff Med` (4458), 0.1 s at 150 a second of orange smoke thrown along the hit within 25 degrees at 13 to 25
 //! units a second, 0.5 to 1.3 units across, rising at twice the 9.81 gravity and living 0.6 s; and the orange
-//! spatter (`Spatter Orange`, 5603, a Rigidbody2D at 0.75 of the 60 gravity).
+//! blood (`particle_orange blood`, 7991) the code asks `GlobalPrefabDefaults.SpawnBlood` for: 1.3 times the count and
+//! 1.2 times the speed of each `Spray`, falling at 40 to 50 units a second squared, drawn out along its flight by a
+//! fortieth of its speed, and bursting into a short wider splash where it meets the terrain.
+//!
+//! An infected enemy's death (`died`, `EnemyDeathEffects.EmitInfectedEffects`) throws more of it and opens an orange
+//! disc (`deathWaveInfectedPrefab`, 4676, `WaveEffectControl`): its timer runs at 3 a second, which falls by a
+//! twentieth each 50 Hz step to no less than a half; the disc is 5.95 units wide times one plus four times the timer
+//! and fades as it nears 1. A breaker corpse that lands throws its own blood (`smash`).
 //!
 //! The low-health burst and leak and what the death throws are hurt_fx.rs.
 use psx_fx::NrLcg;
@@ -122,8 +129,10 @@ enum MoteKind {
     Dark,
     /// `Hit Puff Med`: its colour module's opacity, 0.45 rising to 1 by a ninth of its life, 0.39 at its end.
     Puff,
-    /// A spatter drop, held.
+    /// A drop of blood, drawn out along its flight until it meets the terrain.
     Drop,
+    /// Where a drop landed: wider, for a moment.
+    Splash,
     /// `Hit Flash Orange`: the glow, fading to nothing over its life.
     Flash,
 }
@@ -188,10 +197,84 @@ fn hit_points(at: [i32; 2]) {
         }
     }
 }
-/// `InfectedEnemyEffects.RecieveHitEffect` at `at` (the enemy), struck from the side `direction` (1: the blow travels
-/// right): the orange glow, the puff of smoke thrown along the blow and the spatter. The spatter's count, speeds and
-/// angles are not data the install holds (`GlobalPrefabDefaults.SpawnBlood`'s arguments are code): they are read off
-/// hkref's Thorns of Agony capture, three to five drops at 10 to 25 units a second, up and along the blow.
+/// One call of `GlobalPrefabDefaults.SpawnBlood`, the prefab defaults' multipliers included: how many drops, how fast
+/// (units a second) and between which angles (whole degrees).
+struct Spray {
+    count: (u8, u8),
+    speed: (u8, u8),
+    angle: (i16, i16),
+}
+/// `SpawnBlood`'s `amountMultiplier` (1.3) and `speedMultiplier` (1.2) over the caller's own numbers.
+const fn spray(count: (u8, u8), speed: (u8, u8), angle: (i16, i16)) -> Spray {
+    const fn scaled(v: u8, tenths: u32) -> u8 {
+        ((v as u32 * tenths + 5) / 10) as u8
+    }
+    Spray {
+        count: (scaled(count.0, 13), scaled(count.1, 13)),
+        speed: (scaled(speed.0, 12), scaled(speed.1, 12)),
+        angle,
+    }
+}
+/// A hit's sprays by the blow's cardinal (0 right, 1 up, 2 left, 3 down), and the angle its puff is thrown at.
+const HITS: [(&[Spray], i32); 4] = [
+    (&[spray((3, 4), (10, 15), (120, 150)), spray((8, 15), (10, 25), (30, 60))], 0),
+    (&[spray((8, 10), (20, 30), (80, 100))], 270),
+    (&[spray((3, 4), (10, 15), (30, 60)), spray((8, 10), (15, 25), (120, 150))], 180),
+    (&[spray((4, 5), (15, 25), (140, 180)), spray((4, 5), (15, 25), (0, 40))], -72),
+];
+/// How an infected enemy dies (`EnemyDeathEffects.enemyDeathType`): what it throws, and how far its wave opens.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Death {
+    /// 0: every common enemy.
+    Infected,
+    /// 4: a Hatcher's babies.
+    Small,
+    /// 5: the bosses, the Husk Guard and the Elder Baldur.
+    Large,
+}
+const DEATH_SPRAYS: [Spray; 3] = [
+    spray((8, 10), (15, 20), (0, 360)),
+    spray((8, 10), (15, 20), (0, 360)),
+    spray((75, 80), (20, 25), (0, 360)),
+];
+/// Each wave's scale, sixteenths of the sprite's own 5.95 units.
+const DEATH_WAVES: [u8; 3] = [20, 8, 32];
+/// `Corpse.Smash`'s blood and `CorpseHatcher.Smash`'s.
+const SMASH: Spray = spray((6, 8), (10, 20), (75, 105));
+const HATCHER_SMASH: Spray = spray((40, 40), (15, 20), (75, 105));
+/// The cardinal of the blow landing this tick and of the one before, 4 when no nail blow landed: an enemy shows its hit
+/// the tick after it is struck.
+static mut BLOW: [u8; 2] = [4; 2];
+/// The nail landed along `cardinal` this tick.
+pub fn blow(cardinal: u8) {
+    unsafe { BLOW[0] = cardinal }
+}
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+fn blood(at: [i32; 2], s: &Spray) {
+    for _ in 0..random(i32::from(s.count.0), i32::from(s.count.1)) {
+        spawn(Mote {
+            at,
+            velocity: launch(
+                (i32::from(s.angle.0), i32::from(s.angle.1)),
+                (i32::from(s.speed.0), i32::from(s.speed.1)),
+            ),
+            fall: -(per_tick2(random(40, 50)) as i16),
+            delay: 0,
+            age: 0,
+            life: random(240, 255) as u8,
+            // 0.45 to 0.5 units: eight sixteenths of the dot.
+            size: 8,
+            kind: MoteKind::Drop,
+            // (1, 0.47, 0.13).
+            rgb: [128, 60, 16],
+        });
+    }
+    floor().at = at;
+    floor().stale = true;
+}
+/// `InfectedEnemyEffects.RecieveHitEffect` at `at` (the enemy): the orange glow, the puff of smoke thrown along the blow
+/// and the blood. The blow is last tick's nail (`blow`), else from the side `direction` (1: it travels right).
 pub fn infected(at: [i32; 2], direction: i32) {
     unsafe {
         HK_HIT_FX_INFECTED = HK_HIT_FX_INFECTED.saturating_add(1);
@@ -208,7 +291,15 @@ pub fn infected(at: [i32; 2], direction: i32) {
         // `hit_orange`'s (1, 0.38, 0.01).
         rgb: [128, 49, 1],
     });
-    let middle = if direction < 0 { 180 } else { 0 };
+    let cardinal = match unsafe { BLOW[1] } {
+        4 if direction < 0 => 2,
+        4 => 0,
+        c => usize::from(c),
+    };
+    let (sprays, middle) = HITS[cardinal];
+    for s in sprays {
+        blood(at, s);
+    }
     for i in 0..15 {
         // `startColor` is random between two colours: (1, 0.9, 0.71) and (0.89, 0.42, 0).
         let t = random(0, 256);
@@ -225,29 +316,133 @@ pub fn infected(at: [i32; 2], direction: i32) {
             rgb: [mix(128, 114), mix(115, 54), mix(91, 0)],
         });
     }
-    // Up and along the blow: 30 to 80 degrees off the horizontal on the side it travels to.
-    let (low, high) = if direction < 0 { (100, 150) } else { (30, 80) };
-    for _ in 0..random(3, 5) {
-        spawn(Mote {
-            at,
-            velocity: launch((low, high), (10, 25)),
-            fall: -(per_tick2(45) as i16),
-            delay: 0,
-            age: 0,
-            life: random(24, 40) as u8,
-            // `spatter_orange`: 23 pixels at 64 a unit, times 0.7 to 1.3.
-            size: random(4, 7) as u8,
-            kind: MoteKind::Drop,
-            // (1, 0.54, 0.19).
-            rgb: [128, 69, 25],
-        });
+}
+/// `EnemyDeathEffects.EmitInfectedEffects` and its small and large kinds, at the enemy's `effectOrigin`.
+pub fn died(at: [i32; 2], death: Death) {
+    unsafe {
+        HK_HIT_FX_DEATHS = HK_HIT_FX_DEATHS.saturating_add(1);
+    }
+    blood(at, &DEATH_SPRAYS[death as usize]);
+    let w = wave();
+    *w = Wave {
+        at,
+        timer: 0,
+        rate: WAVE_RATE,
+        scale: DEATH_WAVES[death as usize],
+    };
+}
+/// `Corpse.Smash`: a breaker corpse's blood where it landed, the Hatcher's forty.
+pub fn smash(at: [i32; 2], hatcher: bool) {
+    blood(at, if hatcher { &HATCHER_SMASH } else { &SMASH });
+}
+/// The disc an infected death opens (`WaveEffectControl`), one at a time: it lasts 0.7 s and a later death's replaces it.
+struct Wave {
+    at: [i32; 2],
+    /// Q16: 0 to 1 over the wave.
+    timer: i32,
+    /// Q16 a tick; 0 when none shows.
+    rate: i32,
+    scale: u8,
+}
+/// `accelStart`, 3 a second, and the half a second it never falls under, Q16 a tick.
+const WAVE_RATE: i32 = 3 * 65536 / 60;
+const WAVE_FLOOR: i32 = 65536 / 120;
+static mut WAVE: Wave = Wave {
+    at: [0; 2],
+    timer: 0,
+    rate: 0,
+    scale: 0,
+};
+fn wave() -> &'static mut Wave {
+    unsafe { &mut *(&raw mut WAVE) }
+}
+impl Wave {
+    fn tick(&mut self) {
+        self.timer += self.rate;
+        if self.timer >= 65536 {
+            self.rate = 0;
+        } else if self.rate != 0 {
+            // A twentieth each 50 Hz step is 0.958 each 60 Hz tick.
+            self.rate = (self.rate - self.rate * 2743 / 65536).max(WAVE_FLOOR);
+        }
+    }
+    fn shows(&self) -> bool {
+        self.rate != 0
+    }
+    /// Q16 units: half of the sprite's 381 pixels at 64 a unit, grown by one plus four timers and the kind's scale.
+    fn radius(&self) -> i32 {
+        const HALF: i32 = 381 * 65536 / 128;
+        ((HALF >> 8) * ((65536 + 4 * self.timer) >> 8)) / 16 * i32::from(self.scale)
+    }
+}
+/// The terrain near the last blood thrown: the drops test these edges, not the room's hundreds.
+const FLOOR_EDGES: usize = 12;
+struct Floor {
+    at: [i32; 2],
+    count: u8,
+    /// The edges are another burst's: gather them again at the next tick.
+    stale: bool,
+    edges: [u16; FLOOR_EDGES],
+}
+static mut FLOOR: Floor = Floor {
+    at: [0; 2],
+    count: 0,
+    stale: false,
+    edges: [0; FLOOR_EDGES],
+};
+fn floor() -> &'static mut Floor {
+    unsafe { &mut *(&raw mut FLOOR) }
+}
+impl Floor {
+    /// The terrain within eight units to the sides and below and four above: what the drops can meet on the screen.
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
+    fn gather(&mut self, count: usize, edge: &impl Fn(usize) -> [i32; 4]) {
+        self.stale = false;
+        self.count = 0;
+        let [x, y] = self.at;
+        for i in 0..count {
+            let [x0, y0, x1, y1] = edge(i);
+            if x0.max(x1) < x - 8 * 65536
+                || x0.min(x1) > x + 8 * 65536
+                || y0.max(y1) < y - 8 * 65536
+                || y0.min(y1) > y + 4 * 65536
+                || usize::from(self.count) == FLOOR_EDGES
+            {
+                continue;
+            }
+            self.edges[usize::from(self.count)] = i as u16;
+            self.count += 1;
+        }
+    }
+    /// Where the step from `a` to `b` meets one of the edges.
+    fn meets(&self, a: [i32; 2], b: [i32; 2], edge: &impl Fn(usize) -> [i32; 4]) -> Option<[i32; 2]> {
+        for &i in &self.edges[..usize::from(self.count)] {
+            let [x0, y0, x1, y1] = edge(usize::from(i));
+            if x0 == x1 {
+                let (low, high) = if y0 < y1 { (y0, y1) } else { (y1, y0) };
+                if (a[0] < x0) != (b[0] < x0) && b[1] >= low && b[1] <= high {
+                    return Some([x0, b[1]]);
+                }
+            } else if b[0] >= x0.min(x1) && b[0] <= x0.max(x1) {
+                let h = if y0 == y1 {
+                    y0
+                } else {
+                    y0 + psx_math::int32::mul_div_i32(b[0] - x0, y1 - y0, x1 - x0)
+                };
+                if (a[1] < h) != (b[1] < h) {
+                    return Some([b[0], h]);
+                }
+            }
+        }
+        None
     }
 }
 /// The level (128 full) a mote is drawn at this tick, by its kind and age.
 fn mote_level(m: &Mote) -> i32 {
     let (age, life) = (i32::from(m.age), i32::from(m.life).max(1));
     match m.kind {
-        MoteKind::Dark | MoteKind::Drop => 128,
+        MoteKind::Dark | MoteKind::Drop | MoteKind::Splash => 128,
         MoteKind::Flash => 128 * (life - age) / life,
         MoteKind::Puff => {
             // 0.45 to 1 over the first ninth, held to three quarters, then to 0.39 at the end.
@@ -272,8 +467,15 @@ fn mote_size(m: &Mote) -> i32 {
         _ => size,
     }
 }
-fn tick_motes() {
-    for m in motes().iter_mut() {
+/// A splash's ticks (0.1 to 0.15 s) and its width, sixteenths of the dot (1.1 to 1.3 units).
+const SPLASH_TICKS: u8 = 8;
+const SPLASH_SIZE: u8 = 19;
+fn tick_motes(count: usize, edge: &impl Fn(usize) -> [i32; 4]) {
+    let floor = floor();
+    if floor.stale {
+        floor.gather(count, edge);
+    }
+    for (i, m) in motes().iter_mut().enumerate() {
         if m.age >= m.life {
             continue;
         }
@@ -285,6 +487,22 @@ fn tick_motes() {
         m.at[1] += m.velocity[1];
         m.velocity[1] += i32::from(m.fall);
         m.age += 1;
+        // Half the drops each tick, over the two steps since their last turn.
+        if m.kind == MoteKind::Drop && (usize::from(m.age) + i) % 2 == 0 {
+            let from = [m.at[0] - 2 * m.velocity[0], m.at[1] - 2 * m.velocity[1]];
+            if let Some(at) = floor.meets(from, m.at, edge) {
+                m.at = at;
+                m.velocity = [0; 2];
+                m.fall = 0;
+                m.age = 0;
+                m.life = SPLASH_TICKS;
+                m.size = SPLASH_SIZE;
+                m.kind = MoteKind::Splash;
+            } else if m.at[1] < floor.at[1] - 12 * 65536 {
+                // Below the screen.
+                m.life = 0;
+            }
+        }
     }
 }
 fn mote_shows(m: &Mote) -> bool {
@@ -296,6 +514,8 @@ fn mote_lights() -> [bool; 2] {
     for m in motes().iter().filter(|m| mote_shows(m)) {
         used[usize::from(m.kind == MoteKind::Flash)] = true;
     }
+    // The wave is drawn with the dot's full texel.
+    used[0] |= wave().shows();
     used
 }
 /// Ask for the lights the motes need, all or none, as `request` does for the slashes.
@@ -315,10 +535,23 @@ pub fn request_motes(needed: &mut [u16], needed_len: &mut usize) -> bool {
 #[cfg(not(test))]
 pub fn draw_motes(camera: (i32, i32)) -> u32 {
     let mut drawn = 0;
+    let w = wave();
+    if w.shows() {
+        // The sprite's orange, (0.93, 0.52, 0), by one less the timer.
+        let level = (65536 - w.timer) >> 9;
+        let rgb = [119, 67, 0].map(|c: i32| (c * level / 128) as u8);
+        let dot = ability_art::glow_frame(ability_art::HIT_GLOW_DOT);
+        drawn += ability_art::draw_disc(dot, w.at, w.radius(), camera, (rgb[0], rgb[1], rgb[2]));
+    }
     for m in motes().iter().filter(|m| mote_shows(m)) {
         let level = mote_level(m);
         let rgb = m.rgb.map(|c| (i32::from(c) * level / 128) as u8);
         let light = if m.kind == MoteKind::Flash { ability_art::HIT_GLOW_FLASH } else { ability_art::HIT_GLOW_DOT };
+        if m.kind == MoteKind::Drop {
+            let dot = ability_art::glow_frame(light);
+            drawn += ability_art::draw_streak(dot, m.at, m.velocity, mote_size(m), camera, (rgb[0], rgb[1], rgb[2]));
+            continue;
+        }
         drawn += ability_art::draw_glow(
             ability_art::glow_frame(light),
             m.at,
@@ -333,6 +566,9 @@ pub fn draw_motes(camera: (i32, i32)) -> u32 {
 /// Infected enemy hits shown so far, for the route pins.
 #[no_mangle]
 pub static mut HK_HIT_FX_INFECTED: u32 = 0;
+/// Infected deaths shown so far, for the route pins.
+#[no_mangle]
+pub static mut HK_HIT_FX_DEATHS: u32 = 0;
 /// Bursts thrown so far, for the route pins.
 #[no_mangle]
 pub static mut HK_HIT_FX_BURSTS: u32 = 0;
@@ -400,15 +636,19 @@ pub fn death(at: [i32; 2]) {
 pub fn clear() {
     burst().count = 0;
     crack().age = CRACK_TICKS;
+    wave().rate = 0;
+    floor().count = 0;
     for m in motes().iter_mut() {
         m.life = 0;
     }
 }
-/// One 60 Hz simulation tick.
-pub fn tick() {
+/// One 60 Hz simulation tick, against the view's `count` terrain edges.
+pub fn tick(count: usize, edge: impl Fn(usize) -> [i32; 4]) {
     let c = crack();
     c.age = (c.age + 1).min(CRACK_TICKS);
-    tick_motes();
+    unsafe { BLOW = [4, BLOW[0]] };
+    wave().tick();
+    tick_motes(count, &edge);
     let b = burst();
     if b.count == 0 {
         return;

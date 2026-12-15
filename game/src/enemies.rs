@@ -1539,6 +1539,8 @@ struct ZombieShieldRuntime {
     controller: hk_sim::zombie_shield::ZombieShield,
     rng: u32,
     animation_tick: u32,
+    /// `nail_clash_tink` answered the sword that is out already.
+    parried: bool,
 }
 impl ZombieShieldRuntime {
     fn clip(&self, spec: &ActorSpec) -> u16 {
@@ -3447,6 +3449,22 @@ impl Actor {
         }
     }
     /// A reserve fly still waiting under the room.
+    /// `EnemyDeathEffects.enemyDeathType`, and how far under the enemy its `effectOrigin` lies (Q16), as every placement of
+    /// these families authors them.
+    fn death_kind(&self) -> (crate::hit_fx::Death, i32) {
+        use crate::hit_fx::Death;
+        match self.runtime {
+            Runtime::HatcherBaby(_) => (Death::Small, ONE / 2),
+            Runtime::HuskGuard(_) => (Death::Large, 2 * ONE),
+            Runtime::Blocker(_)
+            | Runtime::GruzMother(_)
+            | Runtime::Mawlek(_)
+            | Runtime::MegaMossCharger(_)
+            | Runtime::VengeflyKing(_) => (Death::Large, 0),
+            // The walkers' -0.2, under the width of a drop on the rest.
+            _ => (Death::Infected, ONE / 5),
+        }
+    }
     fn parked_reserve(&self) -> bool {
         self.gruzzer().is_some_and(|f| f.parked)
             || matches!(self.runtime, Runtime::Vengefly(f) if f.parked || f.descend != 0)
@@ -3815,6 +3833,7 @@ impl Actor {
                         ),
                         rng: seed,
                         animation_tick: 0,
+                        parried: false,
                     })
                 }
                 ActorController::HuskGuard { .. } => Runtime::HuskGuard(HuskGuardRuntime {
@@ -4193,10 +4212,24 @@ impl Actor {
                 }
                 let flying = corpse.phase == hk_sim::CorpsePhase::Air;
                 corpse.tick(*corpse_spec, count, &edge);
-                // `Corpse.Smash`: a breaker corpse goes the moment it lands (`Corpse::tick`), and
-                // plays its `splatAudioClipTable` there.
-                if flying && corpse_spec.breaker && corpse.phase == hk_sim::CorpsePhase::Removed {
+                // `Corpse.Smash`: a breaker corpse bursts the moment it lands (`Corpse::tick`), with its
+                // `splatAudioClipTable` and blood. One that fell out of the world just goes.
+                if flying && corpse_spec.breaker && corpse.phase != hk_sim::CorpsePhase::Air && corpse.y >= -10 * ONE {
+                    let hatcher = matches!(self.runtime, Runtime::Hatcher(_));
                     crate::scene_sfx::corpse_smash([corpse.x, corpse.y]);
+                    crate::hit_fx::smash([corpse.x, corpse.y], hatcher);
+                    if hatcher {
+                        // `CorpseHatcher.Smash` frees two of the cage where it fell.
+                        for _ in 0..2 {
+                            emit(RunnerEvent {
+                                scene: self.scene,
+                                source_id: self.source_id,
+                                position: [corpse.x, corpse.y],
+                                facing: corpse.facing,
+                                kind: RunnerEventKind::Release { velocity: [0; 2] },
+                            });
+                        }
+                    }
                 }
                 // A held corpse's second clip is its `Burst`, which frees the shiny `Corpse Egg Sac`'s
                 // `Init` parked on it (game/src/pickups.rs `release`; the table says who holds one).
@@ -7715,6 +7748,10 @@ pub struct Events {
     /// Of `hits` and `kills`, the ones a Glowing Womb hatchling made (the shared path; a boss's own counts them as hits).
     pub womb_hits: u16,
     pub womb_kills: u16,
+    /// How the last of `kills` died: the shake and the sound's pitch.
+    pub death: crate::hit_fx::Death,
+    /// Hits an enemy's `HealthManager.Invincible` turned with its effect on.
+    pub blocked: u16,
 }
 // The pieces of an enemy's answer to the Knight that every family shares (shared/hk-sim
 // components.rs holds the rest): each family tests its own boxes, then calls these.
@@ -8912,6 +8949,8 @@ impl EnemyWorld {
             thorn_hits: 0,
             womb_hits: 0,
             womb_kills: 0,
+            death: crate::hit_fx::Death::Infected,
+            blocked: 0,
         };
         let body = [
             player.x - crate::PARAMS.half_width,
@@ -9154,6 +9193,10 @@ impl EnemyWorld {
                 let b = actor.bounds(spec);
                 let at = [b[0] / 2 + b[2] / 2, b[1] / 2 + b[3] / 2];
                 crate::hit_fx::infected(at, if at[0] < player.x { -1 } else { 1 });
+                if actor.health.dead {
+                    let (kind, down) = actor.death_kind();
+                    crate::hit_fx::died([actor.x, actor.y - down], kind);
+                }
             }
             if !actor.health.dead {
                 actor.health.tick();
@@ -9250,6 +9293,7 @@ impl EnemyWorld {
                     }
                     if hit == Hit::Killed {
                         events.kills += 1;
+                        events.death = actor.death_kind().0;
                     }
                 }
                 if reached {
@@ -9413,60 +9457,6 @@ impl EnemyWorld {
                 actor.seat_false_knight(boss);
                 continue;
             }
-            // A fireball passes through what it hits: Fireball Control only
-            // listens for the terrain layer, so the enemy's own invulnerability
-            // window is what stops it hitting twice.
-            for attack in attacks.of(Class::Spell) {
-                let damage = attack.damage;
-                if attack.hits(bounds) {
-                    let thorns = attack.source == hk_sim::hero_attack::Source::Thorns;
-                    let womb = attack.source == hk_sim::hero_attack::Source::Hatchling;
-                    let params = if thorns {
-                        // Thorns' `Thorn Hit` is attack type Generic, which no `Spell Vulnerable` tag lets past
-                        // `IsBlockingByDirection`: it is refused as the nail is, from the side of the Knight the actor
-                        // is on (the wedge, Hit R/U/L/D, that reaches it).
-                        let (at, b) = (attack.centre(), bounds);
-                        let cardinal = hk_sim::thorns::cardinal(b[0] / 2 + b[2] / 2 - at[0], b[1] / 2 + b[3] / 2 - at[1]);
-                        actor.blocking_params(spec, cardinal)
-                    } else if womb {
-                        // A hatchling's `Damager` is Generic too, with `direction` 0 and no `circleDirection`: its hit
-                        // always comes from the right (`HitInstance.GetActualDirection`, cardinal 0).
-                        actor.blocking_params(spec, 0)
-                    } else {
-                        // A shut Blocker's shell turns the ball the way it turns
-                        // the nail: `IsBlockingByDirection` answers for every
-                        // cardinal while `SetInvincible` is up.
-                        match actor.blocker() {
-                            Some(blocker) => hk_sim::EnemyParams {
-                                invincible: blocker.controller.invincible(),
-                                ..spec.health
-                            },
-                            None => spec.health,
-                        }
-                    };
-                    match actor.health.hit(params, damage) {
-                        Hit::Damaged => {
-                            events.hits += 1;
-                            events.thorn_hits += u16::from(thorns);
-                            events.womb_hits += u16::from(womb);
-                            actor.health.flash = FLASH_TICKS;
-                        }
-                        Hit::Killed => {
-                            events.hits += 1;
-                            events.thorn_hits += u16::from(thorns);
-                            events.womb_hits += u16::from(womb);
-                            events.womb_kills += u16::from(womb);
-                            events.kills += 1;
-                            crate::actor_persistence::killed(actor.scene, actor.source_id);
-                            if let Runtime::Blocker(b) = &mut actor.runtime {
-                                b.controller.die();
-                                crate::blocker_terrain::killed(actor.scene, actor.source_id);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
             events.dream_reaction(&mut actor.dream_taken, spec.dream_soul, attacks, bounds);
             let shell = actor.acid_flyer_shell(spec);
             // A compact-tier family's Shell (the Acid Walker's): its own HealthManager blocks every hit; no DamageHero.
@@ -9474,23 +9464,20 @@ impl EnemyWorld {
             let bouncer = actor.big_bouncer(spec);
             let tile = actor.mosquito_tile(spec);
             let slash = attacks.slash();
-            if let Some(hit) =
-                slash.filter(|hit| hit.hits(bounds) || tile.is_some_and(|t| hit.hits(t)))
-            {
-                if deferred {
+            // Every attack meets the one `HealthManager.Hit` and `TakeDamage`, the spells first. A fireball passes through
+            // what it hits (Fireball Control only listens for the terrain layer), so the enemy's own invulnerability window
+            // is what stops it hitting twice.
+            let (mut slashed, mut refused) = (false, false);
+            for hit in attacks.iter().filter(|a| a.class != Class::Dream) {
+                let nail = hit.class == Class::Slash;
+                if !(hit.hits(bounds) || nail && tile.is_some_and(|t| hit.hits(t))) {
+                    continue;
+                }
+                if deferred && other.is_none() {
                     other = resident(region.scene, x, y, &mut actor.located);
                 }
                 let (terrain_region, terrain_room) =
                     other.as_ref().map_or((region, room), |(r, room)| (r, room));
-                // NailSlash finds `BigBouncer` on the Acid Flyer's body and
-                // calls BounceHigh for a down-slash instead of Bounce.
-                if vitals.can_control() && !actor.buried() {
-                    if bouncer && hit.pogo() {
-                        response.bounce_high(crate::hero_params::nail_response(), player);
-                    } else {
-                        response.contact(crate::hero_params::nail_response(), hit.kind, hit.facing, player);
-                    }
-                }
                 // `HealthManager::Hit` tests `IsBlockingByDirection` after the
                 // evasion window and before `TakeDamage`, which is where
                 // `ActorHealth::hit` already puts the invincible test. So the
@@ -9498,13 +9485,59 @@ impl EnemyWorld {
                 // with the cardinal `DirectionUtils::GetCardinalDirection`
                 // would have produced: 0 right, 1 up, 2 left, 3 down. A raised
                 // front shield leaves the down one open, which is the pogo.
-                let cardinal = hit.cardinal();
-                let health_params = actor.blocking_params(spec, cardinal);
+                let thorns = hit.source == hk_sim::hero_attack::Source::Thorns;
+                let womb = hit.source == hk_sim::hero_attack::Source::Hatchling;
+                let cardinal = if thorns {
+                    // The wedge (Hit R/U/L/D) that reaches the actor.
+                    let at = hit.centre();
+                    hk_sim::thorns::cardinal(
+                        bounds[0] / 2 + bounds[2] / 2 - at[0],
+                        bounds[1] / 2 + bounds[3] / 2 - at[1],
+                    )
+                } else if womb {
+                    // A hatchling's `Damager` has `direction` 0 and no `circleDirection`: its hit always comes from the
+                    // right (`HitInstance.GetActualDirection`, cardinal 0).
+                    0
+                } else {
+                    hit.cardinal()
+                };
+                // The slash kind and side the recoil and the corpse are thrown by.
+                let (kind, facing) = match cardinal {
+                    0 => (0, 1),
+                    1 => (2, hit.facing),
+                    2 => (0, -1),
+                    _ => (3, hit.facing),
+                };
+                // Thorns and a hatchling are attack type Generic, which no `Spell Vulnerable` tag lets past
+                // `IsBlockingByDirection`: they are refused as the nail is. A spell passes every shield but a shut
+                // Blocker's shell, which answers for every cardinal while `SetInvincible` is up.
+                let health_params = if nail || thorns || womb || actor.blocker().is_some() {
+                    actor.blocking_params(spec, cardinal)
+                } else {
+                    spec.health
+                };
+                // NailSlash finds `BigBouncer` on the Acid Flyer's body and
+                // calls BounceHigh for a down-slash instead of Bounce.
+                if nail {
+                    slashed = true;
+                    if vitals.can_control() && !actor.buried() {
+                        if bouncer && hit.pogo() {
+                            response.bounce_high(crate::hero_params::nail_response(), player);
+                        } else {
+                            response.contact(crate::hero_params::nail_response(), hit.kind, hit.facing, player);
+                        }
+                    }
+                }
                 match actor.health.strike(health_params, hit.damage) {
                     Hit::Damaged | Hit::Killed => {
                         events.hits += 1;
+                        events.thorn_hits += u16::from(thorns);
+                        events.womb_hits += u16::from(womb);
+                        crate::hit_fx::blow(cardinal);
                         if actor.health.dead {
                             events.kills += 1;
+                            events.womb_kills += u16::from(womb);
+                            events.death = actor.death_kind().0;
                             crate::actor_persistence::killed(actor.scene, actor.source_id);
                             if let Some(runner) = actor.runner_mut() {
                                 runner.die();
@@ -9573,21 +9606,25 @@ impl EnemyWorld {
                                     *corpse_spec,
                                     actor.x,
                                     actor.y,
-                                    hit.kind,
-                                    hit.facing,
+                                    kind,
+                                    facing,
                                     actor.source_id,
                                 );
                                 // EmitCorpse chooses world X sign from the hit cardinal,
                                 // cancelling the parent actor sign for horizontal strikes.
-                                corpse.facing = if hit.kind < 2 {
-                                    -hit.facing
+                                corpse.facing = if kind < 2 {
+                                    -facing
                                 } else {
                                     actor.walk.direction
                                 };
-                                // The Husk Guard's corpse is never flung: it
-                                // stands where the guard stood, facing as it did.
+                                // `EmitCorpse` turns only a corpse with a body: a held one (the Husk Guard's,
+                                // the Blocker's) faces as its enemy stood.
                                 if actor.husk_guard().is_some() {
                                     corpse.facing = -actor.walk.direction;
+                                } else if actor.blocker().is_some() {
+                                    corpse.facing = actor.initial_direction as i32;
+                                } else if actor.immobile().is_some() {
+                                    corpse.facing = actor.walk.direction;
                                 }
                                 actor.corpse = Some(corpse);
                             }
@@ -9595,7 +9632,9 @@ impl EnemyWorld {
                         // Through the live parameter stack, like the damage
                         // above it: SoulGain adds Soul Catcher and Soul Eater
                         // to the same 11 the cooked base carries.
-                        crate::hero_params::soul_gain(vitals, cheats);
+                        if nail {
+                            crate::hero_params::soul_gain(vitals, cheats);
+                        }
                         // HealthManager TOOK DAMAGE precedes Recoil's global
                         // horizontal event. RecoilByDirection ignores a request
                         // while already recoiling; accepted damage still reacts.
@@ -9629,7 +9668,7 @@ impl EnemyWorld {
                             if let Some(mut runner) = actor.runner() {
                                 let actions = runner.took_damage(player.x, actor.x);
                                 actor.apply_runner_actions(&mut runner, actions, &mut runner_event);
-                                if hit.kind < 2 && begin_recoil {
+                                if kind < 2 && begin_recoil {
                                     let senses = actor.runner_senses(
                                         &runner,
                                         spec,
@@ -9714,7 +9753,7 @@ impl EnemyWorld {
                         } else if begin_recoil {
                             let (at, vy) = ([actor.x, actor.y], actor.vy);
                             if let (Some(roller), true) =
-                                (actor.baldur_mut(), hit.kind < 2 && !dead)
+                                (actor.baldur_mut(), kind < 2 && !dead)
                             {
                                 // Recoil's global RECOIL HORIZONTAL: Recoil Decel resets the roll speed.
                                 let actions = baldur_tree_recoil(roller, at, vy)
@@ -9749,10 +9788,10 @@ impl EnemyWorld {
                             // the slash travels to).
                             let recoil_speed = match &mut actor.runtime {
                                 Runtime::FsmActor(f) => {
-                                    f.attack_direction = match hit.kind {
+                                    f.attack_direction = match kind {
                                         2 => 1,
                                         3 => 3,
-                                        _ if hit.facing > 0 => 0,
+                                        _ if facing > 0 => 0,
                                         _ => 2,
                                     };
                                     if f.recoil_speed >= 0 { f.recoil_speed } else { recoil_speed }
@@ -9760,17 +9799,18 @@ impl EnemyWorld {
                                 _ => recoil_speed,
                             };
                             // `Recoil.RecoilByDirection` scales the speed by the hit's `magnitudeMult`: Heavy Blow's on the
-                            // nail slashes (charm 15), else 1.
-                            let recoil_speed = psx_math::int32::mul_shr_i32(
-                                recoil_speed,
-                                crate::hero_params::get(cheats).nail_magnitude,
-                                16,
-                            );
+                            // nail slashes (charm 15), else 1; 1.5 on the fireball and on Thorns, 0 on a hatchling.
+                            let magnitude = match hit.source {
+                                hk_sim::hero_attack::Source::Nail => crate::hero_params::get(cheats).nail_magnitude,
+                                hk_sim::hero_attack::Source::Hatchling => 0,
+                                _ => 3 * ONE / 2,
+                            };
+                            let recoil_speed = psx_math::int32::mul_shr_i32(recoil_speed, magnitude, 16);
                             actor.recoil_left = recoil_ticks;
-                            actor.recoil = match hit.kind {
+                            actor.recoil = match kind {
                                 2 => [0, recoil_speed],
                                 3 => [0, -recoil_speed],
-                                _ => [hit.facing * recoil_speed, 0],
+                                _ => [facing * recoil_speed, 0],
                             };
                             // A wall or roof Moss Walker's `Recoil` is frozen (`Wall`/`Roof`
                             // SetRecoilFreeze): `Recoil::Freeze` zeroes its velocity instead.
@@ -9803,6 +9843,7 @@ impl EnemyWorld {
                         if let Runtime::MossKnight(knight) = &mut actor.runtime {
                             knight.controller.blocked_hit();
                             crate::scene_sfx::nail_reject(at);
+                            events.blocked += 1;
                         }
                         if let Runtime::ZombieShield(shield) = &mut actor.runtime {
                             let actions = shield.controller.blocked_hit();
@@ -9814,11 +9855,14 @@ impl EnemyWorld {
                             // bosses' set it: their blocks are silent. The Moss Knight's is set only
                             // while it sleeps.)
                             crate::scene_sfx::nail_reject([actor.x, actor.y]);
+                            events.blocked += 1;
                         }
-                        // `Invincible` sets evasionByHitRemaining 0.15 s.
-                        if shell.is_some() || fsm_shell.is_some() {
-                            actor.health.evasion_ticks = hk_sim::acid_flyer::BLOCK_EVASION_TICKS;
+                        // A shut Blocker's shell rings too.
+                        if actor.blocker().is_some() {
+                            crate::scene_sfx::nail_reject([actor.x, actor.y]);
+                            events.blocked += 1;
                         }
+                        refused = true;
                         // ...and sends BLOCKED DOWN to the object for a down-slash (the Acid Walker's `Blocked Down`).
                         if cardinal == 3 {
                             actor.fsm_blocked_down();
@@ -9826,12 +9870,20 @@ impl EnemyWorld {
                     }
                     _ => {}
                 }
+            }
+            // `Invincible` sets evasionByHitRemaining 0.15 s. Two blows of one tick land as one, whichever is refused.
+            if refused && actor.health.evasion_ticks == 0 {
+                actor.health.evasion_ticks = hk_sim::acid_flyer::BLOCK_EVASION_TICKS;
+            }
+            if slashed {
+                // The body answered the nail; its shell does not as well.
             } else if let (Some(hit), Some(b)) = (slash, fsm_shell) {
                 // The Acid Walker's Shell: its HealthManager blocks every direction (`Invincible`: Block Hit and the
                 // reject sound, as preventInvincibleEffect is off), Block Bounce forwards a down-slash's BLOCKED DOWN to
                 // the object, and the nail answers it as any enemy (a bounce from above).
                 if hit.hits(b) && vitals.can_control() {
                     crate::scene_sfx::nail_reject([actor.x, actor.y]);
+                    events.blocked += 1;
                     if hit.cardinal() == 3 {
                         actor.fsm_blocked_down();
                     }
@@ -9875,6 +9927,24 @@ impl EnemyWorld {
             // The Moss Knight's `Slash Hitbox` / `Slash2 Hitbox` (DamageHero 1) while switched on.
             if actor.moss_knight().is_some_and(|k| moss_knight::slash_hits(actor, k, body)) {
                 damage = 1;
+            }
+            // The Husk Warrior's sword: the nail meets it (`nail_clash_tink`) before it can hurt.
+            let at = [actor.x, actor.y];
+            if let (Runtime::ZombieShield(shield), true) =
+                (&mut actor.runtime, crate::modules::require(crate::modules::HUSKS))
+            {
+                let sword = shield.controller.sword_box(at);
+                shield.parried &= sword.is_some();
+                if sword.is_some_and(|sword| {
+                    !shield.parried && attacks.slash().is_some_and(|slash| slash.hits(sword))
+                }) {
+                    shield.parried = true;
+                    crate::nail_parry(player);
+                    nail_answer(vitals, response, attacks, player);
+                }
+                if shield.controller.sword_hits(at, body) {
+                    damage = 1;
+                }
             }
             // The Shaker's gas hurts through its hit box's polygon (DamageHero 1).
             if actor.gas_touch(body) {
@@ -10089,7 +10159,7 @@ impl EnemyWorld {
                 _ => 128,
             };
             let mut fsm_turn = 0;
-            let (clip_id, animation_tick, position, facing) = if actor.fsm_ready() {
+            let (clip_id, animation_tick, position, facing) = if actor.fsm_ready() && !(actor.health.dead && actor.corpse.is_some()) {
                 // A killed object plays its death clip out and is gone; the art faces left (-1 native), turned below.
                 let Some((clip, tick, turn, facing)) = actor.fsm_draw(spec) else { continue };
                 fsm_turn = turn;
@@ -10344,11 +10414,16 @@ impl EnemyWorld {
                 }
                 verts
             };
+            // `EmitInfectedEffects` flashes the corpse as a hit does (`SpriteFlash.flashInfected`); the large deaths' do not.
+            let flash = if actor.health.dead && actor.death_kind().0 == crate::hit_fx::Death::Large {
+                0
+            } else {
+                actor.health.flash
+            };
             // A frame of the room's actor bank (game/src/actor_bank.rs) draws the parts of its sprite from the bank's bytes.
             if base as u16 == crate::actor_bank::marker() {
                 let (sprite, _) =
                     crate::actor_bank::frame_sprite(core::array::from_fn::<_, 4, _>(|i| i32_at(f, 4 + i * 4)));
-                let flash = if actor.health.dead { 0 } else { actor.health.flash };
                 crate::actor_bank::pieces(sprite, |piece| {
                     let verts = project(piece.bounds);
                     if verts.iter().all(|v| v.0 < 0)
@@ -10392,11 +10467,7 @@ impl EnemyWorld {
                 draws.push(
                     texture as u16,
                     verts,
-                    if actor.health.dead {
-                        0
-                    } else {
-                        actor.health.flash
-                    },
+                    flash,
                 );
             }
         }

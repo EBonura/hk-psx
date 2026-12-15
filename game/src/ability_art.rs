@@ -374,6 +374,93 @@ mod presentation {
     pub fn draw_glow(index: usize, at: [i32; 2], scale: i32, camera: (i32, i32), rgb: (u8, u8, u8), dark: bool) -> u32 {
         scaled(index, at, 1, scale, camera, rgb, if dark { BlendMode::Subtract } else { BlendMode::Add })
     }
+    /// A hit light drawn out along `velocity` (Q16 a tick) by a fortieth of its speed a second, three quarters of a tick's
+    /// travel to each end, as a stretched particle is (`velocityScale` 0.025).
+    #[inline(never)]
+    #[optimize(size)]
+    pub fn draw_streak(
+        index: usize,
+        at: [i32; 2],
+        velocity: [i32; 2],
+        scale: i32,
+        camera: (i32, i32),
+        rgb: (u8, u8, u8),
+    ) -> u32 {
+        let Some(frame) = frame_record(index) else {
+            return 0;
+        };
+        let b = frame.bounds;
+        let [vx, vy] = velocity.map(|v| v * 3 / 4);
+        let sum = ((vx.abs() + vy.abs()) >> 8).max(1);
+        let world = [[b[0], b[3]], [b[2], b[3]], [b[0], b[1]], [b[2], b[1]]];
+        let vertices = world.map(|[wx, wy]| {
+            // Each corner moves by how far it lies along the flight: -1 to 1, Q8.
+            let along = ((wx.signum() * vx + wy.signum() * vy) / sum).clamp(-256, 256);
+            let (wx, wy) = (((wx * scale) >> 4) + ((vx * along) >> 8), ((wy * scale) >> 4) + ((vy * along) >> 8));
+            (
+                160 + hk_sim::fixed::project(at[0] + wx, camera.0, crate::KNIGHT_SCALE as i32, 28),
+                120 - hk_sim::fixed::project(at[1] + wy, camera.1, crate::KNIGHT_SCALE as i32, 28),
+            )
+        });
+        submit(index, frame, vertices, BlendMode::Add, rgb)
+    }
+    /// A disc of `radius` (Q16 units) added in the one colour `rgb`: sixteen sides, the outer fifteenth at half light. Every
+    /// corner samples the middle texel of the hit light `index`, its full level.
+    #[inline(never)]
+    #[optimize(size)]
+    pub fn draw_disc(index: usize, at: [i32; 2], radius: i32, camera: (i32, i32), rgb: (u8, u8, u8)) -> u32 {
+        let Some(frame) = frame_record(index) else {
+            return 0;
+        };
+        // Past thirty units away its corners would leave the GPU's coordinates.
+        if (at[0] - camera.0).abs().max((at[1] - camera.1).abs()) > 30 * 65536 {
+            return 0;
+        }
+        let (u, v) = crate::render::animation_uv(KEY_BASE + index as u16);
+        let middle = (u + frame.width as u8 / 2, v + frame.height as u8 / 2);
+        let clut = Clut::new(CLUT_RECT.0, CLUT_Y[frame.clut as usize]).uv_word();
+        let tpage = crate::render::animation_tpage_word(KEY_BASE + index as u16);
+        let template = QuadTextured::with_material(
+            [(0, 0); 4],
+            [middle; 4],
+            TextureMaterial::blended(clut, tpage, rgb, BlendMode::Add),
+        );
+        let point = |side: i32, reach: i32| {
+            let turn = (side * 256) as u16;
+            (
+                (160 + hk_sim::fixed::project(
+                    at[0] + (reach >> 12) * psx_math::sincos::cos_q12(turn),
+                    camera.0,
+                    crate::KNIGHT_SCALE as i32,
+                    28,
+                )) as i16,
+                (120 - hk_sim::fixed::project(
+                    at[1] + (reach >> 12) * psx_math::sincos::sin_q12(turn),
+                    camera.1,
+                    crate::KNIGHT_SCALE as i32,
+                    28,
+                // The GPU drops a polygon over 511 lines tall.
+                )).clamp(-130, 370) as i16,
+            )
+        };
+        let inner = radius - radius / 15;
+        let mut push = |quad: [(i16, i16); 4], rgb| {
+            if quad.iter().any(|p| p.0 >= 0) && quad.iter().any(|p| p.0 < 320) {
+                crate::render::resident_quad_tinted(&template, quad, rgb);
+            }
+        };
+        // Seven slices across: the sides `i` and `i + 1` against the ones facing them.
+        for i in 0..7 {
+            let quad = [point(i, inner), point(i + 1, inner), point(15 - i, inner), point(14 - i, inner)];
+            push(quad, rgb);
+        }
+        let half = (rgb.0 / 2, rgb.1 / 2, rgb.2 / 2);
+        for i in 0..16 {
+            let quad = [point(i, radius), point(i + 1, radius), point(i, inner), point(i + 1, inner)];
+            push(quad, half);
+        }
+        23
+    }
     #[inline(never)]
     fn scaled(
         index: usize,
@@ -529,5 +616,5 @@ mod presentation {
     }
 }
 #[cfg(not(test))]
-pub use presentation::{draw, draw_additive, draw_glow, draw_light, draw_scaled_light, draw_slash, draw_turned, upload, upload_frame};
+pub use presentation::{draw, draw_additive, draw_disc, draw_glow, draw_light, draw_scaled_light, draw_slash, draw_streak, draw_turned, upload, upload_frame};
 

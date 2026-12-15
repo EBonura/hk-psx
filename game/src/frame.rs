@@ -1652,7 +1652,7 @@ pub fn simulate(
     spatial_target: &mut bool,
 ) {
     battle_gates::tick();
-    hit_fx::tick();
+    hit_fx::tick(room.counts[5], game.state.edge_reader(r, room));
     fury_tick(&game.vitals, hero_params::get(game.settings.cheats).fury);
     crate::hud::tick(game.vitals.health, game.vitals.soul, game.geo.wallet());
     crate::hurt_fx::tick(game.vitals.health, game.vitals.dead, [game.player.x, game.player.y]);
@@ -2192,6 +2192,10 @@ pub fn simulate(
             hard || quake_landed,
         );
         let vertical = i32::from(pad.is_held(button::UP)) - i32::from(pad.is_held(button::DOWN));
+        // SAFETY: single-threaded; only `nail_parry` sets it.
+        if unsafe { core::mem::take(&mut *(&raw mut PARRIED)) } {
+            game.nail.parried();
+        }
         let attacked = game.nail.tick(
             hero_params::get(game.settings.cheats).attack,
             pad.is_held(button::SQUARE) && game.vitals.can_control() && !locked && !read_consumes,
@@ -2771,7 +2775,7 @@ pub fn simulate(
             }
             if roller.killed {
                 camera::request(camera::Shake::Kill);
-                audio::enemy_death();
+                audio::enemy_death(hit_fx::Death::Infected);
                 crate::hit_stop::freeze_moment(crate::hit_stop::KILL);
             }
             if let Some(direction) = roller.touched {
@@ -2916,9 +2920,19 @@ pub fn simulate(
         // ShakeCameraIfVisible("EnemyKillShake"). The False Knight requests
         // its own, higher-priority shakes, which this one never displaces.
         if enemy_events.kills > 0 {
-            camera::request(camera::Shake::Kill);
-            audio::enemy_death();
+            // The small death shakes nothing and the large one the heavier.
+            match enemy_events.death {
+                hit_fx::Death::Infected => camera::request(camera::Shake::Kill),
+                hit_fx::Death::Small => {}
+                hit_fx::Death::Large => camera::request(camera::Shake::Average),
+            }
+            audio::enemy_death(enemy_events.death);
             // `RecieveDeathEvent`: `FreezeMoment(1)` while `doKillFreeze` (true on every death-effects component cooked).
+            crate::hit_stop::freeze_moment(crate::hit_stop::KILL);
+        }
+        // `HealthManager.Invincible`, unless the enemy prevents its effect: the world stops and the camera shakes.
+        if enemy_events.blocked > 0 {
+            camera::request(camera::Shake::Kill);
             crate::hit_stop::freeze_moment(crate::hit_stop::KILL);
         }
         respond_to_hurt(

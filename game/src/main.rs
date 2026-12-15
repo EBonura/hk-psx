@@ -865,13 +865,18 @@ fn strike_shade(shade: &mut shade::World, attacks: &HeroAttacks) -> bool {
     }
     landed
 }
+/// `nail_parry` answered a swing since the nail last ticked.
+static mut PARRIED: bool = false;
 /// `nail_clash_tink`'s Blocked Hit for the Knight, wherever the FSM sits (the Shade's Slash,
 /// the Mawlek's arms: one FSM, the same digest): `NailParry` arms parryInvulnTimer for
-/// INVUL_TIME_PARRY, EnemyKillShake, and the parry sound where the scene's bank has it.
-/// The recoil is the caller's, as it differs.
+/// INVUL_TIME_PARRY, FreezeMoment(3), EnemyKillShake, and the parry sound where the scene's bank has
+/// it. NailParryRecover follows 0.1 s later (`Nail::parried`). The recoil is the caller's, as it differs.
 #[inline(never)]
 pub fn nail_parry(player: &mut Player) {
     player.quake_invuln = shade::PARRY_INVULN_TICKS;
+    hit_stop::freeze_moment(hit_stop::PARRY);
+    // SAFETY: single-threaded; `frame` takes it before the next swing's tick.
+    unsafe { PARRIED = true };
     camera::request(camera::Shake::Kill);
     scene_sfx::play(scene_sfx::HERO_PARRY);
 }

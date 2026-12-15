@@ -610,7 +610,24 @@ mod audio {
 }
 /// An infected enemy's hit effects (game/src/hit_fx.rs): drawn only.
 mod hit_fx {
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum Death {
+        Infected,
+        Small,
+        Large,
+    }
+    pub fn blow(_cardinal: u8) {}
     pub fn infected(_at: [i32; 2], _direction: i32) {}
+    pub fn died(_at: [i32; 2], _death: Death) {}
+    pub fn smash(_at: [i32; 2], _hatcher: bool) {}
+}
+/// The scene emitters (game/src/fx.rs) and the Hornet crossing's cooked path (game/src/scene_triggers.rs): drawn only.
+mod fx {
+    pub const GP1_GRASS: usize = 0;
+    pub fn raise(_scene: usize, _owner: usize, _at: [i32; 2]) {}
+}
+mod scene_triggers {
+    pub const CROSSING_PATH: &[[i16; 2]] = &[];
 }
 /// Glowing Womb's target list: no hatchlings in these fixtures.
 mod womb {
@@ -1578,6 +1595,75 @@ fn lethal_hit_replaces_live_actor_with_persistent_nondamaging_source_corpse() {
     w.reset_scene(0);
     w.sync_region(&r);
     assert_eq!(w.actor_state(0, 12546).unwrap().2, 5);
+}
+
+/// `HealthManager.TakeDamage` does not ask what landed: a fireball's kill leaves the corpse and the particles a slash's
+/// does, its hit throws a survivor back along its flight, and only the nail fills the SOUL.
+#[test]
+fn a_fireball_throws_back_what_it_hurts_and_leaves_the_corpse_of_what_it_kills() {
+    const WITH_CORPSE: ActorSpec = ActorSpec {
+        health: EnemyParams {
+            health: 25,
+            ..SPEC.health
+        },
+        corpse: Some(&CorpseSpec {
+            air_clip: 0,
+            land_clip: 0,
+            bounds: SPEC.bounds,
+            spawn_offset: [0, 0],
+            bounce_factor: 0,
+            fling_speed: 15 * ONE,
+            gravity: 48 * ONE,
+            breaker: false,
+            smash_bounces: 0,
+            remove_after_land: 0,
+            hold_ticks: 0,
+        }),
+        ..SPEC
+    };
+    let bytes = room();
+    let room = hk_format::Room::parse(&bytes).unwrap();
+    let r = world::Region {
+        actors: &[(PLACEMENT, &WITH_CORPSE)],
+        ..region()
+    };
+    let mut w = enemies::EnemyWorld::new();
+    let mut p = Player::spawn(0, ONE);
+    let mut v = Vitals::new(VITAL_PARAMS);
+    let mut step = |w: &mut enemies::EnemyWorld, ball: bool| {
+        let mut attacks = slash(&Nail::new(), [&[[0; 2]; 3]; 4], &p, cheats::Settings::new());
+        if ball {
+            let everywhere = [-50 * ONE, -50 * ONE, 50 * ONE, 50 * ONE];
+            attacks.push(HeroHit::spell_box(hk_sim::hero_attack::Source::Fireball, everywhere, 15, -1));
+        }
+        w.tick(
+            &r,
+            &room,
+            &mut world::State,
+            &mut p,
+            &mut v,
+            &attacks,
+            &mut NailResponse::new(),
+            cheats::Settings::new(),
+            [0, 2 * ONE, -2496922],
+            |_| {},
+            |_, _, _, _| None,
+        )
+    };
+    let e = step(&mut w, true);
+    assert_eq!((e.hits, e.kills), (1, 0));
+    let before = w.actor_state(0, 12546).unwrap().0;
+    step(&mut w, false);
+    let after = w.actor_state(0, 12546).unwrap().0;
+    assert!(after < before, "thrown to the left, {before} to {after}");
+    for _ in 0..60 {
+        step(&mut w, false);
+    }
+    let e = step(&mut w, true);
+    assert_eq!((e.hits, e.kills), (1, 1));
+    assert_eq!(world::DEATHS.with(|v| v.borrow().len()), 1);
+    assert_eq!(w.prepare_draws(&r, &room, (0, 2 * ONE)).draw(), 1, "the corpse shows");
+    assert_eq!(v.soul, 0);
 }
 
 /// Source Egg Sac (level81:4050): hp 20, no Rigidbody2D, no DamageHero and no
