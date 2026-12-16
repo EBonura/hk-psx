@@ -258,6 +258,8 @@ def build(telemetry=False, candidate=False, residency="scene_gate", run_prepass=
     (work/hk-psx.elf, no disc or scans), or the path of an LLVM sample profile
     to optimise with. work: put the map, hazard report, EXE and disc in this
     directory instead of the canonical ones."""
+    # Argument checks first: they need no tool, SDK or environment.
+    if residency!="scene_gate":raise ValueError('Guest coverage residency requires scene_gate')
     # No 64-bit integer or float type in guest source: the source half of the symbol gate.
     if residency!="scene_gate":raise ValueError('Guest coverage residency requires scene_gate')
     run(['sh',ROOT/'tools/check-no64.sh'])

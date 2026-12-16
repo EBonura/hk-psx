@@ -142,7 +142,7 @@ fn saved() -> [i32; 8] {
 fn sound(tree: u8, clip: i32) {
     let Ok(clip) = u8::try_from(clip) else { return };
     let Ok(at) = HORNET_SFX.binary_search_by_key(&(tree, clip), |&(t, c, _)| (t, c)) else { return };
-    let event = HORNET_SFX[at].2;
+    let event = crate::scene_sfx::Sfx::from(HORNET_SFX[at].2);
     if event == crate::scene_sfx::HORNET_EXPLODE {
         crate::scene_sfx::play_shared(event);
     } else {

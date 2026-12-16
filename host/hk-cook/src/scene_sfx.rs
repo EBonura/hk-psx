@@ -87,9 +87,23 @@ const LATE_PRIORITY: i64 = 60;
 /// never lowers another clip's rate or takes its place.
 const SPARE_PRIORITY: i64 = 200;
 /// Spare rows a scene may hold over its neighbours' stems for a fight when its bank has no room for them
-/// (`fight_gaps`): Gruz Mother's body loops in Crossroads_04. The guest uploads them when the fight starts and
+/// (`fight_gaps`): Gruz Mother's body loops in Crossroads_04, the False Knight's cries in Crossroads_10. The guest uploads them when the fight starts and
 /// gives the bytes back to the stems when it ends (game/src/scene_sfx.rs `fight_begin`).
-const FIGHT_ROWS: [&str; 2] = ["big_fly_flying", "big_fly_charge_loop"];
+const FIGHT_ROWS: [&str; 13] = [
+    "big_fly_flying",
+    "big_fly_charge_loop",
+    "false_knight_head_hit_1",
+    "false_knight_head_hit_2",
+    "false_knight_head_hit_3",
+    "false_knight_head_hit_4",
+    "false_knight_head_hit_5",
+    "false_knight_head_hit_6",
+    "false_knight_attack_1",
+    "false_knight_attack_2",
+    "false_knight_attack_3",
+    "false_knight_attack_4",
+    "false_knight_attack_5",
+];
 /// The encoder never resamples: the PCM goes in and out at one nominal rate.
 const NOMINAL_RATE: u32 = 22050;
 const LIMITATIONS: [&str; 3] = [
@@ -2937,6 +2951,119 @@ pub const EVENTS: &[Event] = &[
         224,
         None,
     ),
+    // The False Knight's cries, fight rows (FIGHT_ROWS): Crossroads_10's bank has no room for them, so they take the
+    // neighbours' stems' bytes while the gates are shut. `Hit` and `Hit 2` play one of the six head-hit clips at random
+    // (AudioPlayerOneShot), `Voice?` and `Voice? 2` one of the five attack cries.
+    ev(
+        "false_knight_head_hit_1",
+        "sharedassets48.assets",
+        35,
+        "Fknight_hit_01",
+        5512,
+        &["scene", "Crossroads_10"],
+        220,
+        None,
+    ),
+    ev(
+        "false_knight_head_hit_2",
+        "sharedassets48.assets",
+        24,
+        "false_knight_head_damage_2",
+        5512,
+        &["scene", "Crossroads_10"],
+        221,
+        None,
+    ),
+    ev(
+        "false_knight_head_hit_3",
+        "sharedassets48.assets",
+        33,
+        "Fknight_hit_02",
+        5512,
+        &["scene", "Crossroads_10"],
+        222,
+        None,
+    ),
+    ev(
+        "false_knight_head_hit_4",
+        "sharedassets48.assets",
+        23,
+        "Fknight_hit_03",
+        5512,
+        &["scene", "Crossroads_10"],
+        223,
+        None,
+    ),
+    ev(
+        "false_knight_head_hit_5",
+        "sharedassets48.assets",
+        26,
+        "Fknight_hit_05",
+        5512,
+        &["scene", "Crossroads_10"],
+        224,
+        None,
+    ),
+    ev(
+        "false_knight_head_hit_6",
+        "sharedassets48.assets",
+        44,
+        "Fknight_hit_06",
+        5512,
+        &["scene", "Crossroads_10"],
+        225,
+        None,
+    ),
+    ev(
+        "false_knight_attack_1",
+        "sharedassets48.assets",
+        32,
+        "False_Knight_Attack_New_01",
+        5512,
+        &["scene", "Crossroads_10"],
+        226,
+        None,
+    ),
+    ev(
+        "false_knight_attack_2",
+        "sharedassets48.assets",
+        41,
+        "False_Knight_Attack_New_02",
+        5512,
+        &["scene", "Crossroads_10"],
+        227,
+        None,
+    ),
+    ev(
+        "false_knight_attack_3",
+        "sharedassets48.assets",
+        20,
+        "False_Knight_Attack_New_03",
+        5512,
+        &["scene", "Crossroads_10"],
+        228,
+        None,
+    ),
+    ev(
+        "false_knight_attack_4",
+        "sharedassets48.assets",
+        27,
+        "False_Knight_Attack_New_04",
+        5512,
+        &["scene", "Crossroads_10"],
+        229,
+        None,
+    ),
+    ev(
+        "false_knight_attack_5",
+        "sharedassets48.assets",
+        18,
+        "False_Knight_Attack_New_05",
+        5512,
+        &["scene", "Crossroads_10"],
+        230,
+        None,
+    ),
 ];
 
 /// Gruz Mother's and Hornet's arena gates sound like every other arena's. The Husk Guard of Crossroads_21 plays the
@@ -4416,8 +4543,10 @@ fn frame_rows(banks: &mut BTreeMap<i64, Bank>) {
         let mut framed = Vec::with_capacity(head + bank.chunk.len());
         for e in &bank.entries {
             let index = EVENTS.iter().position(|x| x.name == e.event).unwrap();
-            framed.push(u8::try_from(index).expect("more than 256 scene events"));
-            framed.push(u8::from(e.fight));
+            // The event's low byte, then the fight bit and the event's high bits (`fight | (index >> 8) << 1`).
+            assert!(index < 1 << 15, "more scene events than an entry row's event field holds");
+            framed.push(index as u8);
+            framed.push(u8::from(e.fight) | ((index >> 8) << 1) as u8);
             for field in [
                 packed(e.spu_address, 8),
                 packed(e.offset as i64, 16),
@@ -4454,7 +4583,7 @@ fn rust(
         format!("pub const EVENTS:usize={};", EVENTS.len()),
     ];
     for (index, e) in EVENTS.iter().enumerate() {
-        lines.push(format!("pub const {}:u8={index};", e.name.to_uppercase()));
+        lines.push(format!("pub const {}:u16={index};", e.name.to_uppercase()));
     }
     lines.push("/// The gain every scene clip plays at (the source's 1.0 with the banks' mix headroom).".into());
     lines.push(format!("pub const GAIN:i16={GAIN};"));
@@ -4478,7 +4607,7 @@ fn rust(
             .into(),
     );
     lines.push(
-        "/// (event, 0, SPU address / 8, offset in the chunk / 16, bytes / 16, rate, pitch register), u16s little-endian."
+        "/// (event low byte, fight bit | event high bits << 1, SPU address / 8, offset in the chunk / 16, bytes / 16, rate, pitch register), u16s little-endian."
             .into(),
     );
     lines.push(format!(
@@ -4506,7 +4635,7 @@ fn rust(
     ));
     lines.push("/// Ordinary Breakables whose break clip is a scene-bank event: (scene * 128 + state, event), sorted.".into());
     lines.push(format!(
-        "pub static BREAK_SOUNDS:&[(u16,u8)]=&[{}];",
+        "pub static BREAK_SOUNDS:&[(u16,u16)]=&[{}];",
         owners
             .iter()
             .map(|(id, (_, event))| {
@@ -4536,7 +4665,7 @@ fn rust(
     lines.push("/// (guest scene id, event, ticks after the gate switch is struck, Q16 world point): what the gate a".into());
     lines.push("/// Switch Control opens plays on its way open, through the audio actor at the gate.".into());
     lines.push(format!(
-        "pub static SWITCH_SOUNDS:&[(u8,u8,u16,[i32;2])]=&[{}];",
+        "pub static SWITCH_SOUNDS:&[(u8,u16,u16,[i32;2])]=&[{}];",
         openings
             .iter()
             .map(|(scene, event, tick, at)| {
@@ -4568,7 +4697,7 @@ fn rust(
         );
     }
     lines.push(format!(
-        "pub static SPELL_ROWS:[(u8,u16,u16,u16,u16,u16);{}]=[{rows}];",
+        "pub static SPELL_ROWS:[(u16,u16,u16,u16,u16,u16);{}]=[{rows}];",
         SPELLS.len()
     ));
     lines.join("\n") + "\n"
@@ -5561,7 +5690,7 @@ mod tests {
             .unwrap();
         // Each clip at the block's address plus its offset (in 8-byte units) and its own length.
         assert!(text.contains(&format!(
-            "pub static SPELL_ROWS:[(u8,u16,u16,u16,u16,u16);5]=[({},512,0,2,3000,{}),({},516,0,2,3000,{}),({},520,0,2,5512,{}),({},524,0,2,3000,{}),({},528,0,2,3000,{}),];",
+            "pub static SPELL_ROWS:[(u16,u16,u16,u16,u16,u16);5]=[({},512,0,2,3000,{}),({},516,0,2,3000,{}),({},520,0,2,5512,{}),({},524,0,2,3000,{}),({},528,0,2,3000,{}),];",
             prepare,
             pitch_register(3000),
             prepare + 1,
@@ -5584,7 +5713,7 @@ mod tests {
         assert!(text.contains("pub static TERRAIN_BOX_SCENE:&[u8]=&[3,];"));
         assert!(text.contains("pub static TERRAIN_BOX_KIND:&[u8]=&[3,];"));
         let gate = EVENTS.iter().position(|e| e.name == "switch_gate_gate").unwrap();
-        assert!(text.contains(&format!("pub static SWITCH_SOUNDS:&[(u8,u8,u16,[i32;2])]=&[(8,{gate},45,[5,6]),];")));
+        assert!(text.contains(&format!("pub static SWITCH_SOUNDS:&[(u8,u16,u16,[i32;2])]=&[(8,{gate},45,[5,6]),];")));
     }
 
     #[test]
