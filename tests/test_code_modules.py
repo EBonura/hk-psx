@@ -301,13 +301,26 @@ class ResidentMaskTest(unittest.TestCase):
         names = cm.all_names()
         chunks = cm.package_chunks({0: [0, names.index('art_grub')]})
         data = [c for c in chunks if c[0] == 'data']
-        self.assertEqual([names[c[2][0]] for c in data], [*cm.CARRIED, *cm.ON_DEMAND])
-        self.assertEqual(chunks[-len(cm.ON_DEMAND):], data[-len(cm.ON_DEMAND):])
+        self.assertEqual([names[c[2][0]] for c in data], [*cm.CARRIED, *cm.ON_DEMAND, *cm.AFTER_ENTRY])
+        tail = len(cm.ON_DEMAND) + len(cm.AFTER_ENTRY)
+        self.assertEqual(chunks[-tail:], data[-tail:])
         for name in cm.ON_DEMAND:
             self.assertLess(names.index(name), len(cm.MODULES))
             self.assertNotIn(name, cm.CARRIED)
             self.assertNotIn(name, cm.OPTIONAL)
             self.assertFalse(any(names.index(name) in c[2] for c in chunks if c[0] == 'code'))
+
+    def test_after_entry_code_rides_its_own_chunk_not_the_rooms(self):
+        # A room that names the drips keeps them in its module set (the guest pins them there) but its code
+        # chunk does not carry them: the gate neither waits for them nor reads their bytes.
+        names = cm.all_names()
+        self.assertEqual(cm.AFTER_ENTRY, ('drip',))
+        drip, shop = names.index('drip'), names.index('shop')
+        chunks = cm.package_chunks({0: [shop, drip], 1: [drip]})
+        code = {c[1]: c[2] for c in chunks if c[0] == 'code'}
+        self.assertEqual(code, {0: [shop]}, 'a drips-only room has no code chunk')
+        self.assertEqual([c for c in chunks if drip in c[2]], [('data', None, [drip])])
+        self.assertIn('pub const AFTER_ENTRY:psx_math::Mask64=', cm.manifest_rust({'scenes': [0, 0]}, {0: [shop, drip], 1: [drip]}))
 
     def test_fsm3_masks_and_the_code_mask_fit_one_word(self):
         names = cm.all_names()

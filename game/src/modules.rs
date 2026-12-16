@@ -95,6 +95,9 @@ pub static mut HK_MODULE_TRAPS: u32 = 0;
 pub static mut HK_MODULE_POOL_FETCHES: u32 = 0;
 #[no_mangle]
 pub static mut HK_MODULE_ART_LATE: u32 = 0;
+/// Pool fetches planned for a room's after-entry code (`AFTER_ENTRY`), read once the Knight is in the room.
+#[no_mangle]
+pub static mut HK_MODULE_AFTER_ENTRY_FETCHES: u32 = 0;
 /// Gates that had to read their room's art themselves, and the last one's cost.
 #[no_mangle]
 pub static mut HK_MODULE_GATE_ART_READS: u32 = 0;
@@ -443,9 +446,22 @@ pub fn all_resident(scene: usize) -> bool {
 pub fn all_code_resident(scene: usize) -> bool {
     code_missing(scene).is_empty()
 }
-/// The code modules `scene` names that are not resident.
+/// The code modules `scene` names that are not resident, less the after-entry ones (`AFTER_ENTRY`): purely
+/// cosmetic code (the drips) that no gate waits for or reads. Each has a chunk of its own, which the pool fetch
+/// reads once the Knight is in the room (`pool_service`), so the room's code chunk does not carry it.
 fn code_missing(scene: usize) -> Mods {
-    scene_modules(scene).and(CODE_MASK).and_not(resident())
+    gate_code(scene).and_not(resident())
+}
+/// The code a gate admits for `scene`: its modules less the after-entry ones.
+fn gate_code(scene: usize) -> Mods {
+    scene_modules(scene).and(CODE_MASK).and_not(AFTER_ENTRY)
+}
+/// The first after-entry module `scene` names that is not resident, with the chunk that carries it.
+fn after_entry_missing(scene: usize) -> Option<(usize, usize)> {
+    let missing = scene_modules(scene).and(AFTER_ENTRY).and_not(resident());
+    (0..CODE_MODULES)
+        .find(|&m| missing.test(m))
+        .and_then(|m| boot_chunk(m).map(|c| (m, c)))
 }
 pub const fn code_chunk(scene: usize) -> Option<usize> {
     let c = SCENE_CODE[scene];
@@ -1059,7 +1075,7 @@ fn next_background(scene: usize, gen: u32, chunk: &[u32]) {
     unsafe {
         INSTALLING = (0, 0);
     }
-    let want = scene_modules(scene).and(CODE_MASK);
+    let want = gate_code(scene);
     let missing = code_missing(scene);
     let Some(m) = (0..CODE_MODULES).find(|&m| missing.test(m)) else {
         *bg() = Bg::Idle;
@@ -1123,11 +1139,11 @@ fn gate_begin_run(scene: usize) {
 /// The admission of `scene`: its modules resident and pinned. `chunk` stages
 /// the scene's code chunk when something is missing (the gate-time path).
 pub fn admit(scene: usize, chunk: impl FnOnce() -> Option<&'static [u8]>) -> bool {
-    // Code only: the room's art is read at the end of the gate (admit_art).
+    // Code only: the room's art is read at the end of the gate (admit_art), its after-entry code after the gate.
     unsafe {
         RETIRED = Mods::EMPTY;
     }
-    let want = scene_modules(scene).and(CODE_MASK);
+    let want = gate_code(scene);
     unsafe {
         CURRENT = scene;
         CLOCK += 1;
@@ -1374,7 +1390,8 @@ fn pf_idle() {
 /// the prefetch nor the gate needs its code chunk's sectors.
 pub fn code_coming(scene: usize) -> bool {
     let p = pf();
-    p.kind == Kind::Code && p.scene == scene && p.state != Pf::Idle
+    // The room's own code chunk, not an after-entry module's chunk planned for the same scene.
+    p.kind == Kind::Code && p.scene == scene && p.state != Pf::Idle && Some(p.chunk) == code_chunk(scene)
 }
 /// Plan a fetch of `scene`'s code if it is not resident (called with the
 /// prefetch's predicted room, before the prefetch is planned).
@@ -1478,11 +1495,18 @@ fn pool_service(budget: usize) {
         if unsafe { AT_GATE } {
             return;
         }
-        // After a gate, the room's own art; ahead of one, the next room's.
+        // After a gate, the room's own art, then its after-entry code; ahead of one, the next room's art.
         let current = unsafe { CURRENT };
         if current != usize::MAX && art_missing(current) {
             if let Some(c) = missing_art_chunk(current) {
                 plan(Kind::Art, current, c, false);
+            }
+        } else if let Some((_, c)) = (current != usize::MAX).then(|| after_entry_missing(current)).flatten() {
+            plan(Kind::Code, current, c, false);
+            if pf().state == Pf::Want {
+                unsafe {
+                    HK_MODULE_AFTER_ENTRY_FETCHES = HK_MODULE_AFTER_ENTRY_FETCHES.saturating_add(1);
+                }
             }
         } else if let Some(next) = crate::disc::predicted_scene().filter(|&n| n != current) {
             if art_missing(next)
