@@ -16,7 +16,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
             run = subprocess.run([str(binary)], capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-            self.assertIn('4 passed', run.stdout)
+            self.assertIn('6 passed', run.stdout)
 
 
 if __name__ == '__main__':

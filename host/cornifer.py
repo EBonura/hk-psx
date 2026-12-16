@@ -251,6 +251,8 @@ def cook():
              f'pub static INTRO_1:&[&[&str]]={rs_pages("CORNIFER_INTRO_1")};',
              f'pub static INTRO_2:&[&[&str]]={rs_pages("CORNIFER_INTRO_2")};',
              f'pub static ISELDA:&[&[&str]]={rs_pages("CORNIFER_ISELDA")};',
+             # Map Update Msg's `Set` (sharedassets7 FSM 663): the bench's map update banner (bench.rs).
+             f'pub const MAP_UPDATED:&str={_quote(_ascii(ui["MAP_UPDATED"]))};',
              f'pub const GET_MAP_1:&str={_quote(prompts["GET_MAP_1"])};',
              f'pub const GET_MAP_2:&str={_quote(prompts["GET_MAP_2"])};',
              f'pub const HOLD:&str={_quote(prompts["BUTTON_DESC_HOLD"])};']

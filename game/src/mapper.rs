@@ -455,7 +455,8 @@ mod live {
             // `Get Map` (a map after the first): Map Get Msg at once, held 4.25 s (sharedassets64 `Map Msg`).
             if let (Some(site), false) = (here, convo.step == Some(Step::FirstMap)) {
                 crate::hud_msg::show(
-                    crate::hud_msg::Msg { line: SITES[site].map_name, text_dx: MAP_TEXT_DX, hold: 255, small: false },
+                    crate::hud_msg::CORNER,
+                    crate::hud_msg::corner(SITES[site].map_name, MAP_TEXT_DX, 255, crate::hud_msg::LARGE),
                     0,
                 );
             }

@@ -183,7 +183,8 @@ impl Game {
         let death = (dying && !clip_over) || (!dying && !respawning && low);
         let wake = if respawning {
             crate::disc::manifest_index(world::scene_of(self.respawn.map_or(0, |r| r.3)))
-        } else if clip_over {
+        } else if clip_over || self.bench.drowsy() {
+            // A bench rest near `Resting`'s 10 s: `Sit Fall Asleep` is in the same pack.
             here
         } else {
             None
@@ -949,11 +950,11 @@ pub fn interact(
         && !game.nail.active
         && !game.focus.locks_control();
     // `Map Control`: the map button held opens the quick map when nothing else
-    // owns the Knight (`CanQuickMap`, not at a bench, no panel, no shop).
+    // owns the Knight (`CanQuickMap`, no panel, no shop), or from a bench's `Resting` (`Open Map`).
     game_map::tick(
         pad.bits(),
         can_inspect
-            && !game.bench.locks_control()
+            && (!game.bench.locks_control() || game.bench.resting())
             && !game.shop_screen.open
             && !dialogue::open()
             && !game.save_ui.modal(),
@@ -2041,8 +2042,16 @@ pub fn simulate(
                 !asking && pressed(button::UP),
                 leave,
                 turn,
+                game_map::open(),
             )
         };
+        // `Charm Equip Msg`'s `Up` ends on a direction or jump press; `Charm Msg Down` 1 s after the Knight gets up.
+        if bench_events.got_up {
+            crate::hud_msg::end_in(crate::hud_msg::CENTRE, 60);
+        }
+        if [button::UP, button::DOWN, button::LEFT, button::RIGHT, button::CROSS].iter().any(|&b| pressed(b)) {
+            crate::hud_msg::end_in(crate::hud_msg::CENTRE, 0);
+        }
         if bench_events.sat {
             game.vitals.restore_shell();
             scene_sfx::play(scene_sfx::BENCH_REST);
@@ -2068,8 +2077,20 @@ pub fn simulate(
             let stand = [game.bench.seat()[0], game.player.y];
             game.respawn = Some((r.scene, stand, game.player.facing, game.region_id));
             crate::player_data::store().put(crate::player_data::PORT_RESPAWN_ON_GROUND, false);
-            // The bench updates the map with the quill (`UpdateGameMap`).
-            game_map::update_game_map();
+            // The bench updates the map with the quill (`Update Map`: UpdateGameMap, then Map Update Msg if a room
+            // joined it; its `Set` always takes `Unseen`, the large board, for 3 s, and plays ui_map_update).
+            if game_map::update_game_map() {
+                crate::hud_msg::show(crate::hud_msg::CORNER, crate::hud_msg::corner(crate::mapper::MAP_UPDATED, 44, 180, crate::hud_msg::UPDATE), 0);
+                scene_sfx::voice_one(scene_sfx::UI_MAP_UPDATE);
+            }
+            // `Charm Prompt?`: once a charm is owned, the first rest raises `Charm Equip Msg` (CHARM_REMINDER, without
+            // its button info) at y 2.77 on the HUD; its 4.5 s `Up`. Centred: the prefab's x is off the 4:3 view.
+            let store = crate::player_data::store();
+            if crate::shop::charms_owned(charms::state()) > 0 && !store.flag(crate::player_data::CHARM_BENCH_MSG) {
+                store.put(crate::player_data::CHARM_BENCH_MSG, true);
+                let msg = crate::hud_msg::Msg { line: charms::BENCH_REMINDER, x: 160, y: 81 - 18, hold: 270, board: 0 };
+                crate::hud_msg::show(crate::hud_msg::CENTRE, msg, 0);
+            }
             // A title card that is up fades out quickly first (the source's fadeOutTimeFast,
             // which its Area Title Control runs when a conversation starts); the prompt follows.
             if title_card::up() {

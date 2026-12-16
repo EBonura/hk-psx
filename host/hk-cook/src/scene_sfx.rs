@@ -3504,6 +3504,17 @@ pub const EVENTS: &[Event] = &[
         &["all"],
         243,
         None,
+    ),    // Map Update Msg (sharedassets7 FSM 663) `Set`: AudioPlaySimple on its own AudioSource, ui_map_update, as a bench
+    // rest adds rooms to the quill's map. Spare in every scene: a bench is in many, and it sounds where there is room.
+    ev(
+        "ui_map_update",
+        "sharedassets7.assets",
+        111,
+        "ui_map_update",
+        5512,
+        &["all"],
+        244,
+        None,
     ),
 ];
 

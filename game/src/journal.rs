@@ -142,12 +142,13 @@ fn msg_show(full: bool) {
     store.put(seen, true);
     // `Init`: one NextFrameEvent, then `Full` or `Half` and `Seen` or `Unseen` straight into `Up`.
     crate::hud_msg::show(
-        crate::hud_msg::Msg {
-            line: if full { NOTIFICATION.1 } else { NOTIFICATION.0 },
-            text_dx: MSG_TEXT_DX[was],
-            hold: MSG_HOLD[was],
-            small: was == 1,
-        },
+        crate::hud_msg::CORNER,
+        crate::hud_msg::corner(
+            if full { NOTIFICATION.1 } else { NOTIFICATION.0 },
+            MSG_TEXT_DX[was],
+            MSG_HOLD[was],
+            if was == 1 { crate::hud_msg::SMALL } else { crate::hud_msg::LARGE },
+        ),
         1,
     );
     // `Full` / `Half`: AudioPlaySimple Hunter_Journal_Long / Hunter_Journal_Short.

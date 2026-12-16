@@ -2,8 +2,13 @@
 //! inside the trigger starts the rest, the Knight slides to the seat and sits
 //! (Sit, then Sit Idle), Rest Burst heals and sets the respawn marker and
 //! saves, any movement/jump/attack input gets off (Get Off, then Idle) and
-//! control returns half a second later. Map, charm prompt, sleep and tilting
-//! benches are not modelled; tween and waits are 60 Hz tick counts.
+//! control returns half a second later. While resting the quick map opens
+//! (`Open Map`, input waits out `Close Anim`'s 1 s after it closes) and after
+//! `Resting`'s 10 s `Wait` the Knight falls asleep once (`Fall Asleep`, the
+//! `Sleeping` bool) until he gets up. The charm reminder and the map update
+//! banner are raised by frame.rs at the rest. Tilting benches and the
+//! `Sit Map Open` / `Map Update` clips are not modelled; tween and waits are
+//! 60 Hz tick counts.
 use crate::{
     ability_art,
     world::{Bench, Region},
@@ -21,6 +26,14 @@ const GET_OFF_TICKS: u16 = GET_OFF_CLIP_TICKS + 6;
 /// bench takes no new rest until it ends.
 const REACTIVATE_TICKS: u16 = 30;
 const SEAT_SLIDE_TICKS: u16 = 12; // iTween 0.2 s
+#[cfg(test)]
+pub const SIT_FALL_ASLEEP_FOR_TESTS: usize = ability_art::SIT_FALL_ASLEEP;
+/// `Resting`'s `Wait 10` before `Fall Asleep`.
+const SLEEP_TICKS: u16 = 600;
+/// `Close Anim`'s `Wait 1` after the quick map closes, before `Resting` listens again.
+const MAP_CLOSE_TICKS: u16 = 60;
+/// The respawn clips' pack is carried this long before the Knight would fall asleep, so it is in by then.
+const SLEEP_FETCH_TICKS: u16 = 120;
 /// `Init Resting` after a death: `Sit Fall Asleep` for 1.2 s (73 frames from the state's entry to `Startle` on the
 /// original, which plays `Wake To Sit`).
 const ASLEEP_TICKS: u16 = 73;
@@ -62,6 +75,11 @@ pub struct State {
     seat: [i32; 2],
     clip_base: u16,
     start_x: i32,
+    /// The `Sitting` tick `Resting` (re)started at: input and the sleep wait count from here.
+    listen_from: u16,
+    /// The `Sitting` tick the Knight fell asleep at (0 awake), and `Sleeping` (he does not fall asleep twice).
+    asleep_at: u16,
+    slept: bool,
 }
 #[no_mangle]
 pub static mut HK_BENCH_RESTS: u32 = 0;
@@ -79,6 +97,8 @@ pub struct Events {
     pub rest: bool,
     /// `Start Rest` this tick, which plays `bench_rest`.
     pub sat: bool,
+    /// `Game Paused?` to `Charm Msg Down`: the Knight gets up this tick.
+    pub got_up: bool,
 }
 /// A tick count for the hint's every-eighth-tick bench search.
 static mut SCAN: u8 = 0;
@@ -90,6 +110,9 @@ impl State {
             seat: [0; 2],
             clip_base: 0,
             start_x: 0,
+            listen_from: RESTING_TICK,
+            asleep_at: 0,
+            slept: false,
         }
     }
     /// A death respawn is under way: the scene is loading or the Knight is waking (`Respawned` to `Rising`).
@@ -120,6 +143,15 @@ impl State {
     }
     pub fn seated(&self) -> bool {
         matches!(self.phase, Phase::Sitting(_))
+    }
+    /// `Resting` (or asleep in it): the quick map may open.
+    pub fn resting(&self) -> bool {
+        matches!(self.phase, Phase::Sitting(t) if t >= self.listen_from)
+    }
+    /// Seated long enough that the respawn clips' pack (`Sit Fall Asleep`) should be carried in.
+    pub fn drowsy(&self) -> bool {
+        matches!(self.phase, Phase::Sitting(t) if !self.slept && t + SLEEP_FETCH_TICKS >= self.listen_from + SLEEP_TICKS)
+            || (self.asleep_at != 0 && self.seated())
     }
     /// `PlayerData.atBench`: `Bench Control` sets it at `Start Rest` and in `Init Resting` (a
     /// respawn asleep on the bench) and clears it at `Wake?`, as the Knight gets off.
@@ -172,6 +204,11 @@ impl State {
     pub fn ability_animation(&self) -> Option<(usize, u32)> {
         match self.phase {
             Phase::Asleep(t) => Some((ability_art::SIT_FALL_ASLEEP, u32::from(t))),
+            // `Fall Asleep` on a bench he rests at: the clip plays once and holds its last frame.
+            Phase::Sitting(t) if self.asleep_at != 0 => Some((
+                ability_art::SIT_FALL_ASLEEP,
+                u32::from(t - self.asleep_at).min(ability_art::clip_ticks(ability_art::SIT_FALL_ASLEEP) - 1),
+            )),
             Phase::Waking(t) => Some((ability_art::WAKE_TO_SIT, u32::from(t))),
             Phase::Lying(t) => Some((ability_art::WAKE_GROUND_LIE, u32::from(t))),
             // Only once the lying art is in (it streams with the scene, `carry_streamed_art`); he stands until then.
@@ -203,6 +240,7 @@ impl State {
         up_pressed: bool,
         leave: bool,
         turn: i32,
+        map_open: bool,
     ) -> Events {
         let mut events = Events::default();
         unsafe {
@@ -242,6 +280,7 @@ impl State {
                     events.sat = true;
                     unsafe { crate::dialogue::BENCH_PROMPT = None };
                     self.phase = Phase::Sitting(0);
+                    (self.listen_from, self.asleep_at, self.slept) = (RESTING_TICK, 0, false);
                     self.seat = bench.seat;
                     self.clip_base = bench.clip_base;
                     self.start_x = player.x;
@@ -311,6 +350,7 @@ impl State {
                 // Seated and listening for input, as after the Rest Burst.
                 self.phase = if t + 1 >= ability_art::clip_ticks(ability_art::WAKE_TO_SIT) as u16 {
                     if self.at_bench {
+                        (self.listen_from, self.asleep_at, self.slept) = (RESTING_TICK, 0, false);
                         Phase::Sitting(RESTING_TICK + 1)
                     } else {
                         Phase::Idle
@@ -338,14 +378,29 @@ impl State {
                         HK_BENCH_RESTS = HK_BENCH_RESTS.saturating_add(1);
                     }
                 }
-                if t >= RESTING_TICK && leave {
+                if map_open {
+                    // `Open Map` to `Close Anim`: the map owns the buttons, the sleeping pose gives way to the
+                    // map, and `Resting` starts over 1 s after it closes.
+                    self.asleep_at = 0;
+                    self.listen_from = t.saturating_add(MAP_CLOSE_TICKS);
+                    self.phase = Phase::Sitting(t.saturating_add(1));
+                } else if t >= self.listen_from && leave {
                     // `Get Left` / `Get Right` set `Face Hero Right`, and `Facing?` turns the Knight that way before
                     // `Get Off`; `Get Up` (jump, attack, up, down) keeps the way he faces.
                     if turn != 0 {
                         player.facing = turn;
                     }
                     self.phase = Phase::GettingOff(0);
+                    self.asleep_at = 0;
+                    events.got_up = true;
                 } else {
+                    if !self.slept
+                        && t >= self.listen_from.saturating_add(SLEEP_TICKS)
+                        && ability_art::ready(ability_art::SIT_FALL_ASLEEP)
+                    {
+                        self.slept = true;
+                        self.asleep_at = t.max(1);
+                    }
                     self.phase = Phase::Sitting(t.saturating_add(1));
                 }
             }

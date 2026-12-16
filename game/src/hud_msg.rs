@@ -1,46 +1,71 @@
-//! The HUD's lower-left messages (the source's `Journal Update Msg`, `Map Get Msg` and `Map Update Msg`): one
-//! line of text over a soft backboard, faded up, held, then faded down. A new one replaces the one up (the map's
-//! `Init` sends DESTROY JOURNAL MSG; the journal's restarts itself), and `LEVEL LOADED` ends it.
+//! The HUD's messages. Slot `CORNER` is the source's lower-left message (`Journal Update Msg`, `Map Get Msg`,
+//! `Map Update Msg`): one line over a soft backboard, faded up, held, then faded down. A new one replaces the one
+//! up (the map's `Init` sends DESTROY JOURNAL MSG; the journal's restarts itself). Slot `CENTRE` is the bench's
+//! `Charm Equip Msg` (Bench Control `Charm Prompt?`), its lines with no board, which can stand beside a corner
+//! message as the two prefabs do. `LEVEL LOADED` ends both.
 //!
-//! Each prefab's `Init` sets its position to (-11.91, -6.22) under the HUD camera, 3.58 units in from the left of
-//! the 16:9 view. The port's 4:3 view would cut that off, so the message keeps that distance from the view's left
+//! The corner prefabs' `Init` puts them at (-11.91, -6.22) under the HUD camera, 3.58 units in from the left of the
+//! 16:9 view. The port's 4:3 view would cut that off, so the message keeps that distance from the view's left
 //! edge, at the HUD's 14 px a unit. The text and backboards fade up over their `Up Time` 0.3 s and down over their
-//! `Down Time` 0.2 s; the message ends 1 s after `Down`. The animations beside the text (the journal's book, the
-//! map's quill) and the prefabs' icons are not drawn; the font is drawn at one size.
+//! `Down Time` 0.2 s; a corner message ends 1 s after `Down`. The animations beside the text (the journal's book,
+//! the map's quill) and the prefabs' icons are not drawn; the font is drawn at one size.
 
-/// The prefab's root on screen.
-const AT: (i16, i16) = (50, 207);
-/// Backboard Large (pop_up_backboard, 2 x 0.88 units, x5.99 x4.15, alpha 0.703, 2.82 right and 0.12 down) and
-/// Backboard Small (pop_up_backboard_circ, 1.05 x 1 units, x3.62 at the root, the message at 0.8 once seen):
-/// left, right, top, height.
-const LARGE: (i16, i16, i16, i16) = (6, 174, 184, 51);
-const SMALL: (i16, i16, i16, i16) = (29, 71, 187, 41);
+/// The corner prefab's root on screen.
+pub const AT: (i16, i16) = (50, 207);
+/// Backboard Large (pop_up_backboard, 2 x 0.88 units, x5.99 x4.15, alpha 0.703, 2.82 right and 0.12 down), Backboard
+/// Small (pop_up_backboard_circ, 1.05 x 1 units, x3.62 at the root, the message at 0.8 once seen) and Map Update
+/// Msg's Backboard Large under its 0.7 root: left, right, top, height.
+const BOARDS: [(i16, i16, i16, i16); 3] = [(6, 174, 184, 51), (29, 71, 187, 41), (19, 137, 191, 36)];
+pub const LARGE: u8 = 1;
+pub const SMALL: u8 = 2;
+pub const UPDATE: u8 = 3;
 const BOARD_LEVEL: u16 = 90;
 const UP: u16 = 18;
 const DOWN: u16 = 12;
 const END: u16 = 60;
+pub const CORNER: usize = 0;
+pub const CENTRE: usize = 1;
 
 #[derive(Clone, Copy)]
 pub struct Msg {
+    /// Lines split by `\n`, each centred on `x`.
     pub line: &'static str,
-    /// The text's centre right of the root, px (its `Text` anchored x times 14, times 0.8 once seen).
-    pub text_dx: i16,
+    /// The text's centre and its first line's top, px.
+    pub x: i16,
+    pub y: i16,
     /// Ticks from the start of `Up` to `Down`.
     pub hold: u16,
-    pub small: bool,
+    /// LARGE, SMALL, UPDATE, or 0 for none.
+    pub board: u8,
 }
-/// The message up, and ticks since its `Up` began (it starts below zero for a message whose `Init` waits a frame).
-static mut MSG: Option<(Msg, i16)> = None;
+/// Each slot's message, and ticks since its `Up` began (it starts below zero for a message whose `Init` waits a
+/// frame).
+static mut MSG: [Option<(Msg, i16)>; 2] = [None, None];
 
-/// Raise `msg`, `delay` ticks before its `Up` (1 for an `Init` that waits a NextFrameEvent).
-pub fn show(msg: Msg, delay: i16) {
-    unsafe { MSG = Some((msg, -delay)) };
+/// A corner message `dx` right of the root, at the root's text line.
+pub const fn corner(line: &'static str, dx: i16, hold: u16, board: u8) -> Msg {
+    Msg { line, x: AT.0 + dx, y: AT.1 - 7, hold, board }
+}
+/// Raise `msg` in `slot`, `delay` ticks before its `Up` (1 for an `Init` that waits a NextFrameEvent).
+pub fn show(slot: usize, msg: Msg, delay: i16) {
+    unsafe { MSG[slot] = Some((msg, -delay)) };
+}
+/// Start `slot`'s `Down` within `ticks`, unless it is due sooner (`Bench Down`'s 1 s, or at once).
+pub fn end_in(slot: usize, ticks: u16) {
+    unsafe {
+        if let Some((m, age)) = &mut (*(&raw mut MSG))[slot] {
+            let at = (*age).max(0) as u16 + ticks;
+            if at < m.hold {
+                m.hold = at;
+            }
+        }
+    }
 }
 /// One simulation tick; `scene_changed` is `LEVEL LOADED`.
 pub fn tick(scene_changed: bool) {
-    unsafe {
-        if let Some((m, age)) = MSG {
-            MSG = (!scene_changed && age < (m.hold + END) as i16).then_some((m, age + 1));
+    for slot in unsafe { &mut *(&raw mut MSG) } {
+        if let Some((m, age)) = *slot {
+            *slot = (!scene_changed && age < (m.hold + END) as i16).then_some((m, age + 1));
         }
     }
 }
@@ -55,32 +80,41 @@ pub const fn gain(age: i16, hold: u16) -> u8 {
         (if down >= DOWN { 0 } else { (DOWN - down) * 128 / DOWN }) as u8
     }
 }
-/// Whether a message is up, for tests and routes.
-pub fn up() -> Option<&'static str> {
-    unsafe { MSG.map(|(m, _)| m.line) }
+/// The message up in `slot`, for tests and routes.
+pub fn up(slot: usize) -> Option<&'static str> {
+    unsafe { (*(&raw const MSG))[slot].map(|(m, _)| m.line) }
 }
-/// The message for this frame, after the rest of the panel.
+/// The messages for this frame, after the rest of the panel.
 #[cfg(not(test))]
 #[inline(never)]
 pub fn prepare(paused: bool) {
-    let Some((m, age)) = (unsafe { MSG }) else {
-        return;
-    };
-    let g = gain(age, m.hold);
-    if paused || g == 0 {
+    if paused {
         return;
     }
-    let b = if m.small { SMALL } else { LARGE };
-    crate::dialogue::hud_shade(b.0, b.1, b.2, b.3, (BOARD_LEVEL * u16::from(g) / 128) as u8);
-    let x = AT.0 + m.text_dx - crate::dialogue::width(m.line) / 2;
-    crate::dialogue::hud_text(x, AT.1 - 7, m.line, g);
+    for &(m, age) in unsafe { &*(&raw const MSG) }.iter().flatten() {
+        let g = gain(age, m.hold);
+        if g == 0 {
+            continue;
+        }
+        if let Some(b) = BOARDS.get(usize::from(m.board).wrapping_sub(1)) {
+            crate::dialogue::hud_shade(b.0, b.1, b.2, b.3, (BOARD_LEVEL * u16::from(g) / 128) as u8);
+        }
+        let mut y = m.y;
+        for line in m.line.split('\n') {
+            crate::dialogue::hud_text(m.x - crate::dialogue::width(line) / 2, y, line, g);
+            y += 12;
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn slot(s: usize) -> (Msg, i16) {
+        unsafe { (*(&raw const MSG))[s].unwrap() }
+    }
     #[test]
-    fn a_message_fades_up_holds_fades_down_and_ends() {
+    fn messages_fade_up_hold_fade_down_end_and_end_early() {
         let hold = 255;
         assert_eq!(gain(-1, hold), 0);
         assert_eq!(gain(0, hold), 0);
@@ -88,15 +122,30 @@ mod tests {
         assert_eq!(gain(hold as i16 - 1, hold), 128);
         assert!(gain(hold as i16 + 6, hold) < 128);
         assert_eq!(gain((hold + DOWN) as i16, hold), 0);
-        show(Msg { line: "x", text_dx: 0, hold, small: false }, 1);
+        show(CORNER, corner("x", 0, hold, LARGE), 1);
         let mut ticks = 0;
-        while up().is_some() {
+        while up(CORNER).is_some() {
             tick(false);
             ticks += 1;
         }
         assert_eq!(ticks, 1 + hold + END + 1);
-        show(Msg { line: "y", text_dx: 0, hold, small: true }, 0);
+        show(CORNER, corner("y", 0, hold, SMALL), 0);
+        show(CENTRE, corner("z", 0, 270, 0), 0);
         tick(true);
-        assert!(up().is_none(), "LEVEL LOADED ends it");
+        assert!(up(CORNER).is_none() && up(CENTRE).is_none(), "LEVEL LOADED ends both");
+        // One test: the slots are statics, and a parallel test would race this one for them.
+        // The bench reminder goes down 1 s after the Knight gets up, or at once on a press.
+        show(CENTRE, corner("r", 0, 270, 0), 0);
+        for _ in 0..30 {
+            tick(false);
+        }
+        end_in(CENTRE, 60);
+        assert_eq!(slot(CENTRE).0.hold, 90);
+        // An end due later does not push it back; an earlier one brings it forward.
+        show(CENTRE, corner("r", 0, 270, 0), 0);
+        end_in(CENTRE, 0);
+        assert_eq!(slot(CENTRE).0.hold, 0);
+        end_in(CENTRE, 60);
+        assert_eq!(slot(CENTRE).0.hold, 0);
     }
 }
