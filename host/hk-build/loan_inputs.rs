@@ -442,7 +442,7 @@ fn main() -> Result<()> {
         loan_guest::check_linked(&names, code, &history.sizes, &modules, count)?;
         let plan = loan_layout::plan(&rows)?;
         let expected: Vec<u8> = plan.iter().flatten().copied().collect();
-        let (remaining, addresses) = loan_guest::verify(
+        let (remaining, addresses, arenas) = loan_guest::verify(
             &linked,
             &fs::read(exe)?,
             base.try_into()?,
@@ -462,7 +462,7 @@ fn main() -> Result<()> {
                 return Err("HK_FX_FIT or HK_FX_PACK_SECTORS size differs from the transport".into());
             }
             let fit: Vec<u32> = fit.chunks_exact(4).map(|w| u32::from_le_bytes(w.try_into().expect("word"))).collect();
-            return history.emit(&config, &plan, addresses, cap, &fit, &sectors);
+            return history.emit(&config, scenes.len(), &plan, addresses, arenas, cap, &fit, &sectors);
         }
     }
     eprintln!("{} scenes, coverage arena {cap} bytes", scenes.len());

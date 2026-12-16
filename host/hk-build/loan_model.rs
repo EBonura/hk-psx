@@ -50,7 +50,7 @@ mod disc {
     pub fn suffix(i: usize, coverage: bool) -> (usize, usize) {
         let t = coverage as usize;
         let start = BASE[t] + END[i][t];
-        (start, BASE[t] + [423936, 45240][t])
+        (start, BASE[t] + ARENA_BYTES[t])
     }
 }
 #[derive(Clone, Copy)]
@@ -335,7 +335,7 @@ fn main() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 33_792);
+    assert_eq!(checked, GRANT_STATES);
     println!("{} grant states including in-scene swaps", checked);
     for mask in [219, 0] {
         for i in 0..ROOM_COUNT {
@@ -362,7 +362,8 @@ fn main() {
         }
     }
     println!(
-        "2x87x86 warm scenarios, {} failed",
+        "2x{ROOM_COUNT}x{} warm scenarios, {} failed",
+        ROOM_COUNT - 1,
         fail.iter().sum::<u32>()
     );
     assert!(fail.iter().all(|&n| n == 0));

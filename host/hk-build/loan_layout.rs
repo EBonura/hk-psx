@@ -10,7 +10,6 @@ const POOL: usize = 54;
 /// `limit`, pool - 0x1000), checked here per room instead of as a flat sum.
 pub(crate) const RESERVE: usize = 4096;
 pub(crate) const SCENE: usize = 423936;
-const COVERAGE: usize = 45240;
 const SHADE: usize = 0;
 const DEATH: usize = 1;
 const WAKE: usize = 2;
@@ -31,12 +30,8 @@ pub struct Room {
 }
 
 impl Room {
-    /// Plan an isolated room with the original compact trial's coverage capacity.
-    pub fn plan(&self) -> Option<[u8; 11]> {
-        self.plan_with_coverage(COVERAGE)
-    }
-
-    fn plan_with_coverage(&self, coverage: usize) -> Option<[u8; 11]> {
+    /// Plan a room against the coverage arena its scene list establishes (`plan`'s `banks` header).
+    pub fn plan(&self, coverage: usize) -> Option<[u8; 11]> {
         if [self.cold_end, self.scene_used, self.coverage_used]
             .iter()
             .any(|n| n % 4 != 0)
@@ -248,15 +243,17 @@ pub(crate) fn plan(input: &str) -> Result<Vec<[u8; 11]>, String> {
     let mut lines = input.lines().peekable();
     // The cook reserves exactly the largest aligned coverage bank. A complete
     // report can establish that capacity, but a single hand-entered row cannot.
-    let header = lines.peek().and_then(|line| line.strip_prefix("banks "));
-    let (count, coverage) = if let Some(header) = header {
-        lines.next();
+    // The room count and the coverage capacity come only from that report's header: a row without one has no
+    // arena to be planned against.
+    let header = lines
+        .next()
+        .and_then(|line| line.strip_prefix("banks "))
+        .ok_or("missing bank header: the room count and coverage come from the cooked scene list")?;
+    let (count, coverage) = {
         let (n, bytes) = header.split_once(' ').ok_or("invalid bank header")?;
         let n: usize = n.parse().map_err(|_| "invalid bank count")?;
-        let bytes = bytes.parse().map_err(|_| "invalid coverage capacity")?;
-        (Some(n), bytes)
-    } else {
-        (None, COVERAGE)
+        let bytes: usize = bytes.parse().map_err(|_| "invalid coverage capacity")?;
+        (n, bytes)
     };
     let rooms = lines
         .enumerate()
@@ -265,17 +262,15 @@ pub(crate) fn plan(input: &str) -> Result<Vec<[u8; 11]>, String> {
     if rooms.is_empty() {
         return Err("empty scene list".into());
     }
-    if let Some(count) = count {
-        // Keep the same hard ceiling as hk-cook's scene_certificates.
-        if coverage > 83_700
-            || rooms.len() != count
-            || rooms.iter().map(|r| r.coverage_used).max() != Some(coverage)
-        {
-            return Err("bank count or coverage capacity mismatch".into());
-        }
+    // Keep the same hard ceiling as hk-cook's scene_certificates.
+    if coverage > 83_700
+        || rooms.len() != count
+        || rooms.iter().map(|r| r.coverage_used).max() != Some(coverage)
+    {
+        return Err("bank count or coverage capacity mismatch".into());
     }
     // Every unplaced scene is named in the one refusal, so a run shows the whole list.
-    let rows: Vec<_> = rooms.iter().map(|room| room.plan_with_coverage(coverage)).collect();
+    let rows: Vec<_> = rooms.iter().map(|room| room.plan(coverage)).collect();
     let unplaced: Vec<String> = rows
         .iter()
         .enumerate()
@@ -298,8 +293,10 @@ fn main() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The compact trial's coverage arena, which these rows were measured against.
+    const COVERAGE: usize = 45240;
     fn plan_line(line: &str) -> Option<[u8; 11]> {
-        parse_room(line)?.plan()
+        parse_room(line)?.plan(COVERAGE)
     }
 
     #[test]
@@ -310,12 +307,17 @@ mod tests {
         // packs out of the pool into the scene suffix.
         assert_eq!(compact[0][10], 35);
         assert!(usize::from(compact[0][9]) * SECTOR >= parse_room(row).unwrap().cold_end + RESERVE);
+        // A room the header counts but the list misses, one row the header does not count, a coverage figure
+        // that is not the list's own largest bank, and a row with no header at all.
         assert!(plan(&format!("banks 2 45240\n{row}")).is_err());
         let big = row.replace("351404", "423936");
         assert_eq!(
             plan(&format!("banks 3 45240\n{big}\n{row}\n{big}")).expect_err("two unplaced"),
             "scene 0: no safe placement; scene 2: no safe placement"
         );
+        assert!(plan(&format!("banks 1 45240\n{row}\n{row}")).is_err());
+        assert!(plan(&format!("banks 1 45264\n{row}")).is_err());
+        assert!(plan(row).is_err());
         assert!(plan(&format!("banks 1 59724\n{row}")).is_err());
         let old = row.replace("351404 45240", "401080 59724");
         assert_eq!(
@@ -361,9 +363,9 @@ mod tests {
             retired: Some(30),
             sectors: [15, 3, 3, 12, 6, 11, 6, 4, 7],
         };
-        assert!(room.plan().is_some());
+        assert!(room.plan(COVERAGE).is_some());
         room.cold_end += 4;
-        assert!(room.plan().is_none());
+        assert!(room.plan(COVERAGE).is_none());
     }
 
     #[test]
@@ -378,7 +380,7 @@ mod tests {
             retired: Some(30),
             sectors: [15, 3, 3, 12, 6, 11, 6, 4, 7],
         };
-        let row = room.plan().expect("room with slack");
+        let row = room.plan(COVERAGE).expect("room with slack");
         assert!(room.keeps_reserve(&row));
         assert!(usize::from(row[9]) * SECTOR >= room.cold_end + RESERVE);
         let mut tight = row;
@@ -410,7 +412,7 @@ mod tests {
         // Spell and late art may be left out by budget, the owned packs never: a zero
         // budget still places all four.
         let poor = Room { budgets: [0, 0], retired: None, ..parse_room(&line).unwrap() };
-        let row = poor.plan().expect("owned packs still fit");
+        let row = poor.plan(COVERAGE).expect("owned packs still fit");
         assert!(places_owned(&row) && row[SPELL] == ABSENT && row[LATE] == ABSENT);
     }
 }

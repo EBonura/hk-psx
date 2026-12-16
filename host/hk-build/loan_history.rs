@@ -26,22 +26,62 @@ impl Inputs {
         self.art.push(art);
     }
 
+    /// The room count every source must agree on, and the arenas every room must fit. `scenes` is the cooked scene
+    /// list the proof hashes (packed-scenes.json, its metadata and coverage certificates, one row each); `plan` is
+    /// the placement planned from those rows and linked into the guest's HK_ROOM_LOANS, which `verify` has compared
+    /// byte for byte; `arenas` are the linked guest's scene and coverage buffer sizes; `capacity` is the cooked
+    /// coverage arena. A room missing from the history, an extra row in the table, or an arena figure that
+    /// disagrees refuses the model rather than resizing it.
+    pub fn room_count(
+        &self,
+        scenes: usize,
+        plan: &[[u8; 11]],
+        arenas: [u32; 2],
+        capacity: usize,
+        fit: usize,
+    ) -> Result<usize> {
+        let rooms = scenes;
+        if rooms == 0
+            || plan.len() != rooms
+            || self.ends.len() != rooms
+            || self.art.len() != rooms
+            || fit != rooms
+        {
+            return Err("room counts differ between the scene data, the loan table and the history".into());
+        }
+        if arenas[1] as usize != capacity || capacity == 0 || arenas[0] == 0 {
+            return Err("the linked coverage buffer differs from the cooked coverage arena".into());
+        }
+        if let Some(i) = self
+            .ends
+            .iter()
+            .position(|e| e[0] > arenas[0] as usize || e[1] > arenas[1] as usize)
+        {
+            return Err(format!("scene {i}: its banks pass the linked arenas").into());
+        }
+        Ok(rooms)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn emit(
         &self,
         config: &Value,
+        scenes: usize,
         plan: &[[u8; 11]],
         addresses: [u32; 2],
+        arenas: [u32; 2],
         capacity: usize,
         fit: &[u32],
         fit_sectors: &[u8],
     ) -> Result<()> {
-        let rooms = plan.len();
+        let rooms = self.room_count(scenes, plan, arenas, capacity, fit.len())?;
         // The module and room counts come from the transport (host/code_modules.py numbers code modules first, then
-        // room art, then the nine carried packs); the generated model's arrays are sized from them.
+        // room art, then the nine carried packs) and the cooked scene list; the generated model's arrays are sized
+        // from them.
         let count = self.sizes.len();
         let code_count = number(&config["code_count"])?;
         let packs = super::pack_start(config, code_count)?;
-        if rooms != 87 || count > 64 || capacity != 45240 {
+        if count > 64 {
             return Err("unsupported warm model layout".into());
         }
         let mut code = vec![Vec::new(); rooms];
@@ -120,24 +160,29 @@ impl Inputs {
         if fit.len() != rooms || fit_sectors.len() != 6 {
             return Err("grant tables differ from the room count".into());
         }
+        // Every room replays 2 Shade states x 64 wants x 3 clips, and a room carrying a module retired after its boss
+        // replays them again retired (loan_model.rs modes()). The model asserts it checked exactly this many.
+        let boss_rooms = code.iter().filter(|row| row.iter().any(|&m| m < 64 && retire >> m & 1 != 0)).count();
+        let grant_states = 2 * 64 * 3 * (rooms + boss_rooms);
         println!("#![allow(unused)]");
-        println!("const MODULE_COUNT:usize={count};const ART_SHADE:usize={packs};const CODE_MODULES:usize={code_count};const ROOM_COUNT:usize=87;");
+        println!("const MODULE_COUNT:usize={count};const ART_SHADE:usize={packs};const CODE_MODULES:usize={code_count};const ROOM_COUNT:usize={rooms};const GRANT_STATES:usize={grant_states};");
         println!("const POOL_BYTES:usize=54*2048;fn pool()->usize{{0x801d6f00}}");
+        println!("const ARENA_BYTES:[usize;2]={arenas:?};");
         println!("const MODULE_CHUNK:[usize;{count}]={indices:?};const SIZES:[u32;{count}]={:?};const RES:[u32;{count}]={reserve:?};",self.sizes);
-        println!("const BASE:[usize;2]={addresses:?};const END:[[usize;2];87]={:?};const CHUNKS:&[(usize,usize,usize)]=&{:?};",self.ends,self.chunks);
+        println!("const BASE:[usize;2]={addresses:?};const END:[[usize;2];{rooms}]={:?};const CHUNKS:&[(usize,usize,usize)]=&{:?};",self.ends,self.chunks);
         println!(
-            "const ART:[u32;87]={:?};const HK_ROOM_LOANS:[[u8;11];87]={plan:?};",
+            "const ART:[u32;{rooms}]={:?};const HK_ROOM_LOANS:[[u8;11];{rooms}]={plan:?};",
             self.art
         );
         println!("const ART_DEATH:usize=ART_SHADE+1;const ART_WAKE:usize=ART_SHADE+2;const ART_FX:usize=ART_SHADE+3;const ART_FX_SPELL:usize=ART_SHADE+4;const ART_SPELL:usize=ART_SHADE+5;const ART_THORNS:usize=ART_SHADE+6;const ART_WOMB:usize=ART_SHADE+7;const ART_LATE:usize=ART_SHADE+8;");
-        println!("static mut HK_FX_FIT:[u32;87]={fit:?};static mut HK_FX_PACK_SECTORS:[u8;6]={fit_sectors:?};");
+        println!("static mut HK_FX_FIT:[u32;{rooms}]={fit:?};static mut HK_FX_PACK_SECTORS:[u8;6]={fit_sectors:?};");
         println!("const RETIRE_AFTER_BOSS:Mods=Mods({retire});static mut CURRENT:usize=usize::MAX;static mut RETIRED:Mods=Mods::EMPTY;");
         println!("{carried}\n{fx_fit}\n{carry}\n{wanted}");
         for (name, rows, ty) in [
             ("CODE_MODS", &code, "usize"),
             ("ART_MODS", &art, "usize"),
         ] {
-            println!("const {name}:[&[{ty}];87]=[");
+            println!("const {name}:[&[{ty}];{rooms}]=[");
             for row in rows {
                 println!("&{row:?},")
             }
@@ -146,5 +191,48 @@ impl Inputs {
         println!("{reservation}\n{window}\n{allocation}\nstatic mut OPEN_SCENE:{lease}");
         println!("{}", include_str!("loan_model.rs"));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn history(rooms: usize) -> Inputs {
+        let mut h = Inputs::new(4);
+        for _ in 0..rooms {
+            h.room([400_000, 45_000], 2048);
+        }
+        h
+    }
+    const ARENAS: [u32; 2] = [423_936, 45_264];
+
+    #[test]
+    fn every_source_agrees_on_the_room_count() {
+        let plan = vec![[255u8; 11]; 3];
+        assert_eq!(history(3).room_count(3, &plan, ARENAS, 45_264, 3).unwrap(), 3);
+        // A room missing from the history.
+        assert!(history(2).room_count(3, &plan, ARENAS, 45_264, 3).is_err());
+        // One extra room in the linked table.
+        assert!(history(3).room_count(3, &vec![[255u8; 11]; 4], ARENAS, 45_264, 3).is_err());
+        // The scene data and the grant table each disagreeing.
+        assert!(history(3).room_count(4, &plan, ARENAS, 45_264, 3).is_err());
+        assert!(history(3).room_count(3, &plan, ARENAS, 45_264, 2).is_err());
+        assert!(history(0).room_count(0, &[], ARENAS, 45_264, 0).is_err());
+    }
+
+    #[test]
+    fn the_coverage_figure_and_every_room_match_the_linked_arenas() {
+        let plan = vec![[255u8; 11]; 3];
+        // A cooked coverage arena other than the linked buffer.
+        assert!(history(3).room_count(3, &plan, ARENAS, 45_240, 3).is_err());
+        assert!(history(3).room_count(3, &plan, [423_936, 45_240], 45_264, 3).is_err());
+        // A room whose coverage or scene bank passes its arena.
+        let mut over = history(3);
+        over.ends[1] = [400_000, 45_268];
+        assert!(over.room_count(3, &plan, ARENAS, 45_264, 3).is_err());
+        let mut scene = history(3);
+        scene.ends[2] = [423_940, 45_000];
+        assert!(scene.room_count(3, &plan, ARENAS, 45_264, 3).is_err());
     }
 }

@@ -34,7 +34,7 @@ pub(super) fn verify(
     pool: u32,
     capacity: u32,
     expected: &[u8],
-) -> Result<(u32, [u32; 2])> {
+) -> Result<(u32, [u32; 2], [u32; 2])> {
     let elf = Elf::parse(linked)?;
     let symbols = elf.symbols()?;
     let start = unique(&symbols, "__heap_start")?.address;
@@ -61,6 +61,7 @@ pub(super) fn verify(
             .is_none_or(|n| n > start)
         || table.bytes as usize != expected.len()
         || expected.is_empty()
+        || expected.len() % 11 != 0
         || table.address < 0x80010000
         || table
             .address
@@ -85,7 +86,9 @@ pub(super) fn verify(
         return Err("linked room loan table mismatch".into());
     }
     runtime_matches(exe, table.address, expected)?;
-    Ok((end - start, [scene.address, cover.address]))
+    // The arenas' addresses and sizes as the guest links them: the warm model's suffix ends come from these, never
+    // from a setting.
+    Ok((end - start, [scene.address, cover.address], [scene.bytes, cover.bytes]))
 }
 
 /// The bytes the runtime EXE loads at the linked symbol `name`: what the guest reads there at run time
