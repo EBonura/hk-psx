@@ -1439,6 +1439,8 @@ fn main() {
             .expect("admitted world metadata covers the selected region");
         assert!(ambience::set_scene(r.scene as u8));
         music::enter_scene(r.scene);
+        // Blood drops still in the air index the old view's edges.
+        hit_fx::view_entered();
         // The view's cooked NPC, read once: the bank record cannot change while
         // this region is resident, and the tick and the draw both want it.
         // One per view, which host/regions.py refuses to exceed.
