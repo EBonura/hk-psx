@@ -170,6 +170,10 @@ pub enum NailDirection {
     Up,
     Down,
 }
+// StalactiteControl.Fall moves down by startFallOffset (0.1 in all 23
+// placements) before the coroutine waits, including a nail's Fall(0).
+const START_FALL_OFFSET: i32 = (ONE + 5) / 10;
+
 impl StalactiteState {
     /// The tip and the Embedded child both turn with the parent's local axis.
     fn axis_offset(&self, dy: i32) -> [i32; 2] {
@@ -724,6 +728,7 @@ impl World {
                     if overlap(spec.trigger, body)
                         && !segment_hits_terrain(spec.position, centre, count, &edge)
                     {
+                        s.y -= START_FALL_OFFSET;
                         s.phase = Fall::Triggered(STALACTITE_DELAY_TICKS);
                         out.fell += 1;
                     }
@@ -813,6 +818,10 @@ impl World {
                 || !polygon_hits_box(polygon, hurt)
             {
                 continue;
+            }
+            // OnTriggerEnter2D calls Fall(0) whenever fallen is still false.
+            if s.phase != Fall::Falling {
+                s.y -= START_FALL_OFFSET;
             }
             s.struck = true;
             out.impact = Some(hurt);
@@ -1249,6 +1258,32 @@ mod tests {
         assert!(left == GOAM_CLEAR || left <= u32::from(GOAM_DOWN_TICKS));
     }
     #[test]
+    fn fall_moves_down_before_the_wait_and_only_another_fall_can_repeat_it() {
+        let Some(&spec) = STALACTITES.first() else { return };
+        let mut world = World::new();
+        world.enter_scene(spec.scene as usize, |_| false);
+        let x = spec.position[0];
+        let y0 = spec.trigger[1] + ONE;
+        let trigger = [x - ONE / 4, y0, x + ONE / 4, y0 + ONE];
+        let where_ = [x, y0];
+        let y = |w: &World| w.stalactites[0].unwrap().y;
+        assert_eq!(world.tick(trigger, where_, 0, |_| [0; 4]).fell, 1);
+        assert_eq!(y(&world), spec.position[1] - 6554, "Fall applies startFallOffset before its yield");
+        assert_eq!(world.tick(trigger, where_, 0, |_| [0; 4]).fell, 0);
+        assert_eq!(y(&world), spec.position[1] - 6554);
+        let b = offset(spec.hurt, spec.position);
+        let poly = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]]];
+        // A nail during the delay starts Fall(0) while fallen is still false.
+        assert_eq!(world.strike(&poly, FAR, NailDirection::Down, |_| {}).batted, 1);
+        assert_eq!(y(&world), spec.position[1] - 2 * 6554);
+        world.enter_scene(usize::MAX, |_| false);
+        world.enter_scene(spec.scene as usize, |_| false);
+        world.stalactites[0].as_mut().unwrap().phase = Fall::Falling;
+        assert_eq!(world.strike(&poly, FAR, NailDirection::Down, |_| {}).batted, 1);
+        assert_eq!(y(&world), spec.position[1], "a falling spike skips Fall(0)");
+    }
+
+    #[test]
     fn diagonal_stalactites_keep_the_embedded_child_on_the_turned_axis() {
         let Some(&spec) = STALACTITES.first() else { return };
         for direction in [-1, 1] {
@@ -1424,7 +1459,7 @@ mod tests {
         assert_eq!((hit.broken, hit.batted, hit.impact), (1, 0, Some(box_)));
         assert_eq!(
             hit.shattered.map(|(slot, _, at)| (slot, at)),
-            Some((0, spec.position))
+            Some((0, [spec.position[0], spec.position[1] - 6554]))
         );
         assert_eq!(w.fall(0), Fall::Broken);
         assert!(ROCK_TICKS > 0);
