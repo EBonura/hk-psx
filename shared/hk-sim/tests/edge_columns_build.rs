@@ -123,3 +123,90 @@ fn build_matches_the_reference_on_soups_with_rejected_and_point_edges() {
         same(&edges);
     }
 }
+
+/// The actor terrain copies (`enemies::ActorEdges`) under `edge_slot` and under the round-robin it replaced, side by
+/// side on the same requests: every request must get a copy equal to a fresh fill of its key (so equal between the
+/// two), whatever the order. The requests are the enemy pass's: per tick the advancing actors' views in slot order,
+/// keyed (target view, active view, edge epoch). They include Crossroads_07's five views a tick, a view change
+/// (another active view), epoch moves (a break, an exclusion) and actors coming into and leaving range.
+#[test]
+fn edge_slot_copies_equal_fresh_fills_and_refill_less_than_round_robin() {
+    use hk_sim::runner_senses::edge_slot;
+    type Key = (usize, usize, u32);
+    const SLOTS: usize = 4;
+    // The copy a key gets: any value that differs per key and per epoch stands for the edges.
+    let fill = |k: Key| -> u64 { (k.0 as u64) << 40 ^ (k.1 as u64) << 20 ^ k.2 as u64 ^ 0x5555 };
+    struct Cache {
+        keys: [Key; SLOTS],
+        copies: [u64; SLOTS],
+        used: [u8; SLOTS],
+        last: u8,
+        next: usize,
+        fills: usize,
+    }
+    let new = || Cache { keys: [(usize::MAX, 0, 0); SLOTS], copies: [0; SLOTS], used: [0; SLOTS], last: 0, next: 0, fills: 0 };
+    let (mut slots, mut robin) = (new(), new());
+    let mut seed = 0x1234_5677u32;
+    let mut next = |n: u32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed % n
+    };
+    let (mut active, mut epoch) = (1usize, 0u32);
+    let mut views: Vec<usize> = vec![1, 2, 3, 4, 5];
+    let mut steady = (0, 0, 0);
+    let mut before = (0usize, 0u32);
+    for tick in 0..20_000u32 {
+        match tick % 500 {
+            100 => epoch += 1,
+            200 => active = 1 + next(6) as usize,
+            300 => {
+                views = (0..1 + next(7)).map(|_| 1 + next(9) as usize).collect();
+            }
+            _ => {}
+        }
+        if next(40) == 0 {
+            epoch += 1;
+        }
+        // Actors in slot order: two or three to a view, repeated each tick.
+        let order: Vec<usize> = views.iter().flat_map(|&v| std::iter::repeat_n(v, 2)).collect();
+        let fills = (slots.fills, robin.fills);
+        for &target in &order {
+            let key = (target, active, epoch);
+            let (slot, hit) = edge_slot(&slots.keys, &mut slots.used, &mut slots.last, key, tick as u8);
+            if !hit {
+                slots.keys[slot] = key;
+                slots.copies[slot] = fill(key);
+                slots.fills += 1;
+            }
+            let got = slots.copies[slot];
+            let r = match robin.keys.iter().position(|k| *k == key) {
+                Some(r) => r,
+                None => {
+                    let r = robin.next;
+                    robin.next = (r + 1) % SLOTS;
+                    robin.keys[r] = key;
+                    robin.copies[r] = fill(key);
+                    robin.fills += 1;
+                    r
+                }
+            };
+            assert_eq!(got, fill(key), "tick {tick}");
+            assert_eq!(got, robin.copies[r], "tick {tick}");
+        }
+        // Ticks with the same five views, active view and epoch as the tick before.
+        let unchanged = before == (active, epoch);
+        before = (active, epoch);
+        if views == [1, 2, 3, 4, 5] && unchanged && tick % 500 > 10 {
+            steady.0 += slots.fills - fills.0;
+            steady.1 += robin.fills - fills.1;
+            steady.2 += 1;
+        }
+    }
+    eprintln!("fills {} against round-robin {}; five views a tick: {} against {} over {} ticks", slots.fills, robin.fills, steady.0, steady.1, steady.2);
+    assert!(slots.fills < robin.fills);
+    // Five views a tick in four slots: round-robin refills all five every tick, edge_slot two.
+    assert_eq!(steady.1, 5 * steady.2);
+    assert_eq!(steady.0, 2 * steady.2);
+}

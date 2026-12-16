@@ -304,6 +304,36 @@ impl EdgeColumns {
         mask
     }
 }
+/// Which of a few terrain copies serves `key` (`enemies::ActorEdges`): the slot already holding it (true), or the one
+/// to refill (false). Actors advance in slot order every tick, so the views they ask for repeat in a cycle, and a cycle
+/// longer than the slots misses on every view under round-robin. Here a refill takes a slot no actor asked for this
+/// pass (`used` older than `now`, the oldest first), and only when every slot was asked for this pass the one asked
+/// for last (`last`): then every slot but one keeps its view to the next pass. Which slot is chosen never changes what
+/// it holds once refilled, only how often a refill is needed.
+#[inline]
+pub fn edge_slot<K: Copy + PartialEq, const N: usize>(
+    keys: &[K; N],
+    used: &mut [u8; N],
+    last: &mut u8,
+    key: K,
+    now: u8,
+) -> (usize, bool) {
+    let found = keys.iter().position(|k| *k == key);
+    let slot = found.unwrap_or_else(|| {
+        let mut slot = *last as usize;
+        let mut age = 0;
+        for (i, &u) in used.iter().enumerate() {
+            let a = now.wrapping_sub(u);
+            if a > age {
+                (slot, age) = (i, a);
+            }
+        }
+        slot
+    });
+    used[slot] = now;
+    *last = slot as u8;
+    (slot, found.is_some())
+}
 /// Call `f` for each edge below `count` that `mask` selects, in index order.
 #[inline(always)]
 pub fn each_edge(

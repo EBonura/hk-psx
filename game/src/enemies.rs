@@ -2148,8 +2148,9 @@ fn far_held_off() -> bool {
     }
     false
 }
-// Round-robin eviction thrashes once the advancing actors cycle through more
-// distinct views than slots; the neighbourhood gate keeps that count small.
+// The neighbourhood gate keeps the advancing actors' views few; when they still
+// cycle through more views than slots (Crossroads_07: five a tick),
+// `runner_senses::edge_slot` keeps all but one slot's view to the next tick.
 const EDGE_SLOTS: usize = 4;
 /// Per-view terrain copies for actor physics. Decoding 128 edges of a
 /// non-active view per actor per tick was the largest enemy cost.
@@ -2162,7 +2163,9 @@ struct ActorEdges {
     indexed: [bool; EDGE_SLOTS],
     counts: [usize; EDGE_SLOTS],
     keys: [(usize, usize, u32); EDGE_SLOTS],
-    next: usize,
+    /// The pass (`FAR_TICK`, low byte) each slot was last asked for in, and the slot asked for last.
+    used: [u8; EDGE_SLOTS],
+    last: u8,
 }
 #[cfg(not(test))]
 static mut ACTOR_EDGES: ActorEdges = ActorEdges {
@@ -2171,7 +2174,8 @@ static mut ACTOR_EDGES: ActorEdges = ActorEdges {
     indexed: [false; EDGE_SLOTS],
     counts: [0; EDGE_SLOTS],
     keys: [(usize::MAX, 0, 0); EDGE_SLOTS],
-    next: 0,
+    used: [0; EDGE_SLOTS],
+    last: 0,
 };
 /// The copy the actor being advanced reads its edges from, for the walker,
 /// sight and Climber ray scans (`edges_near`). advance_in_view sets it for one
@@ -2231,24 +2235,15 @@ fn actor_edges<'a>(
     let key = (target.global_id, active.global_id, state.edge_epoch);
     // Single-threaded main loop; the returned slice is read before the next fill.
     let cache = unsafe { &mut *core::ptr::addr_of_mut!(ACTOR_EDGES) };
-    let slot = match cache.keys.iter().position(|k| *k == key) {
-        Some(slot) => slot,
-        None => {
-            let slot = cache.next;
-            cache.next = (slot + 1) % EDGE_SLOTS;
-            state.fill_edges_in_view(
-                active,
-                active_room,
-                target,
-                target_room,
-                &mut cache.edges[slot][..count],
-            );
-            cache.indexed[slot] = false;
-            cache.counts[slot] = count;
-            cache.keys[slot] = key;
-            slot
-        }
-    };
+    // SAFETY: single-threaded; EnemyWorld::tick bumps it once a pass.
+    let now = unsafe { FAR_TICK } as u8;
+    let (slot, hit) = hk_sim::runner_senses::edge_slot(&cache.keys, &mut cache.used, &mut cache.last, key, now);
+    if !hit {
+        state.fill_edges_in_view(active, active_room, target, target_room, &mut cache.edges[slot][..count]);
+        cache.indexed[slot] = false;
+        cache.counts[slot] = count;
+        cache.keys[slot] = key;
+    }
     (&cache.edges[slot][..count], slot)
 }
 #[derive(Clone, Copy)]
