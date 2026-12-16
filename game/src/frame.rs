@@ -166,6 +166,7 @@ impl Game {
         let quiet = !self.vitals.dead
             && u32::from(self.vitals.health) + u32::from(self.vitals.blue_health) > LOW_HEALTH
             && !self.bench.respawning()
+            && !self.bench.drowsy()
             && !music::boss_active();
         if quiet && unsafe { !CARRYING } {
             return;
@@ -183,8 +184,10 @@ impl Game {
         let death = (dying && !clip_over) || (!dying && !respawning && low);
         let wake = if respawning {
             crate::disc::manifest_index(world::scene_of(self.respawn.map_or(0, |r| r.3)))
-        } else if clip_over || self.bench.drowsy() {
-            // A bench rest near `Resting`'s 10 s: `Sit Fall Asleep` is in the same pack.
+        } else if clip_over || (self.bench.drowsy() && !death) {
+            // A bench rest near `Resting`'s 10 s: `Sit Fall Asleep` is in the same pack. The Death clip takes the
+            // same pool place (HK_ROOM_LOANS), so while it is wanted the pack is not asked for: the Knight keeps
+            // sitting (bench.rs asks once a rest) and nothing is retried or pushed out.
             here
         } else {
             None

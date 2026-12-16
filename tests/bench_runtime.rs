@@ -28,8 +28,9 @@ pub mod ability_art {
     pub const WAKE_TO_SIT: usize = 36;
     pub const WAKE_GROUND_LIE: usize = 37;
     pub const WAKE_GROUND_RISE: usize = 38;
+    std::thread_local!(pub static READY: std::cell::Cell<bool> = const { std::cell::Cell::new(true) });
     pub fn ready(_: usize) -> bool {
-        true
+        READY.with(|r| r.get())
     }
     pub fn clip_ticks(_: usize) -> u32 {
         10
@@ -146,6 +147,32 @@ fn resting_ten_seconds_puts_the_knight_to_sleep_once_and_a_press_still_gets_him_
     assert_eq!(bench.ability_animation(), Some((bench::SIT_FALL_ASLEEP_FOR_TESTS, 9)));
     let got = step(&mut bench, &mut player, false, true, 0);
     assert!(got.got_up && bench.ability_animation().is_none());
+}
+
+#[test]
+fn without_the_respawn_pack_he_keeps_sitting_and_is_not_asked_again_that_rest() {
+    let mut player = hk_sim::Player::spawn(45, 50);
+    let mut bench = State::new();
+    seated(&mut bench, &mut player);
+    ability_art::READY.with(|r| r.set(false));
+    let mut drowsy_at = None;
+    for tick in 81..2000 {
+        if bench.drowsy() && drowsy_at.is_none() {
+            drowsy_at = Some(tick);
+        }
+        step(&mut bench, &mut player, false, false, 0);
+    }
+    // The pack was asked for before the sleep tick, then let go when it was not in.
+    assert!(drowsy_at.is_some_and(|t| t < 638));
+    assert!(!bench.drowsy());
+    assert!(bench.resting() && bench.ability_animation().is_none());
+    // The pack arriving later does not put him to sleep: the rest asked once.
+    ability_art::READY.with(|r| r.set(true));
+    for _ in 0..700 {
+        step(&mut bench, &mut player, false, false, 0);
+    }
+    assert!(bench.resting() && bench.ability_animation().is_none() && !bench.drowsy());
+    assert!(step(&mut bench, &mut player, false, true, 0).got_up);
 }
 
 #[test]

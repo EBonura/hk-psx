@@ -394,12 +394,13 @@ impl State {
                     self.asleep_at = 0;
                     events.got_up = true;
                 } else {
-                    if !self.slept
-                        && t >= self.listen_from.saturating_add(SLEEP_TICKS)
-                        && ability_art::ready(ability_art::SIT_FALL_ASLEEP)
-                    {
+                    // Asked once a rest: with the respawn pack in (carried from `drowsy`), he falls asleep;
+                    // without it he keeps sitting, and the pack is no longer asked for this rest.
+                    if !self.slept && t >= self.listen_from.saturating_add(SLEEP_TICKS) {
                         self.slept = true;
-                        self.asleep_at = t.max(1);
+                        if ability_art::ready(ability_art::SIT_FALL_ASLEEP) {
+                            self.asleep_at = t.max(1);
+                        }
                     }
                     self.phase = Phase::Sitting(t.saturating_add(1));
                 }
