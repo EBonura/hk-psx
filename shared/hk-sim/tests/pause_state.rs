@@ -20,40 +20,69 @@ mod charms {
     pub const GRID_COLS: usize = 10;
     pub const CIRCLE: u16 = 0x2000;
     pub const CROSS: u16 = 0x4000;
+    pub enum Next {
+        Stay,
+        Close,
+        Pane,
+    }
     pub struct Screen {
         pub open: bool,
         pub row: usize,
+        pub worn: u8,
+        pub arrow: i8,
     }
     impl Screen {
         pub const fn new() -> Self {
             Self {
                 open: false,
                 row: 0,
+                worn: 0,
+                arrow: 0,
             }
         }
         pub fn enter(&mut self) {
+            *self = Self::new();
             self.open = true;
-            self.row = 0;
         }
-        /// True when the press closed the board, which is what hands the row back.
-        pub fn step(&mut self, press: u16) -> bool {
+        /// Empty board with one free notch. The real board is covered by tests/pause_runtime.rs.
+        pub fn step(&mut self, press: u16) -> Next {
             if press & CIRCLE != 0 {
                 self.open = false;
-                return true;
+                return Next::Close;
             }
-            if press & DOWN != 0 {
+            let side = i8::from(press & RIGHT != 0) - i8::from(press & LEFT != 0);
+            if self.arrow != 0 {
+                if side == self.arrow || press & CROSS != 0 {
+                    self.open = false;
+                    return Next::Pane;
+                }
+                if side == -self.arrow {
+                    self.arrow = 0;
+                    self.worn = 0;
+                }
+            } else if self.worn != 0 {
+                if press & DOWN != 0 {
+                    self.worn = 0;
+                    self.row = 0;
+                } else if side < 0 {
+                    self.arrow = -1;
+                }
+            } else if (side < 0 && self.row % GRID_COLS == 0)
+                || (side > 0 && self.row % GRID_COLS == GRID_COLS - 1)
+            {
+                self.arrow = side;
+            } else if side != 0 {
+                self.row = self.row.wrapping_add_signed(side as isize);
+            } else if press & UP != 0 {
+                if self.row < GRID_COLS {
+                    self.worn = 1;
+                } else {
+                    self.row -= GRID_COLS;
+                }
+            } else if press & DOWN != 0 && self.row < GRID_COLS * 3 {
                 self.row += GRID_COLS;
             }
-            if press & UP != 0 {
-                self.row = self.row.saturating_sub(GRID_COLS);
-            }
-            if press & RIGHT != 0 {
-                self.row += 1;
-            }
-            if press & LEFT != 0 {
-                self.row = self.row.saturating_sub(1);
-            }
-            false
+            Next::Stay
         }
     }
     pub fn grant_all(_: bool) {}
