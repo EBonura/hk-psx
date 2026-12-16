@@ -1099,6 +1099,8 @@ pub fn prepare(
         } else if let Some(p) = unsafe { BENCH_PROMPT } {
             // Bench Control's `In Range`: ShowPromptMarker `Rest` at the bench's own `Prompt Marker`.
             prompt_marker(camera, p, "Rest");
+        } else if let Some((p, label)) = unsafe { DOOR_PROMPT } {
+            prompt_marker(camera, p, label);
         } else {
             prompt_fade_out(camera);
         }
@@ -1643,6 +1645,9 @@ fn prompt_marker(camera: (i32, i32), p: [i32; 2], label: &'static str) {
 }
 /// The bench in reach (`bench.rs`): its `Prompt Marker` point (world, Q16), where the `Rest` marker stands.
 pub(crate) static mut BENCH_PROMPT: Option<[i32; 2]> = None;
+/// `Door Control`'s `In Range`: ShowPromptMarker `Enter` at the door's `Prompt Marker`, while the Knight stands in a
+/// door gate that UP or DOWN would take (game/src/frame.rs sets it each tick it tests the gates).
+pub(crate) static mut DOOR_PROMPT: Option<([i32; 2], &'static str)> = None;
 /// The HUD's own pieces, drawn after the panel's (the control reminder, reminder.rs; the opening credits,
 /// scene_triggers.rs): text at a brightness, with no typewriter and no panel fade.
 pub(crate) fn hud_text(x: i16, y: i16, value: &str, gain: u8) {

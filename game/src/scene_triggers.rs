@@ -45,6 +45,16 @@ pub struct BenchMarker {
     pub seat_x: i32,
     pub marker: [i32; 2],
 }
+/// A `Door Control` door's `Prompt Marker` (host/scene_triggers.py `door_markers`); its x lies inside the door's
+/// own trigger, which is the door gate's bounds.
+pub struct DoorMarker {
+    pub scene: u16,
+    /// Its `Prompt Name`, an index into `DOOR_LABELS`.
+    pub label: u8,
+    pub marker: [i32; 2],
+}
+/// The doors' `Prompt Name`s (host/scene_triggers.py DOOR_LABELS).
+pub const DOOR_LABELS: [&str; 3] = ["Enter", "Ascend", "Descend"];
 /// A RestBench's `Detect Range`, its fade, and per member (`Light`, `Lit`) the gain of its cooked draw at load, away
 /// (`Idle`) and close (`Close`).
 pub struct BenchGlow {
@@ -158,6 +168,15 @@ pub fn bench_marker(scene: usize, seat: [i32; 2]) -> [i32; 2] {
         .iter()
         .find(|m| m.scene == scene && m.seat_x == seat[0])
         .map_or([seat[0], seat[1] + (3 << 16)], |m| m.marker)
+}
+
+/// The prompt marker and label of the door gate whose trigger spans `bounds` in `scene`. None for a door the source
+/// raises no prompt over (no `Prompt Name`, or none cooked).
+pub fn door_marker(scene: usize, bounds: [i32; 4]) -> Option<([i32; 2], &'static str)> {
+    DOOR_MARKERS
+        .iter()
+        .find(|m| usize::from(m.scene) == scene && bounds[0] <= m.marker[0] && m.marker[0] <= bounds[2])
+        .map(|m| (m.marker, DOOR_LABELS[usize::from(m.label)]))
 }
 
 fn visited(title: u8) -> bool {

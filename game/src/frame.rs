@@ -3073,6 +3073,7 @@ pub fn simulate(
             audio::stop_footsteps();
         }
         let cooling = game.gate_cooldown != 0;
+        unsafe { dialogue::DOOR_PROMPT = None };
         if (if door_exit { !cooling } else { !game.door.pending() || game.door.dropping() })
             && !game.vitals.dead
             && !game.vitals.hazard_pending
@@ -3099,16 +3100,29 @@ pub fn simulate(
                 // gates are exempt too: he is walked in through the trigger
                 // facing away from it, and a Knight who turns straight back
                 // goes back through, as in the source.
-                game.state
+                // One scan as if the door were pressed: a door gate found without UP or DOWN (`In Range` listens
+                // for both) only raises its `Enter` marker; any other gate takes the Knight as before.
+                let found = game
+                    .state
                     .gate(
                         r.scene,
                         &game.player,
                         hero_body,
-                        pressed(button::UP) && !read_consumes,
+                        !read_consumes,
                         game.vitals.recoil_ticks != 0,
                         game.scene_ticks,
                     )
-                    .filter(|g| !cooling || g.side == 4 || (g.side <= 2 && g.side != 0))
+                    .filter(|g| !cooling || g.side == 4 || (g.side <= 2 && g.side != 0));
+                let press = pressed(button::UP) || pressed(button::DOWN);
+                match found {
+                    Some(g) if g.side == world::DOOR && !press => {
+                        if !dialogue::open() {
+                            unsafe { dialogue::DOOR_PROMPT = crate::scene_triggers::door_marker(r.scene, g.bounds) };
+                        }
+                        None
+                    }
+                    taken => taken,
+                }
             };
             // A tour takes only its own listed gates, never one the Knight stands in.
             let gate = if crate::gate_tour::active() {
