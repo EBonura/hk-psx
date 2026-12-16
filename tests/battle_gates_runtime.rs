@@ -58,6 +58,14 @@ pub mod persist {
     pub const FALSE_KNIGHT_DEFEATED: u32 = 0;
     pub fn player(_: u32) -> bool { false }
 }
+/// `modules::loaded`: the room module that holds the exclusions, resident unless a check turns it off.
+pub mod modules {
+    pub const BATTLE_GATES: usize = 0;
+    pub static mut RESIDENT: bool = true;
+    pub fn loaded(_: usize) -> bool {
+        unsafe { RESIDENT }
+    }
+}
 #[path = "../game/src/battle_gates.rs"]
 mod battle_gates;
 use battle_gates::*;
@@ -91,6 +99,14 @@ fn expected(slot: usize, closed: u32) -> Vec<u16> {
 }
 
 fn main() {
+    // Outside the rooms that carry the module the guard excludes nothing, and the gate state it reads is
+    // untouched, so the same slot excludes what it did once the module is back.
+    let slot = bound_slots()[0];
+    let before = excluded(slot);
+    unsafe { modules::RESIDENT = false }
+    assert!(excluded(slot).is_empty(), "a room without the module must exclude nothing");
+    unsafe { modules::RESIDENT = true }
+    assert_eq!(excluded(slot), before, "the gate state survives the module's absence");
     // The table itself, before anything runs against it.
     assert!(GATES <= 32, "the closed set is one u32");
     // There is deliberately no `COOKED & !PLACEMENT_CLOSED == 0` assertion here

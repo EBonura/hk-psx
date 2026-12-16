@@ -741,6 +741,16 @@
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "husks",
+    "hk_sim::zombie_shield::ZombieShield::sword_box"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "husks",
+    "hk_sim::zombie_shield::ZombieShield::sword_hits"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
     "mawlek",
     "hk_psx::enemies::Actor::strike_mawlek"
   ],

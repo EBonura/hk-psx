@@ -38,6 +38,7 @@ class GreatDoorTests(unittest.TestCase):
    (p/'data/great_door.rs').write_text(generate(metadata,entry(),entry()))
    harness='''mod world {pub struct State;impl State {pub fn append_script_edges(&mut self,_:&[u16]){}}}
 mod render {pub fn texture(_:usize,_:[(i16,i16);4],_:(u8,u8,u8)){}}
+mod modules {pub const GREAT_DOOR:usize=0;pub fn loaded(_:usize)->bool{true}}
 #[path="'''+str(ROOT/'game/src/great_door.rs')+'''"]mod great_door;
 fn main() {
  use great_door::*;let mut w=World::new();
