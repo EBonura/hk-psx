@@ -35,6 +35,31 @@ class GameMapLayout(unittest.TestCase):
         self.assertLessEqual(len(full), 1, f'scenes {full} all overwrite the map page')
 
     @unittest.skipUnless((ROOT / 'data/game_map.rs').is_file(), 'needs host/game_map.py output')
+    def test_cocoon_pin_uses_source_scene_even_inside_the_mound(self):
+        text = (ROOT / 'data/game_map.rs').read_text()
+        names = {s['scene_id']: s['scene_name']
+                 for s in json.loads((ROOT / 'data/regions.json').read_text())['scenes']}
+        rooms = [names.get(int(sid)) for sid in re.findall(r'MapRoom\{scene:(\d+),', text)]
+        # Source scene, map anchor. The Mound has no SpriteRenderer of its own.
+        expected = {'Tutorial_01': 'Tutorial_01', 'Crossroads_ShamanTemple': 'Crossroads_06',
+                    'Fungus1_32': 'Fungus1_32'}
+        pins = re.findall(r'MapPin\{room:(\d+),x:-?\d+,y:-?\d+,sprite:(\d+),field:91,specific:(\d+),completed:255\}', text)
+        self.assertCountEqual([(names[int(scene)], rooms[int(room)]) for room, _, scene in pins],
+                              [(scene, anchor) for scene, anchor in expected.items() if scene in names.values()])
+        if not pins:
+            return
+        # All three share one icon, with actual visible texels in the 4bpp page.
+        icons = next(line for line in text.splitlines() if line.startswith('pub static MAP_PIN_SPRITES:'))
+        self.assertEqual(len({sprite for _, sprite, _ in pins}), 1)
+        rects = re.findall(r'MapTex\{u:(\d+),v:(\d+),w:(\d+),h:(\d+)\}', icons)
+        u, v, w, h = map(int, rects[int(pins[0][1])])
+        data = (ROOT / 'data/game-map.bin').read_bytes()
+        indices = {(data[y * 128 + x // 2] >> (4 * (x % 2))) & 15
+                   for y in range(v, v + h) for x in range(u, u + w)}
+        self.assertIn(0, indices)
+        self.assertGreater(len(indices - {0}), 1)
+
+    @unittest.skipUnless((ROOT / 'data/game_map.rs').is_file(), 'needs host/game_map.py output')
     def test_generated_tables_are_consistent(self):
         text = (ROOT / 'data/game_map.rs').read_text()
         rows = int(re.search(r'pub const MAP_ROWS:u16=(\d+);', text).group(1))

@@ -125,6 +125,7 @@ pub const MAP_SCENE_WORDS: usize = 3;
 /// (her `Pin Update` and `Marker Update`), then each pin's and marker's own bool, from `HAS_PIN`.
 pub const HAS_PIN: Field = 89;
 pub const HAS_MARKER: Field = 90;
+pub const HAS_PIN_COCOON: Field = 91;
 /// Salubra (Room_Charm_Shop `Charm Slug`): `metCharmSlug`, which her `Meet` sets and her `Met?` reads to open
 /// her `Shop Region`; then the four notches her shelf sells, and the three one-time lines her `Choice` picks
 /// (game/src/salubra.rs, data/shop.rs).
@@ -693,6 +694,7 @@ const _: () = {
     assert!(same(NAMES[PORT_SCENES_VISITED], "port.scenesVisited_0to31"));
     assert!(same(NAMES[PORT_SCENES_MAPPED], "port.scenesMapped_0to31"));
     assert!(PORT_SCENES_VISITED + MAP_SCENE_WORDS == PORT_SCENES_MAPPED);
+    assert!(same(NAMES[HAS_PIN_COCOON], "hasPinCocoon"));
     assert!(same(NAMES[HAS_PIN], "hasPin") && same(NAMES[HAS_MARKER], "hasMarker"));
     assert!(same(NAMES[MET_CHARM_SLUG], "metCharmSlug") && same(NAMES[SALUBRA_NOTCH_1], "salubraNotch1"));
     assert!(same(NAMES[SALUBRA_CONVO_COMBO], "salubraConvoCombo"));

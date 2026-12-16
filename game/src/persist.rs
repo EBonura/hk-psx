@@ -45,7 +45,8 @@ pub enum Kind {
     /// A one-way reveal mask (`Secret Mask`), value 1 is uncovered. Local id is
     /// the scene's reveal controller index.
     SecretMask = 3,
-    /// `HealthCocoon`, value 1 is opened. Local id 0; one cocoon per scene.
+    /// One HealthCocoon per scene, local id 0. Presence records scenesEncounteredCocoon.
+    /// Value 1 means open, 0 refilled. The pin survives a bench rest or death.
     Cocoon = 4,
     /// A `Battle Scene`'s `Activated`, value 1 is won. Local id 0.
     BattleScene = 5,
@@ -246,7 +247,11 @@ impl Store {
     /// the Knight's death (`GameManager.PlayerDead`) both call it.
     pub fn reset_semi_persistent(&mut self) {
         self.clear_kind(Kind::SoulTotem);
-        self.clear_kind(Kind::Cocoon);
+        for item in &mut self.items[..self.len] {
+            if *item >> 28 == Kind::Cocoon as u32 {
+                *item &= !0xff;
+            }
+        }
         self.clear_semi_actor_deaths();
     }
     /// Items of one kind in one scene, as (local, value).

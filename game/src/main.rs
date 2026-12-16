@@ -1441,7 +1441,7 @@ fn main() {
         assert!(ambience::set_scene(r.scene as u8));
         music::enter_scene(r.scene);
         if scene_ticks_scene != r.scene {
-            game.life.enter_scene(persist::get(persist::Kind::Cocoon, r.scene, 0).is_some());
+            game.life.enter_scene(persist::get(persist::Kind::Cocoon, r.scene, 0) == Some(1));
         }
         // Blood drops still in the air index the old view's edges.
         hit_fx::view_entered();

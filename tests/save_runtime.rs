@@ -285,6 +285,7 @@ fn world() -> persist::Store {
     assert!(store.set(Kind::GeoRock, 3, 2, 0));
     assert!(store.set(Kind::SecretMask, 28, 1, 1));
     assert!(store.set(Kind::Cocoon, 0, 0, 1));
+    assert!(store.set(Kind::Cocoon, 44, 0, 0));
     store
 }
 fn encode(save: &Save, pd: &PlayerData, items: &[u32]) -> Vec<u8> {
@@ -408,6 +409,9 @@ fn every_field_survives_the_round_trip() {
     assert_eq!(loaded, pd);
     assert_eq!(items.items(), store.items());
     assert_eq!(restored, Restored { items: store.items().len(), scripts: true });
+    assert_eq!(items.get(Kind::Cocoon, 0, 0), Some(1));
+    assert_eq!(items.get(Kind::Cocoon, 44, 0), Some(0));
+    assert_eq!(items.get(Kind::Cocoon, 64, 0), None);
     assert_eq!(items.get(Kind::GeoRock, 3, 2), Some(0), "a depleted rock is an item, not an absence");
 }
 
@@ -588,12 +592,19 @@ fn a_rest_or_a_death_refills_the_totems_and_returns_only_the_semi_persistent_ene
     }
     assert_eq!(s.count(Kind::Cocoon), 3);
     s.reset_semi_persistent();
-    assert_eq!(s.count(Kind::Cocoon), 0, "all three cocoons refill");
+    assert_eq!(s.count(Kind::Cocoon), 3, "the map remembers all three encounters");
+    for scene in [0, 44, 64] {
+        assert_eq!(s.get(Kind::Cocoon, scene, 0), Some(0), "all three cocoons refill");
+    }
+    assert!(s.set(Kind::Cocoon, 44, 0, 1));
+    assert_eq!(s.get(Kind::Cocoon, 44, 0), Some(1));
+    assert_eq!(s.get(Kind::Cocoon, 0, 0), Some(0));
+    assert_eq!(s.get(Kind::Cocoon, 64, 0), Some(0));
     assert_eq!(s.all(Kind::Enemy).collect::<Vec<_>>(), [(2, 1, 1), (2, 16, 1)]);
     assert_eq!(s.count(Kind::SoulTotem), 0, "the totems refill");
     assert_eq!(s.get(Kind::Breakable, 2, 9), Some(1));
     assert_eq!(s.get(Kind::BattleScene, 21, 0), Some(1));
-    assert_eq!(s.items().len(), 4);
+    assert_eq!(s.items().len(), 7);
 }
 
 #[test]

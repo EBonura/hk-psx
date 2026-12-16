@@ -53,9 +53,15 @@ Newly spawned bugs and newly scheduled rewards therefore retain their full
 hit-freeze. Loading another view of the same Unity scene does not reset it.
 Actual scene exits flush pending grants once and discard unstruck loose bugs,
 while preserving the opened cocoon under its scene key. On entering a scene
-the local flag is restored from that key. All three original PersistentBoolItem
-components have semiPersistent set. Resting at a bench or dying resets those
-keys. Hazard respawns retain the remaining pool.
+the local flag is restored from that key's value. All three original PersistentBoolItem
+components have semiPersistent set. Resting at a bench or dying clears the
+opened value but keeps the key. Hazard respawns retain the remaining pool.
+
+The key records the scene in `scenesEncounteredCocoon` when the cocoon opens.
+A room visit alone does not count. The source's `GameMap.SetupMap` enables
+`pin_blue_health` for mapped rooms with an encounter and a purchased Cocoon Pin.
+These children have no pin FSM. Their positions and sprite come from the map
+hierarchy, and the map and the cocoon share one saved entry per scene.
 Town's Bench Control (level7, object 3934) calls CharmUpdate on Start Rest.
 Rest Burst calls MaxHealth and sends UPDATE BLUE HEALTH. The port applies the
 result at Rest Burst. `Vitals::rest_at_bench` heals ordinary masks and replaces

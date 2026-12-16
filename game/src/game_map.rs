@@ -74,6 +74,8 @@ pub struct MapRoom {
 /// A pin child of a room (`pin_bench`, `pin_spa`, `pin_grub_king`, ...): its
 /// `FSM` shows it while `field` (`Pin Type Bool`) is set and `specific` is
 /// `NO_FIELD` or set, and `completed` is `NO_FIELD` or not set.
+/// For pin_blue_health there is no FSM. `specific` holds the source scene,
+/// which may differ from the drawn room (the Mound shares Crossroads_06).
 pub struct MapPin {
     pub room: u8,
     pub x: i16,
@@ -540,9 +542,21 @@ pub fn prepare(scene: usize, hero: [i32; 2], pane: Option<u8>) {
     let set = |field: u8| persist::player(u32::from(field));
     for pin in MAP_PINS {
         let local = (pin.room as usize).wrapping_sub(a.first as usize);
-        if local >= rooms.len()
-            || !shown[local.min(63)]
-            || !set(pin.field)
+        if local >= rooms.len() || !set(pin.field) {
+            continue;
+        }
+        if pin.field as usize == crate::player_data::HAS_PIN_COCOON {
+            // SetupMap tests this child inside the mapped-room branch. A rough
+            // chart or merely visiting the room cannot reveal the cocoon.
+            let scene = pin.specific as usize;
+            if !rooms_ready
+                || !(quill || rooms[local].charted)
+                || scene_bits(scene) & MAPPED == 0
+                || persist::get(persist::Kind::Cocoon, scene, 0).is_none()
+            {
+                continue;
+            }
+        } else if !shown[local.min(63)]
             || (pin.specific != NO_FIELD && !set(pin.specific))
             || (pin.completed != NO_FIELD && set(pin.completed))
         {

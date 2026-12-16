@@ -159,7 +159,11 @@ def collect(source):
         for rid in _children(source, file, at):
             go, comps, tr = _tree(source, file, rid)
             sprite_o, renderer = _sprite(source, file, comps)
-            if sprite_o is None:
+            # The Mound has a Transform-only map node, colocated with its outside room.
+            # Never substitute that outside scene's progression for the Mound's own.
+            name = go['m_Name']
+            anchor = 'Crossroads_06' if sprite_o is None and name == 'Crossroads_ShamanTemple' else name
+            if sprite_o is None and anchor == name:
                 continue
             full_o = None
             for c in comps:
@@ -170,7 +174,7 @@ def collect(source):
                     'charted': bool(go['m_IsActive']), 'center': [origin['x'] + lp['x'], origin['y'] + lp['y']],
                     'scale': [ls['x'], ls['y']],
                     'rough': source.sid(sprite_o) if full_o is not None else None,
-                    'full': source.sid(full_o if full_o is not None else sprite_o),
+                    'full': source.sid(full_o if full_o is not None else sprite_o) if sprite_o is not None else None,
                     'rough_o': sprite_o if full_o is not None else None,
                     'full_o': full_o if full_o is not None else sprite_o}
             if room['charted'] and full_o is None:
@@ -178,14 +182,29 @@ def collect(source):
             for kid in _children(source, file, tr):
                 kgo, kcomps, ktr = _tree(source, file, kid)
                 pin = _pin(source, file, kcomps)
-                if pin is None:
+                # GameMap.SetupMap handles these inactive children directly, outside the pin FSM.
+                # The guest also requires a mapped room and an entry in scenesEncounteredCocoon.
+                if kgo['m_Name'] == 'pin_blue_health':
+                    if kgo['m_IsActive'] or pin is not None:
+                        raise ValueError(f'{room["name"]} has unexpected pin_blue_health activation')
+                    pin = {'field': 'hasPinCocoon', 'specific': None, 'completed': None}
+                if pin is None or (sprite_o is None and pin['field'] != 'hasPinCocoon'):
                     continue
                 pin_o, _ = _sprite(source, file, kcomps)
                 kp, ks = ktr['m_LocalPosition'], ktr['m_LocalScale']
-                pins.append(dict(pin, room=room['name'], name=kgo['m_Name'], sprite_o=pin_o, sprite=source.sid(pin_o),
+                pins.append(dict(pin, room=name, anchor=anchor, name=kgo['m_Name'], sprite_o=pin_o, sprite=source.sid(pin_o),
                                  center=[room['center'][0] + kp['x'] * ls['x'], room['center'][1] + kp['y'] * ls['y']],
                                  scale=ks['x'] * ls['x']))
-            area_rooms.append(room)
+            if sprite_o is not None:
+                area_rooms.append(room)
+            else:
+                # Only the anchor supplies the map area and charted flag. The offsets above
+                # come from the original Transform, even for a pin without a room sprite.
+                outer = next(k for k in _children(source, file, at) if file.objects[k].peek_name() == anchor)
+                outside, _, transform = _tree(source, file, outer)
+                if (outside['m_IsActive'] != go['m_IsActive'] or
+                        any(transform['m_LocalPosition'][axis] != lp[axis] for axis in ('x', 'y'))):
+                    raise ValueError(f'{name} no longer shares the uncharted {anchor} map anchor')
         areas.append({'name': area_name, 'owner': owner, 'zone_key': zone_key, 'page': page, 'rooms': area_rooms})
         rooms.extend(area_rooms)
     marker = by_name['Compass Icon']
@@ -285,14 +304,15 @@ def cook():
     s_images, s_boxes, s_clips, orb_image, orb_box, s_sources = shaman.art(source)
     # And the Elder Baldur's spat Roller, which shares the Shaman's palette.
     r_images, r_boxes, r_clips, r_sources = blocker_roller.art(source)
-    # Pins: drawn only where the port keeps every field the pin's FSM reads; the others are reported.
+    # Only emit pins whose fields and map anchors the guest owns.
     from cornifer import player_fields
     fields = player_fields()
     kept_names = {r['name'] for r in kept}
     map_pins, pins_refused = [], []
     for p in pins:
         missing = [f for f in (p['field'], p['specific'], p['completed']) if f and f not in fields]
-        if p['room'] not in kept_names or missing:
+        absent = p['field'] == 'hasPinCocoon' and p['room'] not in scenes
+        if p['anchor'] not in kept_names or missing or absent:
             pins_refused.append({'room': p['room'], 'pin': p['name'],
                                  'reason': f'no field for {missing}' if missing else 'its room is not cooked'})
             continue
@@ -450,14 +470,16 @@ def cook():
     lines.append('pub static MAP_PINS:&[MapPin]=&[')
     none = NO_FIELD
     for p in map_pins:
-        room = next(i for i, r in enumerate(ordered) if r['name'] == p['room'])
+        room = next(i for i, r in enumerate(ordered) if r['name'] == p['anchor'])
         box = area_extent[ordered[room]['area']]
         sprite = pin_sprites.index(p['sprite'])
         pim = images[pin_image_index[p['sprite']]]
         x = p['center'][0] * SCALE * 100 - pim.width / 2 - box[0]
         y = box[1] - (p['center'][1] * SCALE * 100 + pim.height / 2)
+        # Directly managed pins have no Specific Bool. Store the source scene there.
+        specific = scenes[p['room']]['scene_id'] if p['field'] == 'hasPinCocoon' else fields.get(p['specific'], none)
         lines.append('MapPin{room:%d,x:%d,y:%d,sprite:%d,field:%d,specific:%d,completed:%d},' % (
-            room, round(x), round(y), sprite, fields[p['field']], fields.get(p['specific'], none),
+            room, round(x), round(y), sprite, fields[p['field']], specific,
             fields.get(p['completed'], none)))
     lines.append('];')
     lines.append(f'pub const NO_MAP:&str={_quote(prompts["NO_MAP"])};')
