@@ -326,7 +326,7 @@ MODULES['great_door'] = ('*6hk_psx10great_door10apply_here*', '*6hk_psx10great_d
 MODULES['lift'] = tuple(f'*6hk_psx4lift{len(f)}{f}*' for f in ('enter_scene_here', 'step_here', 'edges_here', 'apply_here',
                                                                  'hide_here', 'draw_here', 'publish', 'rows', 'y_of', 'overlap'))
 MODULES['drip'] = ('*6hk_psx4drip9tick_here*', '*6hk_psx4drip12prepare_here*', '*6hk_psx4dripNt*5Draws9draw_here*',
-                   '*6hk_psx4drip9fall_drop*')
+                   '*6hk_psx4drip9fall_drop*', '*6hk_psx4drip10clip_ticks*')
 # The NPCs' conversations (data/npc_lines.rs, host/npc_dialogue.py TEXT_MODULES): text and tables as named statics in
 # a Rust module per room module, and the one function that hands the table out. Dirtmouth carries `npc_town`, every
 # other room with a cooked NPC `npc_rooms`; dialogue.rs reads them behind the loaded() guard.
