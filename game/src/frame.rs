@@ -550,6 +550,9 @@ pub fn render(
         &mut needed,
         &mut needed_len,
     );
+    if game.shop_screen.window() && !game.paused && crate::modules::loaded(crate::modules::SHOP) {
+        crate::shop_art::append_needed(game.shop_screen.counter, &mut needed, &mut needed_len);
+    }
     // After the board: a prop that finds no room is left out of the frame.
     game.props
         .append_needed(camera, game.geo, &mut needed, &mut needed_len);

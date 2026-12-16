@@ -107,6 +107,9 @@ const ASSET_SCRIPTS: &[&str] = &[
     // its descriptions and items.py's fuse rules, so it follows all three.
     "items.py",
     "shops.py",
+    // The shop window's borders, figureheads and item icons (data/shop_art.rs for game/src/shop.rs), from the table
+    // shops.py has just written.
+    "rust:shop-art",
     // The quick map's art and tables, then Cornifer's conversation, which
     // wraps its pages against read_points.py's advances and reads his cooked
     // placement out of data/regions.json.
@@ -1264,6 +1267,7 @@ fn rust_step(root: &Path, tool: &str) -> Result<()> {
         "focus-audio" => hk_cook::focus_audio::main(root, None)?,
         "focus-art" => hk_cook::focus_art::main(root, None)?,
         "dialogue-art" => hk_cook::dialogue_art::main(root, None)?,
+        "shop-art" => hk_cook::shop_art::main(root, None)?,
         "title-style" => hk_cook::title_style::main(root, None, &[])?,
         "ambience" => hk_cook::ambience::main(root, None)?,
         "runner-audio" => {

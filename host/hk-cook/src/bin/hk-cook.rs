@@ -39,6 +39,7 @@ fn main() {
         Some("props") => hk_cook::props::main(&root, source.as_deref()),
         Some("break-effects") => hk_cook::break_effects::main(&root, source.as_deref()),
         Some("scene-sfx") => hk_cook::scene_sfx::main(&root, source.as_deref()),
+        Some("shop-art") => hk_cook::shop_art::main(&root, source.as_deref()),
         Some("xa-music") => hk_cook::xa_music::main(&root, source.as_deref()),
         Some("opaque-tiles") => hk_cook::opaque_tiles::main(&root, &args[2..]),
         Some("opaque-groups") => hk_cook::opaque_groups::main(&root),

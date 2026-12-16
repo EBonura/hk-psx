@@ -50,6 +50,16 @@ fn npc_town_here() -> &'static [NpcLines] {
 fn npc_rooms_here() -> &'static [NpcLines] {
     core::hint::black_box(&npc_rooms::LINES)
 }
+#[inline(never)]
+fn npc_shop_here() -> &'static [NpcLines] {
+    core::hint::black_box(&npc_shop::LINES)
+}
+/// A shop window tile for the animation cache (shop_art::coded, in the shop module): the call stays here, in a resident
+/// function of its own, so the cache's upload path never inlines a call into the module.
+#[inline(never)]
+pub(crate) fn shop_tile(index: usize) -> Option<(&'static [u8], usize, u16, u16)> {
+    if crate::modules::loaded(crate::modules::SHOP) { crate::shop_art::coded(index) } else { None }
+}
 /// The talkable NPCs of the room the Knight is in: the table of the conversation module it carries, else the few
 /// resident ones (a room whose pool has no room for the shared module). Never inlined: a caller in another module
 /// (the shop's counter, `met_at_counter`) would otherwise call into these modules from its own.
@@ -59,6 +69,8 @@ fn npc_lines() -> &'static [NpcLines] {
         npc_town_here()
     } else if crate::modules::here(crate::modules::NPC_ROOMS) {
         npc_rooms_here()
+    } else if crate::modules::here(crate::modules::SHOP) {
+        npc_shop_here()
     } else {
         &npc_resident::LINES
     }
@@ -139,10 +151,11 @@ const fn slots_fit(lines: &[NpcLines]) -> bool {
     }
     true
 }
-const _: () = assert!(slots_fit(&npc_town::LINES) && slots_fit(&npc_rooms::LINES) && slots_fit(&npc_resident::LINES));
+const _: () = assert!(slots_fit(&npc_town::LINES) && slots_fit(&npc_rooms::LINES) && slots_fit(&npc_resident::LINES) && slots_fit(&npc_shop::LINES));
 const _: () = assert!(longest_chain(&npc_town::LINES) <= npc_state::MAX_CONVERSATIONS);
 const _: () = assert!(longest_chain(&npc_rooms::LINES) <= npc_state::MAX_CONVERSATIONS);
 const _: () = assert!(longest_chain(&npc_resident::LINES) <= npc_state::MAX_CONVERSATIONS);
+const _: () = assert!(longest_chain(&npc_shop::LINES) <= npc_state::MAX_CONVERSATIONS);
 static mut STATE: State = State::new();
 #[no_mangle]
 pub static mut HK_READ_SOURCE: u32 = 0;
@@ -216,7 +229,7 @@ static mut SEEN_FRAME: u32 = 0;
 /// Vblanks the panel on screen has been up, saturating. A frame draws a new panel's first when the
 /// frame before it drew none. Counted in frames, not vblanks: a heavy room's frame takes five vblanks
 /// (Fungus1_08), and a vblank limit restarted every pause page there each frame, so its text never faded in.
-fn up_age(kind: u8) -> u8 {
+pub(crate) fn up_age(kind: u8) -> u8 {
     let now = psx_rt::interrupts::vblank_count();
     unsafe {
         if FRAME.wrapping_sub(SEEN_FRAME) > 1 || KIND != kind {
@@ -251,11 +264,11 @@ pub(crate) fn panel_age() -> u8 {
 }
 /// 0 to 128 over `len` vblanks from `start`.
 #[inline(never)]
-fn ramp(age: u8, start: u8, len: u8) -> u8 {
+pub(crate) fn ramp(age: u8, start: u8, len: u8) -> u8 {
     (u16::from(age.saturating_sub(start).min(len)) * 128 / u16::from(len)) as u8
 }
 /// `gain` under the current fade.
-fn faded(gain: u8) -> u8 {
+pub(crate) fn faded(gain: u8) -> u8 {
     (u16::from(gain) * u16::from(unsafe { FADE }) >> 7) as u8
 }
 pub fn upload() {
@@ -779,7 +792,7 @@ pub(crate) const fn glyph_v(i: usize) -> usize {
     FONT_V0 + i / GLYPH_PER_ROW * GLYPH_ROW_PITCH
 }
 /// The Geo coin, a 12x12 cell of the font image's capitals rows, drawn 1:1 at (`x`, `y`).
-fn coin(x: i16, y: i16) {
+pub(crate) fn coin(x: i16, y: i16) {
     unsafe {
         assert!(USED < CAP);
         let p = &mut GLYPHS[USED];
@@ -1353,8 +1366,14 @@ fn ornate_frame(rows: i16, under: Under, top: Option<i16>) -> i16 {
     const FADE_Y: i16 = 10;
     let dark = (96 * u16::from(opening) / 128) as u8;
     let (y0, y1) = (top - 6 - FADE_Y, bottom_y + bottom_h + 6 + FADE_Y);
-    let xs = [LEFT, LEFT + FADE_X, RIGHT - FADE_X, RIGHT];
-    let ys = [y0, y0 + FADE_Y, y1 - FADE_Y, y1];
+    soft_board([LEFT, LEFT + FADE_X, RIGHT - FADE_X, RIGHT], [y0, y0 + FADE_Y, y1 - FADE_Y, y1], dark);
+    unsafe { FADE = 128 };
+    first
+}
+/// A 3x3 grid of translucent quads that darkens what is behind it by `dark` inside and by nothing at its rim.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+pub(crate) fn soft_board(xs: [i16; 4], ys: [i16; 4], dark: u8) {
     let node = |i: usize, j: usize| if i % 3 == 0 || j % 3 == 0 { 0 } else { dark };
     for r in 0..3 {
         for c in 0..3 {
@@ -1368,11 +1387,11 @@ fn ornate_frame(rows: i16, under: Under, top: Option<i16>) -> i16 {
             }
         }
     }
-    unsafe {
-        BACKBOARD_COUNT = 9;
-        FADE = 128;
-    }
-    first
+    unsafe { BACKBOARD_COUNT = 9 };
+}
+/// The brightness everything the panel draws next is under, of 128 (`faded`).
+pub(crate) fn set_fade(level: u8) {
+    unsafe { FADE = level };
 }
 /// The ornate panel with one page of text: the page's lines centred, arrow or stop under them.
 fn ornate(lines: &[&str], more: bool) {
@@ -1494,7 +1513,7 @@ pub(crate) const CARD_LINE_Y: i16 = 106;
 fn row_glow(y: i16, height: i16) {
     glow(56, 264, y, height, ROW_GLOW);
 }
-fn glow(left: i16, right: i16, y: i16, height: i16, level: u8) {
+pub(crate) fn glow(left: i16, right: i16, y: i16, height: i16, level: u8) {
     let mid = (left + right) / 2;
     let (bright, dark) = ((level, level, level), (0, 0, 0));
     unsafe {

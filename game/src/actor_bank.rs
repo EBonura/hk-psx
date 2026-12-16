@@ -24,7 +24,7 @@ pub struct SceneBank {
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/actor_banks.rs"));
 
 /// The bank's animation-cache keys: part `i` is key `KEY_BASE + i`.
-pub const KEY_BASE: u16 = crate::dialogue_art::KEY_BASE + crate::dialogue_art::DIALOGUE_TILE_COUNT as u16;
+pub const KEY_BASE: u16 = crate::shop_art::KEY_BASE + crate::shop_art::SHOP_TILE_COUNT as u16;
 #[cfg(feature = "hornet")]
 const _: () = assert!(KEY_BASE == crate::boss_bank::KEY_BASE);
 /// Parts a bank may have: the keys that are left.

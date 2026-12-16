@@ -34,9 +34,8 @@
 //! The counter's own talk is here: `Intro Msg` once per keeper (Sly's
 //! `metSlyShop`, Iselda's `metIselda`) before the shelf, `Stock?`'s `NO STOCK`
 //! conversation in place of an empty shelf, and `Confirm Control`'s
-//! purchase question before a sale. What this module still does not own:
-//! `Shop Region` also walks the Knight to the counter, turns him and raises
-//! the shop window art; the trigger opens the panel directly.
+//! purchase question before a sale. `Shop Region`'s walk to the counter is the approach's (npc_state.rs), and the
+//! window's borders, figurehead and item sprites are shop_art.rs's.
 //!
 //! The two fuse branches now land on the hero. `Heart Container Control` calls
 //! `AddToMaxHealth(1)` and `Vessel Fragment Control` calls
@@ -782,6 +781,9 @@ pub struct Screen {
     /// A conversation over the counter and its page; `talk_shelf` opens the shelf when it ends.
     pub talk: Option<(u8, u8)>,
     talk_shelf: bool,
+    /// Ticks the shelf has been up (`UP_TICKS` and no further), and what is left of its way down.
+    age: u8,
+    down: u8,
     previous: u16,
     release: bool,
 }
@@ -810,9 +812,15 @@ impl Screen {
             confirm_yes: true,
             talk: None,
             talk_shelf: false,
+            age: 0,
+            down: 0,
             previous: 0,
             release: false,
         }
+    }
+    /// Whether the shop window is on screen: the shelf (not a conversation over the counter), or it fading out.
+    pub fn window(&self) -> bool {
+        (self.open && self.talk.is_none()) || self.down != 0
     }
     /// True while the shelf, or the press that closed it, owns the pad.
     pub fn consumes_actions(&self) -> bool {
@@ -821,6 +829,7 @@ impl Screen {
     /// Put the shelf away and hold whatever was pressed until it is released,
     /// the way `dialogue::cancel` does for a conversation panel.
     fn cancel(&mut self) {
+        self.down = if self.open && self.talk.is_none() { DOWN_TICKS } else { 0 };
         self.open = false;
         self.anchored = false;
         self.first_map = false;
@@ -885,6 +894,7 @@ impl Screen {
     /// closes (a scene change takes it, as `step_inner` does), and the flags are mirrored.
     pub fn idle(&mut self, bits: u16, state: &State, charms: &charms::State) {
         self.request = false;
+        self.down = 0;
         self.previous = bits;
         if bits & ACTIONS == 0 {
             self.release = false;
@@ -914,7 +924,9 @@ impl Screen {
             self.release = false;
         }
         let mut event = Event::default();
+        self.down = self.down.saturating_sub(1);
         if !self.open {
+            self.age = 0;
             self.prompt = in_region && eligible && !self.release;
             // `In Range` listens for UP alone, exactly as npc_control does. `DO SHOP OPEN` needs neither.
             let requested = core::mem::take(&mut self.request);
@@ -981,6 +993,12 @@ impl Screen {
             }
             return event;
         }
+        let here = in_region || self.anchored;
+        // The window and the list come up before a press counts.
+        if self.age < UP_TICKS && here {
+            self.age += 1;
+            return event;
+        }
         let rows = state.shelf(counter, charms).count();
         // `BuildItemList` spawns no row when nothing is listed, so a shelf the
         // player has emptied closes rather than standing there blank. Leaving
@@ -988,7 +1006,7 @@ impl Screen {
         // owns him, so the only way out of it is a death, a hazard respawn or a
         // scene change, and each of those should take the shelf with it the way
         // `dialogue::cancel` takes a conversation.
-        if rows == 0 || (!in_region && !self.anchored) || (pressed & BACK != 0 && self.confirm.is_none()) {
+        if rows == 0 || !here || (pressed & BACK != 0 && self.confirm.is_none()) {
             self.cancel();
             event.closed = true;
             unsafe {
@@ -1081,11 +1099,14 @@ impl Screen {
     }
 }
 
-/// Rows of the shelf on screen at once. The list pages rather than scrolling
-/// under a fixed cursor, the way the charm board's does.
-pub const VISIBLE: usize = 6;
-/// The shelf has no hint row, as the source's has none; a refusal takes this line while it stands.
-const FOOTER: &str = "";
+/// Rows of the shelf on screen at once: the chosen one in the middle, as the source's `selector` keeps it, and one on
+/// either side. An arrow stands where more follow.
+pub const VISIBLE: usize = 3;
+/// The shelf's way up, in ticks: `Shop Menu`'s `shop_control` fades the window up (0.15 s), then the list (0.1 s), and
+/// `Activate` waits 0.2 s more before a press counts.
+const UP_TICKS: u8 = 27;
+/// The window fading out behind a shelf that closed.
+const DOWN_TICKS: u8 = 12;
 /// Drawn glyphs, which is what the shared panel budget counts: `dialogue::text`
 /// spends a slot per non-space byte.
 const fn glyphs(text: &str) -> usize {
@@ -1113,17 +1134,6 @@ const fn widest_description() -> usize {
     }
     most
 }
-const fn widest_prompt() -> usize {
-    let (mut i, mut most) = (0, 0);
-    while i < COUNTERS.len() {
-        let width = glyphs(COUNTERS[i].prompt);
-        if width > most {
-            most = width;
-        }
-        i += 1;
-    }
-    most
-}
 const fn widest_footer() -> usize {
     // Every refusal replaces the footer, so the budget holds the widest of them.
     let all = [
@@ -1131,7 +1141,7 @@ const fn widest_footer() -> usize {
         Refusal::TooPoor,
         Refusal::NotEnoughCharms,
     ];
-    let (mut i, mut most) = (0, glyphs(FOOTER));
+    let (mut i, mut most) = (0, 0);
     while i < all.len() {
         let width = glyphs(all[i].message());
         if width > most {
@@ -1176,9 +1186,8 @@ const fn widest_price() -> usize {
     }
     most
 }
-/// An upper bound on one frame of the panel: the widest description, plus
-/// `VISIBLE` rows holding the widest names with a cursor and the dearest
-/// price, plus the heading and the footer.
+/// An upper bound on one frame of the window: the widest description, the widest name or the refusal that takes its
+/// place, and `VISIBLE` rows of a coin, the dearest price and a charm's pegs.
 const fn widest_ne() -> usize {
     let (mut i, mut most) = (0, 0);
     while i < crate::menu_text::NOTCH_NE.len() {
@@ -1203,11 +1212,12 @@ const fn max(a: usize, b: usize) -> usize {
 }
 /// The most notches a charm on a shelf costs, drawn as a peg each after its name.
 const NOTCH_PEGS: usize = 6;
+/// The window's own pieces: its two borders, the figurehead and the two arrows.
+const PIECES: usize = 9;
 const PANEL_GLYPHS: usize = max(widest_description(), widest_ne())
-    + widest_names(VISIBLE)
+    + max(widest_names(1), widest_footer())
     + VISIBLE * (1 + widest_price() + NOTCH_PEGS)
-    + widest_prompt()
-    + widest_footer();
+    + PIECES;
 /// `dialogue::prepare` has already drawn the HUD wallet by the time the panel
 /// composes, and `dialogue::text` panics rather than truncating, so the two
 /// together have to fit. A longer cooked description would fail here instead of
@@ -1218,7 +1228,8 @@ const _: () = assert!(PANEL_GLYPHS + HUD_GLYPHS <= crate::dialogue::CAP);
 #[cfg(not(test))]
 mod presentation {
     use super::*;
-    use crate::dialogue::{panel_frame, panel_number, panel_prompt, panel_text, panel_width};
+    use crate::dialogue::{panel_number, panel_prompt, panel_text, panel_width, ramp};
+    use crate::shop_art as art;
     /// The shelf, or the prompt marker that stands over the counter before it
     /// opens. Composes after `dialogue::prepare`, which leaves the box count at
     /// zero whenever no tablet, conversation or bench prompt is up, so the
@@ -1235,7 +1246,7 @@ mod presentation {
             return;
         }
         let counter = &COUNTERS[screen.counter];
-        if !screen.open {
+        if !screen.open && screen.down == 0 {
             if screen.prompt {
                 panel_prompt(camera, counter.marker, counter.prompt);
             }
@@ -1254,95 +1265,178 @@ mod presentation {
         }
         let state = state();
         let charms = crate::charms::state();
-        // `Activate confirm`: the item, its price, `SHOP_PURCHASE_CONFIRM` over Confirm and Cancel.
-        if let Some(index) = screen.confirm {
-            let [ask, yes, no] = crate::menu_text::PURCHASE_CONFIRM;
-            let name = State::item(index).name;
-            panel_frame(40, 70, 240, 120);
-            crate::dialogue::caps_text(160 - crate::dialogue::caps_width(name) / 2, 82, name, 0x80);
-            crate::dialogue::panel_price(102, u32::from(state.price(index, charms)));
-            panel_text(160 - panel_width(ask) / 2, 124, ask);
-            for (i, label) in [yes, no].iter().enumerate() {
-                let y = 148 + i as i16 * 16;
-                panel_text(160 - panel_width(label) / 2, y, label);
-                if (i == 0) == screen.confirm_yes {
-                    panel_text(160 - panel_width(label) / 2 - 16, y, ">");
-                }
+        let at = screen.counter;
+        let closing = !screen.open;
+        // The window, then the list a tenth of a second behind it (`shop_control`); both go down together.
+        let (window, list) = if closing {
+            let left = ramp(screen.down, 0, DOWN_TICKS);
+            (left, left)
+        } else {
+            (ramp(screen.age, 0, 9), ramp(screen.age, 9, 6))
+        };
+        crate::dialogue::soft_board(
+            [LEFT - 4, LEFT + 10, LEFT + WIDE - 10, LEFT + WIDE + 4],
+            [TOP - 6, TOP + 18, 216, 240],
+            (200 * u16::from(window) / 128) as u8,
+        );
+        crate::dialogue::set_fade(window);
+        if art::prepared() {
+            // `InvAnimateUpAndDown`: the borders unfurl over 0.45 s as the window comes up, the figurehead 0.35 s later.
+            let unfurled = if closing { window } else { ramp(screen.age, 0, UP_TICKS) };
+            art::border(0, LEFT, TOP, WIDE, unfurled);
+            art::border(1, LEFT, BOTTOM, WIDE, unfurled);
+            if closing || screen.age >= HEAD_TICKS {
+                art::head(at, MIDDLE, TOP + 22);
             }
-            return;
         }
-        // The charm board's box, because the shelf is the same shape of list
-        // and the HUD it has to share the screen with has not moved.
-        panel_frame(14, 28, 292, 204);
-        panel_text(160 - panel_width(counter.prompt) / 2, 36, counter.prompt);
-        let selected = rows(state, charms, counter, screen.row);
-        if let Some(index) = selected {
+        crate::dialogue::set_fade(list);
+        if let Some(index) = screen.confirm {
+            confirm(at, index, u32::from(state.price(index, charms)), screen.confirm_yes);
+        } else if let Some(index) = rows(state, charms, counter, at, screen.row) {
             let item = State::item(index);
-            let owned = charms_owned(charms);
-            let short = u32::from(item.charms_required).saturating_sub(owned);
+            let title = screen.message.map_or(item.name, |refusal| refusal.message());
+            if screen.message.is_some() {
+                panel_text(DESC_MID - panel_width(title) / 2, NAME_Y, title);
+            } else {
+                crate::dialogue::caps_text(DESC_MID - crate::dialogue::caps_width(title) / 2, NAME_Y, title, 0x80);
+            }
+            let short = u32::from(item.charms_required).saturating_sub(charms_owned(charms));
             // `Charms Required?`: below the count, the `_NE` description and how many more (`CHARMS_REMAINING`).
             let ne = [5u8, 10, 18, 25].iter().position(|&n| n == item.charms_required).filter(|_| short > 0);
             if let Some(k) = ne {
                 not_enough(k, short);
             } else {
                 for (i, line) in item.lines.iter().enumerate() {
-                    panel_text(28, 150 + i as i16 * 13, line);
+                    panel_text(TEXT_X, TEXT_Y + i as i16 * PITCH, line);
                 }
             }
         }
-        let footer = match screen.message {
-            Some(refusal) => refusal.message(),
-            None => FOOTER,
-        };
-        panel_text(160 - panel_width(footer) / 2, 216, footer);
+        crate::dialogue::set_fade(128);
     }
-    /// The page of the shelf under the cursor, and the item the cursor is on. Its own call, given the state rather
-    /// than reading the static, for the reason `row` gives.
+    /// The source's window (`Shop Menu`, 11.84 units) holds the list on its left and the chosen item's name and
+    /// description on its right: `Item desc` is 6.04 units wide (51% of the window) and starts 5.25 units in, the list
+    /// keeping the rest. The panel font is larger against the screen than the source's text, so a description column
+    /// that keeps nine lines (host/shops.py DESC_WIDTH, DESC_LINES) is 160 px, and the window keeps the source's split
+    /// around it at the width the screen allows. Its borders are the cooked ones, widened (`art::border`).
+    const WIDE: i16 = 312;
+    const LEFT: i16 = (320 - WIDE) / 2;
+    const MIDDLE: i16 = LEFT + WIDE / 2;
+    const TOP: i16 = 20;
+    const BOTTOM: i16 = 240 - art::BORDER_BOTTOM_H;
+    const HEAD_TICKS: u8 = 21;
+    /// The description column: its left edge, width and middle.
+    const DESC_W: i16 = 160;
+    const TEXT_X: i16 = LEFT + WIDE - 10 - DESC_W;
+    const DESC_MID: i16 = TEXT_X + DESC_W / 2;
+    const PITCH: i16 = 12;
+    /// The rails inside the cooked borders (data/shop_art.rs): the top one 17 rows into its piece, under the notch, and
+    /// the bottom one 26 rows into its piece, above the pendant; only the corner curls hang past them.
+    const INNER_TOP: i16 = TOP + 17;
+    const INNER_BOTTOM: i16 = BOTTOM + 26;
+    /// The name near the top rail, as `Item name` is, and the description's nine lines under it.
+    const NAME_Y: i16 = INNER_TOP + 15;
+    const TEXT_Y: i16 = NAME_Y + 20;
+    /// The list column (left of the description) and its middle; the chosen row's line, level with the name as the
+    /// source's `selector` is with `Item name`, and the rows' pitch.
+    const LIST_LEFT: i16 = LEFT + 10;
+    const LIST_RIGHT: i16 = TEXT_X - 8;
+    const LIST_MID: i16 = (LIST_LEFT + LIST_RIGHT) / 2;
+    const ROW_PITCH: i16 = 20;
+    const ROW_Y: i16 = NAME_Y + 2 * ROW_PITCH;
+    /// Rows shown either side of the chosen one.
+    const ROWS_AROUND: i16 = 2;
+    const _: () = assert!(
+        TEXT_Y + 9 * PITCH < INNER_BOTTOM - 4
+            && ROW_Y - ROWS_AROUND * ROW_PITCH - 11 > INNER_TOP
+            && ROW_Y + (ROWS_AROUND + 1) * ROW_PITCH + (art::ARROW_H as i16) < INNER_BOTTOM
+    );
+    /// `Activate confirm`: the item, its price, `SHOP_PURCHASE_CONFIRM` over Confirm and Cancel.
     #[inline(never)]
-    fn rows(state: &State, charms: &crate::charms::State, counter: &Counter, cursor: usize) -> Option<usize> {
-        let top = cursor / VISIBLE * VISIBLE;
+    fn confirm(counter: usize, index: usize, price: u32, on_yes: bool) {
+        let [ask, yes, no] = crate::menu_text::PURCHASE_CONFIRM;
+        let name = State::item(index).name;
+        if art::prepared() {
+            art::icon(counter, index, MIDDLE - 16, 56, 32, 0x80);
+        }
+        crate::dialogue::caps_text(MIDDLE - crate::dialogue::caps_width(name) / 2, 96, name, 0x80);
+        cost(MIDDLE - 18, 114, price);
+        panel_text(MIDDLE - panel_width(ask) / 2, 140, ask);
+        for (i, label) in [yes, no].iter().enumerate() {
+            let y = 164 + i as i16 * 18;
+            if (i == 0) == on_yes {
+                crate::dialogue::glow(MIDDLE - 50, MIDDLE + 50, y, 16, crate::dialogue::faded(0x50));
+            }
+            panel_text(MIDDLE - panel_width(label) / 2, y, label);
+        }
+    }
+    /// The coin and a price.
+    fn cost(x: i16, y: i16, price: u32) {
+        crate::dialogue::coin(x, y + 1);
+        panel_number(x + 15, y, price);
+    }
+    /// The chosen row and its neighbours, the glow the `selector` stands for and the arrows over and under them where
+    /// more follow. Returns the chosen item. Its own call, given the state rather than reading the static, for the
+    /// reason `row` gives.
+    #[inline(never)]
+    fn rows(
+        state: &State,
+        charms: &crate::charms::State,
+        counter: &Counter,
+        at: usize,
+        cursor: usize,
+    ) -> Option<usize> {
+        crate::dialogue::glow(LIST_LEFT + 4, LIST_RIGHT - 4, ROW_Y - 2, ROW_PITCH, crate::dialogue::faded(0x50));
         let mut selected = None;
-        for (offset, index) in state.shelf(counter, charms).skip(top).take(VISIBLE).enumerate() {
-            let y = 56 + offset as i16 * 15;
-            if top + offset == cursor {
-                panel_text(26, y, ">");
+        let mut below = false;
+        for (n, index) in state.shelf(counter, charms).enumerate() {
+            let step = n as i16 - cursor as i16;
+            if step == 0 {
                 selected = Some(index);
             }
-            row(y, index, state.price(index, charms));
+            if step.abs() <= ROWS_AROUND {
+                row(at, ROW_Y + step * ROW_PITCH, index, state.price(index, charms), step == 0);
+            }
+            below |= step > ROWS_AROUND;
+        }
+        if art::prepared() {
+            if cursor > ROWS_AROUND as usize {
+                art::arrow(at, 0, LIST_MID, ROW_Y - ROWS_AROUND * ROW_PITCH - 11);
+            }
+            if below {
+                art::arrow(at, 1, LIST_MID, ROW_Y + (ROWS_AROUND + 1) * ROW_PITCH - 3);
+            }
         }
         selected
     }
-    /// One shelf row: the name, a charm's notch cost (`Notch Display?`, a peg a notch) and the listed price, so
-    /// Defender's Crest would show its discount rather than the sheet value the row was cooked with. Kept out of
-    /// `prepare`'s row loop: inlined there, the loop's codegen hoists a `.data` HI16 into a branch delay slot that the
+    /// One shelf row: the item's sprite, the listed price, so Defender's Crest would show its discount rather than the
+    /// sheet value the row was cooked with, and a charm's notch cost (`Notch Display?`, a peg a notch). Kept out of
+    /// `rows`'s loop: inlined there, the loop's codegen hoists a `.data` HI16 into a branch delay slot that the
     /// shared module publisher pairs with the wrong LO16 ("HI16 target bounds").
     #[inline(never)]
-    fn row(y: i16, index: usize, price: u16) {
+    fn row(counter: usize, y: i16, index: usize, price: u16, chosen: bool) {
         let item = State::item(index);
-        panel_text(38, y, item.name);
+        if art::prepared() {
+            art::icon(counter, index, LIST_MID - 60, y, 16, if chosen { 0x80 } else { 0x50 });
+        }
+        cost(LIST_MID - 36, y, u32::from(price));
         if let Delivery::Charm(c) = item.delivery {
-            let x = 38 + panel_width(item.name) + 6;
             for k in 0..usize::from(crate::charms::State::charm(c).cost).min(NOTCH_PEGS) {
-                crate::dialogue::panel_text_gain(x + k as i16 * 8, y, "o", 0x60);
+                crate::dialogue::panel_text_gain(LIST_MID + 12 + k as i16 * 8, y, "o", 0x60);
             }
         }
-        panel_number(268, y, u32::from(price));
     }
     /// `Charms Required?`'s `_NE` description, then how many more charms (`CHARMS_REMAINING`) on its last line.
     #[inline(never)]
     fn not_enough(k: usize, short: u32) {
-        let mut y = 150;
-        let mut end = 28;
+        let mut y = TEXT_Y;
         for line in crate::menu_text::NOTCH_NE[k].iter().filter(|l| !l.is_empty()) {
-            panel_text(28, y, line);
-            end = 28 + panel_width(line);
-            y += 13;
+            panel_text(TEXT_X, y, line);
+            y += PITCH;
         }
-        let x = end + panel_width(" ");
-        panel_number(x, y - 13, short);
+        panel_number(TEXT_X, y, short);
         let mut digits = [0u8; psx_math::fmt::U32_DEC_MAX];
         let n = psx_math::fmt::u32_dec(&mut digits, short);
-        panel_text(x + panel_width(n) + panel_width(" "), y - 13, crate::menu_text::CHARMS_REMAINING);
+        panel_text(TEXT_X + panel_width(n) + panel_width(" "), y, crate::menu_text::CHARMS_REMAINING);
     }
 }
 #[cfg(not(test))]
@@ -1551,6 +1645,8 @@ mod tests {
         state: &mut State,
         charms: &mut Charms,
     ) -> Event {
+        // The window is up: `the_window_comes_up_before_a_press_counts` is what covers the wait.
+        screen.age = UP_TICKS;
         screen.step(true, true, bits, geo, state, charms)
     }
     /// CONFIRM on the row, then CONFIRM on `Confirm` in the question it raises.
@@ -1588,6 +1684,26 @@ mod tests {
         assert!(screen.prompt && !screen.open);
         assert!(tick(&mut screen, UP, &mut geo, &mut state, &mut charms).opened);
         assert!(screen.open && !screen.prompt && screen.consumes_actions());
+    }
+
+    #[test]
+    fn the_window_comes_up_before_a_press_counts() {
+        let (mut geo, mut state, mut charms) = rich();
+        let mut screen = Screen::new();
+        open(&mut screen, &mut geo, &mut state, &mut charms);
+        screen.age = 0;
+        for tick in 0..UP_TICKS {
+            let bits = if tick % 2 == 0 { BACK } else { 0 };
+            assert!(!screen.step(true, true, bits, &mut geo, &mut state, &mut charms).closed);
+        }
+        screen.step(true, true, 0, &mut geo, &mut state, &mut charms);
+        assert!(screen.window());
+        assert!(screen.step(true, true, BACK, &mut geo, &mut state, &mut charms).closed);
+        for _ in 0..DOWN_TICKS {
+            assert!(screen.window());
+            screen.step(true, true, 0, &mut geo, &mut state, &mut charms);
+        }
+        assert!(!screen.window());
     }
 
     #[test]

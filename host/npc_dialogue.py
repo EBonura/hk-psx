@@ -53,8 +53,9 @@ FIELD_COUNTED = {'level19:593': 5}
 # The room code module that carries each scene's conversations (host/code_modules.py MODULES): the text and the tables
 # ride in the room, not in resident RAM. Dirtmouth's own; every other NPC room shares the second, except a room whose
 # pool cannot also hold it, whose few lines stay resident (`npc_resident`, matched by no module pattern). Greenpath's
-# Zote room (Fungus1_20_v02) has 2.5 KB of pool left beside its packs; the shared module is 12.5 KB.
-TEXT_MODULES = {'Town': 'npc_town', 'Fungus1_20_v02': 'npc_resident'}
+# Zote room (Fungus1_20_v02) has 2.5 KB of pool left beside its packs; the shared module is 12 KB. Sly's and
+# Iselda's counters carry theirs in the shop module (`npc_shop`), which their rooms load for the window anyway.
+TEXT_MODULES = {'Town': 'npc_town', 'Fungus1_20_v02': 'npc_resident', 'Room_shop': 'npc_shop', 'Room_mapper': 'npc_shop'}
 TEXT_MODULE_DEFAULT = 'npc_rooms'
 
 

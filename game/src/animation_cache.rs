@@ -68,6 +68,15 @@ pub fn prepare(room: &Room, ids: &[u16]) -> Stats {
                 if key >= crate::boss_hooks::KEY_BASE {
                     return crate::boss_hooks::upload(room, key, slot);
                 }
+                if key >= crate::shop_art::KEY_BASE {
+                    // The shop window's, above the panel's ornaments: in the shop's code module, which its room holds.
+                    if !crate::modules::loaded(crate::modules::SHOP) {
+                        return None;
+                    }
+                    let (src, len, width, height) =
+                        crate::dialogue::shop_tile((key - crate::shop_art::KEY_BASE) as usize)?;
+                    return Some(crate::linked_art::upload(dest(slot, width, height), src, len));
+                }
                 if key >= crate::dialogue_art::KEY_BASE {
                     // The text panel's ornaments, above the props: linked RAM.
                     let (src, len, width, height) =

@@ -143,6 +143,8 @@ mod sine;
 mod script;
 mod shaman;
 mod shop;
+#[cfg(not(test))]
+mod shop_art;
 mod sly;
 mod salubra;
 mod hunter;

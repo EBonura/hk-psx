@@ -36,6 +36,8 @@ REPORT = ROOT / '.hkpsx/menus-text.json'
 TEXT_WIDTH = 188
 # The card's lines (dialogue::card_prepare draws them centred on a 320 wide screen with a margin each side).
 CARD_WIDTH = 272
+# The shop window's text column (host/shops.py DESC_WIDTH).
+SHOP_WIDTH = 160
 LIST_ROWS = 9
 NONE = 255
 GEO = 254
@@ -172,7 +174,7 @@ def cook():
         npc_titles.append((scene_ids[scene], gid, [_ascii(t or '') for t in lines_], key))
     nostock = [convo(s, k) for s, k in NOSTOCK]
     intros = [convo(s, k) for s, k in INTROS]
-    notch_ne = [wrap(ui[f'SHOP_DESC_NOTCH_{n}_NE'], 264) for n in (1, 2, 3, 4)]
+    notch_ne = [wrap(ui[f'SHOP_DESC_NOTCH_{n}_NE'], SHOP_WIDTH) for n in (1, 2, 3, 4)]
     options = [_ascii(main_menu[k]) for k in OPTIONS]
     confirm = [_ascii(ui['SHOP_PURCHASE_CONFIRM']), _ascii(ui['CTRL_CONFIRM']), _ascii(ui['CTRL_CANCEL'])]
     glyphs = lambda lines_: sum(len(line.replace(' ', '')) for line in lines_)

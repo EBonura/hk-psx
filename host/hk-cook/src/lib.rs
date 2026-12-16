@@ -90,6 +90,7 @@ pub mod actor_bank;
 pub mod mossman_scene;
 pub mod scene_certificates;
 pub mod scene_sfx;
+pub mod shop_art;
 pub mod scenery;
 pub mod scenery_geometry;
 pub mod secret_breaks;

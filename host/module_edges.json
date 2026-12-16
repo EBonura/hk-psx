@@ -30,6 +30,11 @@
     "hk_psx::dialogue::npc_town_here"
   ],
   [
+    "hk_psx::dialogue::npc_lines",
+    "shop",
+    "hk_psx::dialogue::npc_shop_here"
+  ],
+  [
     "hk_psx::dialogue::npc_tick",
     "cornifer",
     "hk_psx::mapper::live::tick"
@@ -83,6 +88,11 @@
     "hk_psx::dialogue::prepare",
     "toll",
     "hk_psx::toll::live::prepare"
+  ],
+  [
+    "hk_psx::dialogue::shop_tile",
+    "shop",
+    "hk_psx::shop_art::coded"
   ],
   [
     "hk_psx::enemies::AcidFlyerRuntime::die",
@@ -1128,6 +1138,11 @@
     "hk_psx::frame::render",
     "shop",
     "hk_psx::shop::presentation::prepare"
+  ],
+  [
+    "hk_psx::frame::render",
+    "shop",
+    "hk_psx::shop_art::append_needed"
   ],
   [
     "hk_psx::frame::reset_session",

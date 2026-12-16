@@ -91,6 +91,32 @@ fn code_linked_art() {
         .collect();
     let art = std::fs::read(&dialogue_art).expect("data/dialogue-art.hk");
     emit(&mut out, "DIALOGUE", &art, &tiles);
+    // The shop window's tiles, in the order of SHOP_TILES: `(width, height, dx)`, rows of whole halfwords.
+    let shop_table = data.join("shop_art.rs");
+    let shop_art = data.join("shop-art.hk");
+    for path in [&shop_table, &shop_art] {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+    let table = std::fs::read_to_string(&shop_table).expect("data/shop_art.rs");
+    let rows = table.split("SHOP_TILE_COUNT] = [").nth(1).and_then(|rest| rest.split("];").next()).expect("SHOP_TILES");
+    let mut at = 0;
+    let tiles: Vec<(usize, usize, usize)> = rows
+        .split('(')
+        .skip(1)
+        .map(|row| {
+            let fields: Vec<usize> = row
+                .split(')')
+                .next()
+                .unwrap_or("")
+                .split(',')
+                .map(|f| f.trim().parse().expect("a SHOP_TILES field"))
+                .collect();
+            let bytes = tile_bytes(fields[0], fields[1]);
+            at += bytes;
+            (at - bytes, bytes, tile_bytes(fields[0], 1))
+        })
+        .collect();
+    emit(&mut out, "SHOP", &std::fs::read(&shop_art).expect("data/shop-art.hk"), &tiles);
     // Journal portraits: `portrait:(offset,width,height)` of ENTRIES, and the PORTRAIT_ART literal.
     let text = std::fs::read_to_string(&journal).expect("data/journal.rs");
     let portraits: Vec<(usize, usize, usize)> = text

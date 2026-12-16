@@ -185,7 +185,11 @@ MODULES = {
     # points are guarded by `modules::loaded(SHOP)`.
     # Salubra's conversation (game/src/salubra.rs, the same shape as Sly's rescue) rides it too: Room_Charm_Shop carries
     # the module for its counter. Her entry points are guarded by `modules::loaded(SHOP)` the same way.
-    'shop': ('*6hk_psx4shop12presentation*', '*6hk_psx4shop4tick*', '*6hk_psx3sly4live4tick*',
+    # The window's art (game/src/shop_art.rs: hk-cook shop-art's tiles, icon cells and palettes) is drawn by it alone.
+    # Sly's and Iselda's conversations (data/npc_lines.rs `npc_shop`, host/npc_dialogue.py TEXT_MODULES) ride it too:
+    # their rooms carry it already, and the shared npc_rooms beside the window would overrun their pools.
+    'shop': ('*6hk_psx8dialogue8npc_shop*', '*6hk_psx8dialogue13npc_shop_here*', '*6hk_psx4shop12presentation*', '*6hk_psx8shop_art*', '*6hk_psx10linked_art10SHOP_CODED*',
+             '*6hk_psx10linked_art13SHOP_CODED_AT*', '*6hk_psx4shop4tick*', '*6hk_psx3sly4live4tick*',
              '*6hk_psx3sly4live7prepare*',
              '*6hk_psx3sly8SLY_TEXT*', '*6hk_psx3sly9SLY_LINES*', '*6hk_psx3sly9SLY_PAGES*',
              '*6hk_psx7salubra4live4tick*', '*6hk_psx7salubra4live7prepare*', '*6hk_psx7salubra12SALUBRA_TEXT*',
