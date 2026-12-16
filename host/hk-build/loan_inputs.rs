@@ -19,8 +19,6 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const SECTOR: usize = 2048;
 const POOL: usize = 54 * SECTOR;
-const CODE: usize = 37;
-const HORNET: usize = 34;
 const PACKS: [&str; 9] = [
     "art_shade",
     "art_death",
@@ -82,13 +80,13 @@ struct Room {
 
 // Room-local art, including the approach animations, precedes the carried
 // packages. Their IDs move when a room package is added. The order must not.
-fn pack_start(config: &Value) -> Result<usize> {
+pub(crate) fn pack_start(config: &Value, code: usize) -> Result<usize> {
     let names = list(&config["names"])?;
     let first = names
         .len()
         .checked_sub(PACKS.len())
         .ok_or("missing carried packs")?;
-    if first < CODE
+    if first < code
         || names.len() > 64
         || names[first..] != PACKS
         || config["carried"] != json!([first, first + 1, first + 2])
@@ -112,8 +110,9 @@ fn read_chunks(
     dir: &Path,
     rooms: &mut [Room],
     history: &mut loan_history::Inputs,
+    code: usize,
 ) -> Result<([usize; 9], [usize; 3])> {
-    let first = pack_start(config)?;
+    let first = pack_start(config, code)?;
     let mut packs = [0; 9];
     let mut legacy = [0; 3];
     let mut chunks = BTreeSet::new();
@@ -174,12 +173,12 @@ fn read_chunks(
             *history.sizes.get_mut(id).ok_or("module out of range")? = bytes;
             if id != pkg.id as usize
                 || pkg.anywhere
-                || (id >= CODE && (pkg.code_end != 0 || !pkg.fixups.is_empty()))
+                || (id >= code && (pkg.code_end != 0 || !pkg.fixups.is_empty()))
             {
                 return Err(format!("invalid package {stem} module {id}").into());
             }
             match kind {
-                "code" | "art" if id < first && (id < CODE) == (kind == "code") => {
+                "code" | "art" if id < first && (id < code) == (kind == "code") => {
                     let scene = number(&chunk["scene_index"])?;
                     let room = rooms.get_mut(scene).ok_or("bad room index")?;
                     if room.modules.insert(id, bytes).is_some() {
@@ -202,7 +201,7 @@ fn read_chunks(
                         legacy[i] = (bytes + 20).div_ceil(SECTOR);
                     }
                 }
-                "data" | "boot" if id < CODE => {}
+                "data" | "boot" if id < code => {}
                 _ => return Err(format!("unexpected package {stem}").into()),
             }
         }
@@ -245,10 +244,15 @@ fn main() -> Result<()> {
     let config: Value = serde_json::from_slice(&fs::read(config)?)?;
     let base = number(&config["pool_base"])?;
     let names = list(&config["names"])?;
+    // Module ids follow host/code_modules.py: code modules first, so the count and Hornet's id are read, not pinned.
+    let code = number(&config["code_count"])?;
+    let hornet = names
+        .iter()
+        .position(|n| n.as_str() == Some("hornet"))
+        .ok_or("no hornet module")?;
     if config["pool"] != POOL
-        || config["code_count"] != CODE
-        || names.get(HORNET).and_then(Value::as_str) != Some("hornet")
-        || config["retire"] != json!([HORNET])
+        || hornet >= code
+        || config["retire"] != json!([hornet])
         || config["owned"] != 4
     {
         return Err("unsupported trial module layout".into());
@@ -271,7 +275,7 @@ fn main() -> Result<()> {
     }
     let mut rooms: Vec<Room> = (0..scenes.len()).map(|_| Room::default()).collect();
     let mut history = loan_history::Inputs::new(names.len());
-    let (packs, legacy) = read_chunks(&config, Path::new(dir), &mut rooms, &mut history)?;
+    let (packs, legacy) = read_chunks(&config, Path::new(dir), &mut rooms, &mut history, code)?;
     let mut expected = vec![Vec::new(); scenes.len()];
     let indices = list(&config["room_scenes"])?;
     let sets = list(&config["rooms"])?;
@@ -319,7 +323,7 @@ fn main() -> Result<()> {
         let need = room.modules.values().sum::<usize>();
         let clips = legacy[1].max(legacy[2]);
         let budget = |own, carried| (POOL - 4096).saturating_sub(own + carried * SECTOR) / SECTOR;
-        let hornet = room.modules.get(&HORNET);
+        let hornet = room.modules.get(&hornet);
         let light = if room.modules.is_empty() {
             255
         } else {
@@ -349,7 +353,7 @@ fn main() -> Result<()> {
         ));
         for n in packs.iter().chain(
             room.modules
-                .range(..CODE)
+                .range(..code)
                 .map(|(_, n)| n)
                 .filter(|&&n| n != 0),
         ) {
@@ -394,9 +398,9 @@ mod tests {
         names.extend(PACKS);
         let mut config =
             json!({"names":names, "carried":[44,45,46], "optional":[47,48,50,51,49,52]});
-        assert_eq!(pack_start(&config).expect("current pack order"), 44);
+        assert_eq!(pack_start(&config, 37).expect("current pack order"), 44);
         config["carried"] = json!([43, 44, 45]);
-        assert!(pack_start(&config).is_err());
+        assert!(pack_start(&config, 37).is_err());
     }
 
     #[test]
