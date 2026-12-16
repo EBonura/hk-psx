@@ -37,6 +37,7 @@ class GreatDoorTests(unittest.TestCase):
    metadata={'scenes':[{'scene_id':0,'scene_name':'Tutorial_01'},{'scene_id':1,'scene_name':'Town'}],'regions':[{'great_door':record()},{'great_door':None}]}
    (p/'data/great_door.rs').write_text(generate(metadata,entry(),entry()))
    harness='''#![feature(optimize_attribute)]
+const DOOR_OUT_TICKS:u16=35;const DOOR_CLIP_BASE:usize=20;
 mod world {pub struct State;impl State {pub fn append_script_edges(&mut self,_:&[u16]){}}}
 mod render {pub fn texture(_:usize,_:[(i16,i16);4],_:(u8,u8,u8)){}}
 mod modules {pub const GREAT_DOOR:usize=0;pub fn loaded(_:usize)->bool{true}}
@@ -93,6 +94,22 @@ fn main() {
  w.begin_gate_entry(TARGET_SCENE,1);unsafe {assert_eq!(HK_GREAT_DOOR_ENTRY_WAIT,(ENTRY.settle+ENTRY.lead+ENTRY.walk)as u32);}
  for _ in 0..ENTRY.settle+ENTRY.lead+ENTRY.walk {assert!(!w.tick(TARGET_SCENE));}
  assert!(!w.pending());w.begin_gate_entry(0,-1);assert!(w.pending());
+
+ // A door entry: 0.4 s (24 ticks) black, then the fade (after the camera's delay) and `Exit Door To Idle` for
+ // DOOR_OUT_TICKS where he stands; 59 ticks in all.
+ w.begin_door_entry(TARGET_SCENE);assert!(w.pending());
+ unsafe {assert_eq!(HK_GREAT_DOOR_ENTRY_WAIT,(24+DOOR_OUT_TICKS)as u32);}
+ let mut player=hk_sim::Player::spawn(ENTRY.spawn[0],ENTRY.spawn[1]);player.facing=-1;let mut ages=[0u32;2];
+ for elapsed in 1..24+DOOR_OUT_TICKS {
+  assert!(!w.tick(TARGET_SCENE));assert!(w.entering());assert_eq!(w.forced_direction(),0);
+  assert!(w.apply_entry(&mut player));assert_eq!(player.x,ENTRY.spawn[0]);assert_eq!(player.facing,-1);
+  assert_eq!(player.animation,DOOR_CLIP_BASE as u16+1);
+  if elapsed<=24+ENTRY.fade_delay {assert_eq!(w.shade(),255);} else if elapsed<24+ENTRY.fade_delay+ENTRY.fade {assert!(w.shade()<255);}
+  if elapsed==24 {ages[0]=player.animation_tick;}
+  ages[1]=player.animation_tick;
+ }
+ assert_eq!(ages,[0,DOOR_OUT_TICKS as u32-1]);
+ assert!(!w.tick(TARGET_SCENE));assert!(!w.pending());assert!(!w.apply_entry(&mut player));
 
  w.reset();assert!(!w.opened());assert_eq!(w.frame(0,(POSITION[0],POSITION[1])),Some(10));assert_eq!(w.frame(1,(POSITION[0],POSITION[1])),None);
  assert_eq!(w.frame(0,(0,0)),None);assert!(core::mem::size_of::<World>()<=16);

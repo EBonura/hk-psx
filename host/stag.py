@@ -217,6 +217,9 @@ def cook(regions=None):
         region = locate_region(regions['regions'], row['scene_id'], [x, ground])
         if region is None:
             raise ValueError(f'{row["scene_name"]} {ARRIVAL_GATE}: no view holds the arrival')
+        if not regions['regions'][region].get('doors'):
+            # The arrival is a door entry: the guest plays `Exit Door To Idle` from the view's door clips.
+            raise ValueError(f'{row["scene_name"]} {ARRIVAL_GATE}: view {region + 1} was cooked without the door clips')
         for name in (s['opened'],):
             if name not in fields:
                 raise ValueError(f'game/src/player_data.rs keeps no {name}')

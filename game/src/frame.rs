@@ -1732,6 +1732,11 @@ pub fn simulate(
             } else {
                 p.animation_tick = p.animation_tick.wrapping_add(1);
             }
+        } else if e.gate.side == world::DOOR {
+            // `Door Control` `Enter Anim?`: `Enter` (no admitted door sets `Over Hero`) while the screen fades.
+            let p = &mut game.player;
+            p.animation = DOOR_CLIP_BASE as u16;
+            p.animation_tick = u32::from(e.age - 1);
         }
         if e.age >= EXIT_LIVE_TICKS {
             if e.age < EXIT_FADE_TICKS {
@@ -3352,6 +3357,9 @@ fn take_gate(
         game.door
             .begin_gate_entry(g.target_scene, if g.side == 2 { 1 } else { -1 });
         game.player.facing = if g.side == 2 { 1 } else { -1 };
+        game.player.grounded = true;
+    } else if g.enters_door {
+        game.door.begin_door_entry(g.target_scene);
         game.player.grounded = true;
     } else if g.side == 3 {
         // Up through a top gate is in through the destination's
