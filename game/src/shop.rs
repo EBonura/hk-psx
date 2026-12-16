@@ -50,7 +50,8 @@ use hk_sim::VitalParams;
 /// by the host against the same glyph advances the guest draws with.
 pub struct Item {
     pub name: &'static str,
-    pub lines: &'static [&'static str],
+    /// The description, its lines split by `\n` (host/shops.py): one string, where a slice a line cost resident bytes.
+    pub text: &'static str,
     /// `ShopItemStats.cost` after `Awake` reparses it from the `Prices` sheet.
     pub cost: u16,
     /// The PlayerData bool the purchase sets, which is also what stops the item
@@ -1118,7 +1119,7 @@ const DOWN_TICKS: u8 = 12;
 const fn glyphs(text: &str) -> usize {
     let (bytes, mut i, mut drawn) = (text.as_bytes(), 0, 0);
     while i < bytes.len() {
-        if bytes[i] != b' ' {
+        if bytes[i] != b' ' && bytes[i] != b'\n' {
             drawn += 1;
         }
         i += 1;
@@ -1128,11 +1129,7 @@ const fn glyphs(text: &str) -> usize {
 const fn widest_description() -> usize {
     let (mut i, mut most) = (0, 0);
     while i < ITEM_COUNT {
-        let (mut line, mut total) = (0, 0);
-        while line < ITEMS[i].lines.len() {
-            total += glyphs(ITEMS[i].lines[line]);
-            line += 1;
-        }
+        let total = glyphs(ITEMS[i].text);
         if total > most {
             most = total;
         }
@@ -1312,7 +1309,7 @@ mod presentation {
             if let Some(k) = ne {
                 not_enough(k, short);
             } else {
-                for (i, line) in item.lines.iter().enumerate() {
+                for (i, line) in item.text.split('\n').enumerate() {
                     panel_text(TEXT_X, TEXT_Y + i as i16 * PITCH, line);
                 }
             }

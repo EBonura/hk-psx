@@ -46,7 +46,7 @@ class CookedStockTests(unittest.TestCase):
     def setUp(self):
         self.text = TABLE.read_text()
         self.rows = re.findall(
-            r'Item\{name:"([^"]*)",lines:&\[([^\]]*)\],cost:(\d+),', self.text)
+            r'Item\{name:"([^"]*)",text:"((?:[^"\\]|\\.)*)",cost:(\d+),', self.text)
 
     def test_every_row_is_drawable_and_priced(self):
         # Sly's fourteen, then Iselda's (Room_mapper).
@@ -56,8 +56,8 @@ class CookedStockTests(unittest.TestCase):
         for name, lines, cost in self.rows:
             self.assertTrue(name.isascii() and name.isprintable(), name)
             self.assertGreater(int(cost), 0, name)
-            drawn = re.findall(r'"([^"]*)"', lines)
-            self.assertTrue(drawn, f'{name} has no description')
+            drawn = lines.split('\\n')
+            self.assertTrue(lines, f'{name} has no description')
             # The window's description column holds shops.DESC_LINES lines (game/src/shop.rs asserts they fit).
             self.assertLessEqual(len(drawn), DESC_LINES, f'{name} needs {len(drawn)} description lines')
             for line in drawn:

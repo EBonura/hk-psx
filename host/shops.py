@@ -992,9 +992,12 @@ def generated_shop_rs(table, rules):
         raise ValueError(f'{len(table["slots"])} shop bools exceed the cooked bitmask')
     entries = []
     for row in table['items']:
-        lines = ','.join(quoted(line) for line in row['lines'])
+        # One string a description, its lines split by a newline: a slice a line cost 8 resident bytes each.
+        if any('\n' in line for line in row['lines']):
+            raise ValueError(f'{row["name"]}: a description line holds a newline')
+        lines = quoted('\n'.join(row['lines'])).replace('\n', '\\n')
         entries.append(
-            'Item{name:%s,lines:&[%s],cost:%d,sets:%s,requires:%s,removed_by:%s,'
+            'Item{name:%s,text:%s,cost:%d,sets:%s,requires:%s,removed_by:%s,'
             'delivery:%s,charms_required:%d,dung_discount:%s}' % (
                 quoted(row['name']), lines, row['cost'], row['sets'],
                 f"Some({row['requires']})" if row['requires'] != 'None' else 'None',
