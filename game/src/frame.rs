@@ -1707,7 +1707,7 @@ pub fn simulate(
     spatial_target: &mut bool,
 ) {
     battle_gates::tick();
-    hit_fx::tick(room.counts[5], game.state.edge_reader(r, room));
+    hit_fx::tick(meta_region, room.counts[5], game.state.edge_reader(r, room));
     fury_tick(&game.vitals, hero_params::get(game.settings.cheats).fury);
     crate::hud::tick(game.vitals.health, game.vitals.soul, game.geo.wallet());
     crate::hurt_fx::tick(game.vitals.health, game.vitals.dead, [game.player.x, game.player.y]);

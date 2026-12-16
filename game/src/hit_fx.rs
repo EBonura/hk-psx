@@ -528,12 +528,15 @@ struct Floor {
     count: u8,
     /// The edges are another burst's: gather them again at the next tick.
     stale: bool,
+    /// The view the edges index (`tick`'s `view`): another view's edges are other terrain, and may be fewer.
+    view: usize,
     edges: [u16; FLOOR_EDGES],
 }
 static mut FLOOR: Floor = Floor {
     at: [0; 2],
     count: 0,
     stale: false,
+    view: usize::MAX,
     edges: [0; FLOOR_EDGES],
 };
 fn floor() -> &'static mut Floor {
@@ -622,9 +625,12 @@ fn mote_size(m: &Mote) -> i32 {
 /// A splash's ticks (0.1 to 0.15 s) and its width, sixteenths of the dot (1.1 to 1.3 units).
 const SPLASH_TICKS: u8 = 8;
 const SPLASH_SIZE: u8 = 19;
-fn tick_motes(count: usize, edge: &impl Fn(usize) -> [i32; 4]) {
+fn tick_motes(view: usize, count: usize, edge: &impl Fn(usize) -> [i32; 4]) {
     let floor = floor();
-    if floor.stale {
+    // Gathered in another view (the Knight crossed into the next region with drops in the air), the indices are
+    // another terrain's and may run past this one's edges: gather the drops' floor again from this view's.
+    if floor.stale || floor.view != view {
+        floor.view = view;
         floor.gather(count, edge);
     }
     for (i, m) in motes().iter_mut().enumerate() {
@@ -840,8 +846,8 @@ pub fn clear() {
         m.life = 0;
     }
 }
-/// One 60 Hz simulation tick, against the view's `count` terrain edges.
-pub fn tick(count: usize, edge: impl Fn(usize) -> [i32; 4]) {
+/// One 60 Hz simulation tick, against view `view`'s `count` terrain edges.
+pub fn tick(view: usize, count: usize, edge: impl Fn(usize) -> [i32; 4]) {
     let c = crack();
     c.age = (c.age + 1).min(CRACK_TICKS);
     unsafe { BLOW = [4, BLOW[0]] };
@@ -849,7 +855,7 @@ pub fn tick(count: usize, edge: impl Fn(usize) -> [i32; 4]) {
     wave().tick();
     let r = roar_state();
     r.age = if core::mem::take(&mut r.held) { r.age + 1 } else { 0 };
-    tick_motes(count, &edge);
+    tick_motes(view, count, &edge);
     let b = burst();
     if b.count == 0 {
         return;
