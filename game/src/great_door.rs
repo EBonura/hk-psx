@@ -166,6 +166,8 @@ impl World {
     fn entry_spec(&self) -> &'static Entry {
         &ENTRY
     }
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     fn walk_ticks(&self) -> u16 {
         if self.from_below {
             ENTER_BOT_TICKS
@@ -179,6 +181,8 @@ impl World {
         }
     }
     /// The black wait before `FadeSceneIn`: a door's own, or a side gate's settle.
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     fn hold(&self) -> u16 {
         if self.entry_direction == 0 {
             DOOR_HOLD
@@ -255,14 +259,7 @@ impl World {
             return true;
         }
         if self.entry_direction == 0 {
-            // GatePosition.door: he stands at the door, `Exit Door To Idle` from the fade on, no input.
-            let e = self.entry_spec();
-            let elapsed = e.settle + e.lead + self.walk_ticks() - self.entry;
-            player.vy = 0;
-            player.grounded = true;
-            player.jumping = false;
-            player.animation = crate::DOOR_CLIP_BASE as u16 + 1;
-            player.animation_tick = u32::from(elapsed.saturating_sub(DOOR_HOLD));
+            self.door_pose(player);
             return true;
         }
         let dir = self.forced_direction();
@@ -281,6 +278,18 @@ impl World {
             player.animation_tick = player.animation_tick.wrapping_add(1);
         }
         true
+    }
+    /// GatePosition.door: he stands at the door, `Exit Door To Idle` from the end of DOOR_HOLD, no input.
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
+    fn door_pose(&self, player: &mut hk_sim::Player) {
+        let e = self.entry_spec();
+        let elapsed = e.settle + e.lead + self.walk_ticks() - self.entry;
+        player.vy = 0;
+        player.grounded = true;
+        player.jumping = false;
+        player.animation = crate::DOOR_CLIP_BASE as u16 + 1;
+        player.animation_tick = u32::from(elapsed.saturating_sub(DOOR_HOLD));
     }
     /// Call only after the successful Great Door destination spawn. Repeated
     /// scene activations must not restart this session's one entry delay.
