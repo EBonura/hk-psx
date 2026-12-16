@@ -35,7 +35,9 @@ def scene_manifest(residency="scene_gate"):
     if not report.get('complete'):raise ValueError('Region cook is incomplete')
     snapshot=ROOT/'.hkpsx/selected-regions.json'
     snapshot.write_text(metadata.read_text())
-    run([ROOT/'.venv/bin/python',ROOT/'host/pack_scenes.py',snapshot,'--residency',residency],cwd=ROOT)
+    # HKSCNE03 (byte-equal frame and clip lists shared, lossless): the 2 MiB room loan layout only fits
+    # Tutorial_01 with it (hk-build loan_layout.rs, docs/BUDGET.md), and every build packs the same banks.
+    run([ROOT/'.venv/bin/python',ROOT/'host/pack_scenes.py',snapshot,'--residency',residency,'--shared-refs'],cwd=ROOT)
     return json.loads((ROOT/'.hkpsx/packed-scenes.json').read_text())['scenes']
 def run(args,**kw):
     print('+', ' '.join(map(str,args)),flush=True)
