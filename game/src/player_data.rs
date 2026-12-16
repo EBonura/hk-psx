@@ -208,8 +208,11 @@ pub const EGG_TEMPLE_VISITED: Field = 156;
 /// `elderbugSpeechEggTemple`: Elderbug has spoken of the Black Egg once the temple was visited (his `Temple Visisted`),
 /// written by his cooked choice rows.
 pub const ELDERBUG_SPEECH_EGG_TEMPLE: Field = 157;
+/// `hasPinStag`: Iselda's stag station pin (`PinStag`, offered once `metStag`), which the map's `pin_stag_station`
+/// markers show by.
+pub const HAS_PIN_STAG: Field = 158;
 
-pub const COUNT: usize = 158;
+pub const COUNT: usize = 159;
 pub const NAMES: [&str; COUNT] = [
     "falseKnightDefeated",
     "falseKnightFirstPlop",
@@ -369,6 +372,7 @@ pub const NAMES: [&str; COUNT] = [
     "hunterRoared",
     "eggTempleVisited",
     "elderbugSpeechEggTemple",
+    "hasPinStag",
 ];
 /// A new game's value. Matches what the owners start on: `shop::State::new`'s
 /// five masks and `charms::State::new`'s three notches (checked where both are
@@ -664,7 +668,10 @@ const _: () = {
     assert!(same(NAMES[MENDER_STATE], "menderState") && MENDER_STATE + 1 == HUNTER_ROARED);
     assert!(HUNTER_ROARED + 1 == EGG_TEMPLE_VISITED);
     assert!(same(NAMES[EGG_TEMPLE_VISITED], "eggTempleVisited") && EGG_TEMPLE_VISITED + 1 == ELDERBUG_SPEECH_EGG_TEMPLE);
-    assert!(same(NAMES[ELDERBUG_SPEECH_EGG_TEMPLE], "elderbugSpeechEggTemple") && ELDERBUG_SPEECH_EGG_TEMPLE + 1 == COUNT);
+    assert!(
+        same(NAMES[ELDERBUG_SPEECH_EGG_TEMPLE], "elderbugSpeechEggTemple") && ELDERBUG_SPEECH_EGG_TEMPLE + 1 == HAS_PIN_STAG
+    );
+    assert!(same(NAMES[HAS_PIN_STAG], "hasPinStag") && HAS_PIN_STAG + 1 == COUNT);
     assert!(same(NAMES[MINER_EARLY], "minerEarly"));
     assert!(same(NAMES[MAP_GREENPATH], "mapGreenpath"));
     assert!(same(NAMES[CORN_CROSSROADS_ENCOUNTERED], "corn_crossroadsEncountered"));
