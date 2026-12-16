@@ -634,9 +634,13 @@ pub fn cook(root: &Path, grid_shift: u32, variant: bool) -> Result<()> {
             data.extend(u16::from(m).to_le_bytes());
         }
     }
+    // The proofs are computed from `data` in memory and nothing reads the input back: an input.bin left by an
+    // older cook (about 890 MB) goes.
     let native_input = cache.join("input.bin");
     let native_output = cache.join("output.bin");
-    write_changed(&native_input, &data)?;
+    if native_input.exists() {
+        std::fs::remove_file(&native_input).map_err(|e| format!("{}: {e}", native_input.display()))?;
+    }
     let output = coverage::tile_proofs(&data, grid_shift);
     write_changed(&native_output, &output)?;
     let certs = read_certificates(&output, poses.len())?;

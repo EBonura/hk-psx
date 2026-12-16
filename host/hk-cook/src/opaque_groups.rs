@@ -530,7 +530,11 @@ pub fn cook(root: &Path) -> Result<()> {
             }
         }
     }
-    write_changed(&cache.join("input.bin"), &payload)?;
+    // The proofs are computed from `payload` in memory and nothing reads the input back: an older cook's goes.
+    let stale = cache.join("input.bin");
+    if stale.exists() {
+        std::fs::remove_file(&stale).map_err(|e| format!("{}: {e}", stale.display()))?;
+    }
     let output = coverage::group_proofs(&payload);
     write_changed(&cache.join("output.bin"), &output)?;
     let certificates = read_certificates(&output, poses.len())?;
