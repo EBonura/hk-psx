@@ -261,7 +261,6 @@ def build(telemetry=False, candidate=False, residency="scene_gate", run_prepass=
     # Argument checks first: they need no tool, SDK or environment.
     if residency!="scene_gate":raise ValueError('Guest coverage residency requires scene_gate')
     # No 64-bit integer or float type in guest source: the source half of the symbol gate.
-    if residency!="scene_gate":raise ValueError('Guest coverage residency requires scene_gate')
     run(['sh',ROOT/'tools/check-no64.sh'])
     if profile is None and not elf_only:
         from shared_publish import tool_source
