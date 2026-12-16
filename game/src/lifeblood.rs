@@ -123,12 +123,13 @@ impl World {
     pub fn opened(&self) -> bool {
         self.opened
     }
-    /// The cocoon's `PersistentBoolItem` says it was opened in an earlier
-    /// session or before a death: seat it open, splat finished, no bugs.
-    pub fn restore_opened(&mut self) {
-        self.opened = true;
+    /// Only a real scene load seats the saved state. Crossing a view boundary
+    /// must preserve live Scuttlers, pending heals and the current splat.
+    pub fn enter_scene(&mut self, opened: bool) {
+        self.opened = opened;
         self.opened_age = 15;
         self.bugs = [None; 2];
+        self.flash = 0;
         self.publish();
     }
     /// Splat2 ends on its transparent seventh frame at6/24seconds.
@@ -163,6 +164,7 @@ impl World {
         let mut event = Strike::default();
         if !self.opened && polygon_hits_box(polygon, spec.bounds) {
             self.opened = true;
+            self.opened_age = 0;
             event.opened = true;
             for slot in &mut self.bugs {
                 let angle = range(&mut self.rng, spec.fling_angle);
@@ -398,15 +400,20 @@ impl Bug {
             }
     }
 }
+#[cfg(not(test))]
+fn site(scene: usize) -> Option<&'static (Spec, [i32; 2])> {
+    LIFE_SITES.iter().find(|(spec, _)| spec.scene == scene)
+}
 /// The cocoon's own position: where its bursts and impacts are raised.
 #[cfg(not(test))]
-pub fn origin() -> [i32; 2] {
-    LIFE_SPEC.origin
+pub fn origin(scene: usize) -> [i32; 2] {
+    site(scene).expect("opened cocoon has a site").0.origin
 }
 #[cfg(not(test))]
 impl World {
     pub fn strike(&mut self, scene: usize, polygon: &[[i32; 2]]) -> Strike {
-        self.strike_with(LIFE_SPEC, scene, polygon)
+        let Some((spec, _)) = site(scene) else { return Strike::default() };
+        self.strike_with(*spec, scene, polygon)
     }
     pub fn tick(
         &mut self,
@@ -416,7 +423,8 @@ impl World {
         count: usize,
         edge: impl Fn(usize) -> [i32; 4],
     ) -> u16 {
-        self.tick_with(LIFE_SPEC, scene, hero_x, coverage, count, edge)
+        let Some((spec, _)) = site(scene) else { return 0 };
+        self.tick_with(*spec, scene, hero_x, coverage, count, edge)
     }
 }
 #[cfg(not(test))]
@@ -523,11 +531,11 @@ mod presentation {
     #[inline(never)]
     pub fn draw(life: &World, region: usize, camera: (i32, i32)) -> u32 {
         let mut drawn = 0;
-        if world::scene_of(region) == LIFE_SPEC.scene {
+        if let Some((spec, splat)) = site(world::scene_of(region)) {
             drawn += if !life.opened() {
-                draw_frame(INTACT, LIFE_SPEC.origin, ONE, 1, camera)
+                draw_frame(INTACT, spec.origin, ONE, 1, camera)
             } else if life.splat_visible() {
-                draw_frame(SPLAT, SPLAT_ORIGIN, ONE, 1, camera)
+                draw_frame(SPLAT, *splat, ONE, 1, camera)
             } else {
                 0
             };
@@ -691,8 +699,8 @@ mod presentation {
 #[cfg(not(test))]
 pub use presentation::{append_flash, append_hud, upload};
 
-/// The cocoon's code is the `lifeblood` room module (host/code_modules.py): resident only while
-/// Tutorial_01 is. Elsewhere there is no cocoon to show, strike or tick.
+/// The cocoon's code is the `lifeblood` room module (host/code_modules.py): resident only in
+/// scenes with a cooked HealthCocoon. Elsewhere there is no cocoon to show, strike or tick.
 #[cfg(not(test))]
 #[inline(always)]
 fn here() -> bool {

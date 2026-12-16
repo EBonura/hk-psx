@@ -582,7 +582,13 @@ fn a_rest_or_a_death_refills_the_totems_and_returns_only_the_semi_persistent_ene
     assert!(s.set(Kind::SoulTotem, 44, 1, 4));
     assert!(s.set(Kind::Breakable, 2, 9, 1));
     assert!(s.set(Kind::BattleScene, 21, 0, 1));
+    for scene in [0, 44, 64] {
+        assert_eq!(s.get(Kind::Cocoon, scene, 0), None);
+        assert!(s.set(Kind::Cocoon, scene, 0, 1));
+    }
+    assert_eq!(s.count(Kind::Cocoon), 3);
     s.reset_semi_persistent();
+    assert_eq!(s.count(Kind::Cocoon), 0, "all three cocoons refill");
     assert_eq!(s.all(Kind::Enemy).collect::<Vec<_>>(), [(2, 1, 1), (2, 16, 1)]);
     assert_eq!(s.count(Kind::SoulTotem), 0, "the totems refill");
     assert_eq!(s.get(Kind::Breakable, 2, 9), Some(1));

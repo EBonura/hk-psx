@@ -1,8 +1,14 @@
 # Lifeblood
 
-The current authored subset contains the Tutorial health cocoon and its two
-Health Scuttlers (Lifeseeds). This adds a separate temporary blue-health pool;
-it does not implement Lifeblood charms or full original effect/audio parity.
+Three scenes contain a Lifeblood cocoon. Each releases two Health Scuttlers
+(Lifeseeds). They share a single texture bank and the same behavior. Each
+has its own trigger, position, splat, collision exclusions and saved state.
+
+| Scene | Scene ID | HealthCocoon | Trigger / terrain | Bound views |
+| --- | ---: | --- | --- | ---: |
+| Tutorial_01 | 0 | level6:12337 | 8330 / 8165 | 11 |
+| Crossroads_ShamanTemple | 44 | level76:14324 | 9382 / 9182 | 9 |
+| Fungus1_32 | 64 | level159:5727 | 3878 / 3787 | 9 |
 
 ## Source behavior
 
@@ -46,8 +52,10 @@ Newly spawned bugs and newly scheduled rewards therefore retain their full
 15- and 72-tick delays. Lifeblood simulation pauses with gameplay and global
 hit-freeze. Loading another view of the same Unity scene does not reset it.
 Actual scene exits flush pending grants once and discard unstruck loose bugs,
-while preserving the opened cocoon. SELECT restart and completed death respawn
-reset both cocoon state and Vitals. Hazard respawns retain the remaining pool.
+while preserving the opened cocoon under its scene key. On entering a scene
+the local flag is restored from that key. All three original PersistentBoolItem
+components have semiPersistent set. Resting at a bench or dying resets those
+keys. Hazard respawns retain the remaining pool.
 Town's Bench Control (level7, object 3934) calls CharmUpdate on Start Rest.
 Rest Burst calls MaxHealth and sends UPDATE BLUE HEALTH. The port applies the
 result at Rest Burst. `Vitals::rest_at_bench` heals ordinary masks and replaces
@@ -56,8 +64,7 @@ board. Heart supplies two and Core four. Resting twice never stacks them.
 
 The HUD uses the actual first Blue Idle pose from the source health collection,
 placed after the normal masks. It is not a blue tint of a white-mask image.
-Two blue HUD packets cover the one admitted two-bug cocoon. Expanding cocoon or
-charm coverage must expand this explicit display bound too.
+The HUD reserves 22 blue mask slots. The native draw test exercises all 22.
 
 ## Art and memory
 
@@ -99,8 +106,7 @@ two visible bugs plus the splat use at most six parts in the admitted states.
   animation frames remain unimplemented.
 - The particle bank supplies the flying cap, burst and Scuttler blood. The
   Scuttler's splat child and the cocoon's Fireball Hit still need visual checks.
-  The particle bank contains cocoon entries outside the tutorial but the live
-  cocoon spec, hit test and drawing still require scene 0.
+  Validate the particle placement and timing in all three scenes on hardware.
 - ScuttlerControl.Hit plays two one-shots per bug. The template in
   sharedassets6.assets:1353 names resources.assets:1308 (enemy_death_sword)
   and 1248 (enemy_damage), each with its own 0.9 to 1.1 pitch draw. These

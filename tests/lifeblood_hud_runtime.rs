@@ -50,12 +50,13 @@ mod input{pub fn checkpoint(){}}
 /// The cocoon's code is a room module on the disc; the harness has it resident.
 mod modules{pub const LIFEBLOOD:usize=0;pub fn loaded(_:usize)->bool{true}}
 mod world{
- pub fn scene_of(_:usize)->usize {0}
+ pub fn scene_of(region:usize)->usize {region}
  pub struct State{pub edges:Vec<u16>}
  impl State{pub fn set_lifeblood_edges(&mut self,edges:&[u16]){self.edges=edges.to_vec();}}
 }
 mod render {
- pub fn set_visible(_:usize,_:bool){}
+ pub static HIDDEN:std::sync::Mutex<Vec<u16>>=std::sync::Mutex::new(Vec::new());
+ pub fn set_visible(id:usize,show:bool){assert!(!show);HIDDEN.lock().unwrap().push(id as u16);}
  pub fn resident_quad(_:&crate::prim::QuadTextured,points:[(i16,i16);4]){assert!(points.iter().all(|p|p.0.abs()<1000&&p.1.abs()<1000));}
 }
 #[path="../game/src/sine.rs"]mod sine;
@@ -88,10 +89,40 @@ fn main(){
  interrupts::NOW.store(3000,Relaxed);
  ot.sprites.clear();lifeblood::append_hud(&mut ot,9,22);assert_eq!(ot.sprites.len(),22);
  for(i,sprite) in ot.sprites.iter().enumerate(){let(x,y)=hud::mask_position(9+21-i as u16);assert_eq!((sprite.x(),sprite.y()),(x,y));assert!(x+i16::from(art.w)<=320&&y+i16::from(art.h)<hud::geo_y(31));}
- let mut life=lifeblood::World::new();let origin=lifeblood::LIFE_SPEC.origin;
- assert_eq!(lifeblood::draw(&life,0,(origin[0],origin[1])),5);
- let b=lifeblood::LIFE_SPEC.bounds;let poly=[[b[0],b[1]],[b[2],b[1]],[b[2],b[3]],[b[0],b[3]]];
- assert!(life.strike(0,&poly).opened);assert_eq!(life.bugs.iter().flatten().count(),2);
- assert!(lifeblood::draw(&life,0,(origin[0],origin[1]))>=4);
+ let mut life=lifeblood::World::new();
+ let mut state=world::State{edges:vec![]};
+ assert_eq!(lifeblood::LIFE_SITES.len(),3);
+ for (spec,_) in lifeblood::LIFE_SITES {
+  let scene=spec.scene;
+  let [x,y]=lifeblood::origin(scene);
+  let [l,b,r,t]=spec.bounds;
+  let poly=[[l,b],[r,b],[r,t],[l,t]];
+  life.enter_scene(false);
+  assert!(!life.strike(99,&poly).opened);
+  for (other,_) in lifeblood::LIFE_SITES {
+   if scene!=other.scene {assert!(!life.strike(other.scene,&poly).opened);}
+  }
+  assert_eq!(lifeblood::draw(&life,scene,(x,y)),5);
+  assert!(life.strike(scene,&poly).opened);
+  assert_eq!(life.bugs.iter().flatten().count(),2);
+  assert!(life.splat_visible());
+  assert!(lifeblood::draw(&life,scene,(x,y))>=4);
+  assert_eq!(lifeblood::draw(&life,99,(x,y)),0);
+  assert_eq!(life.leave_scene(),0);
+  life.enter_scene(true);
+  assert_eq!(lifeblood::draw(&life,scene,(x,y)),0);
+  assert!(!life.strike(scene,&poly).opened);
+  assert!(life.bugs.iter().all(Option::is_none));
+ }
+ // Camera-only views hide the corresponding haze. The player's collision
+ // still comes from their own region even when the camera is next door.
+ for &(id,ref binding) in lifeblood::LIFE_BINDINGS {
+  lifeblood::apply(&life,&mut state,id as usize,usize::MAX);
+  assert_eq!(state.edges,binding.edges);
+  assert!(render::HIDDEN.lock().unwrap().is_empty());
+  lifeblood::apply(&life,&mut state,usize::MAX,id as usize);
+  assert!(state.edges.is_empty());
+  assert_eq!(std::mem::take(&mut *render::HIDDEN.lock().unwrap()),binding.off);
+ }
  println!("actual Lifeblood uploads, source blue HUD and cocoon/bug draw paths passed");
 }

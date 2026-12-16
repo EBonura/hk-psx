@@ -253,7 +253,7 @@ MODULES = {
              # (menu.rs `run`), so it runs only while this module is installed. A caller outside the title (an
              # ending, the Zote fight) would need it resident again, or a forwarder that checks `loaded(TITLE)`.
              + ('*6hk_psx4save13unlock_styles*',),
-    # Tutorial_01's Lifeblood cocoon and its two Health Scuttlers (game/src/lifeblood.rs): the world's strike
+    # Each Lifeblood cocoon and its two Health Scuttlers (game/src/lifeblood.rs): the world's strike
     # and tick, their resident-side wrappers, and the cocoon's presentation. The blue masks in the HUD (every
     # scene) and the persistence hooks stay resident. Entry points are guarded by `modules::loaded(LIFEBLOOD)`.
     # Rigid debris (game/src/debris.rs): the bodies and their solver, the pool's spawn, tick and draw, and the

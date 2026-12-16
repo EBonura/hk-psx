@@ -1361,7 +1361,7 @@ fn main() {
     }
     // After the Game exists, whether or not a save loaded: a new game hands
     // over an empty store and changes nothing.
-    persist::apply(&mut game.state, game.geo, game.life);
+    persist::apply(&mut game.state, game.geo);
     let mut frame = 0u32;
     let mut scene_ticks_scene = usize::MAX;
     let mut entry_gate: Option<usize> = None;
@@ -1440,6 +1440,9 @@ fn main() {
             .expect("admitted world metadata covers the selected region");
         assert!(ambience::set_scene(r.scene as u8));
         music::enter_scene(r.scene);
+        if scene_ticks_scene != r.scene {
+            game.life.enter_scene(persist::get(persist::Kind::Cocoon, r.scene, 0).is_some());
+        }
         // Blood drops still in the air index the old view's edges.
         hit_fx::view_entered();
         // The view's cooked NPC, read once: the bank record cannot change while

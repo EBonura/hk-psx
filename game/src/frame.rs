@@ -1628,7 +1628,6 @@ fn death_respawn(game: &mut Game, r: &world::Region, target: &mut Option<usize>)
     // totems refill and the enemies killed this life are back.
     persist::reset_semi_persistent();
     game.life.reset();
-    persist::restore_cocoon(game.life);
     game.props.leave();
     game.pickups.leave();
     if !game.door.opened() {
@@ -2063,7 +2062,7 @@ pub fn simulate(
             scene_sfx::play(scene_sfx::BENCH_REST);
         }
         if bench_events.rest {
-            // Resting resets every semi-persistent item: the soul totems refill
+            // Resting resets every semi-persistent item: the totems and cocoons refill
             // and the enemies killed since are back.
             persist::reset_semi_persistent();
             // Rest Burst: HERO REVIVED and the respawn marker, then ask.
@@ -2595,7 +2594,7 @@ pub fn simulate(
             // `spellEffects` instead, not cooked), the `EnemyKillShake`, the cap knocked away from
             // what struck it (the Knight's nail or the ball), and the flung spatters and globs (the
             // Scuttlers are `lifeblood`'s own).
-            let at = lifeblood::origin();
+            let at = lifeblood::origin(r.scene);
             if spell_opened.is_none() {
                 let top = at[1] + hk_sim::ONE * 4 / 5;
                 let quarter = hk_sim::ONE / 4;

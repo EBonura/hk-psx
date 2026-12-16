@@ -241,11 +241,12 @@ impl Store {
         }
         self.len = kept;
     }
-    /// `GameManager.ResetSemiPersistentItems`: the soul totems refill and the
+    /// `GameManager.ResetSemiPersistentItems`: totems and cocoons refill and the
     /// enemies killed under a `semiPersistent` item are back. A bench rest and
     /// the Knight's death (`GameManager.PlayerDead`) both call it.
     pub fn reset_semi_persistent(&mut self) {
         self.clear_kind(Kind::SoulTotem);
+        self.clear_kind(Kind::Cocoon);
         self.clear_semi_actor_deaths();
     }
     /// Items of one kind in one scene, as (local, value).
@@ -399,15 +400,14 @@ pub fn load(save: &crate::save::Save, profile: usize) -> bool {
     restored.scripts
 }
 /// Hand the loaded SceneData to the stores that own it for the session:
-/// broken walls to the world, mined rocks to the Geo pool, an opened cocoon to
-/// Lifeblood. Secret masks and arenas read the store when their scene seats.
+/// broken walls to the world and mined rocks to the Geo pool. Cocoons, secret
+/// masks and arenas read the store when their scene loads.
 #[cfg(not(test))]
 #[inline(never)]
 #[cfg_attr(not(test), optimize(size))]
 pub fn apply(
     state: &mut crate::world::State,
     geo: &mut crate::geo::World,
-    life: &mut crate::lifeblood::World,
 ) {
     let s = store();
     for (scene, local, _) in s.all(Kind::Breakable) {
@@ -415,17 +415,6 @@ pub fn apply(
     }
     for (scene, local, left) in s.all(Kind::GeoRock) {
         geo.restore_rock(scene, local, left);
-    }
-    restore_cocoon(life);
-}
-/// The one cocoon this disc cooks, if the save or the session opened it. Also
-/// after a death, which resets the cocoon's live bugs but not its
-/// `PersistentBoolItem`.
-#[cfg(not(test))]
-#[inline(never)]
-pub fn restore_cocoon(life: &mut crate::lifeblood::World) {
-    if get(Kind::Cocoon, crate::lifeblood::LIFE_SPEC.scene, 0).is_some() {
-        life.restore_opened();
     }
 }
 /// Bring the kinds that have their own session stores up to date, just ahead

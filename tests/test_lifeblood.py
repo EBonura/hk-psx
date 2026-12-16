@@ -26,6 +26,24 @@ class LifebloodTests(unittest.TestCase):
     actual=blob[entry['offset']:entry['offset']+len(part['pixels'])];self.assertEqual(actual,part['pixels'])
     for y in range(part['height']):
      for x in range(im.width):self.assertNotEqual((actual[y*((im.width+3)//4*2)+x//2]>>((x&1)*4))&15,0)
+ def test_original_cocoon_owners_and_region_masks(self):
+  if not (ROOT/'data/lifeblood.rs').is_file():self.skipTest('cook source Lifeblood bank first')
+  from code_modules import room_scenes
+  from battle_gates import neighbour_edges,edge_scratch_slots
+  sites={0:('Tutorial_01','level6:12337'),44:('Crossroads_ShamanTemple','level76:14324'),64:('Fungus1_32','level159:5727')}
+  self.assertEqual({sid for sid,mods in room_scenes().items() if 'lifeblood' in mods},set(sites))
+  report=json.loads((ROOT/'.hkpsx/lifeblood-provenance.json').read_text())
+  self.assertEqual({s['scene']:(s['name'],s['source']) for s in report['sites']},sites)
+  regions=json.loads((ROOT/'data/regions.json').read_text())['regions']
+  self.assertEqual(len(regions),len(report['bindings']))
+  budget=neighbour_edges()
+  for field in ('off','edges'):
+   owners=set()
+   for i,(r,b) in enumerate(zip(regions,report['bindings'])):
+    if b[field]:
+     owners.add(r['scene_id'])
+     self.assertLessEqual(budget[i],edge_scratch_slots())
+   self.assertEqual(owners,set(sites))
  def test_actual_cooked_native_hud_and_draw_paths(self):
   # Retail-dependent artifact checks are part of the BYO-assets test workflow.
   if not(ROOT/'data/lifeblood.rs').is_file():self.skipTest('cook source Lifeblood bank first')
