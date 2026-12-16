@@ -471,8 +471,13 @@ def append_actor_art(s,sc,actors,atlas,frames,clips):
                     image.putalpha(image.getchannel('A').point(lambda a:round(a*color['a'])))
                     box=(box[0]*sx,box[1]*sy,box[2]*sx,box[3]*sy);scale=FOCAL/-CAM_Z
                     pending.append((image,(box[2]-box[0])*scale,(box[3]-box[1])*scale,box,f'{sid}:{index}',frame))
-                for texture,(_,_,_,box,sprite,frame) in zip(atlas.add_frames_shared([p[:3] for p in pending]),pending):
-                    frames.append({'texture':texture,'box':box,'sprite':sprite,'event':frame})
+                # A sprite the clip repeats (the Blocker's `Hit` holds sprite 7 for five frames) is quantized
+                # once and every frame showing it draws that one texture: each copy in the strip cooked a texture
+                # of its own that differed only in dither, 2,112 B apiece in Crossroads_ShamanTemple.
+                unique=list(dict.fromkeys(p[4] for p in pending))
+                cooked=dict(zip(unique,atlas.add_frames_shared([next(p[:3] for p in pending if p[4]==k) for k in unique])))
+                for _,_,_,box,sprite,frame in pending:
+                    frames.append({'texture':cooked[sprite],'box':box,'sprite':sprite,'event':frame})
                 clip_cache[clip_key]=len(clips)
                 clips.append({'name':f'{s.sid(library_o)}/{name}','start':start,'count':len(clip['frames']),
                               'fps':clip['fps'],'wrap':guest_wrap(clip),'loopStart':clip.get('loopStart',0)})
