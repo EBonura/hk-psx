@@ -97,17 +97,7 @@ const LINK_STRIDE: u32 = 0x10000;
 /// compiled (`modules::SLOTS`, one 12-byte slot per module and package).
 pub(super) fn linked_modules(linked: &[u8]) -> Result<(Vec<(usize, String)>, usize)> {
     let elf = Elf::parse(linked)?;
-    let mut code = Vec::new();
-    for (_, section) in elf.sections() {
-        let Some(name) = section.name.strip_prefix(".mod_") else {
-            continue;
-        };
-        let offset = section.address.checked_sub(LINK_BASE).ok_or("module below its link base")?;
-        if offset % LINK_STRIDE != 0 {
-            return Err(format!("module {name} off its link stride").into());
-        }
-        code.push(((offset / LINK_STRIDE) as usize, name.to_owned()));
-    }
+    let code = module_sections(elf.sections().map(|(_, section)| (section.name, section.address)))?;
     let symbols = elf.symbols()?;
     let mut slots = symbols.iter().filter(|s| s.name.ends_with("_6hk_psx7modules5SLOTS"));
     let table = slots.next().ok_or("missing modules::SLOTS")?;
@@ -115,6 +105,32 @@ pub(super) fn linked_modules(linked: &[u8]) -> Result<(Vec<(usize, String)>, usi
         return Err("ambiguous or odd modules::SLOTS".into());
     }
     Ok((code, table.bytes as usize / 12))
+}
+
+/// Each `.mod_<name>` section's id from its link address. A module's code starts on its stride; its
+/// `.mod_<name>_rodata` (code_modules.py) follows it inside the same 64 KiB window, and is refused
+/// anywhere else or without its module.
+fn module_sections<'a>(sections: impl Iterator<Item = (&'a str, u32)>) -> Result<Vec<(usize, String)>> {
+    let mut code = Vec::new();
+    let mut rodata = Vec::new();
+    for (section, address) in sections {
+        let Some(name) = section.strip_prefix(".mod_") else {
+            continue;
+        };
+        let offset = address.checked_sub(LINK_BASE).ok_or("module below its link base")?;
+        match name.strip_suffix("_rodata") {
+            Some(module) => rodata.push((offset / LINK_STRIDE, offset, module)),
+            None if offset % LINK_STRIDE != 0 => return Err(format!("module {name} off its link stride").into()),
+            None => code.push(((offset / LINK_STRIDE) as usize, name.to_owned())),
+        }
+    }
+    for (window, offset, module) in rodata {
+        let owner = code.iter().find(|(_, name)| name == module);
+        if !owner.is_some_and(|&(id, _)| id as u32 == window && offset % LINK_STRIDE != 0) {
+            return Err(format!("module {module}'s rodata outside its own link window").into());
+        }
+    }
+    Ok(code)
 }
 
 /// The transport's names and code count against the link: every linked module section sits at its
@@ -144,6 +160,19 @@ pub(super) fn check_linked(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_module_rodata_section_rides_in_its_own_window() {
+        let base = LINK_BASE;
+        let ok = [(".mod_fk", base + LINK_STRIDE), (".mod_fk_rodata", base + LINK_STRIDE + 0x1a40), (".text", 0x80010000)];
+        assert_eq!(module_sections(ok.into_iter()).unwrap(), vec![(1, "fk".to_owned())]);
+        let other_window = [(".mod_fk", base + LINK_STRIDE), (".mod_fk_rodata", base + 2 * LINK_STRIDE + 0x40)];
+        assert!(module_sections(other_window.into_iter()).is_err());
+        let orphan = [(".mod_fk_rodata", base + LINK_STRIDE + 0x40)];
+        assert!(module_sections(orphan.into_iter()).is_err());
+        let off_stride = [(".mod_fk", base + LINK_STRIDE + 4)];
+        assert!(module_sections(off_stride.into_iter()).is_err());
+    }
 
     #[test]
     fn compare_at_linked_address_inside_declared_load_only() {
