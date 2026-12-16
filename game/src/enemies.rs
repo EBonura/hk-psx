@@ -260,6 +260,10 @@ impl RunnerRuntime {
         self.controller.animation()
     }
     /// HealthManager's TOOK DAMAGE for an accepted hit that did not kill.
+    // Out of line in every build: the guarded call into the module stays in this function, the caller
+    // host/module_edges.json approves. Inlined into `frame::simulate` (as the 8 MiB dev link did), the
+    // publisher sees an unapproved resident call into the module and refuses the image.
+    #[inline(never)]
     fn took_damage(&mut self, hero_x: i32, actor_x: i32) -> hk_sim::runner::Actions {
         #[cfg(feature = "dev-ram-8m")]
         if let Some(h) = self.tree {
@@ -274,6 +278,10 @@ impl RunnerRuntime {
         self.controller.took_damage(hero_x, actor_x)
     }
     /// The object is destroyed.
+    // Out of line in every build: the guarded call into the module stays in this function, the caller
+    // host/module_edges.json approves. Inlined into `frame::simulate` (as the 8 MiB dev link did), the
+    // publisher sees an unapproved resident call into the module and refuses the image.
+    #[inline(never)]
     fn die(&mut self) {
         #[cfg(feature = "dev-ram-8m")]
         if let Some(h) = self.tree {
@@ -1165,6 +1173,7 @@ impl AcidFlyerRuntime {
             hk_sim::acid_flyer::Clip::TurnToFly => spec.turn_clip,
         }
     }
+    #[inline(never)] // keeps the approved guarded module call in this caller (host/module_edges.json)
     fn die(&mut self) {
         if let Some(t) = self.tree() {
             t.die();
@@ -1219,6 +1228,7 @@ impl MosquitoRuntime {
             |t| t.fly_loop(),
         )
     }
+    #[inline(never)] // keeps the approved guarded module call in this caller (host/module_edges.json)
     fn die(&mut self) {
         if let Some(t) = self.tree() {
             t.die();
@@ -2303,6 +2313,7 @@ pub static mut HK_CRITTER_TREE_FLIGHTS: u32 = 0;
 /// (dev builds); None leaves the controller in charge. The room carries the tree's action modules whenever the switch is on
 /// (host/code_modules.py WALKER_TREE), so a missing one is counted (HK_MODULE_MISSING) and the controller is left in charge.
 #[cfg(feature = "dev-ram-8m")]
+#[inline(never)] // keeps the approved guarded module call in this caller (host/module_edges.json)
 fn walker_tree(
     scene: usize,
     source: u32,
@@ -3311,6 +3322,10 @@ impl Actor {
             || matches!(&self.runtime, Runtime::FsmActor(f) if self.fsm_ready() && hk_sim::fsm_actor::bounce_high(f.family))
     }
     /// A down-slash blocked on a compact-tier object or its Shell: its tree takes BLOCKED DOWN.
+    // Out of line in every build: the guarded call into the module stays in this function, the caller
+    // host/module_edges.json approves. Inlined into `frame::simulate` (as the 8 MiB dev link did), the
+    // publisher sees an unapproved resident call into the module and refuses the image.
+    #[inline(never)]
     fn fsm_blocked_down(&mut self) {
         if let Runtime::FsmActor(f) = &mut self.runtime {
             f.fsm.blocked_down();
@@ -7728,6 +7743,7 @@ impl Actor {
     /// One tick of the Walker family's tree in place of the controller (dev builds, host/walker_families.json). Nothing
     /// happens while the room's action modules are not resident.
     #[cfg(feature = "dev-ram-8m")]
+    #[inline(never)] // keeps the approved guarded module call in this caller (host/module_edges.json)
     fn step_walker_tree(
         &self,
         runner: &mut RunnerRuntime,
