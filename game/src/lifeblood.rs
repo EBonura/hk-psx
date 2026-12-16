@@ -49,6 +49,27 @@ pub struct World {
     rng: u32,
     pub granted: u32,
     pub struck: u32,
+    /// Ticks since the last heal's screen flash began, 0 when none runs (`flash_level`).
+    flash: u8,
+}
+/// `ScuttlerControl`'s Heal, once its 1.2 s wait ends: it spawns `screenFlash` (sharedassets6 `Screen Flash`, a
+/// solid white sprite scaled over the whole view, material `UIFontBlendOverlay`, shader
+/// `UI/BlendModes/Font/Overlay`), sets the material colour to (0, 0.7, 1) and its `Fade Away` FSM eases the alpha from
+/// 0 to `Opacity` 1 over `In Time` 0.25 s and back to 0 over `Out Time` 0.5 s, both `EaseColor` with ease type 21,
+/// `linear` in PlayMaker's `EaseType`; then the blue mask is granted. A grant at a scene unload (the `UnloadingLevel`
+/// callback) has no flash.
+pub const FLASH_IN: u8 = 15;
+pub const FLASH_OUT: u8 = 30;
+/// The flash's strength (255 at its peak) `age` ticks after it began: linear in and out, as the FSM's two
+/// `EaseColor`s are. 0 before it starts and once it has gone.
+pub const fn flash_level(age: u8) -> u8 {
+    if age == 0 || age > FLASH_IN + FLASH_OUT {
+        0
+    } else if age <= FLASH_IN {
+        (255 * age as u32 / FLASH_IN as u32) as u8
+    } else {
+        (255 * (FLASH_IN + FLASH_OUT - age) as u32 / FLASH_OUT as u32) as u8
+    }
 }
 impl Strike {
     /// Record one struck Scuttler. There are two bugs, so a third never comes.
@@ -92,6 +113,7 @@ impl World {
             rng: 12337,
             granted: 0,
             struck: 0,
+            flash: 0,
         }
     }
     pub fn reset(&mut self) {
@@ -113,7 +135,13 @@ impl World {
     pub fn splat_visible(&self) -> bool {
         self.opened && self.opened_age < 15
     }
+    /// The heal flash's strength now (`flash_level`).
+    pub fn flash(&self) -> u8 {
+        flash_level(self.flash)
+    }
     fn publish(&self) {
+        #[cfg(not(test))]
+        presentation::set_flash(self.flash());
         #[cfg(not(test))]
         unsafe {
             HK_LIFEBLOOD_OPENED = u32::from(self.opened);
@@ -190,6 +218,9 @@ impl World {
         if self.opened {
             self.opened_age = self.opened_age.saturating_add(1);
         }
+        if self.flash != 0 {
+            self.flash = if self.flash >= FLASH_IN + FLASH_OUT { 0 } else { self.flash + 1 };
+        }
         let mut healed = 0;
         for slot in &mut self.bugs {
             let Some(bug) = slot.as_mut() else {
@@ -216,6 +247,9 @@ impl World {
             bug.step(spec, hero_x, count, &edge, &mut self.rng);
         }
         self.granted = self.granted.saturating_add(u32::from(healed));
+        if healed != 0 {
+            self.flash = 1;
+        }
         self.publish();
         healed
     }
@@ -230,6 +264,7 @@ impl World {
             .count() as u16;
         self.bugs = [None; 2];
         self.opened_age = 15;
+        self.flash = 0;
         self.granted = self.granted.saturating_add(u32::from(pending));
         self.publish();
         pending
@@ -391,7 +426,7 @@ mod presentation {
     use psx_gpu::{
         material::{BlendMode, TextureMaterial},
         ot::OrderingTable,
-        prim::{QuadTextured, Sprite},
+        prim::{QuadGouraudBlended, QuadTextured, Sprite},
     };
     use psx_vram::{upload_bytes, VramRect};
     #[no_mangle]
@@ -564,6 +599,40 @@ mod presentation {
     /// Blue Idle image, not a blue tint of a white mask. A new mask grows in as `Blue Appear` does
     /// and a lost one swells and goes dark as `Blue Break` does (the source's frames are not
     /// kept: the bank has no room, so the first Blue Idle pose is scaled).
+    /// The heal's screen flash for this frame, over the world and under the HUD. The source is an Overlay blend of
+    /// (0, 0.7, 1) at the eased alpha `a`: below mid grey, which is nearly all of these scenes, Overlay is the
+    /// background times `2c`, so red goes toward 0, green up by 0.4 of itself and blue up by its whole value. The
+    /// PS1 has no multiply, so the flash is that change at a reference background of 0.25: red less 64a, green plus
+    /// 26a, blue plus 64a, one subtract and one add.
+    static mut FLASH: QuadGouraudBlended = QuadGouraudBlended::new(
+        [(0, 0), (320, 0), (0, 240), (320, 240)],
+        [(0, 0, 0); 4],
+        BlendMode::Add,
+    );
+    static mut FLASH_RED: QuadGouraudBlended = QuadGouraudBlended::new(
+        [(0, 0), (320, 0), (0, 240), (320, 240)],
+        [(0, 0, 0); 4],
+        BlendMode::Subtract,
+    );
+    static mut FLASH_ON: u8 = 0;
+    pub fn set_flash(level: u8) {
+        unsafe { FLASH_ON = level };
+    }
+    /// Called by render::submit after the HUD's packets go in: insertion prepends, so this one runs before them.
+    pub fn append_flash(ot: &mut OrderingTable<1>) {
+        let level = unsafe { FLASH_ON };
+        if level == 0 {
+            return;
+        }
+        let at = |full: u32| (full * u32::from(level) / 255) as u8;
+        let screen = [(0, 0), (320, 0), (0, 240), (320, 240)];
+        unsafe {
+            FLASH = QuadGouraudBlended::new(screen, [(0, at(26), at(64)); 4], BlendMode::Add);
+            FLASH_RED = QuadGouraudBlended::new(screen, [(at(64), 0, 0); 4], BlendMode::Subtract);
+            crate::display::ot_add(ot, 0, &mut *(&raw mut FLASH), QuadGouraudBlended::WORDS);
+            crate::display::ot_add(ot, 0, &mut *(&raw mut FLASH_RED), QuadGouraudBlended::WORDS);
+        }
+    }
     pub fn append_hud(ot: &mut OrderingTable<1>, max_health: u16, blue_health: u16) {
         assert!(
             blue_health <= 22,
@@ -620,7 +689,7 @@ mod presentation {
     }
 }
 #[cfg(not(test))]
-pub use presentation::{append_hud, upload};
+pub use presentation::{append_flash, append_hud, upload};
 
 /// The cocoon's code is the `lifeblood` room module (host/code_modules.py): resident only while
 /// Tutorial_01 is. Elsewhere there is no cocoon to show, strike or tick.

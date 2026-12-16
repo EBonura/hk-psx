@@ -290,7 +290,7 @@ A scene's static pages and palettes are loaded before gameplay. Under
 scene-gate residency every scene owns page and palette base 0 exclusively, so
 the reservation holds the largest scene rather than a sum: measured over the 45
 cooked scenes, that is Tutorial_01 at 18 pages and 1,087 CLUTs, against 19
-pages and 1,248 CLUTs reserved. Texture templates use the scene's page/palette base plus the texture's
+pages and 416 CLUTs reserved (one bank since 2026-12-16; the largest scene now uses 401). Texture templates use the scene's page/palette base plus the texture's
 local global index. Region activation rebuilds local draw state only; scene
 changes rebuild global texture templates. All scene pixels remain resident.
 
@@ -308,7 +308,7 @@ coordinate groups now address disjoint shared ranges, without region eviction:
 | Dialogue font texels | x=0..319, y=500..511 |
 | CLUT group 0, entries 0..399 | x=0..319, y=480..499, twenty CLUTs per row |
 | CLUT group 0, entries 400..415 | x=336..351, y=480..495 |
-| CLUT group 1, 416 entries | x=320..383, y=256..359, four CLUTs per row |
+| Break-effect art (former CLUT group 1) | x=320..383, y=256..359 |
 | CLUT group 2, 416 entries | x=320..383, y=360..463, four CLUTs per row |
 | Geo texels/CLUT allocation | (320,464,64,16), (352,240,32,16), (352,485,32,27), (320,496,32,16), (352,32,32,64); x/y/w/h in halfwords |
 | Static physical page p=0..18 | x=384+(p%10)*64, y=(p/10)*256; each 64 words by 256 rows |
@@ -316,10 +316,10 @@ coordinate groups now address disjoint shared ranges, without region eviction:
 Global physical palette index p maps to group `p/416` and entry `p%416`; scene
 texture palette IDs remain independent of texture count. Under scene-gate
 residency every scene's page and palette base is 0. Native allocation checks
-cover the nineteen reserved pages, 1,248 admitted CLUT positions and disjoint
+cover the nineteen reserved pages, 416 admitted CLUT positions and disjoint
 Geo/UI/animation areas; the twentieth page slot is the animation cache's second
 region and the same checks prove nothing else writes it. The unused fourth CLUT group is no longer reserved for scenery; admission
-rejects totals above 1,248, and Geo reuses part of that area. Actual EXE memory and emulator/hardware checks remain
+rejects a scene above 416 (pack_scenes.py `MAX_PALETTES` at build time, disc.rs at admission), and Geo reuses part of that area. Actual EXE memory and emulator/hardware checks remain
 separate from these coordinate proofs.
 
 ## Disc and scene admission

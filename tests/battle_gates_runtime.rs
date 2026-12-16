@@ -10,6 +10,7 @@
 //! `game/src/world.rs` is a thousand lines of terrain cache that this module
 //! touches through exactly one method, so the stub below is that method.
 #![allow(dead_code)]
+#![feature(optimize_attribute)]
 pub mod world {
     /// `State::append_script_edges`: the bounded scratch the Lifeblood cocoons,
     /// the Great Door and the gates share, skipping duplicates the way the real

@@ -88,6 +88,24 @@ pub(super) fn verify(
     Ok((end - start, [scene.address, cover.address]))
 }
 
+/// The bytes the runtime EXE loads at the linked symbol `name`: what the guest reads there at run time
+/// (the publisher writes `HK_FX_FIT` and `HK_FX_PACK_SECTORS` into the image, not the link).
+pub(super) fn image_bytes(linked: &[u8], exe: &[u8], name: &str) -> Result<Vec<u8>> {
+    let elf = Elf::parse(linked)?;
+    let symbol = unique(&elf.symbols()?, name)?;
+    if exe.get(..8) != Some(b"PS-X EXE") || exe.len() < 2048 {
+        return Err("missing runtime EXE header".into());
+    }
+    let start = u32::from_le_bytes(exe[24..28].try_into()?);
+    let len = u32::from_le_bytes(exe[28..32].try_into()?) as usize;
+    let body = exe[2048..].get(..len).ok_or("truncated runtime load")?;
+    let offset = symbol.address.checked_sub(start).ok_or("symbol before load")? as usize;
+    Ok(body
+        .get(offset..offset + symbol.bytes as usize)
+        .ok_or_else(|| format!("{name} outside the runtime load"))?
+        .to_vec())
+}
+
 /// Where host/code_modules.py links code module `k`: LINK_BASE + k * LINK_STRIDE.
 const LINK_BASE: u32 = 0x80408000;
 const LINK_STRIDE: u32 = 0x10000;
@@ -187,6 +205,28 @@ mod tests {
         assert!(runtime_matches(&exe[..4095], 0x800107f5, &[3; 11]).is_err());
         exe[28..32].copy_from_slice(&2047u32.to_le_bytes());
         assert!(runtime_matches(&exe, 0x800107f5, &[3; 11]).is_err());
+    }
+
+    /// The exercise of 16 December on the relink ELF's own table: King's Pass (row 0) and Tutorial_01 (row 1)
+    /// as planned, then the Shade moved a sector into the room's code, and single descriptor bytes changed.
+    #[test]
+    fn a_runtime_table_one_byte_off_the_plan_is_refused() {
+        let plan: [u8; 22] = [36, 33, 33, 64, 128, 36, 134, 29, 47, 29, 12, 36, 33, 33, 64, 76, 36, 82, 88, 47, 33, 28];
+        let mut exe = vec![0; 2048 + 4096];
+        exe[..8].copy_from_slice(b"PS-X EXE");
+        exe[24..28].copy_from_slice(&0x80010000u32.to_le_bytes());
+        exe[28..32].copy_from_slice(&4096u32.to_le_bytes());
+        exe[2048 + 0x271..2048 + 0x271 + plan.len()].copy_from_slice(&plan);
+        assert!(runtime_matches(&exe, 0x80010271, &plan).is_ok());
+        // Tutorial_01's Shade slot 36 to 30, into the sectors its own code holds.
+        let mut moved = plan;
+        moved[11] = 30;
+        assert!(runtime_matches(&exe, 0x80010271, &moved).is_err());
+        for at in 0..plan.len() {
+            let mut bad = exe.clone();
+            bad[2048 + 0x271 + at] ^= 1;
+            assert!(runtime_matches(&bad, 0x80010271, &plan).is_err(), "byte {at}");
+        }
     }
 
     #[test]

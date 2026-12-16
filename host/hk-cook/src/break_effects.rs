@@ -46,6 +46,17 @@ const VRAM_RECTS: [(i64, i64, i64, i64); 4] = [
     (352, 64, 32, 32),
     (352, 236, 16, 4),
 ];
+/// Where a scene's art goes when it does not fit `VRAM_RECTS`: those, then the second CLUT bank's
+/// region (hk-cache residency.rs `EFFECT_CLUT_BANK`, x320..383, y256..359), which no scene's palettes
+/// reach since a scene is admitted into the first bank's 416. A scene that fits the fixed rectangles
+/// is placed exactly as before.
+const WIDE_VRAM_RECTS: [(i64, i64, i64, i64); 5] = [
+    VRAM_RECTS[0],
+    VRAM_RECTS[1],
+    VRAM_RECTS[2],
+    VRAM_RECTS[3],
+    (320, 256, 64, 104),
+];
 const ALPHAS: [u32; 3] = [43, 85, 128];
 /// Slots in the guest particle pool, game/src/particles.rs CAPACITY. An
 /// emitter authored above this can never finish emitting even into an empty
@@ -66,6 +77,15 @@ const SECRET_BREAK_BUDGET: i64 = 96;
 const EMIT_RATE: f64 = 10000.0;
 const FX_MAGIC: &[u8] = b"HKFX0001";
 const FX_LIMITS: [(&str, usize); 5] = [
+    ("styles", 64),
+    ("emitters", 192),
+    ("art", 160),
+    ("uploads", 128),
+    ("frames", 160),
+];
+/// The tables every scene's own art is first fitted to, with `VRAM_RECTS` alone (`scene_art`'s first pass): what a
+/// scene that loses nothing there is cooked to, byte for byte as before the second pass existed.
+const BASE_LIMITS: [(&str, usize); 5] = [
     ("styles", 40),
     ("emitters", 128),
     ("art", 96),
@@ -1654,7 +1674,9 @@ type PlanEntry = (&'static str, String, Option<i64>);
 /// A rectangle request: (key, width, height, x alignment).
 type Item = (String, i64, i64, i64);
 /// Builds the bank for trimmed styles and their textures.
-type BankFn<'a> = dyn FnMut(&[Style], &[String]) -> Result<Bank> + 'a;
+/// Arguments: the styles, their texture sids, how many leading sids share the first sheet (and its
+/// palettes), and whether the art may use `WIDE_VRAM_RECTS`.
+type BankFn<'a> = dyn FnMut(&[Style], &[String], usize, bool) -> Result<Bank> + 'a;
 
 /// `collapse tute` `Break`'s PlayParticleEmitter children, in order (host/secret_breaks.py
 /// TUTE_BREAK_EMITTERS).
@@ -2815,6 +2837,23 @@ fn place_rectangles(
     items: &[Item],
     rectangles: &[(i64, i64, i64, i64)],
 ) -> Result<HashMap<String, (i64, i64, i64, i64)>> {
+    place_within(items, rectangles, MAX_VRAM_BYTES)
+}
+/// `place_rectangles` into the fixed rectangles, else into `WIDE_VRAM_RECTS` (its whole area the cap).
+fn place_effect_art(items: &[Item]) -> Result<HashMap<String, (i64, i64, i64, i64)>> {
+    match place_rectangles(items, &VRAM_RECTS) {
+        Err(e) if e.contains("VRAM") => {
+            let area: i64 = WIDE_VRAM_RECTS.iter().map(|r| r.2 * r.3 * 2).sum();
+            place_within(items, &WIDE_VRAM_RECTS, area)
+        }
+        placed => placed,
+    }
+}
+fn place_within(
+    items: &[Item],
+    rectangles: &[(i64, i64, i64, i64)],
+    max_bytes: i64,
+) -> Result<HashMap<String, (i64, i64, i64, i64)>> {
     for (n, &(x, y, w, h)) in rectangles.iter().enumerate() {
         if !(0 <= x && x < x + w && x + w <= 1024 && 0 <= y && y < y + h && y + h <= 512) {
             return err("Geo rectangle outside VRAM");
@@ -2831,8 +2870,12 @@ fn place_rectangles(
         return err("invalid Geo allocations");
     }
     let total: i64 = items.iter().map(|&(_, w, h, _)| w * h * 2).sum();
-    if total > MAX_VRAM_BYTES {
-        return err("Geo VRAM exceeds8KiB");
+    if total > max_bytes {
+        return err(if max_bytes == MAX_VRAM_BYTES {
+            "Geo VRAM exceeds8KiB".to_string()
+        } else {
+            format!("effect VRAM exceeds {max_bytes} bytes")
+        });
     }
     type Key = (i64, i64, String);
     let orders: [fn(&Item) -> Key; 3] = [
@@ -2934,6 +2977,18 @@ const MAX_CELL: i64 = 32;
 /// `art_bank`: every style's cells cut from its source sheet (`textures`, in
 /// first-use order) at its projected size, one joint palette per opacity level.
 fn art_bank(styles: &[Style], textures: &[(String, Arc<Image>)]) -> Result<Bank> {
+    art_bank_split(styles, textures, textures.len(), false)
+}
+/// `art_bank` with the cells of the first `split` textures quantized as one sheet, exactly as `art_bank` would
+/// quantize them alone, and the rest in sheets of their own (at most 32 cells, a texture never split), each with
+/// its own palettes: art added to a scene never takes a colour from the art it had. `wide` lets the art use
+/// `WIDE_VRAM_RECTS` when it does not fit `VRAM_RECTS`.
+fn art_bank_split(
+    styles: &[Style],
+    textures: &[(String, Arc<Image>)],
+    split: usize,
+    wide: bool,
+) -> Result<Bank> {
     if textures.is_empty() {
         return Ok(Bank {
             blob: Vec::new(),
@@ -2985,35 +3040,59 @@ fn art_bank(styles: &[Style], textures: &[(String, Arc<Image>)]) -> Result<Bank>
         }
         families.push((sid.clone(), start, count));
     }
-    let mut sheet = Image::new(Mode::Rgba, 128, cells.len().div_ceil(4) * 32);
     if cells.iter().any(|c| c.width > 32 || c.height > 32) {
         return err("particle art exceeds source-projection bank");
     }
-    for (n, c) in cells.iter().enumerate() {
-        sheet.paste(c, ((n % 4) * 32) as i64, ((n / 4) * 32) as i64, None);
+    // The sheets, as cell ranges: the first `split` textures, then the rest a texture at a time.
+    let base_cells: usize = families.iter().take(split).map(|f| f.2).sum();
+    let mut sheets: Vec<(usize, usize)> = Vec::new();
+    if base_cells > 0 || split >= families.len() {
+        sheets.push((0, base_cells));
+    }
+    for f in families.iter().skip(split) {
+        // A later sheet takes the next texture while it holds at most 32 cells; the first sheet takes none.
+        let open = sheets.len() > 1 || (sheets.len() == 1 && base_cells == 0 && split == 0);
+        match sheets.last_mut() {
+            Some(last) if open && last.1 - last.0 + f.2 <= 32 => last.1 += f.2,
+            _ => sheets.push((f.1, f.1 + f.2)),
+        }
+    }
+    let mut sheet = Image::new(Mode::Rgba, 128, sheets.iter().map(|r| (r.1 - r.0).div_ceil(4) * 32).sum::<usize>().max(1));
+    let mut images: Vec<Image> = Vec::new();
+    let mut top = 0;
+    for &(first, end) in &sheets {
+        let mut image = Image::new(Mode::Rgba, 128, (end - first).div_ceil(4) * 32);
+        for (n, c) in cells[first..end].iter().enumerate() {
+            image.paste(c, ((n % 4) * 32) as i64, ((n / 4) * 32) as i64, None);
+        }
+        sheet.paste(&image, 0, top as i64, None);
+        top += image.height;
+        images.push(image);
     }
     let mut palettes: Vec<[u8; 32]> = Vec::new();
     let mut planes: Vec<(i64, i64, Vec<u8>)> = Vec::new();
-    let mut mapping: Vec<(usize, usize, i64, i64)> = Vec::new();
+    let mut mapping: Vec<(usize, usize, i64, i64)> = vec![(0, 0, 0, 0); cells.len() * ALPHAS.len()];
     for (level, alpha) in ALPHAS.into_iter().enumerate() {
-        let qz = quantize_alpha_coverage(&sheet, alpha)?;
+      for (&(first, end), image) in sheets.iter().zip(&images) {
+        let qz = quantize_alpha_coverage(image, alpha)?;
         // A level only opaque cells would use stores nothing, palette included.
-        let used = (0..cells.len()).any(|n| !(opaque_cells[n] && level + 1 < ALPHAS.len()));
+        let used = (first..end).any(|n| !(opaque_cells[n] && level + 1 < ALPHAS.len()));
         if used && !palettes.contains(&qz.palette) {
             palettes.push(qz.palette);
         }
         let pal = palettes.iter().position(|p| *p == qz.palette).unwrap_or(0);
-        for (n, c) in cells.iter().enumerate() {
+        for (k, c) in cells[first..end].iter().enumerate() {
+            let n = first + k;
             if opaque_cells[n] && level + 1 < ALPHAS.len() {
                 // Filled in from the densest level below.
-                mapping.push((usize::MAX, 0, c.width as i64, c.height as i64));
+                mapping[level * cells.len() + n] = (usize::MAX, 0, c.width as i64, c.height as i64);
                 continue;
             }
             let stride = c.width.div_ceil(4) * 2;
             let mut data = vec![0u8; stride * c.height];
             for y in 0..c.height {
                 for x in 0..c.width {
-                    let (sx, sy) = ((n % 4) * 32 + x, (n / 4) * 32 + y);
+                    let (sx, sy) = ((k % 4) * 32 + x, (k / 4) * 32 + y);
                     let index =
                         (qz.packed[sy * qz.width.div_ceil(2) + sx / 2] >> (4 * (sx & 1))) & 15;
                     data[y * stride + x / 2] |= index << (4 * (x & 1));
@@ -3024,8 +3103,9 @@ fn art_bank(styles: &[Style], textures: &[(String, Arc<Image>)]) -> Result<Bank>
                 planes.push(item.clone());
             }
             let plane = planes.iter().position(|p| *p == item).unwrap();
-            mapping.push((plane, pal, c.width as i64, c.height as i64));
+            mapping[level * cells.len() + n] = (plane, pal, c.width as i64, c.height as i64);
         }
+      }
     }
     let total_cells = cells.len();
     for level in 0..ALPHAS.len() - 1 {
@@ -3044,7 +3124,11 @@ fn art_bank(styles: &[Style], textures: &[(String, Arc<Image>)]) -> Result<Bank>
             .enumerate()
             .map(|(n, p)| (format!("t{n}"), p.0, p.1, 1)),
     );
-    let allocated = place_rectangles(&items, &VRAM_RECTS)?;
+    let allocated = if wide {
+        place_effect_art(&items)?
+    } else {
+        place_rectangles(&items, &VRAM_RECTS)?
+    };
     let (mut blob, mut uploads) = (Vec::new(), Vec::new());
     for (key, ..) in &items {
         let (x, y, w, h) = allocated[key];
@@ -3131,8 +3215,11 @@ fn scene_art(
     let extra: Vec<usize> = (0..styles.len())
         .filter(|&n| used.contains(&n) && optional(n))
         .collect();
-    let build =
-        |kept: &[usize], bank: &mut BankFn| -> Result<std::result::Result<SceneArt, String>> {
+    // `base`: the styles whose textures make the first sheet, for the second pass (`art_bank_split`).
+    let build = |kept: &[usize],
+                 base: Option<&[usize]>,
+                 bank: &mut BankFn|
+     -> Result<std::result::Result<SceneArt, String>> {
             let trimmed: Vec<Style> = kept.iter().map(|&n| styles[n].clone()).collect();
             let trimmed_emitters: Vec<EmitterRow> = emitters
                 .iter()
@@ -3153,13 +3240,16 @@ fn scene_art(
                 }));
             }
             let mut textures: Vec<String> = Vec::new();
-            for s in &trimmed {
+            let first: Vec<&Style> = base.map_or(Vec::new(), |b| b.iter().map(|&n| &styles[n]).collect());
+            for s in first.iter().copied().chain(&trimmed) {
                 // A style drawn without art (fx.rs `SHAPE_*`) has no texture.
                 if !s.texture.is_empty() && !textures.contains(&s.texture) {
                     textures.push(s.texture.clone());
                 }
             }
-            match bank(&trimmed, &textures) {
+            let split = textures.iter().filter(|t| first.iter().any(|s| &s.texture == *t)).count();
+            let split = if base.is_some() { split } else { textures.len() };
+            match bank(&trimmed, &textures, split, base.is_some()) {
                 Ok(b) => Ok(Ok(SceneArt {
                     styles: trimmed,
                     emitters: trimmed_emitters,
@@ -3174,32 +3264,26 @@ fn scene_art(
         emitters: Vec::new(),
         bank: None,
     };
+    // What the first pass drops, with why: the second pass gives each another chance.
+    let mut dropped: Vec<(usize, String)> = Vec::new();
     while !kept.is_empty() {
-        match build(&kept, bank)? {
+        match build(&kept, None, bank)? {
             Ok(art) => {
                 result = art;
                 break;
             }
             Err(error) => {
-                let dropped = *kept
+                let n = *kept
                     .iter()
                     .max_by_key(|&&n| (style_art_cost(&styles[n]), n))
                     .unwrap();
-                for e in &emitters {
-                    if e.style == dropped {
-                        ignored.push(ignore(
-                            Json::Int(e.owner),
-                            Json::Int(e.source),
-                            format!("particle art VRAM budget: style {dropped} dropped from scene {scene} ({error})"),
-                        ));
-                    }
-                }
-                kept.retain(|&n| n != dropped);
+                dropped.push((n, format!("particle art VRAM budget: style {n} dropped from scene {scene} ({error})")));
+                kept.retain(|&k| k != n);
             }
         }
     }
     for n in extra {
-        let reason = if kept.len() >= FX_LIMITS[0].1 {
+        let reason = if kept.len() >= BASE_LIMITS[0].1 {
             Some(format!(
                 "particle style budget: style {n} dropped from scene {scene}"
             ))
@@ -3207,8 +3291,8 @@ fn scene_art(
             let mut with = kept.clone();
             with.push(n);
             with.sort();
-            match build(&with, bank)? {
-                Ok(art) => match over_capacity(&art) {
+            match build(&with, None, bank)? {
+                Ok(art) => match over_capacity(&art, &BASE_LIMITS) {
                     // An optional style that would overfill a guest table goes, as one without art room does.
                     Some(over) => Some(format!("particle {over} budget: style {n} dropped from scene {scene}")),
                     None => {
@@ -3223,20 +3307,61 @@ fn scene_art(
             }
         };
         if let Some(reason) = reason {
-            for e in emitters.iter().filter(|e| e.style == n) {
-                ignored.push(ignore(
-                    Json::Int(e.owner),
-                    Json::Int(e.source),
-                    reason.clone(),
-                ));
-            }
+            dropped.push((n, reason));
+        }
+    }
+    // Second pass, only where the first dropped something: the art kept so far stays as it was (its own sheet and
+    // palettes), and each dropped style is offered again, in style order, with sheets of its own, the wide VRAM
+    // rectangles and the guest's full tables (`FX_LIMITS`). One that still does not fit is listed as dropped.
+    if !dropped.is_empty() && !kept.is_empty() {
+        let base = kept.clone();
+        dropped.sort();
+        let mut still = Vec::new();
+        for (n, first_reason) in dropped {
+            let mut with = kept.clone();
+            with.push(n);
+            with.sort();
+            let reason = match build(&with, Some(&base), bank)? {
+                Ok(art) => match over_capacity(&art, &FX_LIMITS) {
+                    Some(over) => format!("particle {over} budget: style {n} dropped from scene {scene}"),
+                    None => {
+                        result = art;
+                        kept = with;
+                        continue;
+                    }
+                },
+                Err(error) => format!("particle art VRAM budget: style {n} dropped from scene {scene} ({error})"),
+            };
+            let _ = first_reason;
+            still.push((n, reason));
+        }
+        dropped = still;
+    }
+    for (n, reason) in dropped {
+        for e in emitters.iter().filter(|e| e.style == n) {
+            ignored.push(ignore(Json::Int(e.owner), Json::Int(e.source), reason.clone()));
         }
     }
     Ok(result)
 }
 
+/// Every effect the cook dropped from a scene for want of room, as one refusal: no effect, named or a scene's own,
+/// is left out of a room quietly. The report (`other_parts`) lists them before this refuses.
+fn refuse_dropped(ignored: &[Json]) -> Result<()> {
+    let dropped: Vec<String> = ignored
+        .iter()
+        .map(dumps)
+        .filter(|t| t.contains(" budget: style "))
+        .collect();
+    if dropped.is_empty() {
+        Ok(())
+    } else {
+        err(format!("{} effect emitters dropped for room: {}", dropped.len(), dropped.join("; ")))
+    }
+}
+
 /// The guest table (`FX_LIMITS`) a scene's art would overfill, if any.
-fn over_capacity(art: &SceneArt) -> Option<&'static str> {
+fn over_capacity(art: &SceneArt, limits: &[(&'static str, usize); 5]) -> Option<&'static str> {
     let (cells, uploads) = art.bank.as_ref().map_or((0, 0), |b| (b.art.len(), b.uploads.len()));
     let frames: usize = art
         .styles
@@ -3249,11 +3374,20 @@ fn over_capacity(art: &SceneArt) -> Option<&'static str> {
         })
         .sum();
     let counts = [art.styles.len(), art.emitters.len(), cells, uploads, frames];
-    FX_LIMITS.iter().zip(counts).find(|((_, limit), n)| n > limit).map(|((name, _), _)| *name)
+    limits.iter().zip(counts).find(|((_, limit), n)| n > limit).map(|((name, _), _)| *name)
 }
 
 // ---------------------------------------------------------------- output
 
+/// How many different bases a scene's emitters have, compared as the i32 words the chunk carries:
+/// the guest table the decode dedupes them into must hold this many.
+fn distinct_bases(emitters: &[EmitterRow]) -> usize {
+    emitters
+        .iter()
+        .map(|e| e.basis.iter().flatten().map(|&v| v as i32).collect::<Vec<_>>())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+}
 fn pack_scene_effects(data: &SceneArt, curves: &mut Vec<String>) -> Result<Vec<u8>> {
     let empty_frames = Vec::new();
     let bank = data.bank.as_ref();
@@ -3413,7 +3547,7 @@ struct Chunk {
     raw_sha256: String,
 }
 
-fn generate(curves: &[String], manifest: &[Chunk], widest: [usize; 5]) -> Result<String> {
+fn generate(curves: &[String], manifest: &[Chunk], widest: [usize; 5], bases: usize) -> Result<String> {
     let mut out = vec![
         "// Generated from Windows source; source IDs/hashes in ignored break-effects report."
             .to_string(),
@@ -3471,6 +3605,8 @@ fn generate(curves: &[String], manifest: &[Chunk], widest: [usize; 5]) -> Result
             name.to_uppercase()
         ));
     }
+    // The guest keeps each distinct emitter basis once (Resident::bases) and gives an emitter its index.
+    out.push(format!("pub const FX_MAX_BASES:usize={bases};"));
     out.push(format!(
         "pub static EFFECT_ART_MANIFEST:&[EffectArtDesc]=&[{}];",
         manifest
@@ -3597,7 +3733,7 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
             &c.styles,
             &c.emitters,
             &mut ignored,
-            &mut |styles, sids| {
+            &mut |styles, sids, split, wide| {
                 let mut textures = Vec::new();
                 for sid in sids {
                     if !images.contains_key(sid) {
@@ -3609,7 +3745,7 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
                     }
                     textures.push((sid.clone(), images[sid].clone()));
                 }
-                art_bank(styles, &textures)
+                art_bank_split(styles, &textures, split, wide)
             },
         )?;
         kept += data.emitters.len();
@@ -3636,7 +3772,9 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
     // The guest's resident tables are sized to the largest scene's own counts (the limits above
     // only bound what a scene may be given), as host/pack_scenes.py sizes the arena.
     let mut widest = [1usize; 5];
+    let mut bases = 1usize;
     for (scene, data) in arts {
+        bases = bases.max(distinct_bases(&data.emitters));
         let raw = pack_scene_effects(&data, &mut curves)?;
         for (k, w) in widest.iter_mut().enumerate() {
             *w = (*w).max(u32::from_le_bytes(raw[8 + 4 * k..12 + 4 * k].try_into().unwrap()) as usize);
@@ -3659,7 +3797,7 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
         }
         scene_rows.push((scene, data));
     }
-    let code = generate(&curves, &manifest, widest)?;
+    let code = generate(&curves, &manifest, widest, bases)?;
     std::fs::write(root.join("data/break_effects.rs"), &code).map_err(|e| e.to_string())?;
     let mut files: Vec<String> = Vec::new();
     for s in scenes {
@@ -3698,7 +3836,7 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
             ),
         ),
         ("source_records".into(), Json::List(c.records)),
-        ("other_parts".into(), Json::List(ignored)),
+        ("other_parts".into(), Json::List(ignored.clone())),
         (
             "largest_scene_vram_bytes".into(),
             Json::Int(total_vram as i64),
@@ -3706,7 +3844,7 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
         (
             "vram_rects".into(),
             Json::List(
-                VRAM_RECTS
+                WIDE_VRAM_RECTS
                     .iter()
                     .map(|r| ints([r.0, r.1, r.2, r.3]))
                     .collect(),
@@ -3752,6 +3890,7 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
         ),
     ]);
     std::fs::write(dest.join("report.json"), dumps(&report)).map_err(|e| e.to_string())?;
+    refuse_dropped(&ignored)?;
     Ok(format!("Break effects: {kept} source emitters across {active} scenes, largest sheet {total_vram} VRAM bytes"))
 }
 
@@ -3884,7 +4023,7 @@ mod tests {
         let emitters = [row(0, 10, 1), row(1, 11, 2)];
         let mut calls = Vec::new();
         let mut ignored = Vec::new();
-        let data = scene_art(0, &styles, &emitters, &mut ignored, &mut |trimmed, _| {
+        let data = scene_art(0, &styles, &emitters, &mut ignored, &mut |trimmed, _, _, _| {
             calls.push(trimmed.len());
             if trimmed.len() > 1 {
                 return err("reserved VRAM fragments do not fit");
@@ -3898,7 +4037,8 @@ mod tests {
             })
         })
         .unwrap();
-        assert_eq!(calls, [2, 1]);
+        // The second pass offers the dropped style again and it still does not fit.
+        assert_eq!(calls, [2, 1, 2]);
         assert_eq!(
             data.emitters.iter().map(|e| e.owner).collect::<Vec<_>>(),
             [10]
@@ -3906,6 +4046,102 @@ mod tests {
         assert_eq!(ignored.len(), 1);
         let text = dumps(&ignored[0]);
         assert!(text.contains("\"owner\": 11") && text.contains("style 1 dropped"));
+        assert!(refuse_dropped(&ignored).unwrap_err().contains("scene 0"), "the cook refuses a dropped effect");
+    }
+
+    #[test]
+    fn a_style_the_fixed_rectangles_cannot_hold_gets_a_sheet_of_its_own() {
+        let styles = [
+            style("a", 1, [65536, 65536]),
+            style("b", 8, [65536 * 4, 65536 * 4]),
+        ];
+        let row = |style: usize, owner: i64| EmitterRow {
+            scene: 0,
+            owner,
+            source: 0,
+            style,
+            angle_offset: 0,
+            origin: [0; 3],
+            basis: [[0; 3]; 3],
+        };
+        // The cocoon's burst beside a scene emitter: the first pass has room for one, the second for both.
+        let emitters = [row(0, 0x25), row(1, fx::FX_COCOON)];
+        let mut calls = Vec::new();
+        let mut ignored = Vec::new();
+        let data = scene_art(0, &styles, &emitters, &mut ignored, &mut |trimmed, sids, split, wide| {
+            calls.push((trimmed.len(), sids.to_vec(), split, wide));
+            if trimmed.len() > 1 && !wide {
+                return err("reserved VRAM fragments do not fit");
+            }
+            Ok(Bank {
+                blob: Vec::new(),
+                uploads: Vec::new(),
+                art: Vec::new(),
+                frames: Vec::new(),
+                sheet: Image::new(Mode::Rgba, 1, 1),
+            })
+        })
+        .unwrap();
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            calls,
+            // The cocoon is optional (fx.rs): the scene's own style first, then it on top, then the second pass.
+            [(1, s(&["a"]), 1, false), (2, s(&["a", "b"]), 2, false), (2, s(&["a", "b"]), 1, true)],
+            "the second pass keeps the first pass's texture as a sheet of its own"
+        );
+        assert_eq!(data.emitters.len(), 2);
+        assert!(ignored.is_empty());
+        assert!(refuse_dropped(&ignored).is_ok());
+    }
+
+    #[test]
+    fn the_added_sheet_keeps_the_first_sheets_art_and_palettes_unchanged() {
+        let one = [style("original:1", 4, [65536, 65536])];
+        let both = [style("original:1", 4, [65536, 65536]), style("original:2", 4, [65536, 65536])];
+        let alone = art_bank(&one, &[("original:1".to_string(), sheet())]).unwrap();
+        let mut other = (*sheet()).clone();
+        for px in other.data.chunks_exact_mut(4) {
+            px.swap(0, 2);
+        }
+        let split = art_bank_split(
+            &both,
+            &[("original:1".to_string(), sheet()), ("original:2".to_string(), Arc::new(other))],
+            1,
+            true,
+        )
+        .unwrap();
+        // Every cell of the first texture reads the same texels through the same colours.
+        let texels = |b: &Bank, a: &[i64; 6]| -> Vec<u16> {
+            let (u, v, w, h) = (a[0], a[1], a[2], a[3]);
+            let x = (a[5] & 15) * 64 + u / 4;
+            let y = (a[5] >> 4) * 256 + v;
+            let px = (a[4] & 63) * 16;
+            let py = a[4] >> 6;
+            let word = |wx: i64, wy: i64| -> u16 {
+                let up = b.uploads.iter().find(|u| u[1] <= wx && wx < u[1] + u[3] && u[2] <= wy && wy < u[2] + u[4]).unwrap();
+                let at = (up[0] + ((wy - up[2]) * up[3] + wx - up[1]) * 2) as usize;
+                u16::from_le_bytes([b.blob[at], b.blob[at + 1]])
+            };
+            let mut out = Vec::new();
+            for yy in 0..h {
+                for xx in 0..w {
+                    let t = (word(x + xx / 4, y + yy) >> (4 * (xx % 4))) & 15;
+                    out.push(word(px + i64::from(t), py));
+                }
+            }
+            out
+        };
+        let n = alone.art.len() / ALPHAS.len();
+        let m = split.art.len() / ALPHAS.len();
+        for level in 0..ALPHAS.len() {
+            for k in 0..n {
+                assert_eq!(
+                    texels(&alone, &alone.art[level * n + k]),
+                    texels(&split, &split.art[level * m + k]),
+                    "cell {k} at level {level}"
+                );
+            }
+        }
     }
 
     #[test]

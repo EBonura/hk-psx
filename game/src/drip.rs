@@ -87,6 +87,7 @@ pub fn tick(scene: usize) {
 }
 
 #[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 fn tick_here(scene: usize) {
     let now = unsafe { &mut *(&raw mut NOW) };
     if now.scene != scene {
@@ -170,6 +171,7 @@ pub fn prepare(
 }
 
 #[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 fn prepare_here(
     room: &Room,
     region: usize,
@@ -262,6 +264,7 @@ impl Draws {
     }
 
     #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     fn draw_here(&self, camera: (i32, i32)) -> u32 {
         for i in 0..self.count {
             let p = self.at[i];

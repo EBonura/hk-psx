@@ -65,6 +65,11 @@ pub fn upload_adpcm(address:SpuAddr,bytes:&[u8])->Result<(),()>{
     TRACE.lock().unwrap().events.push(Event::Upload(address.0,bytes.len()));
     Ok(())
 }
+/// `hit_fx::Death`, the one hit_fx type audio.rs names (the enemy death sound's pitch range).
+mod hit_fx {
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum Death { Infected, Small, Large }
+}
 #[path="../game/src/audio.rs"]mod audio;
 // The bank now arrives as a slice from the disc loader, which stages it in the
 // word-aligned scene arena; the fixture keeps that alignment so the DMA
@@ -146,13 +151,13 @@ fn actual_audio_owns_only_reserved_voices_and_routes_source_events(){
     // The world bank: silent and uncounted until it arrives, then every clip
     // on the shared voice at its own address and rate, with the enemy death
     // drawn from its source pitch range and the rest at their fixed pitch.
-    audio::enemy_death();audio::ui_confirm();assert!(take().is_empty());
+    audio::enemy_death(hit_fx::Death::Infected);audio::ui_confirm();assert!(take().is_empty());
     unsafe {assert_eq!(audio::HK_WORLD_SFX,[0;5]);assert_eq!(audio::HK_SFX_COUNT,265);}
     assert!(!audio::world_ready());audio::upload_world(&WORLD.0);assert!(audio::world_ready());
     assert_eq!(take(),[Event::Upload(0x60000,160)]);
     let mut pitches=std::collections::BTreeSet::new();
     for _ in 0..256 {
-        audio::enemy_death();let events=take();
+        audio::enemy_death(hit_fx::Death::Infected);let events=take();
         assert_eq!(events.len(),4);assert_eq!(events[0],Event::Off(1<<15));
         assert_eq!(events[1],Event::Configure(15,0x60000,22050,0));assert_eq!(events[3],Event::On(1<<15,0));
         let Event::Pitch(v,p)=events[2] else {panic!("pitch must be set before key-on");};

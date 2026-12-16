@@ -87,9 +87,23 @@ const LATE_PRIORITY: i64 = 60;
 /// never lowers another clip's rate or takes its place.
 const SPARE_PRIORITY: i64 = 200;
 /// Spare rows a scene may hold over its neighbours' stems for a fight when its bank has no room for them
-/// (`fight_gaps`): Gruz Mother's body loops in Crossroads_04. The guest uploads them when the fight starts and
+/// (`fight_gaps`): Gruz Mother's body loops in Crossroads_04, the False Knight's cries in Crossroads_10. The guest uploads them when the fight starts and
 /// gives the bytes back to the stems when it ends (game/src/scene_sfx.rs `fight_begin`).
-const FIGHT_ROWS: [&str; 2] = ["big_fly_flying", "big_fly_charge_loop"];
+const FIGHT_ROWS: [&str; 13] = [
+    "big_fly_flying",
+    "big_fly_charge_loop",
+    "false_knight_head_hit_1",
+    "false_knight_head_hit_2",
+    "false_knight_head_hit_3",
+    "false_knight_head_hit_4",
+    "false_knight_head_hit_5",
+    "false_knight_head_hit_6",
+    "false_knight_attack_1",
+    "false_knight_attack_2",
+    "false_knight_attack_3",
+    "false_knight_attack_4",
+    "false_knight_attack_5",
+];
 /// The encoder never resamples: the PCM goes in and out at one nominal rate.
 const NOMINAL_RATE: u32 = 22050;
 const LIMITATIONS: [&str; 3] = [
@@ -3120,6 +3134,119 @@ pub const EVENTS: &[Event] = &[
         5512,
         &["actor", "Mega Moss Charger"],
         224,
+        None,
+    ),
+    // The False Knight's cries, fight rows (FIGHT_ROWS): Crossroads_10's bank has no room for them, so they take the
+    // neighbours' stems' bytes while the gates are shut. `Hit` and `Hit 2` play one of the six head-hit clips at random
+    // (AudioPlayerOneShot), `Voice?` and `Voice? 2` one of the five attack cries.
+    ev(
+        "false_knight_head_hit_1",
+        "sharedassets48.assets",
+        35,
+        "Fknight_hit_01",
+        5512,
+        &["scene", "Crossroads_10"],
+        220,
+        None,
+    ),
+    ev(
+        "false_knight_head_hit_2",
+        "sharedassets48.assets",
+        24,
+        "false_knight_head_damage_2",
+        5512,
+        &["scene", "Crossroads_10"],
+        221,
+        None,
+    ),
+    ev(
+        "false_knight_head_hit_3",
+        "sharedassets48.assets",
+        33,
+        "Fknight_hit_02",
+        5512,
+        &["scene", "Crossroads_10"],
+        222,
+        None,
+    ),
+    ev(
+        "false_knight_head_hit_4",
+        "sharedassets48.assets",
+        23,
+        "Fknight_hit_03",
+        5512,
+        &["scene", "Crossroads_10"],
+        223,
+        None,
+    ),
+    ev(
+        "false_knight_head_hit_5",
+        "sharedassets48.assets",
+        26,
+        "Fknight_hit_05",
+        5512,
+        &["scene", "Crossroads_10"],
+        224,
+        None,
+    ),
+    ev(
+        "false_knight_head_hit_6",
+        "sharedassets48.assets",
+        44,
+        "Fknight_hit_06",
+        5512,
+        &["scene", "Crossroads_10"],
+        225,
+        None,
+    ),
+    ev(
+        "false_knight_attack_1",
+        "sharedassets48.assets",
+        32,
+        "False_Knight_Attack_New_01",
+        5512,
+        &["scene", "Crossroads_10"],
+        226,
+        None,
+    ),
+    ev(
+        "false_knight_attack_2",
+        "sharedassets48.assets",
+        41,
+        "False_Knight_Attack_New_02",
+        5512,
+        &["scene", "Crossroads_10"],
+        227,
+        None,
+    ),
+    ev(
+        "false_knight_attack_3",
+        "sharedassets48.assets",
+        20,
+        "False_Knight_Attack_New_03",
+        5512,
+        &["scene", "Crossroads_10"],
+        228,
+        None,
+    ),
+    ev(
+        "false_knight_attack_4",
+        "sharedassets48.assets",
+        27,
+        "False_Knight_Attack_New_04",
+        5512,
+        &["scene", "Crossroads_10"],
+        229,
+        None,
+    ),
+    ev(
+        "false_knight_attack_5",
+        "sharedassets48.assets",
+        18,
+        "False_Knight_Attack_New_05",
+        5512,
+        &["scene", "Crossroads_10"],
+        230,
         None,
     ),
 ];

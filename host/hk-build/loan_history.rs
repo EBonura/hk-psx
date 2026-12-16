@@ -7,7 +7,6 @@ pub struct Inputs {
     pub chunks: [(usize, usize, usize); 9],
     ends: Vec<[usize; 2]>,
     art: Vec<usize>,
-    modes: Vec<Vec<usize>>,
 }
 
 impl Inputs {
@@ -17,51 +16,14 @@ impl Inputs {
             chunks: [(0, 0, 0); 9],
             ends: vec![],
             art: vec![],
-            modes: vec![],
         }
     }
 
-    /// Reproduce the legacy priority order, then restore every requested
-    /// owned ability. Death and wake are mutually exclusive.
-    pub fn room(
-        &mut self,
-        end: [usize; 2],
-        art: usize,
-        light: usize,
-        full: usize,
-        retired: Option<usize>,
-        packs: [usize; 9],
-    ) {
+    /// One room's arena ends and art reservation. What the room's carried packs are, in every state the guest
+    /// can ask for, the history replays from the guest's own `fx_fit`, `carry` and `wanted`.
+    pub fn room(&mut self, end: [usize; 2], art: usize) {
         self.ends.push(end);
         self.art.push(art);
-        let mut modes = Vec::new();
-        for (shade, budget) in [
-            (0, Some(light)),
-            (1, Some(full)),
-            (0, retired),
-            (1, retired),
-        ] {
-            let Some(budget) = budget else { continue };
-            for request in 0..64 {
-                let mut mask = shade;
-                let mut free = budget;
-                for (j, m) in [3, 4, 6, 7, 5, 8].into_iter().enumerate() {
-                    if request & (1 << j) == 0 {
-                        continue;
-                    }
-                    if free >= packs[m] {
-                        free -= packs[m];
-                        mask |= 1 << m;
-                    } else if j < 4 {
-                        mask |= 1 << m
-                    }
-                }
-                for clip in [0, 2, 4] {
-                    modes.push(mask | clip)
-                }
-            }
-        }
-        self.modes.push(modes)
     }
 
     pub fn emit(
@@ -70,6 +32,8 @@ impl Inputs {
         plan: &[[u8; 11]],
         addresses: [u32; 2],
         capacity: usize,
+        fit: &[u32],
+        fit_sectors: &[u8],
     ) -> Result<()> {
         let rooms = plan.len();
         // The module and room counts come from the transport (host/code_modules.py numbers code modules first, then
@@ -128,6 +92,34 @@ impl Inputs {
         let (_, lease) = guest
             .split_once("static mut OPEN_SCENE:")
             .ok_or("missing guest loan functions")?;
+        // The grants outside lease(): which optional packs the guest asks for (`fx_fit`, on this image's
+        // HK_FX_FIT and HK_FX_PACK_SECTORS) and how a carried pack becomes wanted in a scene (`carry`, `wanted`).
+        let carried = part("const CARRY_SLOTS", "/// Per manifest scene")?;
+        let fx_fit = part("pub fn fx_fit(", "/// Ask for carried data module")?;
+        let carry = part("pub fn carry(", "/// Every module")?;
+        let wanted = part("fn wanted(", "/// The data modules of")?;
+        // The caller's bit order (game/src/frame.rs `carry_ability_art`), which the replay repeats.
+        let frame = include_str!("../../game/src/frame.rs");
+        let names = ["ART_FX", "ART_FX_SPELL", "ART_THORNS", "ART_WOMB", "ART_SPELL", "ART_LATE"];
+        for (k, name) in names.iter().enumerate() {
+            let line = format!("crate::modules::carry(crate::modules::{name}, here.filter(|_| wants & {} != 0));", 1 << k);
+            if frame.matches(&line).count() != 1 {
+                return Err(format!("frame.rs no longer carries {name} for wants bit {k}").into());
+            }
+        }
+        if !frame.contains("crate::modules::fx_fit(scene, shade_scene == Some(scene), wants)") {
+            return Err("frame.rs no longer asks fx_fit with the Shade's scene".into());
+        }
+        let retire = list(&config["retire"])?.iter().try_fold(0u64, |bits, id| {
+            let id = number(id)?;
+            if id >= count {
+                return Err("retired module out of range".into());
+            }
+            Ok::<u64, Box<dyn std::error::Error>>(bits | 1 << id)
+        })?;
+        if fit.len() != rooms || fit_sectors.len() != 6 {
+            return Err("grant tables differ from the room count".into());
+        }
         println!("#![allow(unused)]");
         println!("const MODULE_COUNT:usize={count};const ART_SHADE:usize={packs};const CODE_MODULES:usize={code_count};const ROOM_COUNT:usize=87;");
         println!("const POOL_BYTES:usize=54*2048;fn pool()->usize{{0x801d6f00}}");
@@ -137,10 +129,13 @@ impl Inputs {
             "const ART:[u32;87]={:?};const HK_ROOM_LOANS:[[u8;11];87]={plan:?};",
             self.art
         );
+        println!("const ART_DEATH:usize=ART_SHADE+1;const ART_WAKE:usize=ART_SHADE+2;const ART_FX:usize=ART_SHADE+3;const ART_FX_SPELL:usize=ART_SHADE+4;const ART_SPELL:usize=ART_SHADE+5;const ART_THORNS:usize=ART_SHADE+6;const ART_WOMB:usize=ART_SHADE+7;const ART_LATE:usize=ART_SHADE+8;");
+        println!("static mut HK_FX_FIT:[u32;87]={fit:?};static mut HK_FX_PACK_SECTORS:[u8;6]={fit_sectors:?};");
+        println!("const RETIRE_AFTER_BOSS:Mods=Mods({retire});static mut CURRENT:usize=usize::MAX;static mut RETIRED:Mods=Mods::EMPTY;");
+        println!("{carried}\n{fx_fit}\n{carry}\n{wanted}");
         for (name, rows, ty) in [
             ("CODE_MODS", &code, "usize"),
             ("ART_MODS", &art, "usize"),
-            ("MODES", &self.modes, "u32"),
         ] {
             println!("const {name}:[&[{ty}];87]=[");
             for row in rows {

@@ -263,18 +263,18 @@ both stack allocations is not main-stack consumption; high-water remains unknown
 | Two 320×240 16-bit framebuffers | 307,200 |
 | Nineteen persistent 256×256 4bpp scenery pages | 622,592 |
 | Twenty-four 64×64 4bpp animation slots | 49,152 |
-| Physical capacity for 1,248 texture CLUTs | 39,936 |
+| Physical capacity for 416 scene texture CLUTs | 13,312 |
 | Health and SOUL HUD rectangles | 2,208 |
 | Shared black-mask fade CLUT | 32 |
 | Original dialogue font strips and CLUT | 7,712 |
 | Geo texels and CLUT strips | 6,336 |
 | Lifeblood cocoon, Scuttler and blue-mask texels with CLUTs | 5,120 |
-| Breakable-effect texels and CLUTs | 7,680 |
-| Total | 1,047,968 |
-| Unallocated within 1 MiB | 608 |
+| Breakable-effect texels and CLUTs (four fragments and CLUT bank 1's region) | 20,992 |
+| Total | 1,034,656 |
+| Unallocated within 1 MiB | 13,920 |
 
 Each scene uses page/palette bases(0,0) with exclusive ownership. The
-1,248-palette physical reservation is unchanged; the page reservation is 19 of
+palette reservation is one bank of 416 (2026-12-16; the largest scene, Fungus1_21, uses 401, and pack_scenes.py refuses a scene above 416 at build time, as disc.rs does at admission); the page reservation is 19 of
 the 20 the layout can address, because the twentieth is now the animation
 cache's second region. Coordinates are VRAM halfwords:
 
@@ -287,7 +287,7 @@ cache's second region. Coordinates are VRAM halfwords:
 - Static page `p` in 0..18: `(384+(p%10)*64, (p/10)*256)`. `p=19` would be
   `(960,256)`, which is the animation cache's second region instead.
 - Bank0 CLUTs: first400 at x0..319,y480..499; last16 at x336..351,y480..495.
-- Bank1: x320..383,y256..359. Bank2: x320..383,y360..463.
+- Bank1's region, x320..383,y256..359, is break-effect art: a scene's effects that do not fit the four fragments get sheets of their own there (host/hk-cook break_effects.rs `WIDE_VRAM_RECTS`, Tutorial_01 and 38 other scenes). Bank2's region, x320..383,y360..463, holds the font image.
 - The former bank3 CLUT area is no longer reserved for scenery.
 - Geo: (320,464,64,16), (352,240,32,16), (352,485,32,27),
   (320,496,32,16), (352,32,8,32), as x/y/w/h halfwords.
@@ -745,6 +745,21 @@ descriptor bytes in both the ELF section and the declared PS-X EXE load.
 Missing or ambiguous symbols and truncated loads fail. The supported pool
 starts at 0x801d6f00. This check complements the warm handoff test. It
 does not authorize a publisher override or certify the disc.
+
+### Publication of room loan guests (2026-12-16)
+
+Every current HK guest links `HK_ROOM_LOANS` (game/src/modules.rs includes the table unconditionally; a first link
+carries the placeholder table), so in practice the room loan proof is now the deciding pool check for all of them.
+For such a guest `hk-module-publish` still computes and prints both flat sums (the owned-ability guarantee and the
+whole room plus carried package), then publishes only if `loan_proof` passes on the exact image it writes: the
+descriptor proof against the ELF and that image, the per-room plan (4 KiB reserve, owned packs placed, 64 KiB
+windows by the cold first-fit replay) and the warm history, which replays the guest's own `fx_fit`, `carry`,
+`wanted` and lease functions on the image's `HK_FX_FIT` and `HK_FX_PACK_SECTORS`. The flat refusals remain only for
+a guest without the table. The room-alone limit, window packing, resident-to-module edges and pool sizes apply to
+every guest. `loan-proof.json` binds the image (receipt area zeroed), the ELF copy `hk-psx.elf`, the history, the
+chunks, `modules.json` (`room_loans`), `transport-config.json` and the scene data (packed-scenes.json,
+scene-certificates.json and every bank they name); the disc builder refuses a loan guest unless all of them match,
+and refuses when modules.json or the link map cannot say whether the guest links the table.
 
 ### Rebuild the loan diagnostic from a clean guest target
 

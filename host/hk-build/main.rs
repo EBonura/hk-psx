@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod battle_gate_rows;
 mod brightness;
 mod budget_doc;
 mod card_check;
@@ -17,6 +18,7 @@ mod earned_focus;
 mod guest_manifest;
 mod host_tests;
 mod intro;
+mod loan_binding;
 mod pacing;
 mod phase_sweep;
 mod prelink;

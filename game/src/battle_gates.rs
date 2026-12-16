@@ -30,15 +30,8 @@ include!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../data/false_knight_floor.rs"
 ));
-/// Rows of a `(slot, value)` table for one catalogue slot.
-fn slot_rows(table: &'static [(u16, u16)], slot: usize) -> impl Iterator<Item = u16> {
-    let slot = slot as u16;
-    let first = table.partition_point(|&(row, _)| row < slot);
-    table[first..]
-        .iter()
-        .take_while(move |&&(row, _)| row == slot)
-        .map(|&(_, value)| value)
-}
+// `slot_rows`: one file, so host/hk-build's test checks the guest's own copy against the cooked tables.
+include!("slot_rows.rs");
 
 const _: () = assert!(GATES <= 32, "the closed set is one u32");
 // There is deliberately no `COOKED & !PLACEMENT_CLOSED == 0` here any more.
@@ -385,25 +378,37 @@ pub fn apply(state: &mut crate::world::State, region: usize, view: usize) {
 pub fn here() -> bool {
     crate::modules::loaded(crate::modules::BATTLE_GATES)
 }
+/// Hide the draws one table lists for `view` (the floor's whole pieces, the armour): one copy of the loop
+/// for both, part of the `battle_gates` module.
 #[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+fn hide_rows(table: &'static [(u16, u16)], view: usize) {
+    for &(_, draw) in slot_rows(table, view) {
+        crate::render::set_visible(draw as usize, false);
+    }
+}
+/// One copy of the (always inlined) exclusion append for the floor's break edges and the lifted gates.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+fn append_edges(state: &mut crate::world::State, edges: &[u16]) {
+    state.append_script_edges(edges);
+}
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 fn apply_here(state: &mut crate::world::State, region: usize, view: usize) {
     // The arena floor first: its draws are per-frame state, re-applied after
     // every visibility reset like the Geo rocks' and the cocoon's.
     let floor = unsafe { FLOOR };
     if floor != FLOOR_WHOLE {
-        for draw in slot_rows(&FK_FLOOR_NORMAL_DRAWS, view) {
-            crate::render::set_visible(draw as usize, false);
-        }
+        hide_rows(&FK_FLOOR_NORMAL_DRAWS, view);
     }
     if floor == FLOOR_BROKEN {
-        for edge in slot_rows(&FK_BREAK_FLOOR_EDGES, region) {
-            state.append_script_edges(&[edge]);
+        for &(_, edge) in slot_rows(&FK_BREAK_FLOOR_EDGES, region) {
+            append_edges(state, &[edge]);
         }
     }
     if !unsafe { ARMOUR } {
-        for draw in slot_rows(&FK_ARMOUR_DRAWS, view) {
-            crate::render::set_visible(draw as usize, false);
-        }
+        hide_rows(&FK_ARMOUR_DRAWS, view);
     }
     let lifted = unsafe { !CLOSED } & COOKED;
     if lifted == 0 {
@@ -416,7 +421,8 @@ fn apply_here(state: &mut crate::world::State, region: usize, view: usize) {
             break;
         }
         if lifted & (1 << gate) != 0 {
-            state.append_script_edges(edges);
+            append_edges(state, edges);
         }
     }
 }
+

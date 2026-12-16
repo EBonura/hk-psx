@@ -434,6 +434,7 @@ pub fn apply(world: &World, state: &mut crate::world::State, region: usize) {
     }
 }
 #[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 fn apply_here(state: &mut crate::world::State, region: usize) {
     {
         if let Some(binding) = binding(region) {
@@ -452,6 +453,7 @@ pub fn draw(room: &Room, frame: usize, camera: (i32, i32), dx: i32) -> u32 {
     }
 }
 #[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 fn draw_here(room: &Room, frame: usize, camera: (i32, i32), dx: i32) -> u32 {
     let (_, cols, rows) = room.frame_grid(frame);
     for tile in 0..cols * rows {

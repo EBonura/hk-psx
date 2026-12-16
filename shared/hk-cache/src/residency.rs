@@ -2,11 +2,12 @@
 pub const BANKS: usize = 4;
 pub const PAGES: usize = 5;
 pub const CLUTS: usize = 416;
-// A scene's palettes are numbered from 0 and the largest scene needs 386 of the 416 of the first
-// bank (SCENE_TOTAL_PALETTES, data/scene_manifest.rs), so a scene is admitted into the first two
-// banks (832). The third bank's CLUT region (x320..383, y360..463) holds the font image
-// (`FONT_RECT`), and the fourth's holds Geo, Lifeblood and break-effect art.
-pub const SCENE_CLUTS: usize = 2 * CLUTS;
+// A scene's palettes are numbered from 0 and the largest scene needs 401 of the 416 of the first
+// bank (SCENE_TOTAL_PALETTES, data/scene_manifest.rs), so a scene is admitted into the first bank
+// alone. The second bank's CLUT region (x320..383, y256..359) is break-effect art (`BREAK_RECTS`),
+// the third's holds the font image (`FONT_RECT`), and the fourth's Geo, Lifeblood and more
+// break-effect art.
+pub const SCENE_CLUTS: usize = CLUTS;
 /// The font image (Perpetua, the Trajan capitals and the Geo coin; host/hk-cook/src/font_strip.rs):
 /// 256 texels by 100 rows of 4bpp, sampled from the texture page at x320, y256 (rows 104 to 203 of
 /// it), in the third CLUT bank's region, which no scene uses. x,y,width,height in halfwords.
@@ -101,8 +102,11 @@ pub const fn slot_placement(slot: usize) -> (u16, u16, u16, u16) {
 /// the CLUT rows below y480, and one animation slot is 16x64. So no further
 /// slot can come from the gaps; the next one costs another scenery page.
 pub const SPARE_HALFWORDS: usize = 304;
-pub const BREAK_RECTS: [(usize, usize, usize, usize); 3] =
-    [(352, 176, 32, 64), (360, 32, 24, 32), (352, 64, 32, 32)];
+/// The break effects' art (host/hk-cook break_effects.rs `WIDE_VRAM_RECTS`). The last is the second
+/// CLUT bank's region, which a scene's own art fills when the first three cannot hold it (Tutorial_01's
+/// door, cocoon and flock): no scene palette reaches it since `SCENE_CLUTS` is one bank.
+pub const BREAK_RECTS: [(usize, usize, usize, usize); 4] =
+    [(352, 176, 32, 64), (360, 32, 24, 32), (352, 64, 32, 32), (320, 256, 64, 104)];
 #[derive(Clone, Copy)]
 struct Entry {
     region: Option<usize>,

@@ -4,6 +4,7 @@ use psoxide_hazard::overlay_elf::{Elf, Symbol};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 mod disc;
+mod loan_binding;
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 /// Optional carried packs `HK_FX_PACK_SECTORS` sizes (game/src/modules.rs `fx_fit`).
 const FX_FIT_PACKS: usize = 6;
@@ -523,6 +524,11 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
     let mut runtime = fs::read(publication.join("runtime.exe"))?;
     let load = read_word(&runtime, 24)?;
     let symbols = elf.symbols()?;
+    // A room loan guest (modules.rs `HK_ROOM_LOANS`) places its carried packs by a per-room plan, not in one flat pool
+    // sum. For it, and only it, the two flat sums below are reported and the loan proof on this exact image decides
+    // (`loan_proof`, approved by the owner on 2026-12-16): the symbol alone never publishes. Every other guest keeps both
+    // flat refusals. The room-alone limit, the 64 KiB windows, the room packing and all other checks stay for every guest.
+    let loans = symbols.iter().any(|s| s.name == "HK_ROOM_LOANS");
     let mut chunks = Vec::new();
     for (index, chunk) in config["chunks"]
         .as_array()
@@ -847,7 +853,13 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
         );
         guarantee = json!({"owned_bytes":owned_bytes,"worst_room":room,"worst_total":total,"pool_needed":total + 0x1000});
         if total > limit {
-            if crate::disc::dev_ram() {
+            if loans {
+                eprintln!(
+                    "pool guarantee: room loan guest: flat sum over by {} B (room {room}: {own} + carried {beside} + owned \
+                     {owned_bytes} = {total} of {limit}); publication needs the loan proof",
+                    total - limit
+                );
+            } else if crate::disc::dev_ram() {
                 eprintln!("pool guarantee: DEV 8 MiB BUILD: over by {} B (refused in a shipping build)", total - limit);
             } else {
                 return Err(format!(
@@ -904,7 +916,13 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
         if total > limit {
             // A dev 8 MiB build (host/dev_ram.py) exists to run features before they fit: the overrun is reported
             // for the RAM ledger, not refused. A shipping build still refuses it.
-            if crate::disc::dev_ram() {
+            if loans {
+                eprintln!(
+                    "pool fit: room loan guest: whole room plus carried package over the fixed pool by {} B ({total} of \
+                     {limit}); publication needs the loan proof",
+                    total - limit
+                );
+            } else if crate::disc::dev_ram() {
                 eprintln!(
                     "pool fit: DEV 8 MiB BUILD: whole room plus carried package over the fixed pool by {} B \
                      (refused in a shipping build)",
@@ -915,13 +933,28 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
             }
         }
     }
-    if symbols.iter().any(|s| s.name == "HK_ROOM_LOANS") {
-        loan_proof(&tool_dir()?, elf_path, config_path, publication, output)?;
+    let report = serde_json::to_vec_pretty(
+        &json!({"chunks":chunks,"module_sizes":sizes,"carried_bytes":carried,"pool_bytes":pool,"pool_limit":limit,"owned_guarantee":guarantee,"rooms":report_rooms,"room_loans":loans}),
+    )?;
+    if loans {
+        // Prove the image as it will be written (HK_FX_FIT, HK_FX_PACK_SECTORS and the chunk tables patched in
+        // above) with the report the disc builder will read, then write exactly those bytes and check the written
+        // files against the proved hashes.
+        let proved = loan_proof(&tool_dir()?, elf_path, config_path, &runtime, &report, output)?;
+        fs::write(output.join("runtime.exe"), &runtime)?;
+        fs::write(output.join("transport.json"), &report)?;
+        fs::write(output.join("modules.json"), &report)?;
+        if loan_binding::digest(&fs::read(output.join("runtime.exe"))?) != proved.0
+            || loan_binding::digest(&fs::read(output.join("modules.json"))?) != proved.1
+        {
+            for name in ["runtime.exe", "loan-proof.json", "modules.json", "transport.json"] {
+                let _ = fs::remove_file(output.join(name));
+            }
+            return Err("diagnostic room loan guest cannot be published: written files differ from the proved ones".into());
+        }
+        return Ok(());
     }
     fs::write(output.join("runtime.exe"), runtime)?;
-    let report = serde_json::to_vec_pretty(
-        &json!({"chunks":chunks,"module_sizes":sizes,"carried_bytes":carried,"pool_bytes":pool,"pool_limit":limit,"owned_guarantee":guarantee,"rooms":report_rooms}),
-    )?;
     fs::write(output.join("transport.json"), &report)?;
     fs::write(output.join("modules.json"), &report)?;
     Ok(())
@@ -931,19 +964,40 @@ fn tool_dir() -> Result<std::path::PathBuf> {
 }
 
 /// A guest linking the room loan table (modules.rs `HK_ROOM_LOANS`) is published only once the loan
-/// probe's proofs pass on this very link (docs/BUDGET.md): `hk-loan-inputs --verify-guest` recomputes the
-/// cold plan from this link's transport and chunks and compares every descriptor byte in the ELF and the
-/// publication's runtime, and the warm history it emits must compile with overflow checks and run clean.
-/// Any failure keeps the refusal. The passing proof is written beside the runtime with the ELF's hash.
-fn loan_proof(tools: &Path, elf_path: &Path, config_path: &Path, publication: &Path, output: &Path) -> Result<()> {
-    let refuse = |why: &str| -> Result<()> { Err(format!("diagnostic room loan guest cannot be published: {why}").into()) };
+/// probe's proofs pass on this very image (docs/BUDGET.md): `hk-loan-inputs --verify-guest` recomputes the
+/// cold plan from this link's transport and chunks and compares every descriptor byte in the ELF and in
+/// `runtime`, the bytes about to be written as runtime.exe (all publisher patches applied), and the warm
+/// history it emits, which replays the guest's grants on those bytes, must compile with overflow checks
+/// and run clean. Any failure keeps the refusal. Old proof files are removed first. The passing proof
+/// binds the ELF, the image, the history and the chunks (loan_binding.rs); returns the image's hash.
+fn loan_proof(tools: &Path, elf_path: &Path, config_path: &Path, runtime: &[u8], report: &[u8], output: &Path) -> Result<(String, String)> {
+    let refuse = |why: &str| -> Result<(String, String)> { Err(format!("diagnostic room loan guest cannot be published: {why}").into()) };
+    let proof = output.join("loan-proof.json");
+    let exe = output.join("runtime.proof.exe");
+    let history = output.join("loan-history.rs");
+    let check = output.join("loan-history");
+    let elf_copy = output.join("hk-psx.elf");
+    for stale in [&proof, &exe, &history, &check, &elf_copy] {
+        if stale.exists() {
+            fs::remove_file(stale)?;
+        }
+    }
     let root = std::env::current_dir()?;
     let coverage = root.join(".hkpsx/scene-certificates.json");
     if !root.join(".hkpsx/packed-scenes.json").is_file() || !coverage.is_file() {
         return refuse("no packed scenes or coverage report in the working directory");
     }
-    let exe = publication.join("runtime.exe");
-    let history = output.join("loan-history.rs");
+    // The gate receipt is written after publication; the proved image has none, so its hash is the image's.
+    if runtime.get(loan_binding::RECEIPT).is_none_or(|area| area.iter().any(|&b| b != 0)) {
+        return refuse("the runtime image already carries a receipt");
+    }
+    let image = loan_binding::image_digest(runtime)?;
+    // The ELF the proof reads, kept beside the image so the disc builder can check it too.
+    fs::copy(elf_path, &elf_copy)?;
+    let elf_path = elf_copy.as_path();
+    let config = fs::read(config_path)?;
+    let scenes = loan_binding::scene_inputs_digest(&root)?;
+    fs::write(&exe, runtime)?;
     let verified = Command::new(tools.join("hk-loan-inputs"))
         .arg(config_path)
         .arg(output.join("chunks"))
@@ -955,10 +1009,17 @@ fn loan_proof(tools: &Path, elf_path: &Path, config_path: &Path, publication: &P
         .arg("--history")
         .stdout(fs::File::create(&history)?)
         .status();
+    let proved_bytes = fs::read(&exe);
+    fs::remove_file(&exe)?;
     if !matches!(verified, Ok(s) if s.success()) {
         return refuse("descriptor proof failed");
     }
-    let check = output.join("loan-history");
+    if !proved_bytes.is_ok_and(|b| b == runtime)
+        || fs::read(config_path)? != config
+        || loan_binding::scene_inputs_digest(&root)? != scenes
+    {
+        return refuse("the image, transport config or scene data changed during the proof");
+    }
     let built = Command::new("rustc")
         .args(["--edition=2021", "-O", "-C", "overflow-checks=yes"])
         .arg(&history)
@@ -968,17 +1029,20 @@ fn loan_proof(tools: &Path, elf_path: &Path, config_path: &Path, publication: &P
     if !built.success() || !Command::new(&check).stdin(std::process::Stdio::null()).status()?.success() {
         return refuse("warm history failed");
     }
-    let digest = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
     fs::write(
-        output.join("loan-proof.json"),
+        &proof,
         serde_json::to_vec_pretty(&json!({
             "status": "PASS",
-            "elf_sha256": digest(&fs::read(elf_path)?),
-            "publication_runtime_sha256": digest(&fs::read(&exe)?),
-            "history_sha256": digest(&fs::read(&history)?),
+            "elf_sha256": loan_binding::digest(&fs::read(elf_path)?),
+            "runtime_sha256": image,
+            "history_sha256": loan_binding::digest(&fs::read(&history)?),
+            "chunks_sha256": loan_binding::chunks_digest(&output.join("chunks"))?,
+            "modules_sha256": loan_binding::digest(report),
+            "transport_config_sha256": loan_binding::digest(&config),
+            "scenes_sha256": scenes,
         }))?,
     )?;
-    Ok(())
+    Ok((image, loan_binding::digest(report)))
 }
 
 fn main() {
@@ -1008,11 +1072,16 @@ mod edge_tests {
         let work = std::env::temp_dir().join(format!("hk-loan-proof-test-{}", std::process::id()));
         fs::create_dir_all(&work).unwrap();
         // No loan tool here: the descriptor proof cannot run, so the guest stays unpublishable.
-        let error = loan_proof(&work, &work.join("hk-psx.exe"), &work.join("transport-config.json"), &work, &work)
+        // A stale passing proof from an earlier run is removed, not trusted.
+        fs::write(work.join("loan-proof.json"), "{\"status\":\"PASS\"}").unwrap();
+        let mut image = vec![0u8; 4096];
+        image[..8].copy_from_slice(b"PS-X EXE");
+        let error = loan_proof(&work, &work.join("hk-psx.exe"), &work.join("transport-config.json"), &image, b"{}", &work)
             .unwrap_err()
             .to_string();
         assert!(error.starts_with("diagnostic room loan guest cannot be published"), "{error}");
         assert!(!work.join("loan-proof.json").exists());
+        assert!(!work.join("runtime.proof.exe").exists());
         fs::remove_dir_all(&work).unwrap();
     }
 

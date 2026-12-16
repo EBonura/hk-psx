@@ -42,6 +42,8 @@ pub struct Draws {
     /// Draw i is mirrored in x (a gate at scale x -1, and its flash). Up to 40 draws, past
     /// a 32-bit mask, and the guest names no wider integer.
     mirror: [bool; MAX_DRAWS],
+    /// The sheets the draws sit on, one bit each (`SPRITE_RECT`'s first field), gathered as they are pushed.
+    used: u8,
 }
 
 impl Draws {
@@ -51,6 +53,7 @@ impl Draws {
         origin: [[0; 2]; MAX_DRAWS],
         sprite: [0; MAX_DRAWS],
         mirror: [false; MAX_DRAWS],
+        used: 0,
     };
     fn push(&mut self, origin: [i32; 2], sprite: usize, mirror: bool) {
         if self.count < MAX_DRAWS {
@@ -58,6 +61,7 @@ impl Draws {
             self.sprite[self.count] = sprite as u8;
             self.mirror[self.count] = mirror;
             self.count += 1;
+            self.used |= 1 << SPRITE_RECT[sprite][0];
         }
     }
 }
@@ -82,6 +86,7 @@ pub fn prepare(
 }
 
 #[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 fn prepare_here(
     room: &Room,
     region: usize,
@@ -117,16 +122,14 @@ fn prepare_here(
     }
     // Each sheet a drawn sprite sits on, once; a sheet with no room drops its
     // sprites (counted) rather than draw from a slot nobody bound.
-    let mut used = 0u8;
-    for i in 0..draws.count {
-        used |= 1 << SPRITE_RECT[draws.sprite[i] as usize][0];
-    }
+    let used = draws.used;
     let mut kept = 0u8;
     for sheet in 0..SHEETS {
         if used & (1 << sheet) == 0 {
             continue;
         }
-        let key = room.frame_grid(first + sheet).0 as u16;
+        // The sheet frame's first texture ID (`Room::frame_grid`'s first field, without its tile grid).
+        let key = hk_format::u32_at(room.frame(first + sheet), 0) as u16;
         draws.texture[sheet] = key;
         if needed[..*len].contains(&key) {
             kept |= 1 << sheet;
@@ -166,6 +169,7 @@ impl Draws {
     }
 
     #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     fn draw_here(&self, camera: (i32, i32)) -> u32 {
         for i in 0..self.count {
             let p = self.origin[i];

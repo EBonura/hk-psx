@@ -206,10 +206,92 @@ fn transition(i: usize, age: u32, mode: u32) -> Result<(), usize> {
             assert!(is_resident(m))
         }
     }
+    if !keeps_reserve(i, keep) {
+        return Err(RESERVE_BROKEN);
+    }
     Ok(())
 }
+/// The 4 KiB reserve (loan_layout.rs `RESERVE`, the publisher's pool - 0x1000): what scene `i` pins in the pool, its
+/// code, its art's reservation and the carried packs placed there, leaves 4096 pool bytes free.
+const RESERVE_BROKEN: usize = 99;
+fn keeps_reserve(i: usize, keep: Mods) -> bool {
+    let mut pinned = 0;
+    let mut art = false;
+    for m in 0..MODULE_COUNT {
+        if !keep.test(m) || !is_resident(m) || slots()[m].offset >= POOL_BYTES as u32 {
+            continue;
+        }
+        if m < CODE_MODULES {
+            pinned += SIZES[m] as usize;
+        } else if m < ART_SHADE {
+            art = true;
+        } else {
+            pinned += RES[m] as usize;
+        }
+    }
+    if art {
+        pinned += ART[i] as usize;
+    }
+    pinned + 4096 <= POOL_BYTES
+}
+/// Every carried set the guest can want in each scene, from its own functions: the Knight's ability art
+/// `fx_fit` grants for each of the 64 requests on this image's tables (game/src/frame.rs `carry_ability_art`),
+/// with and without the Shade's art, without a clip, with the Death clip and with the respawn clips (never both:
+/// frame.rs `carry_streamed_art`), and in the boss's room once she has retired. Each set is what the guest's
+/// `wanted` returns after those `carry` calls, as the pack bits transition() takes.
+fn modes() -> Vec<Vec<u32>> {
+    let packs = [ART_FX, ART_FX_SPELL, ART_THORNS, ART_WOMB, ART_SPELL, ART_LATE];
+    let mut all = Vec::new();
+    for i in 0..ROOM_COUNT {
+        let mut room = Vec::new();
+        let boss = !Mods(scene_modules(i).0 & RETIRE_AFTER_BOSS.0).is_empty();
+        for retired in [false, true] {
+            if retired && !boss {
+                continue;
+            }
+            for shade in [false, true] {
+                for wants in 0..64u8 {
+                    for clip in 0..3 {
+                        unsafe {
+                            CURRENT = i;
+                            RETIRED = if retired { RETIRE_AFTER_BOSS } else { Mods::EMPTY };
+                        }
+                        for m in ART_SHADE..MODULE_COUNT {
+                            carry(m, None);
+                        }
+                        let granted = fx_fit(i, shade, wants);
+                        assert_eq!(granted & !wants, 0, "fx_fit granted a pack nobody asked for");
+                        carry(ART_SHADE, shade.then_some(i));
+                        carry(ART_DEATH, (clip == 1).then_some(i));
+                        carry(ART_WAKE, (clip == 2).then_some(i));
+                        for (k, &m) in packs.iter().enumerate() {
+                            carry(m, (granted >> k & 1 != 0).then_some(i));
+                        }
+                        let want = wanted(i);
+                        assert_eq!(Mods(want.0 & ((1u64 << ART_SHADE) - 1)).0, scene_modules(i).0);
+                        let mut mask = 0u32;
+                        for m in ART_SHADE..MODULE_COUNT {
+                            if want.test(m) {
+                                mask |= 1 << (m - ART_SHADE);
+                            }
+                        }
+                        room.push(mask);
+                    }
+                }
+            }
+        }
+        all.push(room);
+    }
+    unsafe {
+        CURRENT = usize::MAX;
+        RETIRED = Mods::EMPTY;
+    }
+    all
+}
 fn main() {
+    let modes = modes();
     let mut fail = [0; 102];
+    const _: () = assert!(RESERVE_BROKEN < 100 && RESERVE_BROKEN >= MODULE_COUNT);
     let mut checked = 0;
     for i in 0..ROOM_COUNT {
         cancel_lease();
@@ -218,7 +300,7 @@ fn main() {
         }
         transition(i, 1, 0).unwrap();
         let mut age = 1;
-        for &mask in MODES[i] {
+        for &mask in &modes[i] {
             age += 1;
             let mut keep = scene_modules(i);
             for m in ART_SHADE..MODULE_COUNT {
@@ -249,6 +331,7 @@ fn main() {
                 assert_eq!(fixed(i, m), Some(slots()[m].offset - 20));
             }
             assert!(keep.and_not(resident()).is_empty());
+            assert!(keeps_reserve(i, keep), "scene {i} mask {mask}: the 4 KiB reserve");
             checked += 1;
         }
     }
@@ -297,7 +380,7 @@ fn main() {
     }
     for age in 0..250_000 {
         let j = rnd(ROOM_COUNT);
-        let mode = MODES[j][rnd(MODES[j].len())];
+        let mode = modes[j][rnd(modes[j].len())];
         let predicted = if rnd(3) == 0 { rnd(ROOM_COUNT) } else { j };
         // Simulate any subset of code prefetch completing before a gate.
         for &m in CODE_MODS[predicted] {

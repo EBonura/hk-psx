@@ -21,8 +21,8 @@
 use crate::audio::{self, Claim, Weight};
 use psx_fx::NrLcg;
 use psx_spu::{self as spu, SpuAddr};
-/// A scene sound event (the cooked catalogue's index, `EVENTS` of them): wider than a byte, the catalogue passed 256.
-pub type Sfx = u16;
+// `Sfx`: one file, so tests/npc_state_runtime.rs compiles npc_state.rs against the real type.
+include!("scene_sfx_event.rs");
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/scene_sfx.rs"));
 // The pool's first voice is the one ambience leaves for the room sounds, and no pool voice is
 // one ambience or the music keys.
@@ -557,6 +557,50 @@ fn play_one_of(table: &[Sfx], at: [i32; 2], rolloff: hk_sim::fixed::Rolloff, sca
         if let Some(claim) = audio::pool_play(weight(event), (address, rate, gain), Some(pitch), bytes) {
             remember(claim);
         }
+    }
+}
+/// The False Knight's `Hit` and `Hit 2` (the Head's cry) and `Voice?` and `Voice? 2` (an attack cry): each an
+/// AudioPlayerOneShot that plays one clip of its list at random, in the source's order. They are fight rows
+/// (host/hk-cook/src/scene_sfx.rs `FIGHT_ROWS`), resident once `fight_begin` has read them.
+const FALSE_KNIGHT_HEAD_HITS: [Sfx; 6] = [
+    FALSE_KNIGHT_HEAD_HIT_1,
+    FALSE_KNIGHT_HEAD_HIT_2,
+    FALSE_KNIGHT_HEAD_HIT_3,
+    FALSE_KNIGHT_HEAD_HIT_4,
+    FALSE_KNIGHT_HEAD_HIT_5,
+    FALSE_KNIGHT_HEAD_HIT_6,
+];
+const FALSE_KNIGHT_ATTACKS: [Sfx; 5] = [
+    FALSE_KNIGHT_ATTACK_1,
+    FALSE_KNIGHT_ATTACK_2,
+    FALSE_KNIGHT_ATTACK_3,
+    FALSE_KNIGHT_ATTACK_4,
+    FALSE_KNIGHT_ATTACK_5,
+];
+pub fn false_knight_head_hit() {
+    play_any(&FALSE_KNIGHT_HEAD_HITS);
+}
+pub fn false_knight_attack() {
+    play_any(&FALSE_KNIGHT_ATTACKS);
+}
+/// One clip of `table` the resident bank holds, at random with equal weights, with no rolloff (the fight's
+/// other clips play the same way). A counted miss when the bank holds none of them.
+#[inline(never)]
+fn play_any(table: &[Sfx]) {
+    let held = |e: &&Sfx| entries().iter().any(|x| x.0 == **e);
+    let count = table.iter().filter(held).count() as u32;
+    if unsafe { CURRENT } == NONE || count == 0 {
+        unsafe {
+            HK_SCENE_SFX_MISSED = HK_SCENE_SFX_MISSED.saturating_add(1);
+        }
+        return;
+    }
+    let pick = unsafe {
+        TABLE_RANDOM = NrLcg::step(TABLE_RANDOM);
+        psx_math::WideU::mul(TABLE_RANDOM, count).high() as usize
+    };
+    if let Some(&event) = table.iter().filter(held).nth(pick) {
+        play(event);
     }
 }
 /// A grass patch at `at` was cut (`GrassBehaviour.CutReact`).

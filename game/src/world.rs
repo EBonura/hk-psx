@@ -1949,6 +1949,7 @@ impl State {
     }
     /// Append bounded scripted exclusions after the Lifeblood refresh. The two
     /// controllers share this eight-entry scratch; no second terrain cache.
+    #[inline(always)]
     pub fn append_script_edges(&mut self, edges: &[u16]) {
         for &edge in edges {
             if self.lifeblood_edges[..self.lifeblood_edge_count].contains(&edge) {

@@ -99,12 +99,17 @@ fn verify_scene_audio(table: &[u8], scene: usize, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn check_staged_audio(work: &Path, exe: &Path, chunks: &Path, plan: &Plan) -> Result<()> {
-    let path = ["hk-psx-link.map", "resident.map", "hk-psx.map", "hk-psx-normal.map", "hk-psx-telemetry.map"]
+/// The guest's link map in a build directory: the one file both the scene audio check and the room loan
+/// check read.
+fn guest_map(work: &Path) -> Option<PathBuf> {
+    ["hk-psx-link.map", "resident.map", "hk-psx.map", "hk-psx-normal.map", "hk-psx-telemetry.map"]
         .iter()
         .map(|name| work.join(name))
         .find(|map| map.is_file())
-        .ok_or("missing link map for guest scene audio verification")?;
+}
+
+fn check_staged_audio(work: &Path, exe: &Path, chunks: &Path, plan: &Plan) -> Result<()> {
+    let path = guest_map(work).ok_or("missing link map for guest scene audio verification")?;
     let image = std::fs::read(exe)?;
     let table = scene_audio_table(&image, &std::fs::read_to_string(path)?, plan.rooms.len())?;
     for (room, id) in plan.rooms.iter().zip(&plan.scene_sfx_ids) {
@@ -493,6 +498,13 @@ pub fn package(
     intro: Option<&Intro>,
     route_input: Option<bool>,
 ) -> Result<()> {
+    // A room loan guest is packed only with the image, history and chunks its passing proof was made on
+    // (module_publish.rs `loan_proof`); the gate receipt written since is the only difference allowed.
+    // Fails closed: modules.json must say whether the guest links room loans and the link map the audio check reads
+    // must agree; a missing file refuses.
+    if crate::loan_binding::links_loans(work, guest_map(work).as_deref())? || work.join("loan-proof.json").exists() {
+        crate::loan_binding::check(work, &std::fs::read(exe)?, root)?;
+    }
     let modules = json(&work.join("modules.json"))?;
     let chunks = work.join("disc-chunks");
     let _ = std::fs::remove_dir_all(&chunks);

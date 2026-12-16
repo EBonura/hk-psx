@@ -249,3 +249,41 @@ fn world_stays_within_its_ram_budget() {
         core::mem::size_of::<World>()
     );
 }
+#[test]
+fn the_heal_flash_follows_the_timed_grant_and_not_a_scene_unload() {
+    let p = Spec { gravity: 0, ..SPEC };
+    let mut w = World::new();
+    w.strike_with(p, 0, &POLY);
+    for _ in 0..15 {
+        tick(&mut w, p);
+    }
+    assert_eq!(w.strike_with(p, 0, &POLY).hit_bugs, 2);
+    // Nothing flashes through Heal's 1.2 s wait.
+    for _ in 0..71 {
+        tick(&mut w, p);
+        assert_eq!(w.flash(), 0);
+    }
+    // The grant tick starts `Fade Away`: in over 0.25 s to its peak, out over 0.5 s, then gone.
+    assert_eq!(tick(&mut w, p), 2);
+    assert!(w.flash() > 0 && w.flash() < 255);
+    let mut peak = (0, 0);
+    let mut lit = 1;
+    while w.flash() != 0 {
+        tick(&mut w, p);
+        lit += 1;
+        if w.flash() > peak.0 {
+            peak = (w.flash(), lit);
+        }
+    }
+    assert_eq!(peak, (255, usize::from(FLASH_IN)));
+    assert_eq!(lit, usize::from(FLASH_IN + FLASH_OUT), "dark again 0.75 s after the grant");
+    // A pending heal granted by leaving the scene has no flash, and leaving ends one that runs.
+    let mut w = World::new();
+    w.strike_with(p, 0, &POLY);
+    for _ in 0..15 {
+        tick(&mut w, p);
+    }
+    w.strike_with(p, 0, &POLY);
+    assert_eq!(w.leave_scene(), 2);
+    assert_eq!(w.flash(), 0);
+}

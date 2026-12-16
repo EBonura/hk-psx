@@ -55,6 +55,11 @@ pub fn init() {}
 pub fn upload_adpcm(_: SpuAddr, _: &[u8]) -> Result<(), ()> {
     Ok(())
 }
+/// `hit_fx::Death`, the one hit_fx type audio.rs names (the enemy death sound's pitch range).
+mod hit_fx {
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum Death { Infected, Small, Large }
+}
 #[path = "../game/src/audio.rs"]
 mod audio;
 mod ambience {

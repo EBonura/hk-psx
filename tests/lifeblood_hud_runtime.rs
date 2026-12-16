@@ -6,7 +6,7 @@ pub mod interrupts{pub static NOW:std::sync::atomic::AtomicU32=std::sync::atomic
 use std::sync::Mutex;
 pub const KNIGHT_SCALE:i32=60693;
 pub mod material {
- #[derive(Clone,Copy,Debug)]pub enum BlendMode{Average}
+ #[derive(Clone,Copy,Debug)]pub enum BlendMode{Average,Add,Subtract}
  #[derive(Clone,Copy,Debug)]pub struct TextureMaterial{pub clut:u16,pub tpage:u16}
  impl TextureMaterial {pub fn blended(clut:u16,tpage:u16,_:(u8,u8,u8),_:BlendMode)->Self{Self{clut,tpage}}}
 }
@@ -21,6 +21,10 @@ pub mod prim {
  pub trait Quadlike{fn as_quad(&self)->QuadTextured;}
  impl Quadlike for QuadTextured{fn as_quad(&self)->QuadTextured{*self}}
  impl Quadlike for Sprite{fn as_quad(&self)->QuadTextured{let(x1,y1)=(self.x+self.w as i16,self.y+self.h as i16);QuadTextured{v:[(self.x,self.y),(x1,self.y),(self.x,y1),(x1,y1)],uv:[self.uv;4],clut:self.clut}}}
+ /// The heal flash's untextured quad: the harness keeps its corners and colour (as clut 0xffff, untextured).
+ #[derive(Clone,Copy,Debug)]pub struct QuadGouraudBlended{pub v:[(i16,i16);4],pub c:[(u8,u8,u8);4]}
+ impl QuadGouraudBlended{pub const WORDS:usize=9;pub const fn new(v:[(i16,i16);4],c:[(u8,u8,u8);4],_:super::material::BlendMode)->Self{Self{v,c}}}
+ impl Quadlike for QuadGouraudBlended{fn as_quad(&self)->QuadTextured{QuadTextured{v:self.v,uv:[(self.c[0].1,self.c[0].2);4],clut:0xffff}}}
  #[derive(Clone,Copy,Debug)]pub struct QuadTextured{pub v:[(i16,i16);4],pub uv:[(u8,u8);4],pub clut:u16}
  impl QuadTextured{
   pub const WORDS:usize=9;
@@ -64,6 +68,7 @@ fn main(){
  use std::sync::atomic::Ordering::Relaxed;
  lifeblood::upload(BOOT);assert!(!UPLOADS.lock().unwrap().is_empty());
  let mut ot=ot::OrderingTable::<1>{sprites:Vec::new()};lifeblood::append_hud(&mut ot,5,0);assert!(ot.sprites.is_empty());
+ lifeblood::append_flash(&mut ot);assert!(ot.sprites.is_empty(),"no heal, no flash");
  // A new mask grows in (Blue Appear, 27 vblanks): small on its first frame, whole once it has finished.
  lifeblood::append_hud(&mut ot,5,2);
  let art=lifeblood::LIFE_FRAMES[lifeblood::BLUE_HUD].parts[0];

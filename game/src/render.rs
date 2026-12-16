@@ -55,6 +55,13 @@ macro_rules! dev_high {
         #[cfg_attr(not(feature = "dev-ram-8m"), inline(always))]
         fn $get() -> &'static mut $ty {
             // SAFETY: single-threaded guest; in a dev build the linker gives the symbol its own range.
+            // In a dev build the symbol is absolute (host/dev_ram.py), which a code module may not relocate
+            // against (overlay_pack "undeclared cold dependency"). inline(never) alone does not keep the
+            // address here: LLVM folds the constant return value into the caller (it did into lift's
+            // draw_here), so the dev build hides the pointer from the optimiser.
+            #[cfg(feature = "dev-ram-8m")]
+            return unsafe { &mut *core::hint::black_box(&raw mut $name) };
+            #[cfg(not(feature = "dev-ram-8m"))]
             unsafe { &mut *(&raw mut $name) }
         }
     };
@@ -2968,6 +2975,8 @@ pub fn submit(
         // panel text, so the spell's message shows on black.
         crate::shaman::append(ot);
         crate::hud::append(ot, health, max_health, soul, max_soul, paused, blue_health);
+        // A Lifeblood heal's screen flash: over the world, under the HUD (inserted after it, so it runs first).
+        crate::lifeblood::append_flash(ot);
         // One pass of sixteen instructions a packet: the whole final list is a fraction of a
         // millisecond, so one input checkpoint replaces the one every 32 packets a slower link took.
         crate::input::checkpoint_scratch();
