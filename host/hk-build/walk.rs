@@ -52,7 +52,8 @@
 //!
 //! `BUTTONS` are the gate's names joined by `+` (`right+cross`). `COND` is `WORD OP VALUE`,
 //! `WORD between LO HI`, `resident MODULE` (e.g. `wait until resident ART_FX timeout 1800`, using the
-//! disc build's generated `data/modules.rs`), or `expr EXPRESSION` (an integer expression over guest RAM the gate evaluates, see
+//! disc build's generated `data/modules.rs`), `title-card EVENT` (e.g. `title-card HORNET`, from the disc build's
+//! `data/title_cards.rs`), or `expr EXPRESSION` (an integer expression over guest RAM the gate evaluates, see
 //! the emulator's TESTING.md, "Expression conditions"); `OP` is `eq ne lt le gt ge` (or `== != < <= > >=`). `WORD` is
 //! `x`, `y`, a `sym` alias, or any `HK_` telemetry symbol. A value on `x` or `y` is in world
 //! units and may be fractional; any other value is an integer.
@@ -238,7 +239,27 @@ fn resident_expr(table: &str, module: &str) -> Result<String> {
     Ok(format!("(u8(HK_MODULE_RESIDENT + {}) & {mask}) == {mask}", id / 8))
 }
 
+/// host/title_cards.py numbers areas before bosses. Adding an area can renumber every boss.
+/// title_card::show publishes index + 1 (0 is unset and 255 is the item banner).
+fn title_card_id(table: &str, event: &str) -> Result<u8> {
+    let prefix = format!("pub const {event}:u8=");
+    let mut matches = table.lines().filter_map(|line| line.strip_prefix(&prefix));
+    let index = matches.next().and_then(|v| v.strip_suffix(';')?.parse::<u8>().ok())
+        .filter(|&v| v < 254).ok_or_else(|| format!("unknown or invalid title card {event}"))?;
+    if matches.next().is_some() {
+        return Err(format!("duplicate title card {event}"));
+    }
+    Ok(index + 1)
+}
+
 fn parse_cond(tokens: &[&str], words: &BTreeMap<String, Word>) -> Result<Cond> {
+    if let ["title-card", args @ ..] = tokens {
+        let [event] = args else { return Err("title-card takes one event name".into()) };
+        let path = crate::root().join("data/title_cards.rs");
+        let table = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let id = title_card_id(&table, event).map_err(|e| format!("{}: {e}", path.display()))?;
+        return parse_cond(&["expr", &format!("u32(HK_TITLE_CARD) == {id}")], words);
+    }
     if let ["resident", args @ ..] = tokens {
         let [module] = args else { return Err("resident takes one module name".into()) };
         let path = crate::root().join("data/modules.rs");
@@ -1597,6 +1618,20 @@ mod tests {
             assert!(out.lines().any(|s| s == expression), "{out}");
             println!("{line} -> {expression}");
         }
+    }
+
+    #[test]
+    fn title_card_follows_the_generated_event_order() {
+        for index in [0, 8, 9, 253] {
+            let row = format!("pub const HORNET:u8={index};\n");
+            assert_eq!(title_card_id(&row, "HORNET").unwrap(), index + 1);
+            assert!(title_card_id(&row, "HOR").is_err());
+            assert!(title_card_id(&row.repeat(2), "HORNET").is_err());
+        }
+        for invalid in ["254", "255", "-1", ""] {
+            assert!(title_card_id(&format!("pub const HORNET:u8={invalid};"), "HORNET").is_err());
+        }
+        assert!(compile_text("name test\nwait until title-card\n").unwrap_err().contains("one event"));
     }
 
     #[test]

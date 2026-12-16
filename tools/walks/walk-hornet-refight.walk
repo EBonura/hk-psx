@@ -18,6 +18,6 @@ include fungus1-04.walk
 walk 27
 wait until expr u32(HK_ARENA_GATE_CLOSES) >= 1 timeout 900
 check refight-sealed HK_ARENA_GATE_CLOSES >= 1 ; HK_HORNET_ENCOUNTERS == 0 ; HK_HERO_LOCK == 0 ; HK_DEATHS == 0
-wait until expr u32(HK_TITLE_CARD) == 9 timeout 900
+wait until title-card HORNET timeout 900
 wait 120
-check refight-card-no-greeting HK_TITLE_CARD == 9 ; HK_HORNET_ENCOUNTERS == 0 ; HK_HERO_LOCK == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+check refight-card-no-greeting title-card HORNET ; HK_HORNET_ENCOUNTERS == 0 ; HK_HERO_LOCK == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0

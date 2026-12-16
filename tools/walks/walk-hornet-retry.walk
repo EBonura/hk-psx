@@ -25,9 +25,9 @@ wait until expr (u32(HK_SIM_PAD) & 16384) == 0 timeout 60
 end
 wait until expr u8(HK_HERO_LOCK) == 0 timeout 900
 check sealed HK_HORNET_ENCOUNTERS == 1 ; HK_ARENA_GATE_CLOSES >= 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
-# Her `Music` and `Flourish` come after the leap back: the boss card is HORNET (data/title_cards.rs, title 8, published plus one).
-wait until expr u32(HK_TITLE_CARD) == 9 timeout 900
-check first-card HK_TITLE_CARD == 9 ; HK_DEATHS == 0
+# Her `Music` and `Flourish` come after the leap back: the boss card is HORNET (data/title_cards.rs, published plus one).
+wait until title-card HORNET timeout 900
+check first-card title-card HORNET ; HK_DEATHS == 0
 loop run-until-dead until expr u32(HK_DEATHS) > 0 max 400 timeout 20000
 hold left until expr u32(HK_DEATHS) > 0 || (u32(HK_WALK_POLLS) & 63) == 0 timeout 90
 hold right until expr u32(HK_DEATHS) > 0 || (u32(HK_WALK_POLLS) & 63) == 32 timeout 90
