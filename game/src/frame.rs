@@ -780,6 +780,7 @@ pub fn render(
     }
     title_card::prepare(game.paused);
     crate::reminder::prepare(game.paused);
+    crate::hud_msg::prepare(game.paused);
     crate::scene_triggers::prepare(game.paused);
     render::submit(
         game.vitals.health,

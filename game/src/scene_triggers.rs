@@ -293,6 +293,7 @@ pub fn tick(i: &Inputs) -> Option<Respawn> {
     if s.scene != i.scene {
         // `LEVEL LOADED`: the display goes back to Idle and every FSM starts over.
         crate::reminder::reset();
+        crate::hud_msg::tick(true);
         *s = State {
             scene: i.scene,
             inside: 0,
@@ -327,6 +328,7 @@ pub fn tick(i: &Inputs) -> Option<Respawn> {
         s.credits = (age < last).then_some(age + 1);
         unsafe { HK_CREDITS_TICK = u32::from(age) };
     }
+    crate::hud_msg::tick(false);
     crate::reminder::tick(&crate::reminder::Inputs {
         attack_pressed: pressed & crate::input::bind::ATTACK != 0,
         hero_x: i.hero_x,

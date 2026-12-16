@@ -3482,6 +3482,29 @@ pub const EVENTS: &[Event] = &[
         241,
         None,
     ),
+    // `Journal Msg` (resources.assets FSM 22661): `Half` plays Hunter_Journal_Short on the first kill of a name, `Full`
+    // Hunter_Journal_Long when its kills are done (EnemyDeathEffects.ShowJournalUpdateMsg, only once hasJournal).
+    // Spare rows in every scene: a kill can come anywhere, and each sounds only where its scene leaves room.
+    ev(
+        "hunter_journal_short",
+        "resources.assets",
+        1274,
+        "Hunter_Journal_Short",
+        5512,
+        &["all"],
+        242,
+        None,
+    ),
+    ev(
+        "hunter_journal_long",
+        "resources.assets",
+        1291,
+        "Hunter_Journal_Long",
+        5512,
+        &["all"],
+        243,
+        None,
+    ),
 ];
 
 /// Gruz Mother's and Hornet's arena gates sound like every other arena's. The Husk Guard of Crossroads_21 plays the

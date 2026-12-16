@@ -149,6 +149,7 @@ mod shop_art;
 mod sly;
 mod salubra;
 mod hunter;
+mod hud_msg;
 mod journal;
 mod menu_text;
 mod inventory;

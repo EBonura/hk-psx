@@ -35,8 +35,13 @@ pub struct Site {
     pub encounter: [i32; 4],
     pub greet: &'static [&'static [&'static str]],
     pub bought: &'static [&'static [&'static str]],
+    /// `Get Map`'s banner: the UI sheet's `MAP_NAME_<Area>`.
+    pub map_name: &'static str,
 }
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/cornifer.rs"));
+/// Map Get Msg's `Text` anchored x, 3.64 units, at 14 px a unit.
+#[cfg(not(test))]
+const MAP_TEXT_DX: i16 = 51;
 
 /// The site row for this scene, if Cornifer is placed in it.
 pub fn site_of(scene: usize) -> Option<usize> {
@@ -447,6 +452,13 @@ mod live {
         if event.bought {
             crate::game_map::update_game_map();
             publish_maps();
+            // `Get Map` (a map after the first): Map Get Msg at once, held 4.25 s (sharedassets64 `Map Msg`).
+            if let (Some(site), false) = (here, convo.step == Some(Step::FirstMap)) {
+                crate::hud_msg::show(
+                    crate::hud_msg::Msg { line: SITES[site].map_name, text_dx: MAP_TEXT_DX, hold: 255, small: false },
+                    0,
+                );
+            }
         }
         event.paid
     }

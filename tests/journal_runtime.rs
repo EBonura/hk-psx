@@ -7,5 +7,8 @@
 mod player_data;
 #[path = "../game/src/journal.rs"]
 mod journal;
+// The journal's update message is drawn by the HUD message (its timing tests run here too).
+#[path = "../game/src/hud_msg.rs"]
+mod hud_msg;
 #[path = "../game/src/hunter.rs"]
 mod hunter;
