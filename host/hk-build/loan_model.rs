@@ -335,6 +335,36 @@ fn main() {
         evict(m);
         println!("negative case refused: code module {m} across the window boundary at pool offset {boundary}");
     }
+    // The guest's `fixed` refuses a pool slot that starts under the open lease's limit (the room's own space). The plan
+    // never asks for one, so nothing below reaches that refusal: test it directly on every pool-placed carried pack of
+    // this image's plan, with the limit moved over the slot's start and then onto it.
+    {
+        let mut cases = 0;
+        for i in 0..ROOM_COUNT {
+            for m in ART_SHADE..MODULE_COUNT {
+                let item = HK_ROOM_LOANS[i][m - ART_SHADE];
+                if item >= 64 {
+                    continue;
+                }
+                for j in 0..MODULE_COUNT {
+                    evict(j)
+                }
+                close_lease(i);
+                assert!(open_lease(i));
+                let at = fixed(i, m).unwrap_or_else(|| panic!("scene {i} pack {m}: the plan's slot is refused"));
+                let planned = unsafe { LIMIT };
+                unsafe { LIMIT = at + 1 };
+                assert_eq!(fixed(i, m), None, "scene {i} pack {m}: a slot under the limit was accepted");
+                unsafe { LIMIT = at };
+                assert_eq!(fixed(i, m), Some(at), "scene {i} pack {m}: a slot starting on the limit was refused");
+                unsafe { LIMIT = planned };
+                cancel_lease();
+                cases += 1;
+            }
+        }
+        assert!(cases > 0);
+        println!("negative cases refused: {cases} pool slots moved under the lease limit");
+    }
     let mut checked = 0;
     for i in 0..ROOM_COUNT {
         cancel_lease();
