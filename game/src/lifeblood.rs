@@ -53,13 +53,15 @@ pub struct World {
     flash: u8,
 }
 /// `ScuttlerControl`'s Heal, once its 1.2 s wait ends: it spawns `screenFlash` (sharedassets6 `Screen Flash`, a
-/// screen-filling sprite), colours it (0, 0.7, 1) and lets its `Fade Away` FSM ease it in over `In Time` 0.25 s and
-/// out over `Out Time` 0.5 s at `Opacity` 1, then grants the blue mask. A grant at a scene unload (the
-/// `UnloadingLevel` callback) has no flash.
+/// solid white sprite scaled over the whole view, material `UIFontBlendOverlay`, shader
+/// `UI/BlendModes/Font/Overlay`), sets the material colour to (0, 0.7, 1) and its `Fade Away` FSM eases the alpha from
+/// 0 to `Opacity` 1 over `In Time` 0.25 s and back to 0 over `Out Time` 0.5 s, both `EaseColor` with ease type 21,
+/// `linear` in PlayMaker's `EaseType`; then the blue mask is granted. A grant at a scene unload (the `UnloadingLevel`
+/// callback) has no flash.
 pub const FLASH_IN: u8 = 15;
 pub const FLASH_OUT: u8 = 30;
-/// The flash's strength (255 at its peak) `age` ticks after it began: linear in and out (the FSM's EaseColor
-/// curve is not read here). 0 before it starts and once it has gone.
+/// The flash's strength (255 at its peak) `age` ticks after it began: linear in and out, as the FSM's two
+/// `EaseColor`s are. 0 before it starts and once it has gone.
 pub const fn flash_level(age: u8) -> u8 {
     if age == 0 || age > FLASH_IN + FLASH_OUT {
         0
@@ -597,12 +599,20 @@ mod presentation {
     /// Blue Idle image, not a blue tint of a white mask. A new mask grows in as `Blue Appear` does
     /// and a lost one swells and goes dark as `Blue Break` does (the source's frames are not
     /// kept: the bank has no room, so the first Blue Idle pose is scaled).
-    /// The heal's screen flash for this frame: `Screen Flash`'s (0, 0.7, 1) added over the world, under the HUD.
-    /// The source blends by alpha; over the dark scenes it lands in, an add of the same strength is the PS1's nearest.
+    /// The heal's screen flash for this frame, over the world and under the HUD. The source is an Overlay blend of
+    /// (0, 0.7, 1) at the eased alpha `a`: below mid grey, which is nearly all of these scenes, Overlay is the
+    /// background times `2c`, so red goes toward 0, green up by 0.4 of itself and blue up by its whole value. The
+    /// PS1 has no multiply, so the flash is that change at a reference background of 0.25: red less 64a, green plus
+    /// 26a, blue plus 64a, one subtract and one add.
     static mut FLASH: QuadGouraudBlended = QuadGouraudBlended::new(
         [(0, 0), (320, 0), (0, 240), (320, 240)],
         [(0, 0, 0); 4],
         BlendMode::Add,
+    );
+    static mut FLASH_RED: QuadGouraudBlended = QuadGouraudBlended::new(
+        [(0, 0), (320, 0), (0, 240), (320, 240)],
+        [(0, 0, 0); 4],
+        BlendMode::Subtract,
     );
     static mut FLASH_ON: u8 = 0;
     pub fn set_flash(level: u8) {
@@ -614,10 +624,13 @@ mod presentation {
         if level == 0 {
             return;
         }
-        let (g, b) = ((u32::from(level) * 179 / 255) as u8, level);
+        let at = |full: u32| (full * u32::from(level) / 255) as u8;
+        let screen = [(0, 0), (320, 0), (0, 240), (320, 240)];
         unsafe {
-            FLASH = QuadGouraudBlended::new([(0, 0), (320, 0), (0, 240), (320, 240)], [(0, g, b); 4], BlendMode::Add);
+            FLASH = QuadGouraudBlended::new(screen, [(0, at(26), at(64)); 4], BlendMode::Add);
+            FLASH_RED = QuadGouraudBlended::new(screen, [(at(64), 0, 0); 4], BlendMode::Subtract);
             crate::display::ot_add(ot, 0, &mut *(&raw mut FLASH), QuadGouraudBlended::WORDS);
+            crate::display::ot_add(ot, 0, &mut *(&raw mut FLASH_RED), QuadGouraudBlended::WORDS);
         }
     }
     pub fn append_hud(ot: &mut OrderingTable<1>, max_health: u16, blue_health: u16) {

@@ -6,7 +6,7 @@ pub mod interrupts{pub static NOW:std::sync::atomic::AtomicU32=std::sync::atomic
 use std::sync::Mutex;
 pub const KNIGHT_SCALE:i32=60693;
 pub mod material {
- #[derive(Clone,Copy,Debug)]pub enum BlendMode{Average,Add}
+ #[derive(Clone,Copy,Debug)]pub enum BlendMode{Average,Add,Subtract}
  #[derive(Clone,Copy,Debug)]pub struct TextureMaterial{pub clut:u16,pub tpage:u16}
  impl TextureMaterial {pub fn blended(clut:u16,tpage:u16,_:(u8,u8,u8),_:BlendMode)->Self{Self{clut,tpage}}}
 }
