@@ -235,46 +235,53 @@ impl EdgeColumns {
         shift: 31,
         columns: [ALL_EDGES; Self::COLUMNS],
     };
+    /// Two passes: one finds the live edges and their x extent, one sets
+    /// their column bits. A live edge's x lies within the extent, whose width
+    /// is at most `2 * WORLD_LIMIT`, so its column is a plain i32 shift there.
     #[inline(never)]
     pub fn build(edges: &[[i32; 4]]) -> Self {
         let edges = &edges[..edges.len().min(128)];
-        let live = |e: &[i32; 4]| !crate::empty_edge(e) && terrain(*e).is_ok();
-        let left = edges
-            .iter()
-            .filter(|e| live(e))
-            .map(|e| e[0].min(e[2]))
-            .min()
-            .unwrap_or(0);
-        let right = edges
-            .iter()
-            .filter(|e| live(e))
-            .map(|e| e[0].max(e[2]))
-            .max()
-            .unwrap_or(0);
-        // Columns a power of two wide, so a lookup is a shift and a clamp.
-        let mut shift = 0;
-        while shift < 31 && Wide::of(right).sub_w(Wide::of(left)).sar(shift) >= Wide::of(Self::COLUMNS as i32) {
-            shift += 1;
-        }
-        let mut index = Self {
-            left,
-            shift,
-            columns: [[0; 4]; Self::COLUMNS],
-        };
+        let mut live: EdgeMask = [0; 4];
+        let mut rejected: EdgeMask = [0; 4];
+        let (mut left, mut right) = (i32::MAX, i32::MIN);
         for (i, e) in edges.iter().enumerate() {
             if crate::empty_edge(e) {
                 continue;
             }
-            let (first, last) = if terrain(*e).is_ok() {
-                (index.column(e[0].min(e[2])), index.column(e[0].max(e[2])))
+            let bit = 1 << (i % 32);
+            if terrain(*e).is_ok() {
+                live[i / 32] |= bit;
+                left = left.min(e[0].min(e[2]));
+                right = right.max(e[0].max(e[2]));
             } else {
-                (0, Self::COLUMNS - 1)
-            };
-            for column in &mut index.columns[first..=last] {
-                column[i / 32] |= 1 << (i % 32);
+                rejected[i / 32] |= bit;
             }
         }
-        index
+        if left > right {
+            (left, right) = (0, 0);
+        }
+        // Columns a power of two wide, so a lookup is a shift and a clamp:
+        // the least shift that leaves the width below `COLUMNS`.
+        let width = (right - left) as u32;
+        let bits = 32 - width.leading_zeros();
+        let shift = bits.saturating_sub(Self::COLUMNS.trailing_zeros());
+        let mut columns = [rejected; Self::COLUMNS];
+        for (i, e) in edges.iter().enumerate() {
+            let bit = 1 << (i % 32);
+            if live[i / 32] & bit == 0 {
+                continue;
+            }
+            let first = ((e[0].min(e[2]) - left) >> shift) as usize;
+            let last = ((e[0].max(e[2]) - left) >> shift) as usize;
+            for column in &mut columns[first..=last] {
+                column[i / 32] |= bit;
+            }
+        }
+        Self { left, shift, columns }
+    }
+    /// The index's origin, column shift and columns, for the host tests.
+    pub fn parts(&self) -> (i32, u32, [EdgeMask; Self::COLUMNS]) {
+        (self.left, self.shift, self.columns)
     }
     #[inline]
     fn column(&self, x: i32) -> usize {
