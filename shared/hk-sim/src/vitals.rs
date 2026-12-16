@@ -223,6 +223,13 @@ impl Vitals {
     pub fn reset_blue_health(&mut self) {
         self.blue_health = 0;
     }
+    /// Bench Control's Rest Burst restores health and replaces any cocoon
+    /// masks with just the masks granted by the equipped charms.
+    pub fn rest_at_bench(&mut self, p: VitalParams, charm_masks: u16) {
+        self.heal(p, u16::MAX);
+        self.reset_blue_health();
+        self.add_blue_health(charm_masks);
+    }
     /// `SoulGain` with no reserve vessels.
     pub fn gain_soul_on_nail_hit(&mut self, p: VitalParams) {
         self.soul_gain(p, SoulReserve::NONE);
@@ -460,6 +467,20 @@ mod tests {
         assert_eq!((v.health, v.blue_health), (0, 0));
         v.add_blue_health(1);
         assert_eq!(v.blue_health, 0);
+    }
+    #[test]
+    fn bench_replaces_temporary_lifeblood_even_without_charms() {
+        for charm_masks in [0, 2, 4, 6] {
+            let mut v = Vitals::new(P);
+            v.health = 3;
+            v.soul = 17;
+            v.add_blue_health(2);
+            v.rest_at_bench(P, charm_masks);
+            assert_eq!((v.health, v.blue_health, v.soul), (P.max_health, charm_masks, 17));
+            v.add_blue_health(1);
+            v.rest_at_bench(P, charm_masks);
+            assert_eq!(v.blue_health, charm_masks);
+        }
     }
     #[test]
     fn every_small_damage_matches_source_two_pool_subtraction() {

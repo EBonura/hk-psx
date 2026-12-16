@@ -2070,14 +2070,7 @@ pub fn simulate(
             // The source saves here without asking; this port never
             // writes the card unless the player says so.
             game.vitals
-                .heal(game.settings.cheats.params(), u16::MAX);
-            // `MaxHealth` -> `UpdateBlueHealth`: with a Lifeblood charm worn, the blue masks are its own.
-            // (Without one the port keeps whatever a cocoon gave, as before.)
-            let blue = charms::blue_health();
-            if blue > 0 {
-                game.vitals.reset_blue_health();
-                game.vitals.add_blue_health(blue);
-            }
+                .rest_at_bench(game.settings.cheats.params(), charms::blue_health());
             // Sitting keeps the Knight's floor y; the source seat y is the sprite's, and a
             // body spawned there starts inside the floor and falls through it.
             let stand = [game.bench.seat()[0], game.player.y];

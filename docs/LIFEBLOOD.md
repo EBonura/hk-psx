@@ -48,8 +48,11 @@ hit-freeze. Loading another view of the same Unity scene does not reset it.
 Actual scene exits flush pending grants once and discard unstruck loose bugs,
 while preserving the opened cocoon. SELECT restart and completed death respawn
 reset both cocoon state and Vitals. Hazard respawns retain the remaining pool.
-There is no playable bench interaction yet; `reset_blue_health` provides the
-source reset operation for that future integration.
+Town's Bench Control (level7, object 3934) calls CharmUpdate on Start Rest.
+Rest Burst calls MaxHealth and sends UPDATE BLUE HEALTH. The port applies the
+result at Rest Burst. `Vitals::rest_at_bench` heals ordinary masks and replaces
+the temporary pool with the equipped charms' masks, including zero for a bare
+board. Heart supplies two and Core four. Resting twice never stacks them.
 
 The HUD uses the actual first Blue Idle pose from the source health collection,
 placed after the normal masks. It is not a blue tint of a white-mask image.
