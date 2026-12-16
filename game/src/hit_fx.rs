@@ -130,7 +130,7 @@ struct Mote {
     rgb: [u8; 3],
 }
 #[derive(Clone, Copy, PartialEq)]
-enum MoteKind {
+pub enum MoteKind {
     /// `Hit Pt`: black, shrinking to 0.47 of its size over its life.
     Dark,
     /// `Hit Puff Med`: its colour module's opacity, 0.45 rising to 1 by a ninth of its life, 0.39 at its end.
