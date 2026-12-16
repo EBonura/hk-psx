@@ -73,6 +73,14 @@ pub const FX_OPENING_FLOCK: i64 = FX_OWNER | 0x50;
 const FX_GP1_GRASS: i64 = FX_OWNER | 0x51;
 const FX_CROSSING_GRASS: i64 = FX_OWNER | 0x52;
 const FX_CROSSING_DUST: i64 = FX_OWNER | 0x53;
+/// The Jiji Door's dust (`Tween Antic`'s four `Whole Dust`, `Slam End`'s `Slam Dust` and `Plat Stream Dust`).
+const FX_JIJI_DOOR_ANTIC: i64 = FX_OWNER | 0x54;
+const FX_JIJI_DOOR_SLAM: i64 = FX_OWNER | 0x55;
+/// Jiji's room: `Approach`'s `Pt Land`, the summoning's `Pt Floor` and `Pt Trail`, and `Spawn`'s `Particle Wave`.
+const FX_JIJI_LAND: i64 = FX_OWNER | 0x56;
+const FX_JIJI_FLOOR: i64 = FX_OWNER | 0x57;
+const FX_JIJI_TRAIL: i64 = FX_OWNER | 0x58;
+const FX_JIJI_WAVE: i64 = FX_OWNER | 0x59;
 /// Crossroads_10, the False Knight's arena (host/quality.py `scene_id`).
 pub const FK_SCENE_ID: i64 = 11;
 
@@ -108,6 +116,9 @@ pub struct Kinds {
     pub hornet: bool,
     pub gp1: bool,
     pub crossing: bool,
+    /// The Jiji Door, and Jiji himself.
+    pub jiji_door: bool,
+    pub jiji: bool,
 }
 impl Kinds {
     pub fn any(self) -> bool {
@@ -123,6 +134,8 @@ impl Kinds {
             || self.hornet
             || self.gp1
             || self.crossing
+            || self.jiji_door
+            || self.jiji
     }
 }
 
@@ -140,6 +153,8 @@ pub fn detect(sc: &Scene) -> Kinds {
                 Some("Hornet Boss 1") => k.hornet = true,
                 Some("Hornet Encounter GP1") => k.gp1 = true,
                 Some("Hornet_Fast_Encounter") => k.crossing = true,
+                Some("Jiji Door") => k.jiji_door = true,
+                Some("Jiji NPC") => k.jiji = true,
                 Some("Grub Bottle") => k.jar = true,
                 Some(name) if name.starts_with("Geo Rock") => k.rocks = true,
                 _ => {}
@@ -894,6 +909,88 @@ pub fn collect(
                 return err(format!("changed crossing count for {name}"));
             }
             push_found(c, scene_id, owner, vec![*e], name, [0.0; 3])?;
+        }
+    }
+    // Both play where they stand, so the guest raises them at no offset. A looping emitter cooks as one turn of its loop,
+    // which the guest raises again for as long as its state holds it.
+    if kinds.jiji_door {
+        let sites = [("Antic Dust", FX_JIJI_DOOR_ANTIC), ("Slam Dust", FX_JIJI_DOOR_SLAM), ("Plat Stream Dust", FX_JIJI_DOOR_SLAM)];
+        collect_children(source, sc, scene_id, gravity, c, "Jiji Door", &sites)?;
+    }
+    if kinds.jiji {
+        let sites = [
+            ("Pt Land", FX_JIJI_LAND),
+            ("Pt Floor", FX_JIJI_FLOOR),
+            ("Pt Trail", FX_JIJI_TRAIL),
+            ("Particle Wave", FX_JIJI_WAVE),
+        ];
+        collect_children(source, sc, scene_id, gravity, c, "Jiji NPC", &sites)?;
+    }
+    Ok(())
+}
+
+/// The emitters on the named children of object `parent` (or on their children, where the child is only a folder), one
+/// owner each, at their authored places.
+fn collect_children(
+    source: &Source,
+    sc: &Scene,
+    scene_id: i64,
+    gravity: f64,
+    c: &mut Collected,
+    parent: &str,
+    sites: &[(&str, i64)],
+) -> Result<()> {
+    let root = named_go(sc, parent).ok_or_else(|| format!("no {parent}"))?;
+    let children = kids(sc, root)?;
+    for &(name, owner) in sites {
+        let site = kid(&children, name).ok_or_else(|| format!("no {name} under {parent}"))?;
+        let mut found = Vec::new();
+        for gid in std::iter::once(site).chain(kids(sc, site)?.into_iter().map(|(_, gid)| gid)) {
+            // The scenery reader's terms: a whole-sheet animation (`Plat Stream Dust`'s 7 by 2 dust puff) is
+            // restacked as one column that plays over the particle's life.
+            let mut x = Ext::default();
+            let got = part_emitter_ext(source, sc, gid, gravity, true, true, None, true, false, Some(&mut x))
+                .map_err(|e| format!("{parent} {name} (object {gid}): {e}"))?;
+            if let Found::Emitter(e) = got {
+                found.push((*e, x));
+            }
+        }
+        if found.is_empty() {
+            return err(format!("{name} under {parent} emits nothing"));
+        }
+        for (mut e, x) in found {
+            let notes = x.notes.clone();
+            if let Some(grid) = &x.grid {
+                let (key, image) = super::scenery::strip(source, &e, grid)?;
+                e.style.texture = key.clone();
+                if !c.synthetic.iter().any(|t| t.0 == key) {
+                    c.synthetic.push((key, image));
+                }
+            } else {
+                c.texture(&e.texture_id, &e.texture);
+            }
+            let style = c.style_index(e.style.clone());
+            let (origin, basis) = placement(&e.matrix)?;
+            c.emitters.push(EmitterRow {
+                scene: scene_id,
+                owner,
+                source: e.system.path_id(),
+                style,
+                angle_offset: 0,
+                origin,
+                basis,
+            });
+            c.records.push(Json::Obj(vec![
+                ("owner".into(), Json::Str(format!("fx {owner:#x}"))),
+                ("name".into(), Json::Str(name.into())),
+                ("part".into(), Json::Str(e.part.clone().unwrap_or_default())),
+                ("system".into(), Json::Str(e.system.sid())),
+                ("texture".into(), Json::Str(e.texture_id.clone())),
+                ("shader".into(), Json::Str(e.shader.clone())),
+                ("scaling_mode".into(), Json::Int(e.scaling_mode)),
+                ("ps_sha256".into(), Json::Str(e.ps_sha256.clone())),
+                ("approximations".into(), Json::List(notes.into_iter().map(Json::Str).collect())),
+            ]));
         }
     }
     Ok(())

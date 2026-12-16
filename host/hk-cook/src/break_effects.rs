@@ -549,7 +549,13 @@ fn style(
             || i(uv, "rowMode")? != 1
             || !(1..=MAX_SHEET_ROWS).contains(&i(uv, "tilesY")?))
     {
-        return err("particle random row");
+        return err(format!(
+            "particle random row (tiles {}x{}, animation {}, row mode {})",
+            i(uv, "tilesX")?,
+            i(uv, "tilesY")?,
+            i(uv, "animationType")?,
+            i(uv, "rowMode")?
+        ));
     }
     let start = get(im, "startColor")?;
     let start_mode = i(start, "minMaxState")?;
@@ -1359,6 +1365,16 @@ fn secret_relax(ps: &Value, matrix: &M4, emit: Option<i64>) -> Result<(Value, M4
         );
     }
     if i(&ps, "scalingMode")? == 1 {
+        set(&mut ps, "scalingMode", Value::Int(2));
+    }
+    // A Hierarchy emitter squashed on one axis (the Jiji Door's `Plat Stream Dust`, 0.2 by 0.99): the guest sizes a
+    // particle by one scale, so it keeps the height's and only the emission shape stays narrow.
+    let across = crate::pyfloat::hypot(matrix[0][0], matrix[1][0]);
+    let along = crate::pyfloat::hypot(matrix[0][1], matrix[1][1]);
+    if i(&ps, "scalingMode")? == 0 && (across - along).abs() > along * 1e-6 {
+        if (along - 1.0).abs() > 0.01 {
+            return err(format!("Hierarchy particles squashed to {across:.4} by {along:.4}"));
+        }
         set(&mut ps, "scalingMode", Value::Int(2));
     }
     for module in ["ForceModule", "VelocityModule"] {
