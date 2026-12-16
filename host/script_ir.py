@@ -338,6 +338,10 @@ QUIET = set(OBJECT_STORE) | {
     'SetBoolValue', 'SetIntValue', 'GetPlayerDataBool', 'GetPlayerDataInt',
     'SetPlayerDataBool', 'SetPlayerDataInt'}
 
+# Actions whose OnEnter always calls Finish() unless authored everyFrame: the quiet ones above and the tests that
+# send at most one event and finish. A state made only of these sends FINISHED when it has run (compile_fsm).
+FINISH_AT_ONCE = QUIET | {'PlayerDataBoolTest', 'BoolTest', 'IntCompare'}
+
 def _named_variables(value):
     """Every variable a decoded action field names, however it is nested."""
     if isinstance(value, dict):
@@ -616,6 +620,7 @@ def compile_fsm(fsm, owner_id=None, objects=None):
         # before it is set is refused rather than handed a value stored later.
         visible = dict(env[index])
         data = state['actionData']
+        finishing = True
         for i, raw in enumerate(data['actionNames']):
             if not data['actionEnabled'][i]:
                 continue
@@ -624,6 +629,14 @@ def compile_fsm(fsm, owner_id=None, objects=None):
             ops.extend(compile_action(action, args, events, constants, variables, owner_id,
                                       fields, folded, objects, visible, fsm['name']))
             _reference(action, args, owner_id, objects, visible, folded, fixed)
+            finishing = finishing and action in FINISH_AT_ONCE and not args.get('everyFrame')
+        # PlayMaker sends FINISHED once every action in the state has finished. A state made only of actions that
+        # finish in their OnEnter (FINISH_AT_ONCE, none every frame) therefore leaves by FINISHED in the same frame,
+        # after its last action, whatever the actions decided: Room_temple's `Set Visited` (PlayerDataBoolTest, then
+        # SetPlayerDataBool) is one. hk_fsm_cook's HKFSM03 bank does this already; the reference did not.
+        if finishing and any(t['fsmEvent']['name'] == 'FINISHED' and t['toState'] in index_of
+                             for t in state['transitions']):
+            ops.append((SEND_EVENT, 0, events.id('FINISHED'), 0, 0))
         states.append((first_op, len(ops) - first_op, first_transition,
                        len(transitions) - first_transition))
     return {'states': states, 'transitions': transitions, 'ops': ops,
