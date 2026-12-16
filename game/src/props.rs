@@ -500,6 +500,65 @@ impl World {
         let span = u32::from(GRUB_CRY_TICKS[1] - GRUB_CRY_TICKS[0]) + 1;
         GRUB_CRY_TICKS[0] + self.random(span) as u16
     }
+    /// `Grub Control` for the grub in `slot`, one tick: the sound it plays, if any, and where it stands.
+    #[inline(never)]
+    fn grub_tick(&mut self, slot: usize, body: [i32; 4], centre: [i32; 2]) -> Option<(u8, [i32; 2])> {
+        let mut g = self.grubs[slot]?;
+        let mut sound = None;
+        let spec = GRUBS[g.index as usize];
+        g.ticks += 1;
+        match g.phase {
+            GrubPhase::Jarred => {
+                let close = overlap(spec.close, body);
+                if close != g.close {
+                    g.close = close;
+                    g.ticks = 0;
+                    g.sad = !close;
+                    if close {
+                        // Idle's ENTER: `Hero Close` plays grub_alert or a look.
+                        sound = Some((GRUB_ALERT, spec.grub));
+                    } else {
+                        // EXIT: Sad Wait, Sad Sound, Idle Wait, then Idle's WaitRandom anew.
+                        g.cry = 2 * GRUB_SAD_TICKS as u16 + self.cry_wait();
+                    }
+                }
+                if close {
+                    // FaceObject: the grub's art faces left unmirrored.
+                    g.facing = if centre[0] < spec.grub[0] { 1 } else { -1 };
+                } else {
+                    if g.sad && g.ticks == GRUB_SAD_TICKS {
+                        g.sad = false;
+                        sound = Some((GRUB_SAD, spec.grub));
+                    }
+                    g.cry -= 1;
+                    if g.cry == 0 {
+                        // `Cry`: one of Grub_sad_idle_01 to 04, then Idle waits 3 to 6 s again.
+                        sound = Some((GRUB_CRY, spec.grub));
+                        g.cry = self.cry_wait();
+                    }
+                }
+            }
+            GrubPhase::Freed(left) => {
+                g.phase = if left == 0 {
+                    g.ticks = 0;
+                    sound = Some((GRUB_LEAVE, spec.grub));
+                    GrubPhase::Leaving(0)
+                } else {
+                    GrubPhase::Freed(left - 1)
+                };
+            }
+            GrubPhase::Leaving(_) => {
+                if g.ticks
+                    >= clip_ticks(GRUB_CLIPS[2] as usize).max(u32::from(GRUB_LEAVE_TICKS))
+                {
+                    g.phase = GrubPhase::Gone;
+                }
+            }
+            GrubPhase::Gone => {}
+        }
+        self.grubs[slot] = Some(g);
+        sound
+    }
     /// 0 to `span - 1`.
     fn random(&mut self, span: u32) -> u32 {
         self.rng = NrLcg::step(self.rng);
@@ -685,62 +744,11 @@ impl World {
                 Fall::Embedded | Fall::Broken => {}
             }
         }
+        // One step per grub, out of line: inlined, the loop unrolled the whole step four times (2.5 KB resident).
         for slot in 0..MAX_GRUBS {
-            let Some(mut g) = self.grubs[slot] else {
-                continue;
-            };
-            let spec = GRUBS[g.index as usize];
-            g.ticks += 1;
-            match g.phase {
-                GrubPhase::Jarred => {
-                    let close = overlap(spec.close, body);
-                    if close != g.close {
-                        g.close = close;
-                        g.ticks = 0;
-                        g.sad = !close;
-                        if close {
-                            // Idle's ENTER: `Hero Close` plays grub_alert or a look.
-                            out.grub = Some((GRUB_ALERT, spec.grub));
-                        } else {
-                            // EXIT: Sad Wait, Sad Sound, Idle Wait, then Idle's WaitRandom anew.
-                            g.cry = 2 * GRUB_SAD_TICKS as u16 + self.cry_wait();
-                        }
-                    }
-                    if close {
-                        // FaceObject: the grub's art faces left unmirrored.
-                        g.facing = if centre[0] < spec.grub[0] { 1 } else { -1 };
-                    } else {
-                        if g.sad && g.ticks == GRUB_SAD_TICKS {
-                            g.sad = false;
-                            out.grub = Some((GRUB_SAD, spec.grub));
-                        }
-                        g.cry -= 1;
-                        if g.cry == 0 {
-                            // `Cry`: one of Grub_sad_idle_01 to 04, then Idle waits 3 to 6 s again.
-                            out.grub = Some((GRUB_CRY, spec.grub));
-                            g.cry = self.cry_wait();
-                        }
-                    }
-                }
-                GrubPhase::Freed(left) => {
-                    g.phase = if left == 0 {
-                        g.ticks = 0;
-                        out.grub = Some((GRUB_LEAVE, spec.grub));
-                        GrubPhase::Leaving(0)
-                    } else {
-                        GrubPhase::Freed(left - 1)
-                    };
-                }
-                GrubPhase::Leaving(_) => {
-                    if g.ticks
-                        >= clip_ticks(GRUB_CLIPS[2] as usize).max(u32::from(GRUB_LEAVE_TICKS))
-                    {
-                        g.phase = GrubPhase::Gone;
-                    }
-                }
-                GrubPhase::Gone => {}
+            if let Some(sound) = self.grub_tick(slot, body, centre) {
+                out.grub = Some(sound);
             }
-            self.grubs[slot] = Some(g);
         }
         out
     }
