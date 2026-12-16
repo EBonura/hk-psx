@@ -88,6 +88,24 @@ pub(super) fn verify(
     Ok((end - start, [scene.address, cover.address]))
 }
 
+/// The bytes the runtime EXE loads at the linked symbol `name`: what the guest reads there at run time
+/// (the publisher writes `HK_FX_FIT` and `HK_FX_PACK_SECTORS` into the image, not the link).
+pub(super) fn image_bytes(linked: &[u8], exe: &[u8], name: &str) -> Result<Vec<u8>> {
+    let elf = Elf::parse(linked)?;
+    let symbol = unique(&elf.symbols()?, name)?;
+    if exe.get(..8) != Some(b"PS-X EXE") || exe.len() < 2048 {
+        return Err("missing runtime EXE header".into());
+    }
+    let start = u32::from_le_bytes(exe[24..28].try_into()?);
+    let len = u32::from_le_bytes(exe[28..32].try_into()?) as usize;
+    let body = exe[2048..].get(..len).ok_or("truncated runtime load")?;
+    let offset = symbol.address.checked_sub(start).ok_or("symbol before load")? as usize;
+    Ok(body
+        .get(offset..offset + symbol.bytes as usize)
+        .ok_or_else(|| format!("{name} outside the runtime load"))?
+        .to_vec())
+}
+
 /// Where host/code_modules.py links code module `k`: LINK_BASE + k * LINK_STRIDE.
 const LINK_BASE: u32 = 0x80408000;
 const LINK_STRIDE: u32 = 0x10000;

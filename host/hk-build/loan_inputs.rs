@@ -416,14 +416,7 @@ fn main() -> Result<()> {
             |size| budget(need - size, clips).to_string(),
         );
         let art = room.art_sectors * SECTOR;
-        history.room(
-            [used, cert.len()],
-            art,
-            light,
-            full,
-            hornet.map(|size| budget(need - size, clips)),
-            packs,
-        );
+        history.room([used, cert.len()], art);
         rows.push_str(&format!(
             "{base} {used} {} {art} {light} {full} {retired}",
             cert.len()
@@ -460,7 +453,15 @@ fn main() -> Result<()> {
             digest(&expected)
         );
         if warm {
-            return history.emit(&config, &plan, addresses, cap);
+            // The guest's own grant tables as this image holds them: the history replays `fx_fit` on them.
+            let exe = fs::read(exe)?;
+            let fit = loan_guest::image_bytes(&linked, &exe, "HK_FX_FIT")?;
+            let sectors = loan_guest::image_bytes(&linked, &exe, "HK_FX_PACK_SECTORS")?;
+            if fit.len() != 4 * scenes.len() || sectors.len() != 6 {
+                return Err("HK_FX_FIT or HK_FX_PACK_SECTORS size differs from the transport".into());
+            }
+            let fit: Vec<u32> = fit.chunks_exact(4).map(|w| u32::from_le_bytes(w.try_into().expect("word"))).collect();
+            return history.emit(&config, &plan, addresses, cap, &fit, &sectors);
         }
     }
     eprintln!("{} scenes, coverage arena {cap} bytes", scenes.len());
