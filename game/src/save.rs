@@ -233,7 +233,9 @@ fn fnv(bytes: &[u8]) -> u32 {
 /// Knight's arena scene for an HKS4 record, and the shop's own units.
 pub struct Build<'a> {
     pub script_fields: &'a [player_data::Field],
-    pub script_fnv: u32,
+    /// The field-list identity of each prefix of `script_fields`: the bank only grows at its end, so an older
+    /// record's reserve is the first n fields' when its identity is the nth.
+    pub script_prefix_fnv: &'a [u32],
     pub false_knight_scene: Option<usize>,
     pub starting_masks: u8,
     pub soul_per_vessel: u16,
@@ -458,7 +460,9 @@ pub fn migrate(
         }
     }
     let slot = |s: usize| word(74 + s * 4) as i32;
-    let scripts = word(74 + SCRIPT_FIELD_SLOTS * 4) == build.script_fnv;
+    let saved = word(74 + SCRIPT_FIELD_SLOTS * 4);
+    let named = build.script_prefix_fnv.iter().position(|&f| f == saved).map_or(0, |n| n + 1);
+    let scripts = named != 0;
     if scripts {
         // HKS4's top two slots were the False Knight's, never the bank's.
         let usable = if save.version == 4 {
@@ -466,7 +470,7 @@ pub fn migrate(
         } else {
             SCRIPT_FIELD_SLOTS
         };
-        for (s, &field) in build.script_fields.iter().enumerate().take(usable) {
+        for (s, &field) in build.script_fields.iter().enumerate().take(usable.min(named)) {
             p.set(field, slot(s));
         }
     }

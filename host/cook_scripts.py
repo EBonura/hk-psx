@@ -304,6 +304,11 @@ def emit(bank):
                        + ','.join(json.dumps(name) for name in bank['fields']) + '];')
     lines += [f'pub const SCRIPT_VARS:usize={base};',
               f"pub const SCRIPT_FIELD_FNV:u32={field_identity(bank['fields'])};",
+              # The identity of each prefix of the list: fields are only appended, so a record written by an
+              # older bank still names its slots by one of these (game/src/save.rs `migrate`).
+              'pub const SCRIPT_FIELD_PREFIX_FNV:[u32;%d]=[%s];' % (
+                  len(bank['fields']), ','.join(str(field_identity(bank['fields'][:n + 1]))
+                                                for n in range(len(bank['fields'])))),
               parts['definitions'], parts['instances'], parts['volumes'], parts['fields']]
     return '\n'.join(lines) + '\n', {name: len(text) for name, text in parts.items()}
 
