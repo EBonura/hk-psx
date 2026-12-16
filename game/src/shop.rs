@@ -120,8 +120,6 @@ pub enum Delivery {
     Map,
     /// Type 16: `Pin Update` sets this field (`hasPin`).
     Pin(u8),
-    /// Type 17: `Marker Update` sets this field (`hasMarker`).
-    Marker(u8),
     /// Type 8: `Notch` increments `charmSlots` (Salubra's notches), which the charm board keeps.
     Notch,
 }
@@ -405,7 +403,7 @@ impl State {
                     delivered.first_map = true;
                 }
             }
-            Delivery::Pin(field) | Delivery::Marker(field) => fields::set(field),
+            Delivery::Pin(field) => fields::set(field),
             Delivery::Notch => {
                 charms.notches = charms.notches.saturating_add(1);
                 delivered.notch = true;

@@ -828,13 +828,17 @@ SPECIAL_DELIVERY = {
     10: ('SimpleKey', [('IncrementPlayerDataInt', 'simpleKeys')]),
     11: ('RancidEgg', [('IncrementPlayerDataInt', 'rancidEggs')]),
     16: ('Pin', [('SetPlayerDataBool', 'hasPin')]),
-    17: ('Marker', [('SetPlayerDataBool', 'hasMarker')]),
 }
 # Special types the guest leaves out, each with why. Type 15 is Salubra's Blessing (`Blessing` sends SALUBRA
 # BLESSING to her `Give Blessing` FSM: a cinematic, the blessing and her achievement). Its row needs salubraNotch4,
 # which needs 25 charms owned (`charmsRequired`), more than the whole first part holds, so it could never be listed.
 LEFT_OUT_TYPES = {15: 'Salubra\'s Blessing: Give Blessing (cinematic, charm) is not ported; the row needs '
-                      'salubraNotch4, whose own charmsRequired is 25, beyond the first part'}
+                      'salubraNotch4, whose own charmsRequired is 25, beyond the first part',
+                  # Iselda's four markers (`Marker Update` sets hasMarker and the marker's own bool). The source
+                  # places them on the world map's marker menu; the port's map pane has no such menu, so a bought
+                  # marker would do nothing. Not sold until the menu is built.
+                  17: 'map markers: the world map\'s marker placement is not ported, so a bought marker could '
+                      'not be placed'}
 # The shops the guest links, in COUNTERS order: Sly's first, so his rows keep their indices.
 COUNTER_SHOPS = ('sly_shop', 'mapper_shop', 'charm_shop')
 
