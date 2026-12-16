@@ -119,7 +119,7 @@ const _: () = assert!(
         && BANK_2_BYTES == 128 * MAP_ROWS_2 as usize + 32
 );
 // The second page's rows and palette are linked so a scene that wrote over page 17 costs no disc read to
-// undo: data/game-map-2.bin, run-length coded by game/build.rs (`linked_art::MAP_2_CODED`, the rows then the
+// undo: data/game-map-2.bin, row coded (row_code.rs) by game/build.rs (`linked_art::MAP_2_CODED`, the rows then the
 // palette; 10,400 B raw).
 /// The CLUT index (`MAP_CLUT_XY`) of a page's rooms.
 const fn room_clut(page: u8) -> usize {
@@ -180,7 +180,7 @@ pub fn restore_second() {
     if unsafe { READY_2 } {
         return;
     }
-    use crate::linked_art::{coded_tile, upload, MAP_2_CODED, MAP_2_CODED_AT};
+    use crate::linked_art::{coded_tile, upload_rows as upload, MAP_2_CODED, MAP_2_CODED_AT};
     let (Some(page), Some(palette)) =
         (coded_tile(&MAP_2_CODED, &MAP_2_CODED_AT, 0), coded_tile(&MAP_2_CODED, &MAP_2_CODED_AT, 1))
     else {

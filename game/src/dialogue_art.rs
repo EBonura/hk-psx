@@ -87,7 +87,7 @@ mod presentation {
     pub fn board_prepared() -> bool {
         unsafe { PREPARED == Art::Board }
     }
-    /// One tile, run-length coded (game/build.rs `code_linked_art`), for the animation cache's upload
+    /// One tile, row coded (row_code.rs, game/build.rs `code_linked_art`), for the animation cache's upload
     /// closure: the coded bytes, the texel bytes they decode to, width and height.
     pub fn coded(index: usize) -> Option<(&'static [u8], usize, u16, u16)> {
         let &(_, w, h, _) = DIALOGUE_TILES.get(index)?;

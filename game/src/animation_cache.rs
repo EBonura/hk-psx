@@ -72,7 +72,7 @@ pub fn prepare(room: &Room, ids: &[u16]) -> Stats {
                     // The text panel's ornaments, above the props: linked RAM.
                     let (src, len, width, height) =
                         crate::dialogue_art::coded((key - crate::dialogue_art::KEY_BASE) as usize)?;
-                    return Some(crate::linked_art::upload(dest(slot, width, height), src, len));
+                    return Some(crate::linked_art::upload_rows(dest(slot, width, height), src, len));
                 }
                 if key >= crate::props::KEY_BASE {
                     // Goams, stalactites and grub jars, above the board's

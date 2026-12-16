@@ -16,10 +16,6 @@ include!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../data/ability-art.rs"
 ));
-static DATA: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../data/ability-art.hk"
-));
 /// The carried module of each streamed pack, in `STREAM_PACKS` order
 /// (host/ability_art.py): the Death clip, the respawn clips, the ability effects, Desolate Dive's
 /// and Howling Wraiths' art, Thorns of Agony's counter, Glowing Womb's hatchlings, then the Dream
@@ -235,7 +231,13 @@ fn record_word(blob: &[u8], at: usize) -> u32 {
 /// and for one whose pack is not resident.
 fn locate(index: usize) -> Option<(Frame, &'static [u8])> {
     if let Some(&frame) = ABILITY_FRAMES.get(index) {
-        return Some((frame, &DATA[PALETTE_BYTES..]));
+        // Linked frames are row coded one by one (game/build.rs `code_ability_frames`): offset 0 in the tile.
+        let tile = crate::linked_art::coded_tile(
+            &crate::linked_art::ABILITY_CODED,
+            &crate::linked_art::ABILITY_CODED_AT,
+            index,
+        )?;
+        return Some((Frame { offset: 0, ..frame }, tile));
     }
     let (k, at) = stream_of(index)?;
     let blob = pack(k)?;
@@ -271,7 +273,7 @@ pub fn texel_bytes(index: usize) -> Option<usize> {
     let frame = frame_record(index)?;
     Some((frame.width as usize + 3) / 4 * 2 * frame.height as usize)
 }
-/// The frame's run-length coded texels (host/ability_art.py `packbits`), running to the
+/// The frame's coded texels (a linked frame in row_code.rs's code, a streamed one in packbits), running to the
 /// end of the blob at worst: the decoder stops at `texel_bytes`.
 fn coded(index: usize) -> Option<&'static [u8]> {
     let (frame, base) = locate(index)?;
@@ -315,14 +317,18 @@ mod presentation {
     pub fn upload_frame(index: usize, rect: VramRect) -> Option<u32> {
         let len = texel_bytes(index)?;
         let src = coded(index)?;
+        if index < ABILITY_FRAMES.len() {
+            return Some(crate::linked_art::upload_rows(rect, src, len));
+        }
         Some(crate::linked_art::upload(rect, src, len))
     }
     pub fn upload() {
-        assert!(DATA.len() >= PALETTE_BYTES && PALETTE_BYTES == PALETTE_COUNT * 32);
+        let palettes = &crate::linked_art::ABILITY_PALETTES;
+        assert!(palettes.len() == PALETTE_BYTES && PALETTE_BYTES == PALETTE_COUNT * 32);
         for i in 0..PALETTE_COUNT {
             upload_bytes(
                 VramRect::new(CLUT_RECT.0, CLUT_Y[i], CLUT_RECT.2, CLUT_RECT.3),
-                &DATA[i * 32..i * 32 + 32],
+                &palettes[i * 32..i * 32 + 32],
             );
         }
     }
