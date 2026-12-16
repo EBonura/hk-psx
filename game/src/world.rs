@@ -1269,6 +1269,7 @@ impl State {
         self.debris.active()
     }
     #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     pub fn tick_debris(&mut self, region: &Region, room: &Room) {
         particles::pool().tick(region.scene, region.particle_bank);
         #[cfg(not(test))]
