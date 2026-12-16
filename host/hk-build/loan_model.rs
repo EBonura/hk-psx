@@ -209,7 +209,26 @@ fn transition(i: usize, age: u32, mode: u32) -> Result<(), usize> {
     if !keeps_reserve(i, keep) {
         return Err(RESERVE_BROKEN);
     }
+    if !code_in_one_window() {
+        return Err(WINDOW_STRADDLE);
+    }
     Ok(())
+}
+/// A code module binds its HI16/LO16 pairs against one `lui` window (game/src/modules.rs `bind`), so none may cross a
+/// window boundary. The guest's allocator keeps that (`gap_in` with `fenced`); this checks every resident code module
+/// against the boundary arithmetic written out here, not the guest's `window_of`, so a fault in the guest's fence
+/// is caught rather than replayed.
+const WINDOW_STRADDLE: usize = 98;
+fn code_in_one_window() -> bool {
+    (0..CODE_MODULES).all(|m| {
+        let s = slots()[m];
+        if !is_resident(m) || s.bytes == 0 || s.offset >= POOL_BYTES as u32 {
+            return true;
+        }
+        let first = pool() as u32 + s.offset;
+        let last = first + s.bytes - 1;
+        (first + 0x8000) >> 16 == (last + 0x8000) >> 16
+    })
 }
 /// The 4 KiB reserve (loan_layout.rs `RESERVE`, the publisher's pool - 0x1000): what scene `i` pins in the pool, its
 /// code, its art's reservation and the carried packs placed there, leaves 4096 pool bytes free.
@@ -292,6 +311,30 @@ fn main() {
     let modes = modes();
     let mut fail = [0; 102];
     const _: () = assert!(RESERVE_BROKEN < 100 && RESERVE_BROKEN >= MODULE_COUNT);
+    const _: () = assert!(WINDOW_STRADDLE < 100 && WINDOW_STRADDLE >= MODULE_COUNT && WINDOW_STRADDLE != RESERVE_BROKEN);
+    // Negative: the check refuses a code module laid across a window boundary inside the pool, and passes the same
+    // module placed to end on the boundary. The model must not prove a layout this check cannot see.
+    {
+        // The pool offsets where a window ends (addresses 0x....8000), and the largest code module that fits across one.
+        let boundaries: Vec<u32> = (1..=POOL_BYTES as u32)
+            .filter(|&at| (pool() as u32 + at) & 0xffff == 0x8000)
+            .collect();
+        let (m, boundary) = (0..CODE_MODULES)
+            .flat_map(|m| boundaries.iter().map(move |&b| (m, b)))
+            .filter(|&(m, b)| SIZES[m] >= 2 && b >= SIZES[m] && b + SIZES[m] <= POOL_BYTES as u32)
+            .max_by_key(|&(m, _)| SIZES[m])
+            .expect("a window boundary inside the pool with room for a code module on both sides");
+        cancel_lease();
+        for j in 0..MODULE_COUNT {
+            evict(j)
+        }
+        put(m, boundary - SIZES[m] / 2, 0);
+        assert!(!code_in_one_window(), "a code module across a lui window boundary was not refused");
+        put(m, boundary - SIZES[m], 0);
+        assert!(code_in_one_window(), "a code module ending on a lui window boundary was refused");
+        evict(m);
+        println!("negative case refused: code module {m} across the window boundary at pool offset {boundary}");
+    }
     let mut checked = 0;
     for i in 0..ROOM_COUNT {
         cancel_lease();
@@ -332,6 +375,7 @@ fn main() {
             }
             assert!(keep.and_not(resident()).is_empty());
             assert!(keeps_reserve(i, keep), "scene {i} mask {mask}: the 4 KiB reserve");
+            assert!(code_in_one_window(), "scene {i} mask {mask}: code across a lui window");
             checked += 1;
         }
     }
@@ -407,6 +451,7 @@ fn main() {
             panic!("failed scene {j} age {age} pack {m} mask {mode}")
         }
         current = unsafe { PIN };
+        assert!(code_in_one_window(), "handoff {age}: code across a lui window");
         for m in 0..MODULE_COUNT {
             if !is_resident(m) {
                 continue;
