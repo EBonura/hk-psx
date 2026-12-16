@@ -91,7 +91,7 @@ impl Room {
             place(&blocks, &free, 0, [0; 3], row, &mut best);
         }
         best.map(|(_, _, row)| row)
-            .filter(|row| self.keeps_reserve(row))
+            .filter(|row| self.keeps_reserve(row) && places_owned(row))
     }
 
     /// The row's cold limit (row[9] sectors) leaves `RESERVE` bytes above the
@@ -108,6 +108,13 @@ impl Room {
                 at >= 64 || (at >= limit && at + sizes[k] <= POOL)
             })
     }
+}
+
+/// The four owned packs (`art_fx`, `art_fx_spell`, `art_thorns`, `art_womb`), which the guest's `fx_fit`
+/// grants whenever they are asked for (`granted | (wants & 15)`), have a slot in every row.
+const OWNED: [usize; 4] = [3, 4, 6, 7];
+pub fn places_owned(row: &[u8; 11]) -> bool {
+    OWNED.iter().all(|&k| row[k] != ABSENT) && row[SHADE] != ABSENT && row[DEATH] != ABSENT
 }
 
 // Minimize lost prefetch sectors, then maximize space for cold modules.
@@ -376,5 +383,25 @@ mod tests {
         }
         // The boundary itself is `exact_fit_and_a_word_over`: the Death slot
         // fills the pool to exactly the reserve, and one more word has no plan.
+    }
+
+    #[test]
+    fn every_row_places_the_owned_packs() {
+        let line = format!(
+            "{} 374184 13772 26624 21 6 - 15 3 3 12 6 11 6 4 7 18572 6236 4976",
+            0x801d6f00u32
+        );
+        let row = plan_line(&line).expect("crossroads");
+        assert!(places_owned(&row));
+        for k in OWNED {
+            let mut gone = row;
+            gone[k] = ABSENT;
+            assert!(!places_owned(&gone), "pack {k}");
+        }
+        // Spell and late art may be left out by budget, the owned packs never: a zero
+        // budget still places all four.
+        let poor = Room { budgets: [0, 0], retired: None, ..parse_room(&line).unwrap() };
+        let row = poor.plan().expect("owned packs still fit");
+        assert!(places_owned(&row) && row[SPELL] == ABSENT && row[LATE] == ABSENT);
     }
 }
