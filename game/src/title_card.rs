@@ -401,7 +401,9 @@ pub static mut HK_NPC_TITLE: u32 = 0;
 /// One tick: `talking` is whether an NPC's conversation is up in `scene`. The title follows it.
 pub fn npc_tick(scene: usize, talking: bool) {
     unsafe {
-        if talking && NPC.is_none() {
+        // Cornifer's waits for his introduction (`mapper::shows_title`).
+        let held = crate::mapper::speaking().is_some() && !crate::mapper::shows_title();
+        if talking && NPC.is_none() && !held {
             NPC = crate::menu_text::npc_title(scene, crate::dialogue::npc_speaking());
             NPC_AGE = 0;
             HK_NPC_TITLE = NPC.map_or(0, |_| scene as u32 + 1);

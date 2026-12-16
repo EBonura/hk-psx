@@ -311,6 +311,11 @@ impl Convo {
         self.step_at(lines, cursors, progress, scene, in_range, eligible, bits, 0, -1, |_| (0, 0, 0))
     }
 
+    /// The scene loads again (a death respawn into the room it was lost in): FSM-local state such as Elderbug's
+    /// `Given Hint` starts over, as it does on any load in the source.
+    pub fn reload_scene(&mut self) {
+        self.scene = usize::MAX;
+    }
     pub fn step_at(
         &mut self,
         lines: &[NpcLines],
@@ -888,6 +893,10 @@ mod tests {
         assert_eq!(talk(&mut convo, &mut cursors, &mut pd, 1), 2, "Given Hint lasts the scene");
         // A new scene load clears the latch: the hint once, then the generic line.
         convo.step(&ELDERBUG, &mut cursors, &mut pd, 2, None, true, 0);
+        assert_eq!(talk(&mut convo, &mut cursors, &mut pd, 1), 5);
+        assert_eq!(talk(&mut convo, &mut cursors, &mut pd, 1), 2);
+        // The same scene loaded again (a death respawn in it) clears it too.
+        convo.reload_scene();
         assert_eq!(talk(&mut convo, &mut cursors, &mut pd, 1), 5);
         assert_eq!(talk(&mut convo, &mut cursors, &mut pd, 1), 2);
     }

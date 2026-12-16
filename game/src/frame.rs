@@ -1562,6 +1562,7 @@ fn death_respawn(game: &mut Game, r: &world::Region, target: &mut Option<usize>)
     // next try, and the respawn scene's music is applied afresh.
     music::boss(false);
     music::respawn();
+    dialogue::reload_scene();
     // Hero Death Anim: Remove Geo moves the wallet into the pool the
     // Shade carries and Set Shade records where and how strong it is.
     // The source also saves here; this port never writes the card on

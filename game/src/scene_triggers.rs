@@ -430,8 +430,12 @@ pub fn tick(i: &Inputs) -> Option<Respawn> {
                 }
             }
             CALL => {
-                // `Init` and `In`: cancelled for good once he is met, has been below, or was walked past.
-                let cancelled = pd::store().get(pd::ELDERBUG) > 1 || visited(crate::title_card::CROSSROADS);
+                // `Init`: cancelled for good once he was walked past (`elderbug` > 1), is met (`metElderbug`), or the
+                // Knight has been below (`visitedCrossroads`). Without the met test every Town load after meeting him
+                // replayed the walk-past voice as the Knight came into range (source level7 Call Range `Init`).
+                let cancelled = pd::store().get(pd::ELDERBUG) > 1
+                    || gate_holds(Gate::MetElderbug)
+                    || visited(crate::title_card::CROSSROADS);
                 if cancelled {
                     s.inert |= bit;
                 } else if entered {

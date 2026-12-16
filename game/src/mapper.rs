@@ -344,6 +344,14 @@ mod live {
     pub fn speaking() -> Option<u32> {
         open().then(|| SITES[unsafe { CONVO.site }].source)
     }
+    /// Whether his name title is up: `Title Display` raises it as a talk opens only once `corniferIntroduced` is
+    /// set, and the introduction itself raises it at `Introduce 2`, after `CORNIFER_INTRO_1`.
+    pub fn shows_title() -> bool {
+        let convo = unsafe { &*(&raw const CONVO) };
+        convo.open()
+            && persist::player(persist::CORNIFER_INTRODUCED)
+            && !matches!(convo.step, Some(Step::Pages(Talk::Intro1, _)))
+    }
     /// Whether this cooked NPC is a Cornifer this module speaks for.
     pub fn owns(scene: usize, source: u32) -> bool {
         site_of(scene).is_some_and(|i| SITES[i].source == source)
