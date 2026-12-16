@@ -1,12 +1,11 @@
-//! Two fresh, non-publishing links. The standard driver deliberately stops
-//! at the flat pool check. This tool accepts only that specific refusal and
-//! requires all linked inputs to converge before exercising warm transitions.
+//! Two fresh links: a reserve link with the placeholder table, which the publisher must refuse, and the
+//! planned link, which it publishes only once the room loan proof passes on the exact image it writes.
 use super::{digest, loan_layout, Result};
 use std::{
     ffi::OsStr,
     fs,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
 };
 
 fn run_logged(command: &mut Command, path: &Path) -> Result<()> {
@@ -43,25 +42,6 @@ fn guest(python: &OsStr, out: &Path, target: &Path, table: &Path, dev: bool) -> 
     Ok(command.stdout(log.try_clone()?).stderr(log).status()?)
 }
 
-fn link(python: &OsStr, out: &Path, target: &Path, table: &Path) -> Result<(PathBuf, PathBuf)> {
-    let status = guest(python, out, target, table, false)?;
-    let report = fs::read_to_string(out.join("build.log"))?;
-    if status.code() != Some(1)
-        || out.join("runtime.exe").exists()
-        || !report.lines().any(|s| {
-            s.starts_with("hk-module-publish: room ")
-                && s.contains("cannot hold the owned ability packs")
-        })
-    {
-        return Err(format!(
-            "expected only a flat pool refusal, inspect {}/build.log",
-            out.display()
-        )
-        .into());
-    }
-    publication(out, target)
-}
-
 /// The ELF and the shared publication's runtime of the guest link in `out`.
 fn publication(out: &Path, target: &Path) -> Result<(PathBuf, PathBuf)> {
     let publications = fs::read_dir(out)?.collect::<std::io::Result<Vec<_>>>()?;
@@ -86,61 +66,10 @@ fn publication(out: &Path, target: &Path) -> Result<(PathBuf, PathBuf)> {
     Ok((elf, exe))
 }
 
+/// The probe is the retail publication path since the publisher takes room loan proofs (2026-12-16): a reserve
+/// link refused at publication, the planned relink published only on its own proofs, and the plan converged.
 pub(super) fn run(python: &OsStr, work: &Path, banks: &OsStr, report: &OsStr) -> Result<()> {
-    fs::create_dir(work)?;
-    let work = work.canonicalize()?;
-    // An explicit host cache can be shared across attempts. Both guest
-    // targets are still fresh because the driver keys them by output path.
-    let target = match std::env::var_os("CARGO_TARGET_DIR") {
-        Some(path) => std::path::absolute(path)?,
-        None => work.join("target"),
-    };
-    let mut table = Path::new("host/hk-build/loan_placeholder.rs").canonicalize()?;
-    let mut previous = None;
-    for pass in ["reserve", "relink"] {
-        let out = work.join(pass);
-        let (elf, exe) = link(python, &out, &target, &table)?;
-        let mut command = Command::new(std::env::current_exe()?);
-        command
-            .arg(out.join("transport-config.json"))
-            .arg(out.join("chunks"))
-            .arg(banks)
-            .arg(report);
-        let input = out.join("inputs.txt");
-        run_logged(&mut command, &input)?;
-        let rows = fs::read_to_string(input)?;
-        let plan = loan_layout::plan(&rows)?;
-        let source = format!("{plan:?}\n");
-        let next = out.join("placements.rs");
-        fs::write(&next, &source)?;
-        if let Some(first) = previous {
-            if rows != first || fs::read_to_string(table)? != source {
-                return Err("room loan inputs changed after relink".into());
-            }
-            let model = out.join("history.rs");
-            command
-                .arg("--verify-guest")
-                .arg(elf)
-                .arg(exe)
-                .arg("--history");
-            run_logged(&mut command, &model)?;
-            let check = out.join("history");
-            let built = Command::new("rustc")
-                .args(["--edition=2021", "-O", "-C", "overflow-checks=yes"])
-                .arg(model)
-                .arg("-o")
-                .arg(&check)
-                .status()?;
-            if !built.success() || !Command::new(check).stdin(Stdio::null()).status()?.success() {
-                return Err("warm placement verification failed".into());
-            }
-            eprintln!("Diagnostic placement converged. Flat pool publication remains blocked.");
-            return Ok(());
-        }
-        previous = Some(rows);
-        table = next;
-    }
-    Err("missing relink".into())
+    publish(python, work, banks, report, false)
 }
 
 /// Plan the loan table from a link's transport: the rows `hk-loan-inputs` reads, laid out.
