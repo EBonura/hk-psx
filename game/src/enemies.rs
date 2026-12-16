@@ -6002,11 +6002,15 @@ impl Actor {
                     // The same state raises the area title with FALSE_KNIGHT: the original's
                     // card begins to fade in 36 ticks after the landing (hkref, 60 Hz frames).
                     crate::title_card::show_boss(crate::title_card::FALSE_KNIGHT, 36);
+                    // The gates are shut: the cries take the neighbours' stems' bytes for the fight.
+                    crate::scene_sfx::fight_begin();
                     let cleared = boss.arena.kill_all_enemies();
                     self.apply_arena(boss, cleared);
                 }
                 Action::Died => {
                     crate::music::boss(false);
+                    // The Head has cried its last: the neighbours' stems may load again.
+                    crate::scene_sfx::fight_end();
                     boss.arena.enemy_died();
                     self.health.dead = true;
                     // The death state's own PlayerData write, apart from the
@@ -6135,8 +6139,9 @@ impl Actor {
                     Effect::DeathLand => {
                         crate::scene_sfx::play(crate::scene_sfx::FALSE_KNIGHT_LAND_1ST_TIME)
                     }
-                    // Six head-hit cries and five attack cries, none in any bank.
-                    Effect::HeadHit | Effect::Voice => {}
+                    // Six head-hit cries and five attack cries: fight rows, read in at the fight's start.
+                    Effect::HeadHit => crate::scene_sfx::false_knight_head_hit(),
+                    Effect::Voice => crate::scene_sfx::false_knight_attack(),
                     // `Death Anim Start` writes `falseKnightDefeated` itself,
                     // ahead of the death event; the arena's own write follows.
                     Effect::DeathStart => {

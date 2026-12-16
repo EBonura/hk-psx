@@ -559,6 +559,50 @@ fn play_one_of(table: &[Sfx], at: [i32; 2], rolloff: hk_sim::fixed::Rolloff, sca
         }
     }
 }
+/// The False Knight's `Hit` and `Hit 2` (the Head's cry) and `Voice?` and `Voice? 2` (an attack cry): each an
+/// AudioPlayerOneShot that plays one clip of its list at random, in the source's order. They are fight rows
+/// (host/hk-cook/src/scene_sfx.rs `FIGHT_ROWS`), resident once `fight_begin` has read them.
+const FALSE_KNIGHT_HEAD_HITS: [Sfx; 6] = [
+    FALSE_KNIGHT_HEAD_HIT_1,
+    FALSE_KNIGHT_HEAD_HIT_2,
+    FALSE_KNIGHT_HEAD_HIT_3,
+    FALSE_KNIGHT_HEAD_HIT_4,
+    FALSE_KNIGHT_HEAD_HIT_5,
+    FALSE_KNIGHT_HEAD_HIT_6,
+];
+const FALSE_KNIGHT_ATTACKS: [Sfx; 5] = [
+    FALSE_KNIGHT_ATTACK_1,
+    FALSE_KNIGHT_ATTACK_2,
+    FALSE_KNIGHT_ATTACK_3,
+    FALSE_KNIGHT_ATTACK_4,
+    FALSE_KNIGHT_ATTACK_5,
+];
+pub fn false_knight_head_hit() {
+    play_any(&FALSE_KNIGHT_HEAD_HITS);
+}
+pub fn false_knight_attack() {
+    play_any(&FALSE_KNIGHT_ATTACKS);
+}
+/// One clip of `table` the resident bank holds, at random with equal weights, with no rolloff (the fight's
+/// other clips play the same way). A counted miss when the bank holds none of them.
+#[inline(never)]
+fn play_any(table: &[Sfx]) {
+    let held = |e: &&Sfx| entries().iter().any(|x| x.0 == **e);
+    let count = table.iter().filter(held).count() as u32;
+    if unsafe { CURRENT } == NONE || count == 0 {
+        unsafe {
+            HK_SCENE_SFX_MISSED = HK_SCENE_SFX_MISSED.saturating_add(1);
+        }
+        return;
+    }
+    let pick = unsafe {
+        TABLE_RANDOM = NrLcg::step(TABLE_RANDOM);
+        psx_math::WideU::mul(TABLE_RANDOM, count).high() as usize
+    };
+    if let Some(&event) = table.iter().filter(held).nth(pick) {
+        play(event);
+    }
+}
 /// A grass patch at `at` was cut (`GrassBehaviour.CutReact`).
 pub fn grass_cut(at: [i32; 2]) {
     play_one_of(&GRASS_CUT, at, hk_sim::fixed::GRASS_ROLLOFF, 4096);
