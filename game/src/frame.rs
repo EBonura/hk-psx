@@ -830,7 +830,7 @@ fn pause_tick(game: &mut Game, r: &world::Region, pad: ButtonState) {
     );
     // The charm board's own cursor and whether it is up: the same select and submit
     // clips the pause list answers with (the inventory's own clips are not cooked).
-    let board = (game.pause_menu.charms.open, game.pause_menu.charms.row);
+    let board = (game.pause_menu.charms.open, game.pause_menu.charms.place());
     let page = (game.pause_menu.journal.open, game.pause_menu.journal.cursor, game.pause_menu.journal.arrow);
     game.pause_menu.charms.at_bench = game.bench.at_bench();
     let blue_before = charms::blue_health();
@@ -859,7 +859,7 @@ fn pause_tick(game: &mut Game, r: &world::Region, pad: ButtonState) {
                 game.pause_menu.controls,
                 game.pause_menu.cheats,
             )
-            || board.1 != game.pause_menu.charms.row
+            || board.1 != game.pause_menu.charms.place()
             || (page.1, page.2) != (game.pause_menu.journal.cursor, game.pause_menu.journal.arrow)
             || cursor
                 != (
