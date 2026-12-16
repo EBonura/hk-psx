@@ -178,9 +178,9 @@ class PackScenes(unittest.TestCase):
             (d/'.hkpsx/packed-scenes.json').write_text(json.dumps({'scenes':[]}))
             with patch.object(build_guest,'ROOT',d),patch.object(build_guest,'run')as run:
                 self.assertEqual(build_guest.scene_manifest(),[])
-                self.assertEqual(run.call_args.args[0][-2:],['--residency','scene_gate'])
+                self.assertEqual(run.call_args.args[0][-3:],['--residency','scene_gate','--shared-refs'])
                 build_guest.scene_manifest('joint')
-                self.assertEqual(run.call_args.args[0][-2:],['--residency','joint'])
+                self.assertEqual(run.call_args.args[0][-3:],['--residency','joint','--shared-refs'])
 
     def test_region_mapping_uses_source_local_order_and_refuses_interleaved_scenes(self):
         scenes=allocate_scenes([entry(1,400,1,1,[3]),entry(0,800,2,3,[1,2])])
