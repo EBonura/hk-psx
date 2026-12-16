@@ -6148,9 +6148,6 @@ impl Actor {
                         crate::camera::request(Shake::Kill);
                         crate::scene_sfx::play(crate::scene_sfx::BOSS_FINAL_HIT);
                         crate::persist::set_player(crate::persist::FALSE_KNIGHT_DEFEATED);
-                        // The City Crest may show from here, and the dying Head cries no more (hk-sim
-                        // false_knight.rs `head_hit` ignores `Dying`): the shiny's clip is read back now.
-                        crate::scene_sfx::fight_end();
                     }
                 }
                 }
