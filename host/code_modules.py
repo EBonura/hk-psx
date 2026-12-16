@@ -292,6 +292,9 @@ if HORNET:
 # when the row is confirmed (ON_DEMAND), run once, then evicted: no room carries it, and it costs no resident bytes. It also
 # holds the one reset only it calls (game/src/persist.rs `reset`).
 MODULES['dev_reset'] = ('*6hk_psx5frame11debug_reset*', '*6hk_psx7persist5reset*')
+# Water drips (game/src/drip.rs): the clock's tick, the visible drops' pick and their draw. The clock itself, the
+# cooked tables and the guards stay resident; the scenes that place a drip carry it (ROOM_MODULES).
+MODULES['drip'] = ('*6hk_psx4drip9tick_here*', '*6hk_psx4drip12prepare_here*', '*6hk_psx4dripNt*5Draws9draw_here*')
 # Room logic modules by the room that runs them: (data file, constant) holding
 # the room's scene id, or a list of them for a module more than one room runs.
 ROOM_MODULES = {'shop': [('shop.rs', r'Counter\{scene:(\d+),'), ('sly.rs', 'SLY_SCENE')], 'shaman': ('shaman.rs', 'SHAMAN_SCENE'),
@@ -301,7 +304,9 @@ ROOM_MODULES = {'shop': [('shop.rs', r'Counter\{scene:(\d+),'), ('sly.rs', 'SLY_
                 # Every scene that places a Toll Machine: one `Machine { scene: N,` row each.
                 'toll': ('toll.rs', r'Machine \{ scene: (\d+),'),
                 # The cocoon's scene is the `scene` field of its cooked `LIFE_SPEC`.
-                'lifeblood': ('lifeblood.rs', r'Spec\{\s*scene:(\d+)')}
+                'lifeblood': ('lifeblood.rs', r'Spec\{\s*scene:(\d+)'),
+                # Every scene with a drip: the first field of each `DRIPS` row (host/props.py).
+                'drip': ('drips.rs', r'\((\d+),-?\d+,-?\d+,\d+,-?\d+\)')}
 if HORNET:
     ROOM_MODULES['hornet'] = ('hornet_art.rs', 'HORNET_ART_SCENE')
     ROOM_MODULES['hornet_art'] = ('hornet_art.rs', 'HORNET_ART_SCENE')

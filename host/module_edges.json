@@ -961,6 +961,16 @@
   ],
   [
     "hk_psx::frame::render",
+    "drip",
+    "hk_psx::drip::Draws::draw_here"
+  ],
+  [
+    "hk_psx::frame::render",
+    "drip",
+    "hk_psx::drip::prepare_here"
+  ],
+  [
+    "hk_psx::frame::render",
     "grubfather",
     "hk_psx::grubfather::live::HomeDraws::draw"
   ],
@@ -1043,6 +1053,11 @@
     "hk_psx::frame::simulate",
     "debris",
     "hk_psx::world::owner_fragments"
+  ],
+  [
+    "hk_psx::frame::simulate",
+    "drip",
+    "hk_psx::drip::tick_here"
   ],
   [
     "hk_psx::frame::simulate",

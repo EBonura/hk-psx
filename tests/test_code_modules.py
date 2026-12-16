@@ -109,8 +109,12 @@ class SceneTableTest(unittest.TestCase):
         # Runner's room also carries those trees' action modules; a retail build carries none.
         runner = set().union(*(cm.fsm3_modules(label) for label in cm.WALKER_TREE.get('Runner', ())))
         self.assertEqual(bool(runner), cm.dev_ram.ON)
-        self.assertEqual(cm.scene_table(packed, self.REGIONS),
-                         {0: sorted(names.index(m) for m in runner | {'husks'}), 2: [names.index('false_knight')]})
+        # Each room also carries the room logic modules the cooked tables give its scene (ROOM_MODULES: drips here).
+        rooms = cm.room_scenes()
+        want = {i: sorted(names.index(m) for m in actors | rooms.get(sid, set()))
+                for i, (sid, actors) in enumerate(((9, runner | {'husks'}), (3, set()), (7, {'false_knight'})))}
+        self.assertEqual(cm.scene_table(packed, self.REGIONS), {i: ids for i, ids in want.items() if ids})
+        self.assertIn('drip', rooms[9])
         # The resident set is two words: the modules and packages together must not pass 64.
         self.assertLessEqual(len(cm.all_names()), 64)
 
