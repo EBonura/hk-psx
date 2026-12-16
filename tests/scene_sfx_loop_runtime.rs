@@ -74,14 +74,14 @@ mod scene_sfx;
 use scene_sfx::*;
 
 /// The looping sources that share the slot.
-const LOOPS: [u8; 3] = [MINER_IDLE_HUM, ZOMBIE_GUARD_RUN_LOOP, HORNET_RUN_LOOP];
+const LOOPS: [Sfx; 3] = [MINER_IDLE_HUM, ZOMBIE_GUARD_RUN_LOOP, HORNET_RUN_LOOP];
 /// A row of no event (past the catalogue), with no clip.
-const UNUSED: u8 = 250;
+const UNUSED: Sfx = EVENTS as Sfx;
 /// Bytes of each loop's stand-in clip (silent ADPCM blocks).
 const CLIP: usize = 1024;
 
 /// A scene with no spell block whose chunk has room for a row and a clip per loop, and that chunk: `LOOPS`' rows first
-/// at its head (`read_rows`: the event, a zero, then SPU address / 8, chunk offset / 16, bytes / 16, rate, pitch), every
+/// at its head (`read_rows`: the event's low byte, its high bits above a clear fight bit, then SPU address / 8, chunk offset / 16, bytes / 16, rate, pitch), every
 /// other row empty.
 fn chunk_with_loops() -> (usize, Vec<u8>) {
     let scene = (0..BANKS.len())
@@ -100,7 +100,8 @@ fn chunk_with_loops() -> (usize, Vec<u8>) {
             None => (UNUSED, 0, 0, 0),
         };
         let at = i * 12;
-        bytes[at] = event;
+        bytes[at] = event as u8;
+        bytes[at + 1] = ((event >> 8) << 1) as u8;
         for (k, half) in [address / 8, offset / 16, len / 16, 11025, 0x1000].into_iter().enumerate() {
             bytes[at + 2 + 2 * k..at + 4 + 2 * k].copy_from_slice(&(half as u16).to_le_bytes());
         }

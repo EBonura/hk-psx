@@ -225,7 +225,7 @@ mod live {
         if opened {
             crate::audio::ui_confirm();
             let talk = convo.up.map_or(0, |(c, _)| usize::from(c));
-            const VOICES: [u8; 5] =
+            const VOICES: [sfx::Sfx; 5] =
                 [sfx::HUNTER_TALK_01, sfx::HUNTER_TALK_03, sfx::HUNTER_TALK_04, sfx::HUNTER_TALK_01, sfx::HUNTER_TALK_02];
             sfx::voice_one(VOICES[talk]);
         }

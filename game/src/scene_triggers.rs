@@ -482,7 +482,7 @@ pub fn apply_glows(slot: usize) {
         crate::render::set_gain(draw as usize, gain);
     }
 }
-fn voice(event: u8) {
+fn voice(event: crate::scene_sfx::Sfx) {
     if crate::scene_sfx::resident(event) {
         crate::scene_sfx::play(event);
     }

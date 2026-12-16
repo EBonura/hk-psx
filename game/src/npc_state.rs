@@ -10,7 +10,7 @@ pub struct NpcConversation {
     pub pages: &'static [&'static [&'static str]],
     pub advance_page: usize,
     /// The first page of each voiced state and its scene_sfx alternatives.
-    pub voices: &'static [(u8, &'static [u8])],
+    pub voices: &'static [(u8, &'static [crate::scene_sfx::Sfx])],
     /// Pages that play the speaker's talk clip. Myla mines while singing.
     pub talk_pages: u8,
     /// It ends at the counter's shelf: one of its states sends `DO SHOP OPEN` (Iselda's `To Shop`).
@@ -128,7 +128,7 @@ impl Cursors {
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct Event {
-    pub voice: &'static [u8],
+    pub voice: &'static [crate::scene_sfx::Sfx],
     pub opened: bool,
     pub advanced: bool,
     pub closed: bool,
