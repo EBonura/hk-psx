@@ -40,22 +40,31 @@ pub(super) fn gruz(actor: &Actor, turn: usize) {
     hit_fx::throw(&ROCKS, at, 1, turn as i32);
 }
 
+/// A module may not hold a jump table (host/code_modules.py rule 2), and LLVM turns a chain of comparisons on one enum
+/// into one: the bosses below test bits of the effect's number instead.
+const fn bit(n: u32) -> u32 {
+    1 << (n & 31)
+}
+
 /// Brooding Mawlek's `Wake Jump`, `Jump`, `Land` and `Wake Land`.
 #[inline(never)]
 #[cfg_attr(not(test), optimize(size))]
 pub(super) fn mawlek(actor: &Actor, effect: hk_sim::mawlek::Effect) {
     use hk_sim::mawlek::Effect;
     let below = |v: i32| [actor.x, actor.y - tenths(v)];
-    if effect == Effect::WakeJump {
+    let e = bit(effect as u32);
+    if e & bit(Effect::WakeJump as u32) != 0 {
         hit_fx::throw(&JUMP, below(12), 1, 0);
-    } else if effect == Effect::Jump {
+    }
+    if e & bit(Effect::Jump as u32) != 0 {
         hit_fx::throw(&LAND, below(6), 1, 0);
-    } else if effect == Effect::Land || effect == Effect::WakeLand {
+    }
+    if e & (bit(Effect::Land as u32) | bit(Effect::WakeLand as u32)) != 0 {
         fx::raise(actor.scene, fx::SLAM, below(6));
-        if effect == Effect::WakeLand {
-            hit_fx::throw(&LAND, below(16), 1, 0);
-            hit_fx::throw(&WAKE_ROCKS, below(5), 1, 0);
-        }
+    }
+    if e & bit(Effect::WakeLand as u32) != 0 {
+        hit_fx::throw(&LAND, below(16), 1, 0);
+        hit_fx::throw(&WAKE_ROCKS, below(5), 1, 0);
     }
 }
 
@@ -65,18 +74,30 @@ pub(super) fn mawlek(actor: &Actor, effect: hk_sim::mawlek::Effect) {
 #[cfg_attr(not(test), optimize(size))]
 pub(super) fn false_knight(actor: &Actor, effect: hk_sim::false_knight::Effect, ahead: i32) {
     use hk_sim::false_knight::Effect;
+    const LANDS: u32 = bit(Effect::JumpShake as u32)
+        | bit(Effect::Jump as u32)
+        | bit(Effect::RageJump as u32)
+        | bit(Effect::Roll as u32)
+        | bit(Effect::DeathLand as u32)
+        | bit(Effect::EntranceLanding as u32);
+    const SLAMS: u32 = bit(Effect::Slam as u32) | bit(Effect::RageSlam as u32);
     let below = |x: i32, v: i32| [actor.x + ahead * tenths(x), actor.y - tenths(v)];
-    if matches!(effect, Effect::JumpShake | Effect::Jump | Effect::RageJump | Effect::Roll | Effect::DeathLand | Effect::EntranceLanding) {
+    let e = bit(effect as u32);
+    if e & LANDS != 0 {
         hit_fx::throw(&LAND, below(0, 54), ahead, 0);
-    } else if matches!(effect, Effect::Slam | Effect::RageSlam) {
+    }
+    if e & SLAMS != 0 {
         fx::raise(actor.scene, fx::SLAM, below(60, 38));
         hit_fx::throw(&PLUME, below(60, 53), ahead, 0);
-    } else if effect == Effect::FloorBreak {
+    }
+    if e & bit(Effect::FloorBreak as u32) != 0 {
         fx::raise(actor.scene, fx::SLAM, below(0, 40));
         hit_fx::throw(&FLOOR_ROCKS, below(0, 50), ahead, 0);
-    } else if effect == Effect::StunStart {
+    }
+    if e & bit(Effect::StunStart as u32) != 0 {
         fx::raise(actor.scene, fx::STUN, below(0, 0));
-    } else if effect == Effect::DeathStart {
+    }
+    if e & bit(Effect::DeathStart as u32) != 0 {
         hit_fx::gush(below(0, 40), hit_fx::Gush::ArmourDeath);
     }
 }

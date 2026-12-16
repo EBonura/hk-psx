@@ -120,11 +120,13 @@ def _menu(*fns):
 
 
 MODULES = {
-    'false_knight': _sim('false_knight') + _actor('apply_false_knight', 'advance_false_knight', 'strike_false_knight'),
+    # Each boss's own landing, slam and roar effects (game/src/enemies/impacts.rs) ride its module: only its apply calls them.
+    'false_knight': _sim('false_knight') + _actor('apply_false_knight', 'advance_false_knight', 'strike_false_knight')
+                    + ('*7enemies7impacts12false_knight*',),
     # Keep the synchronous FnMut adapter closure resident; only the actual
     # advance method belongs to cold code, so its callback pointer cannot escape.
     'mawlek': _sim('mawlek') + _actor('apply_mawlek', 'strike_mawlek') +
-              ('_RNv*Actor14advance_mawlek*', '_RINv*Actor14advance_mawlek*'),
+              ('_RNv*Actor14advance_mawlek*', '_RINv*Actor14advance_mawlek*', '*7enemies7impacts6mawlek*'),
     'husks': _sim('husk_guard', 'zombie_shield') + _actor('advance_husk_guard', 'advance_zombie_shield', 'shield_senses'),
     'vengefly': _sim('vengefly') + _actor('advance_vengefly', 'vengefly_senses'),
     'gruzzer': _sim('gruzzer') + _actor('advance_gruzzer'),
@@ -137,7 +139,7 @@ MODULES = {
     # bank's tables): Fungus1_20_v02 carries it for the King alone, and the resident set has no code id to
     # spare for a module of its own (31 of 31). Its summons are Vengeflies, the `vengefly` module's.
     'gruz_mother': _sim('gruz_mother', 'vengefly_king') + _actor('apply_gruz', 'advance_gruz', 'advance_gruz_dead',
-                                                'strike_gruz') + ('*7enemies13vengefly_king*',),
+                                                'strike_gruz') + ('*7enemies13vengefly_king*', '*7enemies7impacts4gruz*'),
     # The Mosquito's module also holds the Acid Flyer (one room, 1.6 KB): the resident mask has 32 bits.
     'mosquito': _sim('mosquito', 'acid_flyer', 'acid_flyer_fsm', 'mosquito_fsm') + _actor('advance_mosquito', 'advance_acid_flyer')
                 + ('*7enemies20acid_flyer_tree_tick*', '*7enemies19acid_flyer_tree_new*', '*7enemies18mosquito_tree_tick*',
