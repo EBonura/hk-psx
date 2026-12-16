@@ -294,6 +294,10 @@ if HORNET:
 MODULES['dev_reset'] = ('*6hk_psx5frame11debug_reset*', '*6hk_psx7persist5reset*')
 # Water drips (game/src/drip.rs): the clock's tick, the visible drops' pick and their draw. The clock itself, the
 # cooked tables and the guards stay resident; the scenes that place a drip carry it (ROOM_MODULES).
+# The lifts (game/src/lift.rs): each guarded entry's body, and what only they call. `hk_sim::lift::Lift::step` stays
+# resident: its phase match compiles to a jump table, which a module may not hold. The scenes that place a lift carry it.
+MODULES['lift'] = tuple(f'*6hk_psx4lift{len(f)}{f}*' for f in ('enter_scene_here', 'step_here', 'edges_here', 'apply_here',
+                                                                 'hide_here', 'draw_here', 'publish', 'rows', 'y_of', 'overlap'))
 MODULES['drip'] = ('*6hk_psx4drip9tick_here*', '*6hk_psx4drip12prepare_here*', '*6hk_psx4dripNt*5Draws9draw_here*')
 # Room logic modules by the room that runs them: (data file, constant) holding
 # the room's scene id, or a list of them for a module more than one room runs.
@@ -306,7 +310,9 @@ ROOM_MODULES = {'shop': [('shop.rs', r'Counter\{scene:(\d+),'), ('sly.rs', 'SLY_
                 # The cocoon's scene is the `scene` field of its cooked `LIFE_SPEC`.
                 'lifeblood': ('lifeblood.rs', r'Spec\{\s*scene:(\d+)'),
                 # Every scene with a drip: the first field of each `DRIPS` row (host/props.py).
-                'drip': ('drips.rs', r'\((\d+),-?\d+,-?\d+,\d+,-?\d+\)')}
+                'drip': ('drips.rs', r'\((\d+),-?\d+,-?\d+,\d+,-?\d+\)'),
+                # Every scene with a lift: one `Spec { scene: N,` row each (host/lift.py).
+                'lift': ('lift.rs', r'Spec \{ scene: (\d+),')}
 if HORNET:
     ROOM_MODULES['hornet'] = ('hornet_art.rs', 'HORNET_ART_SCENE')
     ROOM_MODULES['hornet_art'] = ('hornet_art.rs', 'HORNET_ART_SCENE')

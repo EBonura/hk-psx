@@ -895,6 +895,16 @@
     "hk_psx::lifeblood::presentation::apply"
   ],
   [
+    "hk_psx::frame::apply_view",
+    "lift",
+    "hk_psx::lift::apply_here"
+  ],
+  [
+    "hk_psx::frame::apply_view",
+    "lift",
+    "hk_psx::lift::hide_here"
+  ],
+  [
     "hk_psx::frame::interact",
     "cornifer",
     "hk_psx::mapper::live::tick"
@@ -1006,6 +1016,11 @@
   ],
   [
     "hk_psx::frame::render",
+    "lift",
+    "hk_psx::lift::draw_here"
+  ],
+  [
+    "hk_psx::frame::render",
     "mega_moss_charger",
     "hk_psx::enemies::mega_moss_charger::draw"
   ],
@@ -1073,6 +1088,21 @@
     "hk_psx::frame::simulate",
     "lifeblood",
     "hk_psx::lifeblood::presentation::apply"
+  ],
+  [
+    "hk_psx::frame::simulate",
+    "lift",
+    "hk_psx::lift::apply_here"
+  ],
+  [
+    "hk_psx::frame::simulate",
+    "lift",
+    "hk_psx::lift::edges_here"
+  ],
+  [
+    "hk_psx::frame::simulate",
+    "lift",
+    "hk_psx::lift::step_here"
   ],
   [
     "hk_psx::title::load_player",
@@ -1248,5 +1278,20 @@
     "main",
     "lifeblood",
     "hk_psx::lifeblood::presentation::apply"
+  ],
+  [
+    "main",
+    "lift",
+    "hk_psx::lift::apply_here"
+  ],
+  [
+    "main",
+    "lift",
+    "hk_psx::lift::enter_scene_here"
+  ],
+  [
+    "main",
+    "lift",
+    "hk_psx::lift::hide_here"
   ]
 ]
