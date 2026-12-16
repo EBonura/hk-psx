@@ -855,9 +855,15 @@ fn strike_props(
 /// Grubs freed, as the world save counts them.
 #[no_mangle]
 pub static mut HK_GRUBS: u32 = 0;
-/// The Shade's body takes the nail through the same swept polygon as the rest.
+/// The Shade's body takes every hero attack the enemies take (the nail through the same swept polygon,
+/// Vengeful Spirit's ball, Thorns, a hatchling), all but the Dream Nail: its HealthManager answers any
+/// damage, so a spell can kill it. Its own hit cooldown keeps one ball from landing twice.
 fn strike_shade(shade: &mut shade::World, attacks: &HeroAttacks) -> bool {
-    attacks.slash().is_some_and(|hit| shade.strike(hit.points(), hit.damage))
+    let mut landed = false;
+    for hit in attacks.iter().filter(|a| a.class != hk_sim::hero_attack::Class::Dream) {
+        landed |= shade.strike_by(&|body| hit.hits(body), hit.damage);
+    }
+    landed
 }
 /// `nail_clash_tink`'s Blocked Hit for the Knight, wherever the FSM sits (the Shade's Slash,
 /// the Mawlek's arms: one FSM, the same digest): `NailParry` arms parryInvulnTimer for
