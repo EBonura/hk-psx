@@ -18,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 import sys
 sys.path.insert(0, str(ROOT / 'host'))
+from shops import DESC_LINES
 import rustsrc
 TABLE = ROOT / 'data/shop.rs'
 CATALOG = ROOT / '.hkpsx/shop-catalog.json'
@@ -57,7 +58,8 @@ class CookedStockTests(unittest.TestCase):
             self.assertGreater(int(cost), 0, name)
             drawn = re.findall(r'"([^"]*)"', lines)
             self.assertTrue(drawn, f'{name} has no description')
-            self.assertLessEqual(len(drawn), 6, f'{name} needs {len(drawn)} description lines')
+            # The window's description column holds shops.DESC_LINES lines (game/src/shop.rs asserts they fit).
+            self.assertLessEqual(len(drawn), DESC_LINES, f'{name} needs {len(drawn)} description lines')
             for line in drawn:
                 # The guest font strip is ASCII 32..126 and nothing else.
                 self.assertTrue(all(32 <= ord(c) <= 126 for c in line), f'{name}: {line!r}')
