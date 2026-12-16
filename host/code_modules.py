@@ -302,7 +302,8 @@ MODULES['dev_reset'] = ('*6hk_psx5frame11debug_reset*', '*6hk_psx7persist5reset*
 MODULES['battle_gates'] = ('*6hk_psx12battle_gates10apply_here*', '*6hk_psx12battle_gates7sprites*',
                            '*6hk_psx15battle_gate_art12prepare_here*', '*6hk_psx15battle_gate_artNt*5Draws9draw_here*',
                            '*6hk_psx15battle_gate_art4base*', '*6hk_psx12battle_gates9slot_rows*',
-                           '*6hk_psx15battle_gate_artNt*5Draws4push*')
+                           '*6hk_psx15battle_gate_artNt*5Draws4push*', '*6hk_psx12battle_gates9hide_rows*',
+                           '*6hk_psx12battle_gates12append_edges*')
 # The Elder Baldur's Rollers' draw (game/src/blocker_roller.rs); their state, tick and spawn stay resident. The Blockers'
 # rooms carry it (ROOM_MODULES).
 MODULES['blocker_roller'] = ('*6hk_psx14blocker_roller9draw_here*',)
