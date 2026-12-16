@@ -2277,7 +2277,7 @@ mod tests {
             state: 0,
             source: 13,
             origin: [0; 3],
-            basis: 0,
+            basis: [[ONE, 0, 0], [0, ONE, 0], [0, 0, ONE]],
             direction: [0, 0, ONE],
         };
         let style = Style {
@@ -2525,6 +2525,8 @@ mod tests {
             }; FX_MAX_ART],
             art_count: 3,
             frames: [[0; 3]; FX_MAX_FRAMES],
+            bases: [IDENTITY; FX_MAX_BASES],
+            basis_count: 0,
             soft: [false; FX_MAX_STYLES],
             additive: [false; FX_MAX_STYLES],
             front: [false; FX_MAX_STYLES],

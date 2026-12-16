@@ -690,139 +690,145 @@ mod music {
 /// against the cooked regions; here only its two calls, recorded.
 /// The per-scene one-shot banks; only the event ids the actors name.
 mod scene_sfx {
-    pub const ASPID_SPIT: u8 = 0;
-    pub const FALSE_KNIGHT_STRIKE_GROUND: u8 = 1;
-    pub const FALSE_KNIGHT_RAGE: u8 = 2;
-    pub const BOSS_FINAL_HIT: u8 = 3;
-    pub const FALSE_KNIGHT_JUMP: u8 = 4;
-    pub const FALSE_KNIGHT_LAND_1ST_TIME: u8 = 5;
-    pub const FALSE_KNIGHT_DAMAGE_ARMOUR_FINAL: u8 = 6;
-    pub const FALSE_KNIGHT_ROLL: u8 = 7;
-    pub const FALSE_KNIGHT_DEATH: u8 = 8;
-    pub const FALSE_KNIGHT_CEILING_BREAK: u8 = 9;
-    pub const ZOMBIE_SHIELD_RAISE: u8 = 10;
-    pub const ZOMBIE_GUARD_CLUB: u8 = 11;
-    pub const MAWLEK_JUMP: u8 = 12;
-    pub const MAWLEK_SPIT: u8 = 13;
-    pub const MAWLEK_WHIP: u8 = 14;
-    pub const MAWLEK_CALL: u8 = 15;
-    pub const MAWLEK_BIG_SPIT: u8 = 16;
-    pub const MAWLEK_SCREAM: u8 = 17;
-    pub const HERO_PARRY: u8 = 18;
-    pub const BOSS_EXPLODE: u8 = 19;
-    pub const BOSS_GUSHING: u8 = 20;
-    pub const MAWLEK_JUMP_OFFSCREEN: u8 = 21;
-    pub const MAWLEK_SPIT_B: u8 = 22;
-    pub const ZOMBIE_SHIELD_MOVE: u8 = 23;
-    pub const ZOMBIE_GUARD_FOOTSTEP: u8 = 24;
-    pub const BIG_FLY_WALL_HIT: u8 = 25;
-    pub const BIG_FLY_SNORE_STARTLE: u8 = 26;
-    pub const BIG_FLY_STOMACHE_PROBLEMS_1: u8 = 27;
-    pub const BIG_FLY_STOMACHE_PROBLEMS_2: u8 = 26;
-    pub const BIG_FLY_STOMACHE_PROBLEMS_FINAL_AND_EXPLODE: u8 = 27;
-    pub const GRUZ_FINAL_HIT: u8 = 28;
-    pub const GRUZ_EXPLODE: u8 = 29;
-    pub const GRUZ_GUSHING: u8 = 30;
-    pub const BIG_BUZZER_FLYING_LOOP: u8 = 72;
-    pub const BIG_BUZZER_SCREAM: u8 = 73;
-    pub const BIG_BUZZER_SWOOP: u8 = 74;
-    pub const VK_FINAL_HIT: u8 = 75;
-    pub const VK_GUSHING: u8 = 76;
-    pub const ZOTE_LAND: u8 = 77;
-    pub const ZOTE_BATTLE_WOUND_02: u8 = 78;
-    pub const ZOTE_GET_UP: u8 = 214;
-    pub const ZOMBIE_GUARD_AWAKE: u8 = 31;
-    pub const ZOMBIE_GUARD_CLUB_PREPARE: u8 = 32;
-    pub const ZOMBIE_GUARD_CLUB_PREPARE_2: u8 = 33;
-    pub const ZOMBIE_GUARD_CLUB_PREPARE_3: u8 = 34;
-    pub const ZOMBIE_GUARD_DEATH: u8 = 35;
-    pub const ZOMBIE_GUARD_RUN_LOOP: u8 = 36;
-    pub fn play_pitched(_event: u8, _scale: u32) {
+    // The guest's event type (u16 since the catalogue passed 256), from the file scene_sfx.rs includes.
+    include!("../../../game/src/scene_sfx_event.rs");
+    pub const ASPID_SPIT: Sfx = 0;
+    pub const FALSE_KNIGHT_STRIKE_GROUND: Sfx = 1;
+    pub const FALSE_KNIGHT_RAGE: Sfx = 2;
+    pub const BOSS_FINAL_HIT: Sfx = 3;
+    pub const FALSE_KNIGHT_JUMP: Sfx = 4;
+    pub const FALSE_KNIGHT_LAND_1ST_TIME: Sfx = 5;
+    pub const FALSE_KNIGHT_DAMAGE_ARMOUR_FINAL: Sfx = 6;
+    pub const FALSE_KNIGHT_ROLL: Sfx = 7;
+    pub const FALSE_KNIGHT_DEATH: Sfx = 8;
+    pub const FALSE_KNIGHT_CEILING_BREAK: Sfx = 9;
+    pub const ZOMBIE_SHIELD_RAISE: Sfx = 10;
+    pub const ZOMBIE_GUARD_CLUB: Sfx = 11;
+    pub const MAWLEK_JUMP: Sfx = 12;
+    pub const MAWLEK_SPIT: Sfx = 13;
+    pub const MAWLEK_WHIP: Sfx = 14;
+    pub const MAWLEK_CALL: Sfx = 15;
+    pub const MAWLEK_BIG_SPIT: Sfx = 16;
+    pub const MAWLEK_SCREAM: Sfx = 17;
+    pub const HERO_PARRY: Sfx = 18;
+    pub const BOSS_EXPLODE: Sfx = 19;
+    pub const BOSS_GUSHING: Sfx = 20;
+    pub const MAWLEK_JUMP_OFFSCREEN: Sfx = 21;
+    pub const MAWLEK_SPIT_B: Sfx = 22;
+    pub const ZOMBIE_SHIELD_MOVE: Sfx = 23;
+    pub const ZOMBIE_GUARD_FOOTSTEP: Sfx = 24;
+    pub const BIG_FLY_WALL_HIT: Sfx = 25;
+    pub const BIG_FLY_SNORE_STARTLE: Sfx = 26;
+    pub const BIG_FLY_STOMACHE_PROBLEMS_1: Sfx = 27;
+    pub const BIG_FLY_STOMACHE_PROBLEMS_2: Sfx = 26;
+    pub const BIG_FLY_STOMACHE_PROBLEMS_FINAL_AND_EXPLODE: Sfx = 27;
+    pub const GRUZ_FINAL_HIT: Sfx = 28;
+    pub const GRUZ_EXPLODE: Sfx = 29;
+    pub const GRUZ_GUSHING: Sfx = 30;
+    pub const BIG_BUZZER_FLYING_LOOP: Sfx = 72;
+    pub const BIG_BUZZER_SCREAM: Sfx = 73;
+    pub const BIG_BUZZER_SWOOP: Sfx = 74;
+    pub const VK_FINAL_HIT: Sfx = 75;
+    pub const VK_GUSHING: Sfx = 76;
+    pub const ZOTE_LAND: Sfx = 77;
+    pub const ZOTE_BATTLE_WOUND_02: Sfx = 78;
+    pub const ZOTE_GET_UP: Sfx = 214;
+    pub const ZOMBIE_GUARD_AWAKE: Sfx = 31;
+    pub const ZOMBIE_GUARD_CLUB_PREPARE: Sfx = 32;
+    pub const ZOMBIE_GUARD_CLUB_PREPARE_2: Sfx = 33;
+    pub const ZOMBIE_GUARD_CLUB_PREPARE_3: Sfx = 34;
+    pub const ZOMBIE_GUARD_DEATH: Sfx = 35;
+    pub const ZOMBIE_GUARD_RUN_LOOP: Sfx = 36;
+    pub fn play_pitched(_event: Sfx, _scale: u32) {
         crate::boss_effects::record("scene voice");
     }
     // The families' own clips and looped AudioSources (game/src/scene_sfx.rs): silent here.
-    pub const BUZZER_STARTLE_01: u8 = 37;
-    pub const BUZZER_STARTLE_02: u8 = 38;
-    pub const BUZZER_STARTLE_03: u8 = 39;
-    pub const HATCHER_GIVE_BIRTH: u8 = 40;
-    pub const ROLLER_CURL: u8 = 41;
-    pub const ROLLER_HIT_WALL: u8 = 42;
-    pub const MOSS_FLYER_WALKER_EMERGE: u8 = 43;
-    pub const CEILING_DROPPER_LOOK_2: u8 = 44;
-    pub const CEILING_DROPPER_LOOK_4: u8 = 45;
-    pub const CEILING_DROPPER_LOOK_5: u8 = 46;
-    pub const SPITTING_ZOMBIE_SPIT: u8 = 47;
-    pub const MOSS_CHARGER_EMERGE: u8 = 48;
-    pub const MOSS_CHARGER_LEAFY_EXPLODE: u8 = 49;
-    pub const MOSS_CHARGER_RETURN: u8 = 50;
-    pub const GRUB_BURROW: u8 = 51;
-    pub const FLUKE_FAIRY_CALL: u8 = 52;
-    pub const MOSQUITO_CHARGE_PREPARE: u8 = 53;
-    pub const MOSQUITO_CHARGE_CHARGE: u8 = 54;
-    pub const MOSQUITO_WALL_HIT: u8 = 55;
-    pub const BUZZER_FLY: u8 = 56;
-    pub const FLY_FLYING: u8 = 57;
-    pub const CLIMER: u8 = 58;
-    pub const CRAWLER: u8 = 59;
-    pub const SPITTER_FLY_LOOP: u8 = 60;
-    pub const HATCHER_FLY_LOOP: u8 = 61;
-    pub const ROLLER_ROLLING: u8 = 62;
-    pub const MOSS_WALKER_FOOTSTEP_LOOP: u8 = 63;
-    pub const MOSQUITO_FLY_LOOP: u8 = 64;
-    pub const MOSS_CHARGER_CHARGING: u8 = 65;
-    pub const MOSS_CHARGER_SMALL_RUN: u8 = 66;
-    pub const MOSSY_VAGABONDS_INFECTED_THROB: u8 = 67;
-    pub const HORNET_YELL_03: u8 = 79;
-    pub const HORNET_JUMP: u8 = 80;
-    pub const HORNET_LAND: u8 = 81;
-    pub const BLOCKER_OPEN: u8 = 68;
-    pub const BLOCKER_CLOSE: u8 = 69;
-    pub const BLOCKER_SPIT: u8 = 70;
-    pub const BLOCKER_SPIT_B: u8 = 71;
-    pub const BIG_FLY_FLYING: u8 = 82;
-    pub const BIG_FLY_CHARGE_LOOP: u8 = 83;
-    pub const PLANT_TRAP_BITE_NEW: u8 = 84;
-    pub const PLANT_TURRET_EMERGE: u8 = 85;
-    pub const PLANT_TURRET_SPIT: u8 = 86;
-    pub const ACID_WALKER_WALK_LOOP: u8 = 87;
-    pub const MOSSMAN_SHAKER_EXPLODE_PREPARE: u8 = 215;
-    pub const ZOMBIE_FUNGUS_A_EXPLODE: u8 = 216;
-    pub const MOSSMAN_ROLL_ATTACK: u8 = 217;
-    pub const GRASS_HOPPER_JUMP: u8 = 218;
-    pub const SWORD_1: u8 = 219;
-    pub const SWORD_5: u8 = 220;
-    pub const MOSS_KNIGHT_SWORD: u8 = 221;
-    pub const MOSS_KNIGHT_RUSTLE: u8 = 222;
-    pub const MOSS_KNIGHT_SPIT: u8 = 223;
-    pub const MOSS_KNIGHT_ATTACK_01: u8 = 224;
-    pub const MOSS_KNIGHT_ATTACK_04: u8 = 225;
-    pub const MOSS_KNIGHT_ATTACK_02: u8 = 226;
-    pub const MOSS_KNIGHT_ATTACK_03: u8 = 227;
-    pub const MOSS_KNIGHT_JUMP: u8 = 228;
-    pub const MOSS_KNIGHT_LAND: u8 = 229;
-    pub const MOSS_KNIGHT_ATTACK_05: u8 = 230;
-    pub const MOSS_KNIGHT_ATTACK_06: u8 = 231;
-    pub const MIMIC_SPIDER_LAND: u8 = 232;
-    pub fn resident(_event: u8) -> bool {
+    pub const BUZZER_STARTLE_01: Sfx = 37;
+    pub const BUZZER_STARTLE_02: Sfx = 38;
+    pub const BUZZER_STARTLE_03: Sfx = 39;
+    pub const HATCHER_GIVE_BIRTH: Sfx = 40;
+    pub const ROLLER_CURL: Sfx = 41;
+    pub const ROLLER_HIT_WALL: Sfx = 42;
+    pub const MOSS_FLYER_WALKER_EMERGE: Sfx = 43;
+    pub const CEILING_DROPPER_LOOK_2: Sfx = 44;
+    pub const CEILING_DROPPER_LOOK_4: Sfx = 45;
+    pub const CEILING_DROPPER_LOOK_5: Sfx = 46;
+    pub const SPITTING_ZOMBIE_SPIT: Sfx = 47;
+    pub const MOSS_CHARGER_EMERGE: Sfx = 48;
+    pub const MOSS_CHARGER_LEAFY_EXPLODE: Sfx = 49;
+    pub const MOSS_CHARGER_RETURN: Sfx = 50;
+    pub const GRUB_BURROW: Sfx = 51;
+    pub const FLUKE_FAIRY_CALL: Sfx = 52;
+    pub const MOSQUITO_CHARGE_PREPARE: Sfx = 53;
+    pub const MOSQUITO_CHARGE_CHARGE: Sfx = 54;
+    pub const MOSQUITO_WALL_HIT: Sfx = 55;
+    pub const BUZZER_FLY: Sfx = 56;
+    pub const FLY_FLYING: Sfx = 57;
+    pub const CLIMER: Sfx = 58;
+    pub const CRAWLER: Sfx = 59;
+    pub const SPITTER_FLY_LOOP: Sfx = 60;
+    pub const HATCHER_FLY_LOOP: Sfx = 61;
+    pub const ROLLER_ROLLING: Sfx = 62;
+    pub const MOSS_WALKER_FOOTSTEP_LOOP: Sfx = 63;
+    pub const MOSQUITO_FLY_LOOP: Sfx = 64;
+    pub const MOSS_CHARGER_CHARGING: Sfx = 65;
+    pub const MOSS_CHARGER_SMALL_RUN: Sfx = 66;
+    pub const MOSSY_VAGABONDS_INFECTED_THROB: Sfx = 67;
+    pub const HORNET_YELL_03: Sfx = 79;
+    pub const HORNET_JUMP: Sfx = 80;
+    pub const HORNET_LAND: Sfx = 81;
+    pub const BLOCKER_OPEN: Sfx = 68;
+    pub const BLOCKER_CLOSE: Sfx = 69;
+    pub const BLOCKER_SPIT: Sfx = 70;
+    pub const BLOCKER_SPIT_B: Sfx = 71;
+    pub const BIG_FLY_FLYING: Sfx = 82;
+    pub const BIG_FLY_CHARGE_LOOP: Sfx = 83;
+    pub const PLANT_TRAP_BITE_NEW: Sfx = 84;
+    pub const PLANT_TURRET_EMERGE: Sfx = 85;
+    pub const PLANT_TURRET_SPIT: Sfx = 86;
+    pub const ACID_WALKER_WALK_LOOP: Sfx = 87;
+    pub const MOSSMAN_SHAKER_EXPLODE_PREPARE: Sfx = 215;
+    pub const ZOMBIE_FUNGUS_A_EXPLODE: Sfx = 216;
+    pub const MOSSMAN_ROLL_ATTACK: Sfx = 217;
+    pub const GRASS_HOPPER_JUMP: Sfx = 218;
+    pub const SWORD_1: Sfx = 219;
+    pub const SWORD_5: Sfx = 220;
+    pub const MOSS_KNIGHT_SWORD: Sfx = 221;
+    pub const MOSS_KNIGHT_RUSTLE: Sfx = 222;
+    pub const MOSS_KNIGHT_SPIT: Sfx = 223;
+    pub const MOSS_KNIGHT_ATTACK_01: Sfx = 224;
+    pub const MOSS_KNIGHT_ATTACK_04: Sfx = 225;
+    pub const MOSS_KNIGHT_ATTACK_02: Sfx = 226;
+    pub const MOSS_KNIGHT_ATTACK_03: Sfx = 227;
+    pub const MOSS_KNIGHT_JUMP: Sfx = 228;
+    pub const MOSS_KNIGHT_LAND: Sfx = 229;
+    pub const MOSS_KNIGHT_ATTACK_05: Sfx = 230;
+    pub const MOSS_KNIGHT_ATTACK_06: Sfx = 231;
+    pub const MIMIC_SPIDER_LAND: Sfx = 232;
+    pub fn resident(_event: Sfx) -> bool {
         false
     }
-    pub fn loop_offer(_event: u8, _level: i32, _scale: u32) {}
-    pub fn loop_near(_event: u8, _at: [i32; 2], _volume: i32, _scale: u32) {}
+    pub fn loop_offer(_event: Sfx, _level: i32, _scale: u32) {}
+    pub fn loop_near(_event: Sfx, _at: [i32; 2], _volume: i32, _scale: u32) {}
     pub fn fight_begin() {}
     pub fn fight_end() {}
-    pub fn play_at(_event: u8, _at: [i32; 2]) {}
-    pub fn play_at_pitch(_event: u8, _at: [i32; 2], _low: u32, _high: u32) {}
-    pub fn play_any_at(_table: &[u8], _at: [i32; 2]) {}
-    pub fn loop_stop(_event: u8) {}
+    pub fn play_at(_event: Sfx, _at: [i32; 2]) {}
+    pub fn play_at_pitch(_event: Sfx, _at: [i32; 2], _low: u32, _high: u32) {}
+    pub fn play_any_at(_table: &[Sfx], _at: [i32; 2]) {}
+    pub fn loop_stop(_event: Sfx) {}
     pub fn corpse_smash(_at: [i32; 2]) {}
     pub fn nail_reject(_at: [i32; 2]) {}
     pub fn tink() {}
-    pub fn play(event: u8) {
+    pub fn play(event: Sfx) {
         if event != ASPID_SPIT {
             crate::boss_effects::record("scene voice");
         }
     }
-    pub fn play_shared(_event: u8) {
+    // The False Knight's head-hit and attack cries (one clip of a table, no rolloff): silent here, as before
+    // they played.
+    pub fn false_knight_head_hit() {}
+    pub fn false_knight_attack() {}
+    pub fn play_shared(_event: Sfx) {
         crate::boss_effects::record("scene clip, shared voice");
     }
 }
