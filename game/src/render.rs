@@ -55,6 +55,13 @@ macro_rules! dev_high {
         #[cfg_attr(not(feature = "dev-ram-8m"), inline(always))]
         fn $get() -> &'static mut $ty {
             // SAFETY: single-threaded guest; in a dev build the linker gives the symbol its own range.
+            // In a dev build the symbol is absolute (host/dev_ram.py), which a code module may not relocate
+            // against (overlay_pack "undeclared cold dependency"). inline(never) alone does not keep the
+            // address here: LLVM folds the constant return value into the caller (it did into lift's
+            // draw_here), so the dev build hides the pointer from the optimiser.
+            #[cfg(feature = "dev-ram-8m")]
+            return unsafe { &mut *core::hint::black_box(&raw mut $name) };
+            #[cfg(not(feature = "dev-ram-8m"))]
             unsafe { &mut *(&raw mut $name) }
         }
     };
