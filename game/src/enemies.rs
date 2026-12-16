@@ -1175,7 +1175,9 @@ impl AcidFlyerRuntime {
     }
     #[inline(never)] // keeps the approved guarded module call in this caller (host/module_edges.json)
     fn die(&mut self) {
-        if let Some(t) = self.tree() {
+        // The tree's code is the `mosquito` module's: guarded like fsm_blocked_down, or a death in a room that
+        // lost the module would jump into the pool.
+        if let Some(t) = self.tree().filter(|_| crate::modules::require(crate::modules::MOSQUITO)) {
             t.die();
         }
         self.controller.die();
@@ -1230,7 +1232,9 @@ impl MosquitoRuntime {
     }
     #[inline(never)] // keeps the approved guarded module call in this caller (host/module_edges.json)
     fn die(&mut self) {
-        if let Some(t) = self.tree() {
+        // The tree's code is the `mosquito` module's: guarded like fsm_blocked_down, or a death in a room that
+        // lost the module would jump into the pool.
+        if let Some(t) = self.tree().filter(|_| crate::modules::require(crate::modules::MOSQUITO)) {
             t.die();
         }
         self.controller.die();
