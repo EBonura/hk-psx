@@ -524,6 +524,11 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
     let mut runtime = fs::read(publication.join("runtime.exe"))?;
     let load = read_word(&runtime, 24)?;
     let symbols = elf.symbols()?;
+    // A room loan guest (modules.rs `HK_ROOM_LOANS`) places its carried packs by a per-room plan, not in one flat pool
+    // sum. For it, and only it, the two flat sums below are reported and the loan proof on this exact image decides
+    // (`loan_proof`, approved by the owner on 2026-12-16): the symbol alone never publishes. Every other guest keeps both
+    // flat refusals. The room-alone limit, the 64 KiB windows, the room packing and all other checks stay for every guest.
+    let loans = symbols.iter().any(|s| s.name == "HK_ROOM_LOANS");
     let mut chunks = Vec::new();
     for (index, chunk) in config["chunks"]
         .as_array()
@@ -848,7 +853,13 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
         );
         guarantee = json!({"owned_bytes":owned_bytes,"worst_room":room,"worst_total":total,"pool_needed":total + 0x1000});
         if total > limit {
-            if crate::disc::dev_ram() {
+            if loans {
+                eprintln!(
+                    "pool guarantee: room loan guest: flat sum over by {} B (room {room}: {own} + carried {beside} + owned \
+                     {owned_bytes} = {total} of {limit}); publication needs the loan proof",
+                    total - limit
+                );
+            } else if crate::disc::dev_ram() {
                 eprintln!("pool guarantee: DEV 8 MiB BUILD: over by {} B (refused in a shipping build)", total - limit);
             } else {
                 return Err(format!(
@@ -905,7 +916,13 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
         if total > limit {
             // A dev 8 MiB build (host/dev_ram.py) exists to run features before they fit: the overrun is reported
             // for the RAM ledger, not refused. A shipping build still refuses it.
-            if crate::disc::dev_ram() {
+            if loans {
+                eprintln!(
+                    "pool fit: room loan guest: whole room plus carried package over the fixed pool by {} B ({total} of \
+                     {limit}); publication needs the loan proof",
+                    total - limit
+                );
+            } else if crate::disc::dev_ram() {
                 eprintln!(
                     "pool fit: DEV 8 MiB BUILD: whole room plus carried package over the fixed pool by {} B \
                      (refused in a shipping build)",
@@ -916,7 +933,7 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
             }
         }
     }
-    if symbols.iter().any(|s| s.name == "HK_ROOM_LOANS") {
+    if loans {
         // Prove the image as it will be written (HK_FX_FIT, HK_FX_PACK_SECTORS and the chunk tables patched in
         // above), then write exactly those bytes and check the written file against the proved hash.
         let proved = loan_proof(&tool_dir()?, elf_path, config_path, &runtime, output)?;
