@@ -110,27 +110,12 @@ pub(crate) fn pack_start(config: &Value, code: usize) -> Result<usize> {
     Ok(first)
 }
 
-/// The after-entry code modules (host/code_modules.py `AFTER_ENTRY`): rooms name them, their own chunk carries
-/// them, and no room's code chunk does. A transport without the field has none.
-fn after_entry(config: &Value, code: usize) -> Result<BTreeSet<usize>> {
-    let ids = match &config["after_entry"] {
-        Value::Null => return Ok(BTreeSet::new()),
-        v => list(v)?.iter().map(number).collect::<Result<BTreeSet<_>>>()?,
-    };
-    if ids.iter().any(|&m| m >= code) {
-        return Err("an after-entry module is not code".into());
-    }
-    Ok(ids)
-}
-
 /// The chunk list the transport must hold, derived from its rooms rather than read from the list: one
-/// code chunk per room with gate code (its code less the after-entry modules), one art chunk per room with
-/// room art, one chunk per carried pack, exactly one chunk of its own for each after-entry module, and
+/// code chunk per room with code, one art chunk per room with room art, one chunk per carried pack, and
 /// exactly one boot or on-demand chunk for each other code module no room carries, except the modules
 /// in `CHUNKLESS`. A missing or extra chunk is refused.
 fn check_chunk_list(config: &Value, code: usize, first: usize) -> Result<()> {
     let names = list(&config["names"])?;
-    let late = after_entry(config, code)?;
     let mut expected = PACKS.len();
     let mut roomless: BTreeSet<usize> = (0..code).collect();
     // The exact (kind, room) set the rooms need: a count alone would pass one
@@ -145,7 +130,7 @@ fn check_chunk_list(config: &Value, code: usize, first: usize) -> Result<()> {
     for (scene, room) in scenes.iter().zip(rooms) {
         let i = number(scene)?;
         let ids = list(room)?.iter().map(number).collect::<Result<Vec<_>>>()?;
-        if ids.iter().any(|&m| m < code && !late.contains(&m)) {
+        if ids.iter().any(|&m| m < code) {
             wanted.insert(("code", i));
         }
         if ids.iter().any(|&m| (code..first).contains(&m)) {
@@ -177,17 +162,11 @@ fn check_chunk_list(config: &Value, code: usize, first: usize) -> Result<()> {
             let ids = list(&chunk["modules"])?;
             if let [id] = ids {
                 let id = number(id)?;
-                if id < code && (!(roomless.contains(&id) || late.contains(&id)) || !alone.insert(id)) {
+                if id < code && (!roomless.contains(&id) || !alone.insert(id)) {
                     return Err(format!("code module {id} has a second chunk").into());
                 }
             }
         }
-    }
-    if let Some(id) = late.difference(&alone).next() {
-        return Err(format!("after-entry module {id} has no chunk of its own").into());
-    }
-    if let Some(id) = late.iter().find(|m| roomless.contains(m)) {
-        return Err(format!("after-entry module {id} is in no room").into());
     }
     for &id in roomless.difference(&alone) {
         let name = names.get(id).and_then(Value::as_str).ok_or("module name")?;
@@ -208,11 +187,9 @@ fn read_chunks(
     rooms: &mut [Room],
     history: &mut loan_history::Inputs,
     code: usize,
-    late: &mut BTreeMap<usize, usize>,
 ) -> Result<([usize; 9], [usize; 3])> {
     let first = pack_start(config, code)?;
     check_chunk_list(config, code, first)?;
-    let late_ids = after_entry(config, code)?;
     let mut packs = [0; 9];
     let mut legacy = [0; 3];
     let mut chunks = BTreeSet::new();
@@ -301,10 +278,6 @@ fn read_chunks(
                         legacy[i] = (bytes + 20).div_ceil(SECTOR);
                     }
                 }
-                // An after-entry module: the pool bytes its own chunk reserves, which is where it runs.
-                "data" if late_ids.contains(&id) && ids.len() == 1 => {
-                    late.insert(id, reserve);
-                }
                 "data" | "boot" if id < code => {}
                 _ => return Err(format!("unexpected package {stem}").into()),
             }
@@ -379,8 +352,7 @@ fn main() -> Result<()> {
     }
     let mut rooms: Vec<Room> = (0..scenes.len()).map(|_| Room::default()).collect();
     let mut history = loan_history::Inputs::new(names.len());
-    let mut late = BTreeMap::new();
-    let (packs, legacy) = read_chunks(&config, Path::new(dir), &mut rooms, &mut history, code, &mut late)?;
+    let (packs, legacy) = read_chunks(&config, Path::new(dir), &mut rooms, &mut history, code)?;
     let mut expected = vec![Vec::new(); scenes.len()];
     let indices = list(&config["room_scenes"])?;
     let sets = list(&config["rooms"])?;
@@ -394,14 +366,6 @@ fn main() -> Result<()> {
         }
         *ids = list(set)?.iter().map(number).collect::<Result<Vec<_>>>()?;
         ids.sort_unstable();
-    }
-    // A room's after-entry modules are in its set but not in its chunks: the gate leaves them to the pool fetch.
-    let after: Vec<Vec<usize>> = expected
-        .iter()
-        .map(|ids| ids.iter().copied().filter(|m| late.contains_key(m)).collect())
-        .collect();
-    for ids in &mut expected {
-        ids.retain(|m| !late.contains_key(m));
     }
     let cap = number(&coverage["arena_bytes"])?;
     let mut rows = format!("banks {} {cap}\n", scenes.len());
@@ -433,19 +397,16 @@ fn main() -> Result<()> {
                 format!("scene {i} catalogue {id} does not match transport or coverage").into(),
             );
         }
-        // The room's budgets count its after-entry code too: once it lands it sits beside the room's packs.
-        let need = room.modules.values().sum::<usize>()
-            + after[i].iter().map(|&m| history.sizes[m]).sum::<usize>();
+        let need = room.modules.values().sum::<usize>();
         let clips = legacy[1].max(legacy[2]);
         let budget = |own, carried| (POOL - 4096).saturating_sub(own + carried * SECTOR) / SECTOR;
         let hornet = room.modules.get(&hornet);
-        let roomless = room.modules.is_empty() && after[i].is_empty();
-        let light = if roomless {
+        let light = if room.modules.is_empty() {
             255
         } else {
             budget(need, clips)
         };
-        let full = if hornet.is_some() || roomless {
+        let full = if hornet.is_some() || room.modules.is_empty() {
             light
         } else {
             budget(need, clips + legacy[0])
@@ -474,13 +435,6 @@ fn main() -> Result<()> {
                 .filter(|&&n| n != 0),
         ) {
             rows.push_str(&format!(" {n}"));
-        }
-        // After the gate code, what the room's after-entry chunks reserve in the pool (loan_layout.rs places it).
-        if !after[i].is_empty() {
-            rows.push_str(" |");
-            for m in &after[i] {
-                rows.push_str(&format!(" {}", late[m] * SECTOR));
-            }
         }
         rows.push('\n');
     }
@@ -593,35 +547,6 @@ mod tests {
         let mut room_code_alone = config;
         room_code_alone["chunks"].as_array_mut().unwrap().push(json!({"kind":"data","scene_index":null,"modules":[1]}));
         assert!(check_chunk_list(&room_code_alone, 3, 4).is_err());
-    }
-
-    #[test]
-    fn after_entry_code_rides_its_own_chunk_only() {
-        // drip (1) is after-entry: room 0's code chunk carries only the shop, room 1 has no code chunk, and drip
-        // has one chunk of its own.
-        let mut config = transport();
-        config["after_entry"] = json!([1]);
-        config["chunks"][0] = json!({"kind":"code","scene_index":0,"modules":[0]});
-        config["chunks"].as_array_mut().unwrap().remove(2);
-        config["chunks"].as_array_mut().unwrap().push(json!({"kind":"data","scene_index":null,"modules":[1]}));
-        assert!(check_chunk_list(&config, 3, 4).is_ok());
-        let mut no_own = config.clone();
-        no_own["chunks"].as_array_mut().unwrap().pop();
-        assert!(check_chunk_list(&no_own, 3, 4).is_err(), "an after-entry module without its own chunk");
-        let mut twice = config.clone();
-        twice["chunks"].as_array_mut().unwrap().push(json!({"kind":"data","scene_index":null,"modules":[1]}));
-        assert!(check_chunk_list(&twice, 3, 4).is_err(), "two chunks of its own");
-        let mut gate_chunk = config.clone();
-        gate_chunk["chunks"].as_array_mut().unwrap().push(json!({"kind":"code","scene_index":1,"modules":[1]}));
-        assert!(check_chunk_list(&gate_chunk, 3, 4).is_err(), "a room code chunk for after-entry code alone");
-        let mut not_code = config.clone();
-        not_code["after_entry"] = json!([3]);
-        assert!(check_chunk_list(&not_code, 3, 4).is_err(), "art is never after-entry code");
-        let mut roomless = config;
-        roomless["rooms"] = json!([[0, 3]]);
-        roomless["room_scenes"] = json!([0]);
-        let err = check_chunk_list(&roomless, 3, 4).expect_err("after-entry code no room names").to_string();
-        assert!(err.contains("is in no room"), "{err}");
     }
 
     #[test]

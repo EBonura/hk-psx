@@ -67,23 +67,12 @@ const fn clip_ticks(clip: usize) -> u16 {
 }
 
 /// The drips' code is the `drip` room module (host/code_modules.py), carried by
-/// the scenes that place a drip. It is an after-entry module (`AFTER_ENTRY`): no
-/// gate waits for it, the pool fetch reads it once the Knight is in the room. The
-/// clock still starts at room entry: until the module lands the resident
-/// wrapper counts the room's ticks (`WAITING`), and the first tick with the
-/// module runs them all, so the drops are drawn from the phase they would have
-/// reached, not restarted. The clock (`NOW`) is resident and restarts on a new
-/// scene, as the source's does.
+/// the scenes that place a drip. Elsewhere there is nothing to tick or draw. The
+/// clock (`NOW`) is resident and restarts on a new scene, as the source's does.
 #[inline(always)]
 fn here() -> bool {
     crate::modules::loaded(crate::modules::DRIP)
 }
-
-/// Ticks the current scene ran before the module was loaded: (scene, ticks).
-static mut WAITING: (usize, u16) = (usize::MAX, 0);
-/// The most ticks the first tick with the module catches up: ten seconds of drops, past any drop's full cycle,
-/// so a module that lands late (a pool fetch that gave up and retried) costs one bounded tick, not a stall.
-const CATCH_UP: u16 = 600;
 
 /// One simulation tick of the current scene's drips; a new scene starts every
 /// drop idle, as a scene load restarts each coroutine.
@@ -92,16 +81,8 @@ pub fn tick(scene: usize) {
     if here() {
         tick_here(scene)
     } else {
-        // A scene without the module yet: the next tick that has it starts every drop over, this scene's ticks
-        // already run.
-        unsafe {
-            (*(&raw mut NOW)).scene = usize::MAX;
-            let w = &mut *(&raw mut WAITING);
-            if w.0 != scene {
-                *w = (scene, 0);
-            }
-            w.1 = (w.1 + 1).min(CATCH_UP);
-        }
+        // A scene without drips: the next one with them starts every drop over.
+        unsafe { (*(&raw mut NOW)).scene = usize::MAX }
     }
 }
 
@@ -109,7 +90,6 @@ pub fn tick(scene: usize) {
 #[cfg_attr(not(test), optimize(size))]
 fn tick_here(scene: usize) {
     let now = unsafe { &mut *(&raw mut NOW) };
-    let mut ticks = 1;
     if now.scene != scene {
         let first = DRIPS.partition_point(|d| (d.0 as usize) < scene);
         let count = DRIPS[first..]
@@ -132,22 +112,7 @@ fn tick_here(scene: usize) {
             let w = idle(&mut now.rng);
             now.drips[i].wait = w;
         }
-        // The ticks this room ran while the module was on its way: run silently (no drop was drawn, so none
-        // was heard), then this tick.
-        let waiting = unsafe { &mut *(&raw mut WAITING) };
-        if waiting.0 == scene {
-            ticks += u32::from(waiting.1);
-        }
-        *waiting = (usize::MAX, 0);
     }
-    for t in 0..ticks {
-        step(now, t + 1 == ticks);
-    }
-}
-
-/// One tick of every drop of `now`; `sound` false for the ticks caught up after the module landed.
-#[inline(always)]
-fn step(now: &mut Scene, sound: bool) {
     for i in 0..now.count {
         let fall = DRIPS[now.first + i].3;
         let d = &mut now.drips[i];
@@ -160,7 +125,7 @@ fn step(now: &mut Scene, sound: bool) {
             if d.phase == IDLE {
                 d.wait = idle(&mut now.rng);
             }
-            if d.phase == IMPACT && sound {
+            if d.phase == IMPACT {
                 // `impactAudioClipTable.PlayOneShot` on the drip's own AudioSource, where it landed.
                 let (_, x, y, fall, _) = DRIPS[now.first + i];
                 crate::scene_sfx::drip([i32::from(x) << 10, (i32::from(y) << 10) - fall_drop(i32::from(fall))]);

@@ -17,9 +17,6 @@ const ABSENT: u8 = 255;
 pub struct Room {
     /// End of cold first-fit placement including signed relocation windows and room art.
     pub cold_end: usize,
-    /// End of the pool once the room's after-entry code (host/code_modules.py `AFTER_ENTRY`) has landed beside the
-    /// cold placement; `cold_end` for a room with none. The carried packs must leave room for both.
-    pub after_end: usize,
     pub scene_used: usize,
     pub coverage_used: usize,
     /// HK_FX_FIT sectors without Shade, with Shade, and after retirement if applicable.
@@ -36,10 +33,9 @@ impl Room {
     }
 
     fn plan_with_coverage(&self, coverage: usize) -> Option<[u8; 11]> {
-        if [self.cold_end, self.after_end, self.scene_used, self.coverage_used]
+        if [self.cold_end, self.scene_used, self.coverage_used]
             .iter()
             .any(|n| n % 4 != 0)
-            || self.after_end < self.cold_end
             || self.scene_used == 0
             || self.coverage_used == 0
             || self.sectors.contains(&0)
@@ -47,7 +43,7 @@ impl Room {
             return None;
         }
         let free = [
-            POOL.checked_sub(self.after_end.div_ceil(SECTOR))?,
+            POOL.checked_sub(self.cold_end.div_ceil(SECTOR))?,
             SCENE.checked_sub(self.scene_used)? / SECTOR,
             coverage.checked_sub(self.coverage_used)? / SECTOR,
         ];
@@ -149,29 +145,6 @@ fn place(
 /// Replay the guest's empty-pool install. Code and art are placed largest
 /// first, code wins ties and only code obeys the signed low-half window.
 fn cold_end(base: u32, code: &[usize], art: usize) -> Option<usize> {
-    let placed = cold_layout(base, code, art)?;
-    Some(placed.last().map_or(0, |&(_, end)| end))
-}
-
-/// The two transitions of a room's pool: the gate's cold install (`cold_layout`), then each after-entry module
-/// in id order at the lowest place beside it that one 64 KiB window holds (the pool fetch's `allocate_in`,
-/// fenced, and its in-place install). Returns (cold end, end after entry); None when one does not fit at all.
-fn room_ends(base: u32, code: &[usize], art: usize, after: &[usize]) -> Option<(usize, usize)> {
-    let mut placed = cold_layout(base, code, art)?;
-    let cold = placed.last().map_or(0, |&(_, end)| end);
-    if after.len() > 4 || after.iter().any(|&n| n == 0 || n > 65536 || n % SECTOR != 0) {
-        return None;
-    }
-    for &bytes in after {
-        let span = first_fit(&placed, base, bytes, true)?;
-        placed.push(span);
-        placed.sort_unstable();
-    }
-    let end = placed.iter().map(|&(_, end)| end).max().unwrap_or(0);
-    Some((cold, end.max(cold)))
-}
-
-fn cold_layout(base: u32, code: &[usize], art: usize) -> Option<Vec<(usize, usize)>> {
     if code.len() > 37
         || code.iter().any(|&n| n == 0 || n > 65536 || n % 4 != 0)
         || art % SECTOR != 0
@@ -186,40 +159,34 @@ fn cold_layout(base: u32, code: &[usize], art: usize) -> Option<Vec<(usize, usiz
     images.sort_unstable_by(|a, b| b.cmp(a));
     let mut placed = Vec::new();
     for (bytes, fenced) in images {
-        let span = first_fit(&placed, base, bytes, fenced)?;
-        placed.push(span);
+        let mut at = 0;
+        let mut gaps = placed
+            .iter()
+            .copied()
+            .chain([(POOL * SECTOR, POOL * SECTOR)]);
+        let (start, end) = gaps.find_map(|(first, end)| {
+            if fenced {
+                let left = 65536 - ((base as usize + at + 32768) & 65535);
+                if bytes > left {
+                    at += left;
+                }
+            }
+            if at + bytes <= first {
+                Some((at, at + bytes))
+            } else {
+                at = end;
+                None
+            }
+        })?;
+        placed.push((start, end));
         placed.sort_unstable();
     }
-    Some(placed)
-}
-
-/// The lowest place for `bytes` beside the sorted spans `placed`, inside one signed-low-half window if `fenced`.
-fn first_fit(placed: &[(usize, usize)], base: u32, bytes: usize, fenced: bool) -> Option<(usize, usize)> {
-    let mut at = 0;
-    let mut gaps = placed
-        .iter()
-        .copied()
-        .chain([(POOL * SECTOR, POOL * SECTOR)]);
-    gaps.find_map(|(first, end)| {
-        if fenced {
-            let left = 65536 - ((base as usize + at + 32768) & 65535);
-            if bytes > left {
-                at += left;
-            }
-        }
-        if at + bytes <= first {
-            Some((at, at + bytes))
-        } else {
-            at = end;
-            None
-        }
-    })
+    Some(placed.last().map_or(0, |&(_, end)| end))
 }
 
 /// One whitespace-separated decimal record per scene in manifest order.
 /// Pool base, scene used, coverage used, art reserve (bytes), light, full,
-/// retired (- if inapplicable), nine pack sectors, then each code image size, then optionally `|` and the pool
-/// bytes each after-entry module's own chunk reserves.
+/// retired (- if inapplicable), nine pack sectors, then each code image size.
 /// Collect all rows before printing so failure cannot emit a partial table.
 fn parse_room(line: &str) -> Option<Room> {
     let mut fields = line.split_whitespace();
@@ -236,21 +203,12 @@ fn parse_room(line: &str) -> Option<Room> {
     for n in &mut sectors {
         *n = fields.next()?.parse().ok()?;
     }
-    let rest: Vec<&str> = fields.collect();
-    let (code, after) = match rest.iter().position(|&f| f == "|") {
-        Some(k) if k + 1 < rest.len() => (&rest[..k], &rest[k + 1..]),
-        Some(_) => return None,
-        None => (&rest[..], &[][..]),
-    };
-    let code = code.iter().map(|f| f.parse()).collect::<Result<Vec<_>, _>>().ok()?;
-    let after = after.iter().map(|f| f.parse()).collect::<Result<Vec<_>, _>>().ok()?;
+    let code = fields.map(str::parse).collect::<Result<Vec<_>, _>>().ok()?;
     if base % 4 != 0 || base.checked_add((POOL * SECTOR) as u32).is_none() {
         return None;
     }
-    let (cold_end, after_end) = room_ends(base, &code, art, &after)?;
     Some(Room {
-        cold_end,
-        after_end,
+        cold_end: cold_end(base, &code, art)?,
         scene_used,
         coverage_used,
         budgets,
@@ -356,7 +314,6 @@ mod tests {
     fn exact_fit_and_a_word_over() {
         let mut room = Room {
             cold_end: 51 * SECTOR,
-            after_end: 51 * SECTOR,
             scene_used: SCENE - 48 * SECTOR,
             coverage_used: COVERAGE - 13 * SECTOR,
             budgets: [3, 3],
@@ -365,58 +322,6 @@ mod tests {
         };
         assert!(room.plan().is_some());
         room.cold_end += 4;
-        room.after_end += 4;
         assert!(room.plan().is_none());
-    }
-
-    #[test]
-    fn after_entry_code_waits_for_the_gate_and_then_needs_its_place() {
-        let base = 0x801d6f00u32;
-        // The gate: the after-entry module is not in the cold install, so the gate's layout is the same as a room
-        // without it.
-        let (cold, after) = room_ends(base, &[6236, 55052, 15472], 16384, &[4096]).expect("fits");
-        assert_eq!(cold, cold_end(base, &[6236, 55052, 15472], 16384).unwrap());
-        // After entry: it lands at the lowest place one window holds, beside the cold placement. Here the
-        // windows leave a hole below the cold end that holds it, so the pool's end does not move.
-        assert_eq!(after, cold);
-        let (_, after) = room_ends(base, &[6236, 55052, 15472], 16384, &[4096, 8192]).expect("fits");
-        assert_eq!(after, cold + 8192, "the second one finds no hole and goes past the cold end");
-        // The packs leave room for it: a room with an exact fit before it no longer fits with it.
-        let line = format!("{base} 236004 17076 16384 3 3 30 15 3 3 12 6 11 6 4 7 6236 55052 15472");
-        let with = format!("{line} | 4096");
-        let a = plan_line(&line).expect("room without after-entry code");
-        let b = plan_line(&with).expect("room with after-entry code");
-        assert_eq!(a[9] as usize - b[9] as usize, 0, "the pool's free sectors hold it");
-        let full = Room {
-            cold_end: 51 * SECTOR,
-            after_end: 51 * SECTOR + 4,
-            scene_used: SCENE - 48 * SECTOR,
-            coverage_used: COVERAGE - 13 * SECTOR,
-            budgets: [3, 3],
-            retired: Some(30),
-            sectors: [15, 3, 3, 12, 6, 11, 6, 4, 7],
-        };
-        assert!(full.plan().is_none(), "after-entry code past the packs' place is refused");
-    }
-
-    #[test]
-    fn after_entry_code_takes_a_hole_the_gate_left() {
-        // A window boundary leaves a hole below the cold end: the after-entry module fills it, as `gap_in` would.
-        // The signed low half's window starts 0x1000 bytes into the pool.
-        let base = 0x80400000u32 - 0x9000;
-        let placed = cold_layout(base, &[0xf000], 0).unwrap();
-        let (cold, after) = room_ends(base, &[0xf000], 0, &[2048]).unwrap();
-        assert_eq!(placed, vec![(0x1000, 0x10000)], "the image skips to the next window");
-        assert_eq!((cold, after), (0x10000, 0x10000), "the module sits in the hole below it");
-    }
-
-    #[test]
-    fn after_entry_rows_parse_strictly() {
-        let base = 0x801d6f00u32;
-        let line = format!("{base} 236004 17076 16384 3 3 30 15 3 3 12 6 11 6 4 7 6236 55052 15472");
-        assert!(parse_room(&format!("{line} |")).is_none(), "a bar with nothing after it");
-        assert!(parse_room(&format!("{line} | 100")).is_none(), "not whole sectors");
-        assert!(parse_room(&format!("{line} | 4096 | 2048")).is_none());
-        assert_eq!(parse_room(&format!("{line} | 4096")).unwrap().cold_end, parse_room(&line).unwrap().cold_end);
     }
 }

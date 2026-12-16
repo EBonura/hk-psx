@@ -391,11 +391,6 @@ RETIRE_AFTER_BOSS = ('hornet',) if HORNET else ()
 # packages, in the disc's last group: no room carries one and the pool-fit guarantee leaves them out (they take the place of
 # whatever is not the current room's code). The guest finds the chunk through MODULE_CHUNK, like the title's.
 ON_DEMAND = tuple(m for m in ('dev_reset',) if m not in ALWAYS_RESIDENT)
-# Room code that is purely cosmetic and that no gate waits for (game/src/modules.rs `AFTER_ENTRY`): the rooms still name it
-# (ROOM_MODULES), but their code chunks do not carry it. Each has a chunk of its own, filed with ON_DEMAND's, which the pool
-# fetch reads once the Knight is in the room; the drips' wrapper keeps their clock from room entry meanwhile. The loan proof
-# places it after the room's gate code (host/hk-build/loan_layout.rs), beside the carried packs.
-AFTER_ENTRY = tuple(m for m in ('drip',) if m not in ALWAYS_RESIDENT)
 # Code modules the boot reads and installs itself, each in a chunk of its own at the head of the disc's
 # boot group (just before the title art, so the read costs no seek): not carried by any room.
 BOOT_MODULES = tuple(m for m in ('title',) if m not in ALWAYS_RESIDENT)
@@ -704,14 +699,13 @@ def package_chunks(table):
     room's group), then every art chunk (ending it, after the scene data, so
     it never displaces data; read into the pool on its own, never by a gate),
     then the boot's own code (BOOT_MODULES), then the carried data packages,
-    then the code read on demand (ON_DEMAND) and after entry (AFTER_ENTRY), filed with the carried packages
+    then the code read on demand (ON_DEMAND), filed with the carried packages
     as 'data' chunks (the disc's last group; the pool fetch reads either).
     Each is (kind, manifest scene, sorted module ids)."""
-    late = {all_names().index(n) for n in AFTER_ENTRY}
-    code = [('code', s, [k for k in m if k < len(MODULES) and k not in late]) for s, m in sorted(table.items())]
+    code = [('code', s, [k for k in m if k < len(MODULES)]) for s, m in sorted(table.items())]
     art = [('art', s, [k for k in m if k >= len(MODULES)]) for s, m in sorted(table.items())]
     boot = [('boot', None, [all_names().index(n)]) for n in BOOT_MODULES]
-    carried = [('data', None, [all_names().index(n)]) for n in (*CARRIED, *ON_DEMAND, *AFTER_ENTRY)]
+    carried = [('data', None, [all_names().index(n)]) for n in (*CARRIED, *ON_DEMAND)]
     return [c for c in code if c[2]] + [c for c in art if c[2]] + boot + carried
 
 
@@ -814,8 +808,6 @@ def manifest_rust(packed, table):
               '/// The ids from 32 up, for the rooms that name any: scene << 24 | the bits of ids 32 to 55.',
               f'pub const SCENE_MODULES_HI:[u32;{len(his)}]=[{",".join(map(str, his))}];',
               f'pub const CODE_MASK:psx_math::Mask64={_mask_bits((1 << len(MODULES)) - 1)};',
-              '/// Room code no gate waits for, read into the pool after entry (host/code_modules.py AFTER_ENTRY).',
-              f'pub const AFTER_ENTRY:psx_math::Mask64={_mask(AFTER_ENTRY)};',
               '/// Modules linked resident for this build (HK_RESIDENT_MODULES).',
               f'pub const ALWAYS:psx_math::Mask64={_mask_bits(sum(1 << k for k, n in enumerate(MODULES) if n in ALWAYS_RESIDENT))};',
               '/// The code chunk heading each manifest scene\'s disc group, or u8::MAX.',
