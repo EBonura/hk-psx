@@ -1,0 +1,39 @@
+name walk-earned-blue-bench
+title Lifeblood from the cocoon to the Dirtmouth bench, no cheats
+max_ticks 20000
+card cocoon-open.mcd
+include title-continue.walk
+check start HK_REGION_ID == 44 ; HK_LIFEBLOOD_OPENED == 0 ; HK_CHEATS == 0 ; HK_BLUE_HEALTH == 0
+hold cross for 18
+press up+square for 4
+wait 4
+check cap-flung HK_PARTICLES_SPAWNED > 49
+check cocoon-audio expr u32(HK_WORLD_SFX + 16) == 1
+check sound-control expr u32(HK_WORLD_SFX) == 0 ; expr u32(HK_SFX_EVENT_COUNTS + 20) == 0
+wait 160
+at 57.15 58.39
+walk 61.5 tol 0.15
+press square for 4
+wait 2
+wait 34
+wait 40
+check both-struck-one-swing HK_LIFEBLOOD_STRUCK == 2 ; HK_LIFEBLOOD_GRANTED == 2 ; HK_BLUE_HEALTH == 2
+check two-layers-per-bug expr u32(HK_WORLD_SFX) == 2 ; expr u32(HK_SFX_EVENT_COUNTS + 20) == 2
+# CameraShake To Kill Shake only enters for Priority < 6. The second kill in this tick cannot start another shake.
+check same-tick-shake HK_CAMERA_SHAKES == 2 ; HK_CAMERA_SHAKES_REFUSED >= 1
+wait 60
+walk 63.2
+hold right+cross for 10
+hold right for 19
+wait until HK_WALK_READY == 1 timeout 160
+walk 69.88
+include kings-upper.walk
+walk 28.6                                      # off the ledge and down to the street (a hard landing)
+wait until y le 11.45 timeout 600
+wait 90                                        # the landing's lock
+walk 132.3
+check at-bench HK_BLUE_HEALTH ge 1 ; HK_BENCH_RESTS == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+press up
+wait until HK_BENCH_RESTS ge 1 timeout 600
+wait 120
+check seated HK_BLUE_HEALTH == 0 ; HK_BENCH_RESTS == 1 ; HK_SAVE_WRITES == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
