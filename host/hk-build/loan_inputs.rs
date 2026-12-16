@@ -19,6 +19,11 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const SECTOR: usize = 2048;
 const POOL: usize = 54 * SECTOR;
+/// Code modules a retail transport may ship nowhere: in no room and in no chunk, so never installed. Only
+/// fsm3_steer: its ops (shared/hk-sim fsm3_steer.rs `TRANSFORM`, `AI`) are used by no retail room's trees, and
+/// host/code_modules.py puts it in neither BOOT_MODULES nor ON_DEMAND. The title (boot) and dev_reset (on demand)
+/// have no room either and must have their chunk.
+const CHUNKLESS: &[&str] = &["fsm3_steer"];
 const PACKS: [&str; 9] = [
     "art_shade",
     "art_death",
@@ -107,9 +112,10 @@ pub(crate) fn pack_start(config: &Value, code: usize) -> Result<usize> {
 
 /// The chunk list the transport must hold, derived from its rooms rather than read from the list: one
 /// code chunk per room with code, one art chunk per room with room art, one chunk per carried pack, and
-/// at most one boot or on-demand chunk for a code module no room carries (one no room carries and no
-/// chunk ships is never installed: fsm3_steer in a retail build). A missing or extra chunk is refused.
+/// exactly one boot or on-demand chunk for each other code module no room carries, except the modules
+/// in `CHUNKLESS`. A missing or extra chunk is refused.
 fn check_chunk_list(config: &Value, code: usize, first: usize) -> Result<()> {
+    let names = list(&config["names"])?;
     let mut expected = PACKS.len();
     let mut roomless: BTreeSet<usize> = (0..code).collect();
     for room in list(&config["rooms"])? {
@@ -131,6 +137,12 @@ fn check_chunk_list(config: &Value, code: usize, first: usize) -> Result<()> {
                     return Err(format!("code module {id} has a second chunk").into());
                 }
             }
+        }
+    }
+    for &id in roomless.difference(&alone) {
+        let name = names.get(id).and_then(Value::as_str).ok_or("module name")?;
+        if !CHUNKLESS.contains(&name) {
+            return Err(format!("code module {name} is in no room and has no boot or on-demand chunk").into());
         }
     }
     expected += alone.len();
@@ -476,7 +488,15 @@ mod tests {
         assert!(check_chunk_list(&extra_room_chunk, 3, 4).is_err());
         let mut no_title = config.clone();
         no_title["chunks"].as_array_mut().unwrap().remove(3);
-        assert!(check_chunk_list(&no_title, 3, 4).is_ok(), "a module no room or chunk carries ships nowhere");
+        assert!(check_chunk_list(&no_title, 3, 4).is_err(), "a dropped title chunk");
+        let mut steer = config.clone();
+        steer["names"][2] = json!("fsm3_steer");
+        steer["chunks"].as_array_mut().unwrap().remove(3);
+        assert!(check_chunk_list(&steer, 3, 4).is_ok(), "fsm3_steer ships nowhere in retail");
+        let mut no_dev_reset = config.clone();
+        no_dev_reset["names"][2] = json!("dev_reset");
+        no_dev_reset["chunks"].as_array_mut().unwrap().remove(3);
+        assert!(check_chunk_list(&no_dev_reset, 3, 4).is_err(), "a dropped dev_reset chunk");
         let mut no_pack = config.clone();
         no_pack["chunks"].as_array_mut().unwrap().pop();
         assert!(check_chunk_list(&no_pack, 3, 4).is_err());
