@@ -320,6 +320,14 @@ MODULES['great_door'] = ('*6hk_psx10great_door10apply_here*', '*6hk_psx10great_d
 MODULES['lift'] = tuple(f'*6hk_psx4lift{len(f)}{f}*' for f in ('enter_scene_here', 'step_here', 'edges_here', 'apply_here',
                                                                  'hide_here', 'draw_here', 'publish', 'rows', 'y_of', 'overlap'))
 MODULES['drip'] = ('*6hk_psx4drip9tick_here*', '*6hk_psx4drip12prepare_here*', '*6hk_psx4dripNt*5Draws9draw_here*')
+# The NPCs' conversations (data/npc_lines.rs, host/npc_dialogue.py TEXT_MODULES): text and tables as named statics in
+# a Rust module per room module, and the one function that hands the table out. Dirtmouth carries `npc_town`, every
+# other room with a cooked NPC `npc_rooms`; dialogue.rs reads them behind the loaded() guard.
+MODULES['npc_town'] = ('*6hk_psx8dialogue8npc_town*', '*6hk_psx8dialogue13npc_town_here*')
+MODULES['npc_rooms'] = ('*6hk_psx8dialogue9npc_rooms*', '*6hk_psx8dialogue14npc_rooms_here*',
+                        # The Hunter's tick and panel (game/src/hunter.rs), in his room, which carries the module too.
+                        '*6hk_psx6hunter4live9tick_here*', '*6hk_psx6hunter4live12prepare_here*', '*6hk_psx6hunter4live6appear*',
+                        '*6hk_psx6hunter*Convo4step*', '*6hk_psx6hunter6choice*')
 # Room logic modules by the room that runs them: (data file, constant) holding
 # the room's scene id, or a list of them for a module more than one room runs.
 ROOM_MODULES = {'shop': [('shop.rs', r'Counter\{scene:(\d+),'), ('sly.rs', 'SLY_SCENE')], 'shaman': ('shaman.rs', 'SHAMAN_SCENE'),
@@ -339,7 +347,10 @@ ROOM_MODULES = {'shop': [('shop.rs', r'Counter\{scene:(\d+),'), ('sly.rs', 'SLY_
                 # Knight's floor is in one of them (tests/test_code_modules.py checks every view the gate tables name).
                 'battle_gates': ('battle_gates.rs', r'\((\d+),0b[01]+\)'),
                 # Every Elder Baldur's scene: one `(scene,source)` row of `SOURCES` each (host/blocker_terrain.py).
-                'blocker_roller': ('blocker_terrain.rs', r'\((\d+),\d+\),')}
+                'blocker_roller': ('blocker_terrain.rs', r'\((\d+),\d+\),'),
+                # Every scene with a cooked NPC conversation, by the module its table is in (host/npc_dialogue.py).
+                'npc_town': ('npc_lines.rs', r'// npc_town scene (\d+)'),
+                'npc_rooms': [('npc_lines.rs', r'// npc_rooms scene (\d+)'), ('journal.rs', 'HUNTER_SCENE')]}
 if HORNET:
     ROOM_MODULES['hornet'] = ('hornet_art.rs', 'HORNET_ART_SCENE')
     ROOM_MODULES['hornet_art'] = ('hornet_art.rs', 'HORNET_ART_SCENE')

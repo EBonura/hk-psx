@@ -162,6 +162,11 @@ fn hblanks() -> u16 {
 pub fn loaded(m: usize) -> bool {
     resident().test(m) || ALWAYS.test(m)
 }
+/// Module `m` is resident and the resident room names it: a table two rooms carry in different modules is read from the
+/// current room's, not from a neighbour's module that a prefetch or the last room left in the pool.
+pub fn here(m: usize) -> bool {
+    loaded(m) && pinned().test(m)
+}
 /// The code for actors of module `m` may run now.
 pub fn require(m: usize) -> bool {
     if loaded(m) {

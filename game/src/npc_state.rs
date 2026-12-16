@@ -27,6 +27,9 @@ pub struct NpcLines {
     pub slot: u8,
     /// Its Conversation Control's `Hero Look` plays the hero's LookUp (1) or LookDown (-1) while a box is up; 0 none.
     pub look: i8,
+    /// Where the Knight stands to talk (`Approach::start`): the FSM owner's x and `Move To Offset` (Q16), and the side
+    /// he must stand on (-1 left, 1 right, 0 either).
+    pub approach: (i32, i32, i8),
     pub conversations: &'static [NpcConversation],
     /// `Conversation Control`'s choice as the cook resolved it, in priority
     /// order: the first row whose tests hold is the conversation CONVO START
@@ -321,16 +324,22 @@ impl Convo {
         facing: i32,
         position: impl FnOnce(usize) -> (i32, i32, i8),
     ) -> Event {
+        let mut event = Event::default();
         if scene != self.scene {
             self.scene = scene;
             self.latches = 0;
+            // Another room's table (its room module's) has other ids: what was open or walking there ends here.
+            if self.open() {
+                event.closed = self.active.is_some();
+                self.cancel();
+                return event;
+            }
         }
         let pressed = bits & !self.previous;
         self.previous = bits;
         if bits & ACTIONS == 0 {
             self.release = false;
         }
-        let mut event = Event::default();
         if let Some(id) = self.active {
             let conversation = &lines[id].conversations[self.entry];
             let pages = conversation.pages.len();
@@ -466,6 +475,7 @@ mod tests {
             marker: [0, 0],
             slot: 0,
             look: 0,
+            approach: (0, 0, 0),
             conversations: &[
                 NpcConversation {
                     pages: &[&["intro a"], &["intro b"]],
@@ -489,6 +499,7 @@ mod tests {
             marker: [0, 0],
             slot: 1,
             look: 0,
+            approach: (0, 0, 0),
             conversations: &[
                 NpcConversation {
                     pages: &[&["sing"], &["meet a"], &["meet b"]],
@@ -786,6 +797,7 @@ mod tests {
         marker: [0, 0],
         slot: 0,
         look: 0,
+        approach: (0, 0, 0),
         conversations: &[
             NpcConversation { pages: &[&["intro"], &["main"]], advance_page: 2, voices: &[], talk_pages: 255, shop: false },
             NpcConversation { pages: &[&["history"]], advance_page: 1, voices: &[], talk_pages: 255, shop: false },
@@ -901,6 +913,7 @@ mod tests {
         marker: [0, 0],
         slot: 0,
         look: 0,
+        approach: (0, 0, 0),
         conversations: &[
             NpcConversation { pages: &[&["meet a"], &["meet b"]], advance_page: 0, voices: &[(0, &[1])], talk_pages: 255, shop: true },
             NpcConversation { pages: &[&["greet"]], advance_page: 0, voices: &[(0, &[2])], talk_pages: 255, shop: false },

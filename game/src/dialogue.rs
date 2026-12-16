@@ -31,7 +31,38 @@ const fn field(name: &str) -> u16 {
     assert!(field < crate::player_data::COUNT, "a cooked NPC choice names a field player_data lacks");
     field as u16
 }
+/// A line of a room module's cooked text (data/npc_lines.rs `T`): `len` bytes from `at`, ASCII the cook checked.
+const fn t(text: &'static [u8], at: usize, len: usize) -> &'static str {
+    let (_, rest) = text.split_at(at);
+    let (line, _) = rest.split_at(len);
+    // SAFETY: host/npc_dialogue.py writes printable ASCII only, and cuts lines on its own offsets.
+    unsafe { core::str::from_utf8_unchecked(line) }
+}
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/npc_lines.rs"));
+/// Each module's table, from inside the module (host/code_modules.py MODULES `npc_town`, `npc_rooms`). Only module
+/// code may hold a module's address (the publisher refuses a resident one), so the address goes through `black_box`:
+/// a function that returns a constant is otherwise folded into its caller, which would then hold it.
+#[inline(never)]
+fn npc_town_here() -> &'static [NpcLines] {
+    core::hint::black_box(&npc_town::LINES)
+}
+#[inline(never)]
+fn npc_rooms_here() -> &'static [NpcLines] {
+    core::hint::black_box(&npc_rooms::LINES)
+}
+/// The talkable NPCs of the room the Knight is in: the table of the conversation module it carries, else the few
+/// resident ones (a room whose pool has no room for the shared module). Never inlined: a caller in another module
+/// (the shop's counter, `met_at_counter`) would otherwise call into these modules from its own.
+#[inline(never)]
+fn npc_lines() -> &'static [NpcLines] {
+    if crate::modules::here(crate::modules::NPC_TOWN) {
+        npc_town_here()
+    } else if crate::modules::here(crate::modules::NPC_ROOMS) {
+        npc_rooms_here()
+    } else {
+        &npc_resident::LINES
+    }
+}
 /// What a choice row reads and writes outside the conversation state: the one PlayerData store,
 /// the spell levels and the areas the title cards have marked seen.
 struct World;
@@ -98,8 +129,20 @@ const fn longest_chain(lines: &[NpcLines]) -> usize {
 // A cursor is CURSOR_BITS wide and the word holds MAX_SLOTS of them, so a table
 // past either bound would wrap one NPC's progress into the next one's. The cook
 // refuses first; this is what stops a stale generated table from linking.
-const _: () = assert!(NPC_LINES.len() <= npc_state::MAX_SLOTS);
-const _: () = assert!(longest_chain(NPC_LINES) <= npc_state::MAX_CONVERSATIONS);
+const fn slots_fit(lines: &[NpcLines]) -> bool {
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].slot as usize >= npc_state::MAX_SLOTS {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+const _: () = assert!(slots_fit(&npc_town::LINES) && slots_fit(&npc_rooms::LINES) && slots_fit(&npc_resident::LINES));
+const _: () = assert!(longest_chain(&npc_town::LINES) <= npc_state::MAX_CONVERSATIONS);
+const _: () = assert!(longest_chain(&npc_rooms::LINES) <= npc_state::MAX_CONVERSATIONS);
+const _: () = assert!(longest_chain(&npc_resident::LINES) <= npc_state::MAX_CONVERSATIONS);
 static mut STATE: State = State::new();
 #[no_mangle]
 pub static mut HK_READ_SOURCE: u32 = 0;
@@ -255,7 +298,7 @@ fn publish_cursors() {
 /// talking to her afterwards is her next conversation rather than the meeting again.
 #[cfg(not(test))]
 pub fn met_at_counter(scene: usize) {
-    for npc in NPC_LINES.iter().filter(|n| n.scene == scene) {
+    for npc in npc_lines().iter().filter(|n| n.scene == scene) {
         if npc.conversations.first().is_some_and(|c| c.shop) {
             unsafe {
                 if CURSORS.get(npc.slot) < 1 {
@@ -391,11 +434,11 @@ pub fn tick(
 /// The open conversation's tree runs `Hero Look`: the Knight looks up (1) or down (-1) at the speaker until
 /// `Box Down`; 0 when it does not.
 pub fn hero_look() -> i8 {
-    unsafe { CONVO.active.map_or(0, |i| NPC_LINES[i].look) }
+    unsafe { CONVO.active.and_then(|i| npc_lines().get(i)).map_or(0, |n| n.look) }
 }
 /// The NPC whose conversation is open, by its cooked source object id.
 pub fn npc_speaking() -> Option<u32> {
-    unsafe { CONVO.active.map(|i| NPC_LINES[i].source_id) }
+    unsafe { CONVO.active.and_then(|i| npc_lines().get(i)).map(|n| n.source_id) }
         .or_else(crate::mapper::speaking)
         .or_else(crate::sly::speaking)
         .or_else(crate::salubra::speaking)
@@ -488,7 +531,7 @@ pub fn npc_gone(scene: usize, source: u32) -> bool {
 }
 pub use npc_state::WALK_SPEED as NPC_WALK_SPEED;
 
-/// Where the Knight stands before a prompt outside NPC_LINES answers (host/npc_dialogue.py `cook_approaches`): the object's
+/// Where the Knight stands before a prompt outside the NPC tables answers (host/npc_dialogue.py `cook_approaches`): the object's
 /// x in 1/64 unit and its y, `Move To Offset` in 1/32, and the side (1 left, 2 right) or a counter (4, 8 facing right).
 struct Spot {
     scene: u8,
@@ -642,8 +685,9 @@ pub fn npc_tick(
             && !crate::hunter::open();
         let convo = &mut *(&raw mut CONVO);
         let in_range = if ZOTE.is_some_and(|z| z.touches(body)) { Some(ZOTE_SOURCE) } else { in_range };
+        let lines = npc_lines();
         let event = convo.step_at(
-            NPC_LINES,
+            lines,
             &mut *(&raw mut CURSORS),
             &mut World,
             scene,
@@ -653,8 +697,8 @@ pub fn npc_tick(
             body[0] + (body[2] - body[0]) / 2,
             facing,
             |id| {
-                let (origin, offset, side) = NPC_APPROACH[id];
-                let x = if NPC_LINES[id].source_id == ZOTE_SOURCE {
+                let (origin, offset, side) = lines[id].approach;
+                let x = if lines[id].source_id == ZOTE_SOURCE {
                     ZOTE.map_or(origin, |z| z.at[0])
                 } else {
                     origin
@@ -673,7 +717,7 @@ pub fn npc_tick(
             // `To Shop`: `DO SHOP OPEN` to the counter's `Shop Region` (game/src/shop.rs).
             crate::shop::request_shelf();
         }
-        HK_NPC_SOURCE = convo.active.map_or(0, |i| NPC_LINES[i].source_id);
+        HK_NPC_SOURCE = convo.active.and_then(|i| lines.get(i)).map_or(0, |n| n.source_id);
         HK_NPC_PAGE = convo.page as u32;
         HK_NPC_CONVERSATION = convo.active.map_or(0, |_| convo.entry as u32 + 1);
     }
@@ -1015,8 +1059,8 @@ pub fn prepare(
             save_notice(save_ui);
         } else if let Some(id) = STATE.active {
             panel(POINTS[id].pages, STATE.page);
-        } else if let Some(id) = CONVO.active {
-            panel(NPC_LINES[id].conversations[CONVO.entry].pages, CONVO.page);
+        } else if let Some(npc) = CONVO.active.and_then(|id| npc_lines().get(id)) {
+            panel(npc.conversations[CONVO.entry].pages, CONVO.page);
         } else if crate::mapper::prepare(camera, geo) {
         } else if crate::modules::loaded(crate::modules::SHOP) && crate::sly::prepare(camera) {
         } else if crate::modules::loaded(crate::modules::SHOP) && crate::salubra::prepare(camera) {
@@ -1028,13 +1072,13 @@ pub fn prepare(
         } else if closing() {
         } else if let Some(id) = STATE.prompt {
             prompt_marker(camera, POINTS[id].marker, POINTS[id].label);
-        } else if let Some(id) = CONVO.prompt {
-            let mut marker = NPC_LINES[id].marker;
-            if let Some(z) = ZOTE.filter(|_| NPC_LINES[id].source_id == ZOTE_SOURCE) {
+        } else if let Some(npc) = CONVO.prompt.and_then(|id| npc_lines().get(id)) {
+            let mut marker = npc.marker;
+            if let Some(z) = ZOTE.filter(|_| npc.source_id == ZOTE_SOURCE) {
                 marker[0] += z.at[0];
                 marker[1] += z.at[1];
             }
-            prompt_marker(camera, marker, NPC_LINES[id].label);
+            prompt_marker(camera, marker, npc.label);
         } else if let Some(p) = unsafe { BENCH_PROMPT } {
             // Bench Control's `In Range`: ShowPromptMarker `Rest` at the bench's own `Prompt Marker`.
             prompt_marker(camera, p, "Rest");

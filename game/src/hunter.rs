@@ -8,8 +8,8 @@
 //! `SHINY ITEM GET`. Once met, `CountJournalEntries` decides: notes at the total, COMPLETED; entries at the total,
 //! ALL ENTRIES; fewer than the first threshold, CONVO 1; the second, CONVO 2; else CONVO 3.
 //!
-//! The panel is the dialogue panel's: X pages on, O closes. The code and text are resident (the module space is
-//! full).
+//! The panel is the dialogue panel's: X pages on, O closes. The tick and the panel ride in the `npc_rooms` room module
+//! his room carries.
 //!
 //! His eyes open as the Knight enters the `Appear Region` (`Hunter Control`), and the first time he roars and holds the
 //! Knight for it (`Start Roar`, `End Effect`; hunterRoared). `Spit` shakes the eyes.
@@ -205,9 +205,22 @@ mod live {
     pub fn spat() -> bool {
         pd::store().flag(MET_HUNTER) && unsafe { !(*(&raw const CONVO)).meeting() }
     }
-    /// One tick.
-    #[inline(never)]
+    /// One tick. His room carries the `npc_rooms` module (host/code_modules.py), which holds the work; elsewhere only
+    /// the roar and the shake run down.
+    #[inline(always)]
     pub fn tick(scene: usize, body: [i32; 4], in_range: bool, eligible: bool, bits: u16) {
+        if crate::modules::loaded(crate::modules::NPC_ROOMS) {
+            tick_here(scene, body, in_range, eligible, bits);
+        } else {
+            unsafe {
+                ROAR = ROAR.saturating_sub(1);
+                SHAKE = SHAKE.saturating_sub(1);
+            }
+        }
+    }
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
+    fn tick_here(scene: usize, body: [i32; 4], in_range: bool, eligible: bool, bits: u16) {
         appear(scene, body);
         let eligible = eligible && unsafe { ROAR == 0 };
         let convo = unsafe { &mut *(&raw mut CONVO) };
@@ -236,8 +249,13 @@ mod live {
         }
     }
     /// Compose the panel or the prompt label. False when there is nothing of his to draw.
-    #[inline(never)]
+    #[inline(always)]
     pub fn prepare(camera: (i32, i32)) -> bool {
+        crate::modules::loaded(crate::modules::NPC_ROOMS) && prepare_here(camera)
+    }
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
+    fn prepare_here(camera: (i32, i32)) -> bool {
         let convo = unsafe { &*(&raw const CONVO) };
         if let Some((lines, more)) = convo.page() {
             crate::dialogue::panel_lines(lines, more);

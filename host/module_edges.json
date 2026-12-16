@@ -20,9 +20,24 @@
     "hk_psx::boss_bank::upload"
   ],
   [
+    "hk_psx::dialogue::npc_lines",
+    "npc_rooms",
+    "hk_psx::dialogue::npc_rooms_here"
+  ],
+  [
+    "hk_psx::dialogue::npc_lines",
+    "npc_town",
+    "hk_psx::dialogue::npc_town_here"
+  ],
+  [
     "hk_psx::dialogue::npc_tick",
     "cornifer",
     "hk_psx::mapper::live::tick"
+  ],
+  [
+    "hk_psx::dialogue::npc_tick",
+    "npc_rooms",
+    "hk_psx::hunter::live::tick_here"
   ],
   [
     "hk_psx::dialogue::npc_tick",
@@ -33,6 +48,16 @@
     "hk_psx::dialogue::npc_tick",
     "shop",
     "hk_psx::sly::live::tick"
+  ],
+  [
+    "hk_psx::dialogue::prepare",
+    "jiji",
+    "hk_psx::jiji::live::prepare"
+  ],
+  [
+    "hk_psx::dialogue::prepare",
+    "npc_rooms",
+    "hk_psx::hunter::live::prepare_here"
   ],
   [
     "hk_psx::dialogue::prepare",
@@ -911,6 +936,11 @@
   ],
   [
     "hk_psx::frame::apply_view",
+    "jiji",
+    "hk_psx::jiji::live::hide_slab"
+  ],
+  [
+    "hk_psx::frame::apply_view",
     "lifeblood",
     "hk_psx::lifeblood::presentation::apply"
   ],
@@ -938,6 +968,11 @@
     "hk_psx::frame::interact",
     "hornet_art",
     "hk_psx::enemies::hornet::convo_tick"
+  ],
+  [
+    "hk_psx::frame::interact",
+    "jiji",
+    "hk_psx::jiji::live::tick"
   ],
   [
     "hk_psx::frame::interact",
@@ -1043,6 +1078,11 @@
     "hk_psx::frame::render",
     "hornet_art",
     "hk_psx::enemies::hornet::draw"
+  ],
+  [
+    "hk_psx::frame::render",
+    "jiji",
+    "hk_psx::jiji::live::draw_slab"
   ],
   [
     "hk_psx::frame::render",
@@ -1333,6 +1373,11 @@
     "main",
     "great_door",
     "hk_psx::great_door::apply_here"
+  ],
+  [
+    "main",
+    "jiji",
+    "hk_psx::jiji::live::hide_slab"
   ],
   [
     "main",

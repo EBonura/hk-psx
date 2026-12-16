@@ -50,6 +50,12 @@ SLOTS = ('level7:1001', 'level73:177', 'level12:8', 'level36:92', 'level17:13', 
 # (game/src/player_data.rs): their choice rows test and write those fields, and only the conversation they repeat at the
 # end stays on the chain. Quirrel at the Black Egg: metQuirrel, then quirrelEggTemple 1 to 4.
 FIELD_COUNTED = {'level19:593': 5}
+# The room code module that carries each scene's conversations (host/code_modules.py MODULES): the text and the tables
+# ride in the room, not in resident RAM. Dirtmouth's own; every other NPC room shares the second, except a room whose
+# pool cannot also hold it, whose few lines stay resident (`npc_resident`, matched by no module pattern). Greenpath's
+# Zote room (Fungus1_20_v02) has 2.5 KB of pool left beside its packs; the shared module is 12.5 KB.
+TEXT_MODULES = {'Town': 'npc_town', 'Fungus1_20_v02': 'npc_resident'}
+TEXT_MODULE_DEFAULT = 'npc_rooms'
 
 
 # The visited bools a choice may read, and the title card whose area they name (game/src/title_card.rs keeps
@@ -657,36 +663,16 @@ def cook(source, scenes, npcs):
                                   'advance_page': r['advance_page'],
                                   'effects': [list(e) for e in r['effects']]} for r in rows]})
     out = ['// Generated from the local Windows source; no retail payload is embedded.',
-           'pub static NPC_LINES:&[NpcLines]=&[']
-    def pages_rs(pages):
-        return ','.join('&[' + ','.join(_quote(line) for line in page) + ']' for page in pages)
-
-    def conversation_rs(c, advance_page):
-        voices = []
-        for page, names in c['voices'].items():
-            ids = ','.join(f'crate::scene_sfx::{name.upper()}' for name in names)
-            voices.append(f'({page},&[{ids}])')
-        return ('NpcConversation{pages:&[%s],advance_page:%d,voices:&[%s],talk_pages:%d,shop:%s}'
-                % (pages_rs(c['pages']), advance_page, ','.join(voices), c['talk_pages'],
-                   'true' if c['shop'] else 'false'))
+           '// Each module below is a room code module (host/code_modules.py): its text and tables are named statics,',
+           '// so nothing of them is resident. `// <module> scene N` lines name the rooms that carry it.']
+    from quality import SCENE_TABLE
+    names = {scene['scene_id']: scene['scene_name'] for scene in SCENE_TABLE}
+    groups = {}
     for record in records:
-        chain = ','.join(conversation_rs(c, c['advance_page']) for c in record['chain'])
-        # A conversation only a choice row plays never moves the cursor by itself.
-        chain += ''.join(',' + conversation_rs(c, len(c['pages'])) for c in record['extra'])
-        rows = ','.join('NpcChoice{tests:&[%s],conversation:%d,advance_page:%d,effects:&[%s]}'
-                        % (','.join('Test{pred:%s,expect:%s}' % (_pred(sym), 'true' if expect else 'false')
-                                    for sym, expect in r['tests']),
-                           r['conversation'], r['advance_page'],
-                           ','.join(_effect(e) for e in r['effects']))
-                        for r in record['rows'])
-        out.append('NpcLines{scene:%d,source_id:%d,label:%s,marker:[%d,%d],slot:%d,look:%d,conversations:&[%s],'
-                   'choices:&[%s]},'
-                   % (record['scene'], record['source_id'], _quote(record['label']),
-                      round(record['marker'][0] * 65536), round(record['marker'][1] * 65536),
-                      record['slot'], record['look'], chain, rows))
-    out.append('];')
-    out.append('static NPC_APPROACH:&[(i32,i32,i8)]=&[' +
-               ','.join(str(record['approach']) for record in records) + '];')
+        module = TEXT_MODULES.get(names.get(record['scene']), TEXT_MODULE_DEFAULT)
+        groups.setdefault(module, []).append(record)
+    for module in sorted({TEXT_MODULE_DEFAULT, *TEXT_MODULES.values()}):
+        out.extend(_text_module(module, groups.get(module, [])))
     out.append(f"const ZOTE_TRIGGER:[i32;4]={zote['bounds'] if zote else [0]*4};")
     out.append(f"const ZOTE_SOURCE:u32={zote['game_object'] if zote else 0};")
     witness = [r['slot'] for r in records if r['writes_met_elderbug']]
@@ -718,6 +704,56 @@ def cook(source, scenes, npcs):
           f'{sum(len(r["chain"]) for r in records)} conversations, '
           f'{sum(len(c["pages"]) for r in records for c in r["chain"])} pages', flush=True)
     return records
+
+
+def _text_module(module, records):
+    """One room module's conversations as named statics: its text in one byte array, every slice a static of its own
+    (a slice literal would be an unnamed constant, which the linker keeps resident)."""
+    text, at, statics = bytearray(), {}, []
+    def s(line):
+        if any(not 32 <= ord(c) <= 126 for c in line):
+            raise ValueError(f'panel text outside the cooked font: {line!r}')
+        if line not in at:
+            at[line] = len(text)
+            text.extend(line.encode('ascii'))
+        return f't(&T,{at[line]},{len(line)})'
+    def named(kind, ty, items):
+        if not items:
+            return '&[]'
+        name = f'{kind}{len(statics)}'
+        statics.append(f'static {name}:[{ty};{len(items)}]=[{",".join(items)}];')
+        return '&' + name
+    def conversation(c, advance_page):
+        pages = named('P', "&[&str]", [named('S', '&str', [s(line) for line in page]) for page in c['pages']])
+        voices = named('W', '(u8,&[crate::scene_sfx::Sfx])',
+                       [f'({page},{named("V", "crate::scene_sfx::Sfx", [f"crate::scene_sfx::{n.upper()}" for n in names])})'
+                        for page, names in c['voices'].items()])
+        return ('NpcConversation{pages:%s,advance_page:%d,voices:%s,talk_pages:%d,shop:%s}'
+                % (pages, advance_page, voices, c['talk_pages'], 'true' if c['shop'] else 'false'))
+    lines = []
+    for record in records:
+        chain = [conversation(c, c['advance_page']) for c in record['chain']]
+        # A conversation only a choice row plays never moves the cursor by itself.
+        chain += [conversation(c, len(c['pages'])) for c in record['extra']]
+        rows = [('NpcChoice{tests:%s,conversation:%d,advance_page:%d,effects:%s}'
+                 % (named('K', 'Test', ['Test{pred:%s,expect:%s}' % (_pred(sym), 'true' if expect else 'false')
+                                        for sym, expect in r['tests']]),
+                    r['conversation'], r['advance_page'], named('E', 'Effect', [_effect(e) for e in r['effects']])))
+                for r in record['rows']]
+        lines.append('NpcLines{scene:%d,source_id:%d,label:%s,marker:[%d,%d],slot:%d,look:%d,approach:(%d,%d,%d),'
+                     'conversations:%s,choices:%s}'
+                     % (record['scene'], record['source_id'], s(record['label']),
+                        round(record['marker'][0] * 65536), round(record['marker'][1] * 65536),
+                        record['slot'], record['look'], *record['approach'],
+                        named('C', 'NpcConversation', chain), named('R', 'NpcChoice', rows)))
+    out = [f'// {module} scene {scene}' for scene in sorted({r['scene'] for r in records})]
+    out.append(f'pub mod {module} {{')
+    out.append('use super::*;')
+    out.append(f'static T:[u8;{len(text)}]=*b{_quote(text.decode("ascii"))};')
+    out.extend(statics)
+    out.append(f'pub static LINES:[NpcLines;{len(lines)}]=[{",".join(lines)}];')
+    out.append('}')
+    return out
 
 
 def cook_hornet(source):
