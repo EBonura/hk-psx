@@ -70,8 +70,8 @@ COMPONENTS = sorted([
     'SpriteFlash', 'Transform', 'tk2dSprite', 'tk2dSpriteAnimator'])
 BODY_SIZE = (2.78125, 3.15625)
 BODY_OFFSET = (0.5625, -0.640625)
-# name: (frames, fps, wrapMode). Death and Death Stun are the corpse's
-# (host/effects.py).
+# name: (frames, fps, wrapMode). Death and Death Stun are in the library and are
+# deliberately absent: see `no_corpse` below.
 CLIPS = {
     'Idle': (7, 12., 0), 'Closed': (1, 30., 0), 'Open': (4, 15., 2),
     'Close1': (2, 15., 2), 'Close2': (4, 15., 2),
@@ -352,10 +352,14 @@ def _clips(source, sc, actor):
 
 
 def _corpse(source, sc, records):
-    """What `EnemyDeathEffects` names: `Corpse Blocker`, which has no `Corpse`, `Rigidbody2D` or collider.
+    """What `EnemyDeathEffects` actually names, which decides `no_corpse`.
 
-    It is a static prop with its own `corpse` FSM that plays `Death` where the Blocker stood:
-    host/effects.py `_guard_corpse_source` cooks it as a held corpse.
+    `Corpse Blocker` is not a `Corpse` at all: no `Corpse` component, no
+    `Rigidbody2D`, no collider and no `ObjectBounce`. It is a static prop with
+    its own `corpse` FSM that plays `Death` where the Blocker stood and then
+    blackens. Nothing in `effects.py`'s corpse contract can express that, so the
+    guest removes the body and this says so rather than letting the cook guess
+    from the family name.
     """
     deaths = [d for _, t, d in records if t == 'EnemyDeathEffects']
     if len(deaths) != 1 or not deaths[0]['m_Enabled']:
@@ -369,7 +373,7 @@ def _corpse(source, sc, records):
         raise ValueError('unvalidated Blocker corpse prefab: ' + go['m_Name'])
     kinds = {source.typename(source.ref(obj.assets_file, ref['component'])) for ref in go['m_Component']}
     if 'Corpse' in kinds or 'Rigidbody2D' in kinds:
-        raise ValueError('Blocker corpse is a falling Corpse after all; not the held prop the cook presents')
+        raise ValueError('Blocker corpse is a falling Corpse after all; wire it rather than dropping it')
     return source.sid(obj)
 
 
@@ -454,7 +458,7 @@ def recognize(sc, actor):
     corpse = _corpse(source, sc, records)
     library_object = _clips(source, sc, actor)
     return {
-        'kind': 'Blocker', 'guest_enabled': True,
+        'kind': 'Blocker', 'guest_enabled': True, 'no_corpse': True,
         # One CLUT per clip rather than per frame (host/cook.py add_frames_shared):
         # the whole shell draws from a handful of greys and the eye's orange.
         'shared_palette': True,
@@ -472,6 +476,10 @@ def recognize(sc, actor):
             ' above 0 (host/blocker_roller.py), but the 50/50 is only drawn then: the source draws'
             ' it every attack and discards it at `Can Roller?`, which only shifts which draws'
             ' land where. The spell cheat does not raise `fireballLevel`, so it keeps the goop.',
+            '`Corpse Blocker` is not presented: it carries no `Corpse` component, no rigid body and'
+            ' no collider, so it is a static prop with its own `corpse` FSM rather than anything the'
+            " cook's corpse contract can express. The body is removed on death and the Death and"
+            ' Death Stun clips are not cooked.',
             'The `Terrain Block` child is cooked as static world terrain, so the Blocker stays solid'
             ' after it dies, where the source destroys the whole GameObject and takes the block with'
             ' it. That footprint is world geometry rather than part of this actor.',
