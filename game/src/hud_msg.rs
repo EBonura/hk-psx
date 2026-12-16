@@ -62,10 +62,16 @@ pub fn end_in(slot: usize, ticks: u16) {
     }
 }
 /// One simulation tick; `scene_changed` is `LEVEL LOADED`.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn tick(scene_changed: bool) {
     for slot in unsafe { &mut *(&raw mut MSG) } {
-        if let Some((m, age)) = *slot {
-            *slot = (!scene_changed && age < (m.hold + END) as i16).then_some((m, age + 1));
+        if let Some((m, age)) = slot {
+            if scene_changed || *age >= (m.hold + END) as i16 {
+                *slot = None;
+            } else {
+                *age += 1;
+            }
         }
     }
 }
@@ -91,18 +97,32 @@ pub fn prepare(paused: bool) {
     if paused {
         return;
     }
-    for &(m, age) in unsafe { &*(&raw const MSG) }.iter().flatten() {
-        let g = gain(age, m.hold);
-        if g == 0 {
-            continue;
+    for slot in 0..2 {
+        if let Some((m, age)) = unsafe { (*(&raw const MSG))[slot] } {
+            draw(&m, age);
         }
-        if let Some(b) = BOARDS.get(usize::from(m.board).wrapping_sub(1)) {
-            crate::dialogue::hud_shade(b.0, b.1, b.2, b.3, (BOARD_LEVEL * u16::from(g) / 128) as u8);
-        }
-        let mut y = m.y;
-        for line in m.line.split('\n') {
+    }
+}
+/// One message's board and lines, out of line: the two slots' loop would carry two copies.
+#[cfg(not(test))]
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+fn draw(m: &Msg, age: i16) {
+    let g = gain(age, m.hold);
+    if g == 0 {
+        return;
+    }
+    if let Some(b) = BOARDS.get(usize::from(m.board).wrapping_sub(1)) {
+        crate::dialogue::hud_shade(b.0, b.1, b.2, b.3, (BOARD_LEVEL * u16::from(g) / 128) as u8);
+    }
+    // Lines split at each `\n` by hand: `str::split` brings its generic searcher.
+    let (bytes, mut y, mut from) = (m.line.as_bytes(), m.y, 0);
+    for at in 0..=bytes.len() {
+        if at == bytes.len() || bytes[at] == b'\n' {
+            let line = &m.line[from..at];
             crate::dialogue::hud_text(m.x - crate::dialogue::width(line) / 2, y, line, g);
             y += 12;
+            from = at + 1;
         }
     }
 }
