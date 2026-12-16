@@ -1283,11 +1283,20 @@ mod tests {
     #[test]
     fn a_signal_stops_the_running_prelink_first() {
         use std::os::unix::process::ExitStatusExt;
-        let out = Command::new(std::env::current_exe().unwrap())
+        let mut driver = Command::new(std::env::current_exe().unwrap());
+        driver
             .args(["--exact", "prelink::tests::signalled_driver", "--nocapture", "--test-threads=1"])
-            .env("HK_PRELINK_SIGNAL_TEST", "1")
-            .output()
-            .unwrap();
+            .env("HK_PRELINK_SIGNAL_TEST", "1");
+        // The driver keeps SIGINT ignored when it starts ignored (`stop_on_signals`, as a background job's children
+        // do), so this test would pass or fail on how it was launched. It starts the driver with the default action.
+        // SAFETY: signal(2) is async-signal-safe between fork and exec.
+        unsafe {
+            driver.pre_exec(|| {
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+                Ok(())
+            });
+        }
+        let out = driver.output().unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
         let group: i32 = stdout
             .lines()
