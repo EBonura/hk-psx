@@ -90,7 +90,17 @@ pub struct Emitter {
     pub style: u8,
     pub angle_offset: i32,
     pub origin: [i32; 3],
-    pub basis: [[i32; 3]; 3],
+    /// Index of the emitter's basis in the resident scene's `bases` (`axes`): a scene's emitters
+    /// share few bases (Tutorial_01: 144 emitters, 55 bases), so each is kept once.
+    pub basis: u8,
+}
+type Basis = [[i32; 3]; 3];
+const _: () = assert!(FX_MAX_BASES <= u8::MAX as usize + 1, "an emitter's basis index is a u8");
+const IDENTITY: Basis = [[ONE, 0, 0], [0, ONE, 0], [0, 0, ONE]];
+/// The resident scene's basis `index`, as the cook gave it to each emitter that has it.
+#[inline]
+fn axes(index: u8) -> Basis {
+    unsafe { (*(&raw const RESIDENT)).bases[index as usize] }
 }
 #[derive(Clone, Copy)]
 pub struct Art {
@@ -137,6 +147,8 @@ pub const FX_MAX_ART: usize = 96;
 pub const FX_MAX_UPLOADS: usize = 64;
 #[cfg(test)]
 pub const FX_MAX_FRAMES: usize = 96;
+#[cfg(test)]
+pub const FX_MAX_BASES: usize = 8;
 
 /// The admitted scene's effect tables, decoded from its HKFX0001 chunk at
 /// scene admission (`load_scene`). Exactly one scene is resident, so these
@@ -151,6 +163,10 @@ struct Resident {
     art: [Art; FX_MAX_ART],
     art_count: usize,
     frames: [[u16; 3]; FX_MAX_FRAMES],
+    /// The distinct emitter bases, filled in first-seen order at admission; `Emitter::basis`
+    /// indexes it. Every slot starts as the identity, so a hand-built emitter of index 0 has it.
+    bases: [Basis; FX_MAX_BASES],
+    basis_count: usize,
     /// Styles drawn as soft additive light rather than dithered coverage
     /// (`soft_styles`): the smoke and dust ones.
     soft: [bool; FX_MAX_STYLES],
@@ -221,7 +237,7 @@ const EMPTY_EMITTER: Emitter = Emitter {
     style: 0,
     angle_offset: 0,
     origin: [0; 3],
-    basis: [[0; 3]; 3],
+    basis: 0,
 };
 static mut RESIDENT: Resident = Resident {
     scene: usize::MAX,
@@ -239,6 +255,8 @@ static mut RESIDENT: Resident = Resident {
     }; FX_MAX_ART],
     art_count: 0,
     frames: [[0; 3]; FX_MAX_FRAMES],
+    bases: [IDENTITY; FX_MAX_BASES],
+    basis_count: 0,
     soft: [false; FX_MAX_STYLES],
     additive: [false; FX_MAX_STYLES],
     front: [false; FX_MAX_STYLES],
@@ -470,8 +488,24 @@ pub fn load_scene(scene: usize, data: &[u8]) -> bool {
             return false;
         }
     }
+    r.basis_count = 0;
     for i in 0..emitters {
         let b = &data[e0 + i * EMITTER_BYTES..e0 + (i + 1) * EMITTER_BYTES];
+        let basis: Basis = [
+            [i32_at(b, 28), i32_at(b, 32), i32_at(b, 36)],
+            [i32_at(b, 40), i32_at(b, 44), i32_at(b, 48)],
+            [i32_at(b, 52), i32_at(b, 56), i32_at(b, 60)],
+        ];
+        let index = match r.bases[..r.basis_count].iter().position(|&known| known == basis) {
+            Some(index) => index,
+            // The cook sizes the table to the scene with the most (`FX_MAX_BASES`); more is a bad chunk.
+            None if r.basis_count < FX_MAX_BASES => {
+                r.bases[r.basis_count] = basis;
+                r.basis_count += 1;
+                r.basis_count - 1
+            }
+            None => return false,
+        };
         r.emitters[i] = Emitter {
             scene: b[0],
             owner: u16_at(b, 2),
@@ -479,11 +513,7 @@ pub fn load_scene(scene: usize, data: &[u8]) -> bool {
             style: b[8],
             angle_offset: i32_at(b, 12),
             origin: [i32_at(b, 16), i32_at(b, 20), i32_at(b, 24)],
-            basis: [
-                [i32_at(b, 28), i32_at(b, 32), i32_at(b, 36)],
-                [i32_at(b, 40), i32_at(b, 44), i32_at(b, 48)],
-                [i32_at(b, 52), i32_at(b, 56), i32_at(b, 60)],
-            ],
+            basis: index as u8,
         };
         if r.emitters[i].style as usize >= styles || r.emitters[i].scene as usize != scene {
             return false;
@@ -824,7 +854,8 @@ fn spawn_specs_with_bases(
             };
             let local = rotate(local);
             let direction = rotate(direction);
-            let direction = core::array::from_fn::<_, 3, _>(|j| dot3(e.basis[j], direction));
+            let basis = axes(e.basis);
+            let direction = core::array::from_fn::<_, 3, _>(|j| dot3(basis[j], direction));
             let norm = length3(direction).max(1);
             let velocity = core::array::from_fn(|j| {
                 psx_math::int32::mul_div_i32(direction[j], speed, norm)
@@ -842,7 +873,7 @@ fn spawn_specs_with_bases(
             pool.placed(search);
             pool.particles[search] = Some(Particle {
                 position: core::array::from_fn(|j| {
-                    e.origin[j] + (if j < 2 { shift[j] } else { 0 }) + dot3(e.basis[j], local)
+                    e.origin[j] + (if j < 2 { shift[j] } else { 0 }) + dot3(basis[j], local)
                 }),
                 velocity,
                 size,
@@ -1590,7 +1621,7 @@ mod tests {
         style: 0,
         angle_offset: 0,
         origin: [0, 3 * ONE, 0],
-        basis: [[ONE, 0, 0], [0, ONE, 0], [0, 0, ONE]],
+        basis: 0,
     };
     const COVER: [i32; 4] = [-100 * ONE, -100 * ONE, 100 * ONE, 100 * ONE];
     #[test]
@@ -2246,7 +2277,7 @@ mod tests {
             state: 0,
             source: 13,
             origin: [0; 3],
-            basis: [[ONE, 0, 0], [0, ONE, 0], [0, 0, ONE]],
+            basis: 0,
             direction: [0, 0, ONE],
         };
         let style = Style {

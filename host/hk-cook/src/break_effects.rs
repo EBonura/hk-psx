@@ -3363,6 +3363,15 @@ fn over_capacity(art: &SceneArt, limits: &[(&'static str, usize); 5]) -> Option<
 
 // ---------------------------------------------------------------- output
 
+/// How many different bases a scene's emitters have, compared as the i32 words the chunk carries:
+/// the guest table the decode dedupes them into must hold this many.
+fn distinct_bases(emitters: &[EmitterRow]) -> usize {
+    emitters
+        .iter()
+        .map(|e| e.basis.iter().flatten().map(|&v| v as i32).collect::<Vec<_>>())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+}
 fn pack_scene_effects(data: &SceneArt, curves: &mut Vec<String>) -> Result<Vec<u8>> {
     let empty_frames = Vec::new();
     let bank = data.bank.as_ref();
@@ -3522,7 +3531,7 @@ struct Chunk {
     raw_sha256: String,
 }
 
-fn generate(curves: &[String], manifest: &[Chunk], widest: [usize; 5]) -> Result<String> {
+fn generate(curves: &[String], manifest: &[Chunk], widest: [usize; 5], bases: usize) -> Result<String> {
     let mut out = vec![
         "// Generated from Windows source; source IDs/hashes in ignored break-effects report."
             .to_string(),
@@ -3580,6 +3589,8 @@ fn generate(curves: &[String], manifest: &[Chunk], widest: [usize; 5]) -> Result
             name.to_uppercase()
         ));
     }
+    // The guest keeps each distinct emitter basis once (Resident::bases) and gives an emitter its index.
+    out.push(format!("pub const FX_MAX_BASES:usize={bases};"));
     out.push(format!(
         "pub static EFFECT_ART_MANIFEST:&[EffectArtDesc]=&[{}];",
         manifest
@@ -3745,7 +3756,9 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
     // The guest's resident tables are sized to the largest scene's own counts (the limits above
     // only bound what a scene may be given), as host/pack_scenes.py sizes the arena.
     let mut widest = [1usize; 5];
+    let mut bases = 1usize;
     for (scene, data) in arts {
+        bases = bases.max(distinct_bases(&data.emitters));
         let raw = pack_scene_effects(&data, &mut curves)?;
         for (k, w) in widest.iter_mut().enumerate() {
             *w = (*w).max(u32::from_le_bytes(raw[8 + 4 * k..12 + 4 * k].try_into().unwrap()) as usize);
@@ -3768,7 +3781,7 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
         }
         scene_rows.push((scene, data));
     }
-    let code = generate(&curves, &manifest, widest)?;
+    let code = generate(&curves, &manifest, widest, bases)?;
     std::fs::write(root.join("data/break_effects.rs"), &code).map_err(|e| e.to_string())?;
     let mut files: Vec<String> = Vec::new();
     for s in scenes {
