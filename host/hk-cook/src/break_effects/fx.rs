@@ -2379,6 +2379,45 @@ fn collect_door(
     Ok(())
 }
 
+fn blue_glob_scale(source: &Source) -> Result<[f64; 2]> {
+    let control = prefab_obj(source, "sharedassets6.assets", 1341)?;
+    let tree = source.read(&control).map_err(|e| e.to_string())?;
+    let size = [f(&tree, "minScale")?, f(&tree, "maxScale")?];
+    if i(get(&tree, "m_GameObject")?, "m_PathID")? != 495
+        || get(&tree, "landAnim")?.str().as_deref() != Some("Glob Land")
+        || !(size[0] > 0.0 && size[0] <= size[1] && size[1].is_finite())
+    {
+        return err("invalid Blue Glob control or scale");
+    }
+    Ok(size)
+}
+
+fn blue_glob(size: [f64; 2]) -> Burst {
+    Burst {
+        count: 9,
+        life: [150, 240],
+        speed: [2.0, 8.0],
+        angle: [100.0, 440.0],
+        spread: [0.0, 0.0],
+        gravity_scale: 0.9,
+        bounce: 0.0,
+        life_loss: 0.0,
+        spin: 0.0,
+        size,
+        radius: 0.3,
+        splash: Some((1, 100, 4)),
+        fade_from: 0.8,
+        zoom: 2.0,
+    }
+}
+
+// Keep the admitted 87-texel sheet's cut at 1.2 times its world side (64
+// texels per unit). Shrinking the quads must not shrink the source cells,
+// move other effects in VRAM, or change the existing 2x sample curve.
+fn keep_glob_detail(style: &mut Style) {
+    style.art_size = py_round(87.0 / 64.0 * 1.2 * 65536.0);
+}
+
 fn collect_cocoon(
     source: &Source,
     sc: &Scene,
@@ -2482,33 +2521,21 @@ fn collect_cocoon(
         "spatter_blue",
         "Health Scuttler blood x12..18",
     )?;
-    // Blue Glob: tk2d sharedassets6:1135, Glob Fall flies, Glob Land lies.
+    // GlobControl.OnEnable samples once and uses the same scale on both axes.
+    // The two-cell approximation still holds the opening pose of Glob Land.
     let glob = tk2d_ids(source, "sharedassets6.assets", 1135, &[95, 101])?;
-    push_burst(
+    let size = blue_glob_scale(source)?;
+    push_burst_with(
         c,
         scene_id,
         FX_COCOON,
-        &Burst {
-            count: 9,
-            life: [150, 240],
-            speed: [2.0, 8.0],
-            angle: [100.0, 440.0],
-            spread: [0.0, 0.0],
-            gravity_scale: 0.9,
-            bounce: 0.0,
-            life_loss: 0.0,
-            spin: 0.0,
-            size: [1.0, 2.4],
-            radius: 0.3,
-            splash: Some((1, 100, 4)),
-            fade_from: 0.8,
-            zoom: 2.0,
-        },
+        &blue_glob(size),
         &glob,
         gravity,
         COCOON_BODY,
         "blue_glob",
         "Blue Glob x8..10",
+        keep_glob_detail,
     )?;
     // The cap: the Cocoon Cap's SpriteRenderer sprite, knocked away from the Knight. Tutorial_01's
     // effect art has no room for it beside the splat and the globs (the cook drops the costliest
@@ -2658,6 +2685,35 @@ mod tests {
             fade_from: 0.8,
             zoom: 1.0,
         }
+    }
+
+    #[test]
+    fn blue_glob_scales_both_cells_without_repacking_the_sheet() {
+        let side = 87.0 / 64.0;
+        let b = blue_glob([0.6, 1.6]);
+        let mut s = burst_style(&b, side, -60., 2, "fx:blue_glob").unwrap();
+        keep_glob_detail(&mut s);
+        assert_eq!(s.art_size, 106906);
+        assert_eq!(s.samples[0].size, [2 * 65536; 2]);
+        for (n, scale) in [0.6, 1.6].into_iter().enumerate() {
+            let drawn = s.size[n] * s.samples[0].size[n] / 65536;
+            assert!((drawn - q(side * scale).unwrap()).abs() <= 1);
+        }
+        assert_eq!(s.splash >> 8 & 15, 1, "land pose is the second cell");
+        assert_eq!(s.splash >> 12 & 7, 4, "landing keeps the chosen scale");
+    }
+
+    #[test]
+    #[ignore = "requires the supplied Unity installation"]
+    fn blue_glob_source_matches_the_admitted_sheet() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let source = Source::from_doctor(&root).unwrap();
+        let size = blue_glob_scale(&source).unwrap();
+        assert_eq!(size.map(|v| v as f32), [0.6_f32, 1.6_f32]);
+        let sprites = tk2d_ids(&source, "sharedassets6.assets", 1135, &[95, 101]).unwrap();
+        let (image, side) = sheet(&sprites).unwrap();
+        assert_eq!((image.width, image.height), (87, 174));
+        assert!((side - 87.0 / 64.0).abs() < 0.00001);
     }
 
     #[test]
