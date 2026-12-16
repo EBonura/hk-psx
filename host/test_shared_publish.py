@@ -16,7 +16,7 @@ class SharedPublisherDriver(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory); out=root/'build'; out.mkdir()
             link_map=root/'game.map'; link_map.write_text('map')
-            with patch.dict(os.environ, {'CARGO_TARGET_DIR':str(root/'target')}), patch('shared_publish.tool_source',return_value=root/'sdk'), patch('subprocess.run') as run, patch.dict(shared_publish.cm.MODULES,{'crawler':None},clear=True), patch('shared_publish.cm.carried_blobs',return_value={}), patch('shared_publish.cm.all_names',return_value=['crawler']), patch('shared_publish.cm.package_chunks',return_value=[('code',None,[0])]), patch.object(shared_publish.cm,'CARRIED',()), patch('shared_publish.cm.map_with_only',return_value='resident'):
+            with patch.dict(os.environ, {'CARGO_TARGET_DIR':str(root/'target')}), patch('shared_publish.tool_source',return_value=root/'sdk'), patch('subprocess.run') as run, patch.dict(shared_publish.cm.MODULES,{'crawler':None},clear=True), patch('shared_publish.cm.carried_blobs',return_value={}), patch('shared_publish.cm.all_names',return_value=['crawler']), patch('shared_publish.cm.package_chunks',return_value=[('code',None,[0])]), patch.object(shared_publish.cm,'CARRIED',()), patch.object(shared_publish.cm,'OPTIONAL',()), patch.object(shared_publish.cm,'RETIRE_AFTER_BOSS',()), patch.object(shared_publish.cm,'AFTER_ENTRY',()), patch('shared_publish.cm.map_with_only',return_value='resident'):
                 def execute(command, **kwargs):
                     if len(command)>1 and command[1]=='assemble':
                         output=Path(command[-1]); (output/'chunks').mkdir(exist_ok=True)
