@@ -54,7 +54,9 @@ def memory_budget(link_map,exe,arena_bytes,coverage_bytes=0):
         if int(high_coverage[1],16)<0x80200000:raise ValueError('Invalid dev-high coverage arena address')
     elif coverage_bytes:
         proof_start,proof_size=section('hk_psx::disc::COVERAGE_BUFFER')
-        if proof_size!=coverage_bytes or not bss<=proof_start<proof_start+proof_size<=static_end:
+        # The cooked arena or more: a room loan guest links the arena its table was planned against (modules.rs
+        # LOAN_COVERAGE_BYTES), which hk-loan-inputs --verify-guest compares with the plan byte for byte.
+        if proof_size<coverage_bytes or proof_size%4 or not bss<=proof_start<proof_start+proof_size<=static_end:
             raise ValueError('Invalid linked coverage arena allocation')
         if proof_start<arena_start+arena_total and proof_start+proof_size>arena_start:
             raise ValueError('Scene and coverage arenas overlap')

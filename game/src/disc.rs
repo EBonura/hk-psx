@@ -578,13 +578,21 @@ enum Stage {
     /// (`Cache::split_b` says where, once that read has started).
     Split { base: usize, pre: usize, a: usize },
 }
+/// The linked coverage arena: the size the room loan table was planned against (modules.rs
+/// `LOAN_COVERAGE_BYTES`), never below the cook's largest bank. hk-loan-inputs --verify-guest checks the linked
+/// symbol's size against the plan.
+const COVERAGE_BUFFER_BYTES: usize = crate::modules::LOAN_COVERAGE_BYTES;
+const _: () = assert!(COVERAGE_BUFFER_BYTES >= COVERAGE_ARENA_BYTES && COVERAGE_BUFFER_BYTES % 4 == 0);
+// The dev 8 MiB arena is sized by host/dev_ram.py from the cooked figure alone.
+#[cfg(feature = "dev-ram-8m")]
+const _: () = assert!(COVERAGE_BUFFER_BYTES == COVERAGE_ARENA_BYTES);
 #[repr(C, align(4))]
 struct CoverageBuffer {
-    words: [u32; COVERAGE_ARENA_BYTES / 4],
+    words: [u32; COVERAGE_BUFFER_BYTES / 4],
 }
 #[cfg(not(feature = "dev-ram-8m"))]
 static mut COVERAGE_BUFFER: CoverageBuffer = CoverageBuffer {
-    words: [0; COVERAGE_ARENA_BYTES / 4],
+    words: [0; COVERAGE_BUFFER_BYTES / 4],
 };
 // A dev 8 MiB build (host/dev_ram.py high_buffers) links the arena at an absolute address above 2 MiB.
 #[cfg(feature = "dev-ram-8m")]
@@ -5177,7 +5185,7 @@ pub fn suffix(scene: usize, coverage: bool) -> (usize, usize) {
         (
             (&raw mut COVERAGE_BUFFER) as usize,
             COVERAGE_MANIFEST[scene].raw_len,
-            COVERAGE_ARENA_BYTES,
+            COVERAGE_BUFFER_BYTES,
         )
     } else {
         (

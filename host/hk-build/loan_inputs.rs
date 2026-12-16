@@ -440,18 +440,21 @@ fn main() -> Result<()> {
         let (modules, count) = loan_guest::linked_modules(&linked)?;
         let names: Vec<&str> = names.iter().map(|n| n.as_str().unwrap_or("")).collect();
         loan_guest::check_linked(&names, code, &history.sizes, &modules, count)?;
-        let plan = loan_layout::plan(&rows)?;
+        let planned = loan_layout::plan(&rows)?;
+        let plan = &planned.rows;
         let expected: Vec<u8> = plan.iter().flatten().copied().collect();
+        // The linked coverage buffer must be exactly the arena the table was planned against.
         let (remaining, addresses, arenas) = loan_guest::verify(
             &linked,
             &fs::read(exe)?,
             base.try_into()?,
-            cap.try_into()?,
+            planned.coverage.try_into()?,
             &expected,
         )?;
         eprintln!(
-            "verified cold placement {}, {remaining} resident bytes free",
-            digest(&expected)
+            "verified cold placement {}, coverage arena {} B planned (cooked {cap} B), {remaining} resident bytes free",
+            digest(&expected),
+            planned.coverage
         );
         if warm {
             // The guest's own grant tables as this image holds them: the history replays `fx_fit` on them.
@@ -462,7 +465,7 @@ fn main() -> Result<()> {
                 return Err("HK_FX_FIT or HK_FX_PACK_SECTORS size differs from the transport".into());
             }
             let fit: Vec<u32> = fit.chunks_exact(4).map(|w| u32::from_le_bytes(w.try_into().expect("word"))).collect();
-            return history.emit(&config, scenes.len(), &plan, addresses, arenas, cap, &fit, &sectors);
+            return history.emit(&config, scenes.len(), plan, addresses, arenas, planned.coverage, &fit, &sectors);
         }
     }
     eprintln!("{} scenes, coverage arena {cap} bytes", scenes.len());

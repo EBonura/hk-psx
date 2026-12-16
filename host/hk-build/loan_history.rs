@@ -29,8 +29,8 @@ impl Inputs {
     /// The room count every source must agree on, and the arenas every room must fit. `scenes` is the cooked scene
     /// list the proof hashes (packed-scenes.json, its metadata and coverage certificates, one row each); `plan` is
     /// the placement planned from those rows and linked into the guest's HK_ROOM_LOANS, which `verify` has compared
-    /// byte for byte; `arenas` are the linked guest's scene and coverage buffer sizes; `capacity` is the cooked
-    /// coverage arena. A room missing from the history, an extra row in the table, or an arena figure that
+    /// byte for byte; `arenas` are the linked guest's scene and coverage buffer sizes; `capacity` is the coverage
+    /// arena the table was planned against (loan_layout.rs `plan`). A room missing from the history, an extra row in the table, or an arena figure that
     /// disagrees refuses the model rather than resizing it.
     pub fn room_count(
         &self,
@@ -50,7 +50,7 @@ impl Inputs {
             return Err("room counts differ between the scene data, the loan table and the history".into());
         }
         if arenas[1] as usize != capacity || capacity == 0 || arenas[0] == 0 {
-            return Err("the linked coverage buffer differs from the cooked coverage arena".into());
+            return Err("the linked coverage buffer differs from the planned coverage arena".into());
         }
         if let Some(i) = self
             .ends

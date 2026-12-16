@@ -42,32 +42,7 @@ pub(super) fn verify(
     let scene = unique(&symbols, "4disc7BUFFERS")?;
     let cover = unique(&symbols, "4disc15COVERAGE_BUFFER")?;
     let table = unique(&symbols, "HK_ROOM_LOANS")?;
-    // The supported 2 MiB linker profile reserves the top of RAM for the
-    // module pool and stack. A changed profile needs a separate review.
-    if end != pool
-        || end != 0x801d6f00
-        || start > end
-        || scene.bytes as usize != loan_layout::SCENE
-        || cover.bytes != capacity
-        || cover.address < 0x80010000
-        || capacity == 0
-        || cover
-            .address
-            .checked_add(capacity)
-            .is_none_or(|n| n > scene.address)
-        || scene
-            .address
-            .checked_add(scene.bytes)
-            .is_none_or(|n| n > start)
-        || table.bytes as usize != expected.len()
-        || expected.is_empty()
-        || expected.len() % 11 != 0
-        || table.address < 0x80010000
-        || table
-            .address
-            .checked_add(table.bytes)
-            .is_none_or(|n| n > cover.address)
-    {
+    if !arenas_fit(start, end, pool, (scene.address, scene.bytes), (cover.address, cover.bytes), capacity, (table.address, table.bytes), expected.len()) {
         return Err("linked room loan arena mismatch".into());
     }
     let (_, section) = elf
@@ -89,6 +64,39 @@ pub(super) fn verify(
     // The arenas' addresses and sizes as the guest links them: the warm model's suffix ends come from these, never
     // from a setting.
     Ok((end - start, [scene.address, cover.address], [scene.bytes, cover.bytes]))
+}
+
+/// The linked arenas against the supported 2 MiB profile and the plan: the heap ends at the pool base, the scene
+/// arena is loan_layout's, the coverage buffer is exactly `capacity` (the arena the table was planned against),
+/// and the table, coverage buffer and scene arena sit in that order below the heap. Addresses and sizes are
+/// (address, bytes) of the linked symbols.
+#[allow(clippy::too_many_arguments)]
+fn arenas_fit(
+    start: u32,
+    end: u32,
+    pool: u32,
+    scene: (u32, u32),
+    cover: (u32, u32),
+    capacity: u32,
+    table: (u32, u32),
+    expected: usize,
+) -> bool {
+    // The supported 2 MiB linker profile reserves the top of RAM for the
+    // module pool and stack. A changed profile needs a separate review.
+    !(end != pool
+        || end != 0x801d6f00
+        || start > end
+        || scene.1 as usize != loan_layout::SCENE
+        || cover.1 != capacity
+        || cover.0 < 0x80010000
+        || capacity == 0
+        || cover.0.checked_add(capacity).is_none_or(|n| n > scene.0)
+        || scene.0.checked_add(scene.1).is_none_or(|n| n > start)
+        || table.1 as usize != expected
+        || expected == 0
+        || expected % 11 != 0
+        || table.0 < 0x80010000
+        || table.0.checked_add(table.1).is_none_or(|n| n > cover.0))
 }
 
 /// The bytes the runtime EXE loads at the linked symbol `name`: what the guest reads there at run time
@@ -260,5 +268,23 @@ mod tests {
         assert!(unique(&[table], table.name).is_ok());
         assert!(unique(&[table, table], table.name).is_err());
         assert!(unique(&[], table.name).is_err());
+    }
+
+    /// The coverage buffer must be linked at exactly the planned arena: a word under or over it, or the cooked
+    /// arena when the plan needed more, is refused; so is a buffer that runs into the scene arena.
+    #[test]
+    fn the_coverage_buffer_is_linked_at_the_planned_arena() {
+        let pool = 0x801d6f00;
+        let scene = (pool - loan_layout::SCENE as u32 - 0x1000, loan_layout::SCENE as u32);
+        let start = scene.0 + scene.1;
+        let table = (0x80150000, 957);
+        let fit = |cover: (u32, u32), capacity| arenas_fit(start, pool, pool, scene, cover, capacity, table, 957);
+        assert!(fit((0x80160000, 45880), 45880));
+        assert!(!fit((0x80160000, 45240), 45880), "the cooked arena linked under a plan that needed more");
+        assert!(!fit((0x80160000, 45876), 45880));
+        assert!(!fit((0x80160000, 45884), 45880));
+        assert!(!fit((scene.0 - 45876, 45880), 45880), "a buffer running into the scene arena");
+        assert!(fit((scene.0 - 45880, 45880), 45880));
+        assert!(!arenas_fit(start, pool, pool, scene, (0x80160000, 45880), 45880, table, 946), "table size");
     }
 }

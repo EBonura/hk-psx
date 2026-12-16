@@ -239,17 +239,48 @@ fn parse_room(line: &str) -> Option<Room> {
     })
 }
 
-pub(crate) fn plan(input: &str) -> Result<Vec<[u8; 11]>, String> {
+/// hk-cook's `scene_certificates::ARENA_CEILING`: no coverage arena, cooked or planned, passes it.
+pub(crate) const COVERAGE_CEILING: usize = 83_700;
+
+/// A loan table and the coverage arena it was planned against, which the guest must link at exactly that size.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Plan {
+    pub coverage: usize,
+    pub rows: Vec<[u8; 11]>,
+}
+
+impl Plan {
+    /// The `HK_ROOM_LOANS_RS` source the guest includes (game/src/modules.rs): the coverage arena in bytes, then
+    /// the rows. The guest sizes its coverage buffer from the first field, so the two cannot be linked apart.
+    pub fn source(&self) -> String {
+        format!("({}, {:?})\n", self.coverage, self.rows)
+    }
+}
+
+/// The smallest coverage arena at which `room` places, searched from `largest` (the cooked arena, the scene list's
+/// largest bank) up to the ceiling. A room's coverage loan space is `(arena - coverage_used) / SECTOR` whole
+/// sectors, so the only arenas that can change its plan are `largest` and `coverage_used + k * SECTOR`.
+fn smallest_arena(room: &Room, largest: usize) -> Option<usize> {
+    let first = (largest - room.coverage_used) / SECTOR + 1;
+    std::iter::once(largest)
+        .chain((first..).map(|k| room.coverage_used + k * SECTOR))
+        .take_while(|&arena| arena <= COVERAGE_CEILING)
+        .find(|&arena| room.plan(arena).is_some())
+}
+
+/// Plan every room. The header gives the room count and the cooked coverage arena, which must be the rows' largest
+/// bank. The planned coverage arena is the smallest at or above it at which every room places: each room's own
+/// smallest arena, the largest of those, and every room planned again at that one arena. A room with no plan at
+/// any arena up to the ceiling is refused by name.
+pub(crate) fn plan(input: &str) -> Result<Plan, String> {
     let mut lines = input.lines().peekable();
-    // The cook reserves exactly the largest aligned coverage bank. A complete
-    // report can establish that capacity, but a single hand-entered row cannot.
-    // The room count and the coverage capacity come only from that report's header: a row without one has no
+    // The room count and the cooked coverage arena come only from that report's header: a row without one has no
     // arena to be planned against.
     let header = lines
         .next()
         .and_then(|line| line.strip_prefix("banks "))
         .ok_or("missing bank header: the room count and coverage come from the cooked scene list")?;
-    let (count, coverage) = {
+    let (count, largest) = {
         let (n, bytes) = header.split_once(' ').ok_or("invalid bank header")?;
         let n: usize = n.parse().map_err(|_| "invalid bank count")?;
         let bytes: usize = bytes.parse().map_err(|_| "invalid coverage capacity")?;
@@ -262,31 +293,41 @@ pub(crate) fn plan(input: &str) -> Result<Vec<[u8; 11]>, String> {
     if rooms.is_empty() {
         return Err("empty scene list".into());
     }
-    // Keep the same hard ceiling as hk-cook's scene_certificates.
-    if coverage > 83_700
+    if largest > COVERAGE_CEILING
+        || largest % 4 != 0
         || rooms.len() != count
-        || rooms.iter().map(|r| r.coverage_used).max() != Some(coverage)
+        || rooms.iter().map(|r| r.coverage_used).max() != Some(largest)
     {
         return Err("bank count or coverage capacity mismatch".into());
     }
     // Every unplaced scene is named in the one refusal, so a run shows the whole list.
-    let rows: Vec<_> = rooms.iter().map(|room| room.plan(coverage)).collect();
-    let unplaced: Vec<String> = rows
+    let arenas: Vec<_> = rooms.iter().map(|room| smallest_arena(room, largest)).collect();
+    let unplaced: Vec<String> = arenas
         .iter()
         .enumerate()
-        .filter(|(_, row)| row.is_none())
+        .filter(|(_, arena)| arena.is_none())
         .map(|(i, _)| format!("scene {i}: no safe placement"))
         .collect();
     if !unplaced.is_empty() {
         return Err(unplaced.join("; "));
     }
-    Ok(rows.into_iter().flatten().collect())
+    let coverage = arenas.into_iter().flatten().max().unwrap_or(largest);
+    let rows: Vec<_> = rooms.iter().map(|room| room.plan(coverage)).collect();
+    let unplaced: Vec<String> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.is_none())
+        .map(|(i, _)| format!("scene {i}: no safe placement at the {coverage} B coverage arena"))
+        .collect();
+    if !unplaced.is_empty() {
+        return Err(unplaced.join("; "));
+    }
+    Ok(Plan { coverage, rows: rows.into_iter().flatten().collect() })
 }
 
 fn main() -> Result<(), String> {
     let input = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
-    let rows = plan(&input)?;
-    println!("{rows:?}");
+    print!("{}", plan(&input)?.source());
     Ok(())
 }
 
@@ -303,6 +344,8 @@ mod tests {
     fn catalogue_zero_only_fits_after_sharing_references() {
         let row = "2149412608 351404 45240 2048 19 4 - 15 3 3 12 6 11 6 4 7 6260 2756 12900 8304 16436 6236 7316";
         let compact = plan(&format!("banks 1 45240\n{row}")).expect("compact bank");
+        assert_eq!(compact.coverage, 45240, "a room that places at its own bank keeps the cooked arena");
+        let compact = compact.rows;
         // 28 scene sectors before the 4 KiB reserve was planned per room; keeping it moves
         // packs out of the pool into the scene suffix.
         assert_eq!(compact[0][10], 35);
@@ -414,5 +457,34 @@ mod tests {
         let poor = Room { budgets: [0, 0], retired: None, ..parse_room(&line).unwrap() };
         let row = poor.plan(COVERAGE).expect("owned packs still fit");
         assert!(places_owned(&row) && row[SPELL] == ABSENT && row[LATE] == ABSENT);
+    }
+
+    /// Crossroads_ShamanTemple (scene 1) of the full-feature cook of 16 December, with the five corpses: one
+    /// sector short at the cooked 45,240 B arena, so the plan grows the coverage arena to the smallest size at which
+    /// it gains that sector (its own bank plus 15 sectors) and plans every room again there. A word less has no plan.
+    #[test]
+    fn the_coverage_arena_grows_to_the_tightest_rooms_sector() {
+        let shaman = "2149412608 351916 15160 0 14 0 - 15 3 3 12 6 11 6 4 7 5884 6912 7276 6256 12960 8304 16436 6236 1364";
+        let largest = "2149412608 351452 45240 2048 16 1 - 15 3 3 12 6 11 6 4 7 5884 2756 12960 8304 16436 6236 7704 1468 4152";
+        let room = parse_room(shaman).unwrap();
+        assert!(room.plan(45240).is_none());
+        let planned = plan(&format!("banks 2 45240\n{shaman}\n{largest}")).expect("grown arena");
+        assert_eq!(planned.coverage, room.coverage_used + 15 * SECTOR);
+        assert_eq!(planned.coverage, 45880);
+        assert!(room.plan(planned.coverage - 4).is_none());
+        assert_eq!(planned.rows[0], room.plan(planned.coverage).unwrap());
+        assert_eq!(planned.rows[1], parse_room(largest).unwrap().plan(planned.coverage).unwrap());
+        assert!(planned.source().starts_with("(45880, [["));
+        // The cooked figure must still be the rows' largest bank: under it, over it, or past the ceiling is refused.
+        assert!(plan(&format!("banks 2 45236\n{shaman}\n{largest}")).is_err());
+        assert!(plan(&format!("banks 2 45880\n{shaman}\n{largest}")).is_err());
+        let huge = largest.replace(" 45240 ", " 83704 ");
+        assert!(plan(&format!("banks 2 83704\n{shaman}\n{huge}")).is_err());
+        // A room that places at no arena up to the ceiling is named.
+        let full = shaman.replace("351916", "423936");
+        assert_eq!(
+            plan(&format!("banks 2 45240\n{full}\n{largest}")).expect_err("no arena"),
+            "scene 0: no safe placement"
+        );
     }
 }

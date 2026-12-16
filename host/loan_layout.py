@@ -12,7 +12,6 @@ SECTOR = 2048
 POOL = 110592
 POOL_BASE = 0x801D6F00
 SCENE = 423936
-COVERAGE = 45240
 HORNET = 34
 SHADE, DEATH, WAKE, FX, FX_SPELL, SPELL, THORNS, WOMB, LATE = range(9)
 PRIORITY = (FX, FX_SPELL, THORNS, WOMB, SPELL, LATE)
@@ -82,7 +81,8 @@ def _requests(room: Room):
                     yield live + clip
 
 
-def validate(room: Room, row: bytes) -> int:
+def validate(room: Room, row: bytes, coverage: int) -> int:
+    """`coverage` is the arena the row was planned against (hk-build loan_layout.rs Plan.coverage)."""
     """Return cold pool headroom in bytes, or raise ValueError on any unsafe demand."""
     if not isinstance(row, bytes) or len(row) != 11:
         raise ValueError('expected exactly 11 placement bytes')
@@ -105,12 +105,12 @@ def validate(room: Room, row: bytes) -> int:
     cold = row[9] * SECTOR
     scene_end = room.scene_used + row[10] * SECTOR
     if not (cold <= POOL and 0 < room.scene_used <= room.scene_capacity <= SCENE
-            and scene_end <= SCENE and 0 < room.coverage_used <= COVERAGE):
+            and scene_end <= SCENE and 0 < room.coverage_used <= coverage):
         raise ValueError('invalid arena prefix or prefetch boundary')
     headroom = cold - _cold_end(room, cold)
     bases = (0, room.scene_used, room.coverage_used)
     floors = (cold, room.scene_used, room.coverage_used)
-    limits = (POOL, scene_end, COVERAGE)
+    limits = (POOL, scene_end, coverage)
     spans = {}
     for pack, slot in enumerate(row[:9]):
         if slot == 255 and pack in (SPELL, LATE):

@@ -1,4 +1,5 @@
-{
+// The cooked coverage arena (the largest bank): the reserve link plans the real arena from its transport.
+(crate::disc::COVERAGE_ARENA_BYTES, {
     let mut rooms = [[255u8; 11]; SCENE_MODULES.len()];
     let mut i = 0;
     while i < rooms.len() {
@@ -10,4 +11,4 @@
         i += 1;
     }
     rooms
-}
+})

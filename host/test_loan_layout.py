@@ -4,6 +4,9 @@ import unittest
 
 from loan_layout import Room, validate
 
+# The cooked coverage arena these fixture rows were planned against.
+COVERAGE = 45240
+
 
 PACKS = (30720, 6144, 6144, 24576, 12288, 22528, 12288, 8192, 14336)
 # Publisher room 61 is manifest scene 40, Fungus1_29. Its nine code images
@@ -28,42 +31,42 @@ def edit(row, index, value):
 
 class LoanLayout(unittest.TestCase):
     def test_moss_uses_both_tails_and_shared_death_wake_slot(self):
-        self.assertEqual(validate(MOSS, MOSS_ROW), 1536)
+        self.assertEqual(validate(MOSS, MOSS_ROW, COVERAGE), 1536)
 
     def test_optional_alias_only_when_shade_excludes_the_spell(self):
-        self.assertEqual(validate(CROSSROADS, CROSSROADS_ROW), 11176)
+        self.assertEqual(validate(CROSSROADS, CROSSROADS_ROW, COVERAGE), 11176)
         # Shrink Shade by five sectors. The full budget now grants Spell
         # while Shade is active, so the shared pool slot is no longer safe.
         smaller = replace(CROSSROADS, reserves=(20480, *PACKS[1:]), fit=(21, 11, 21))
         with self.assertRaisesRegex(ValueError, 'overlap'):
-            validate(smaller, CROSSROADS_ROW)
+            validate(smaller, CROSSROADS_ROW, COVERAGE)
 
     def test_hornet_retirement_can_grant_spell(self):
-        self.assertEqual(validate(HORNET, HORNET_ROW), 6952)
+        self.assertEqual(validate(HORNET, HORNET_ROW, COVERAGE), 6952)
         with self.assertRaisesRegex(ValueError, 'missing granted'):
-            validate(HORNET, edit(HORNET_ROW, 5, 255))
+            validate(HORNET, edit(HORNET_ROW, 5, 255), COVERAGE)
         with self.assertRaisesRegex(ValueError, 'stale'):
-            validate(replace(HORNET, fit=(3, 3, 3)), HORNET_ROW)
+            validate(replace(HORNET, fit=(3, 3, 3)), HORNET_ROW, COVERAGE)
 
     def test_mutually_exclusive_clips_still_need_eviction(self):
         for slot in (88, 143):
             row = edit(edit(edit(MOSS_ROW, 1, slot), 2, slot), 10, 27)
             room = replace(MOSS, coverage_used=8000)
             with self.subTest(slot=slot), self.assertRaisesRegex(ValueError, 'non-evictable'):
-                validate(room, row)
+                validate(room, row, COVERAGE)
 
     def test_cold_pool_accounts_for_signed_windows(self):
         # 46 sectors hold the raw 89,548 bytes, but the signed window
         # boundary at 4,352 and the next at 69,888 force gaps.
         with self.assertRaisesRegex(ValueError, 'cold pool overflow'):
-            validate(MOSS, edit(MOSS_ROW, 9, 46))
+            validate(MOSS, edit(MOSS_ROW, 9, 46), COVERAGE)
 
     def test_no_static_modules_means_every_pack_is_granted(self):
         empty = replace(MOSS, code={}, art_image=0, art_reserve=0, fit=(255, 255, 255))
         with self.assertRaisesRegex(ValueError, 'missing granted'):
-            validate(empty, MOSS_ROW)
+            validate(empty, MOSS_ROW, COVERAGE)
         with self.assertRaisesRegex(ValueError, 'stale'):
-            validate(replace(empty, fit=(49, 34, 49)), MOSS_ROW)
+            validate(replace(empty, fit=(49, 34, 49)), MOSS_ROW, COVERAGE)
 
     def test_invalid_slots_and_bounds(self):
         for index, value, reason in [
@@ -74,7 +77,7 @@ class LoanLayout(unittest.TestCase):
         ]:
             with self.subTest(index=index, value=value):
                 with self.assertRaisesRegex(ValueError, reason):
-                    validate(MOSS, edit(MOSS_ROW, index, value))
+                    validate(MOSS, edit(MOSS_ROW, index, value), COVERAGE)
 
     def test_invalid_descriptors(self):
         for change in [
@@ -83,9 +86,9 @@ class LoanLayout(unittest.TestCase):
             dict(art_reserve=768), dict(code={5: 65540}),
         ]:
             with self.subTest(change=change), self.assertRaises(ValueError):
-                validate(replace(MOSS, **change), MOSS_ROW)
+                validate(replace(MOSS, **change), MOSS_ROW, COVERAGE)
         with self.assertRaisesRegex(ValueError, '11 placement'):
-            validate(MOSS, MOSS_ROW[:-1])
+            validate(MOSS, MOSS_ROW[:-1], COVERAGE)
 
 
 if __name__ == '__main__':

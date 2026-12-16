@@ -84,7 +84,7 @@ fn plan(out: &Path, banks: &OsStr, report: &OsStr) -> Result<PathBuf> {
         &input,
     )?;
     let next = out.join("placements.rs");
-    fs::write(&next, format!("{:?}\n", loan_layout::plan(&fs::read_to_string(input)?)?))?;
+    fs::write(&next, loan_layout::plan(&fs::read_to_string(input)?)?.source())?;
     Ok(next)
 }
 

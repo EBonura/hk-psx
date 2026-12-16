@@ -1788,9 +1788,14 @@ pub fn admit_art(scene: usize) -> bool {
 // Diagnostic linker input only. A first pass reserves this exact table with
 // invalid descriptors. Bind the second pass to the final transports and
 // require hk-loan-inputs --verify-guest before running a diagnostic.
+// The file holds the coverage arena the table was planned against, then the table (loan_layout.rs
+// `Plan::source`): disc.rs sizes COVERAGE_BUFFER from the first, so a table cannot be linked beside another arena.
+const ROOM_LOAN_PLAN: (usize, [[u8; 11]; SCENE_MODULES.len()]) = include!(env!("HK_ROOM_LOANS_RS"));
+/// The coverage arena in bytes: at least the cook's largest bank (disc.rs checks), more when a room needs whole
+/// loan sectors there to place its carried packs.
+pub const LOAN_COVERAGE_BYTES: usize = ROOM_LOAN_PLAN.0;
 #[no_mangle]
-pub static HK_ROOM_LOANS: [[u8; 11]; SCENE_MODULES.len()] =
-    include!(env!("HK_ROOM_LOANS_RS"));
+pub static HK_ROOM_LOANS: [[u8; 11]; SCENE_MODULES.len()] = ROOM_LOAN_PLAN.1;
 static mut OPEN_SCENE: usize = usize::MAX;
 static mut LIMIT: u32 = POOL_BYTES as u32;
 #[inline(always)]
