@@ -105,6 +105,41 @@ pub(crate) fn pack_start(config: &Value, code: usize) -> Result<usize> {
     Ok(first)
 }
 
+/// The chunk list the transport must hold, derived from its rooms rather than read from the list: one
+/// code chunk per room with code, one art chunk per room with room art, one chunk per carried pack, and
+/// at most one boot or on-demand chunk for a code module no room carries (one no room carries and no
+/// chunk ships is never installed: fsm3_steer in a retail build). A missing or extra chunk is refused.
+fn check_chunk_list(config: &Value, code: usize, first: usize) -> Result<()> {
+    let mut expected = PACKS.len();
+    let mut roomless: BTreeSet<usize> = (0..code).collect();
+    for room in list(&config["rooms"])? {
+        let ids = list(room)?.iter().map(number).collect::<Result<Vec<_>>>()?;
+        expected += usize::from(ids.iter().any(|&m| m < code));
+        expected += usize::from(ids.iter().any(|&m| (code..first).contains(&m)));
+        for m in &ids {
+            roomless.remove(m);
+        }
+    }
+    let chunks = list(&config["chunks"])?;
+    let mut alone = BTreeSet::new();
+    for chunk in chunks {
+        if matches!(chunk["kind"].as_str(), Some("data" | "boot")) {
+            let ids = list(&chunk["modules"])?;
+            if let [id] = ids {
+                let id = number(id)?;
+                if id < code && (!roomless.contains(&id) || !alone.insert(id)) {
+                    return Err(format!("code module {id} has a second chunk").into());
+                }
+            }
+        }
+    }
+    expected += alone.len();
+    if chunks.len() != expected {
+        return Err(format!("transport has {} chunks, its rooms and packs need {expected}", chunks.len()).into());
+    }
+    Ok(())
+}
+
 fn read_chunks(
     config: &Value,
     dir: &Path,
@@ -113,6 +148,7 @@ fn read_chunks(
     code: usize,
 ) -> Result<([usize; 9], [usize; 3])> {
     let first = pack_start(config, code)?;
+    check_chunk_list(config, code, first)?;
     let mut packs = [0; 9];
     let mut legacy = [0; 3];
     let mut chunks = BTreeSet::new();
@@ -365,10 +401,14 @@ fn main() -> Result<()> {
         return Err("coverage capacity mismatch".into());
     }
     if let Some((elf, exe, warm)) = guest {
+        let linked = fs::read(elf)?;
+        let (modules, count) = loan_guest::linked_modules(&linked)?;
+        let names: Vec<&str> = names.iter().map(|n| n.as_str().unwrap_or("")).collect();
+        loan_guest::check_linked(&names, code, &history.sizes, &modules, count)?;
         let plan = loan_layout::plan(&rows)?;
         let expected: Vec<u8> = plan.iter().flatten().copied().collect();
         let (remaining, addresses) = loan_guest::verify(
-            &fs::read(elf)?,
+            &linked,
             &fs::read(exe)?,
             base.try_into()?,
             cap.try_into()?,
@@ -401,6 +441,48 @@ mod tests {
         assert_eq!(pack_start(&config, 37).expect("current pack order"), 44);
         config["carried"] = json!([43, 44, 45]);
         assert!(pack_start(&config, 37).is_err());
+    }
+
+    fn transport() -> Value {
+        // Codes 0 to 2 (2 is the title, a boot chunk), room art 3, then the nine packs.
+        let mut names = vec!["shop", "drip", "title", "art_room"];
+        names.extend(PACKS);
+        let mut chunks = vec![
+            json!({"kind":"code","scene_index":0,"modules":[0,1]}),
+            json!({"kind":"art","scene_index":0,"modules":[3]}),
+            json!({"kind":"code","scene_index":1,"modules":[1]}),
+            json!({"kind":"boot","scene_index":null,"modules":[2]}),
+        ];
+        for i in 0..PACKS.len() {
+            chunks.push(json!({"kind":"data","scene_index":null,"modules":[4 + i]}));
+        }
+        json!({"names":names, "rooms":[[0,1,3],[1]], "chunks":chunks})
+    }
+
+    #[test]
+    fn the_chunk_list_matches_the_rooms_and_packs() {
+        let config = transport();
+        assert!(check_chunk_list(&config, 3, 4).is_ok());
+        let mut missing = config.clone();
+        missing["chunks"].as_array_mut().unwrap().remove(2);
+        assert!(check_chunk_list(&missing, 3, 4).is_err());
+        let mut doubled = config.clone();
+        let again = doubled["chunks"][3].clone();
+        doubled["chunks"].as_array_mut().unwrap().push(again);
+        assert!(check_chunk_list(&doubled, 3, 4).is_err());
+        let mut extra_room_chunk = config.clone();
+        let again = extra_room_chunk["chunks"][0].clone();
+        extra_room_chunk["chunks"].as_array_mut().unwrap().push(again);
+        assert!(check_chunk_list(&extra_room_chunk, 3, 4).is_err());
+        let mut no_title = config.clone();
+        no_title["chunks"].as_array_mut().unwrap().remove(3);
+        assert!(check_chunk_list(&no_title, 3, 4).is_ok(), "a module no room or chunk carries ships nowhere");
+        let mut no_pack = config.clone();
+        no_pack["chunks"].as_array_mut().unwrap().pop();
+        assert!(check_chunk_list(&no_pack, 3, 4).is_err());
+        let mut room_code_alone = config;
+        room_code_alone["chunks"].as_array_mut().unwrap().push(json!({"kind":"data","scene_index":null,"modules":[1]}));
+        assert!(check_chunk_list(&room_code_alone, 3, 4).is_err());
     }
 
     #[test]
