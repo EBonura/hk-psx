@@ -17,25 +17,34 @@ fn run_logged(command: &mut Command, path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn link(python: &OsStr, out: &Path, target: &Path, table: &Path) -> Result<(PathBuf, PathBuf)> {
+/// One guest link into `out` with `table` as the room loan table. The dev
+/// 8 MiB layout is kept only when asked for (`publish`); the probe never uses it.
+fn guest(python: &OsStr, out: &Path, target: &Path, table: &Path, dev: bool) -> Result<std::process::ExitStatus> {
     fs::create_dir(out)?;
     let log = fs::File::create(out.join("build.log"))?;
-    let status = Command::new(python)
+    let mut command = Command::new(python);
+    command
         .args(["-B", "host/build_guest.py", "--no-prepass", "--work"])
         .arg(out)
         .env("HK_ROOM_LOANS_RS", table)
         .env("CARGO_TARGET_DIR", target)
         .env("HK_INTRO", "1")
         .env("HK_HOT_LAYOUT", "0")
-        .env_remove("HK_DEV_RAM")
         .env_remove("HK_GUEST_FEATURES")
         .env_remove("HK_HORNET_ART")
         .env_remove("HK_MEASURE_OVERLAP")
         .env_remove("HK_AUDIO_PROBE")
-        .env_remove("PSOXIDE_PANIC_MESSAGES")
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        .status()?;
+        .env_remove("PSOXIDE_PANIC_MESSAGES");
+    if dev {
+        command.env("HK_DEV_RAM", "8");
+    } else {
+        command.env_remove("HK_DEV_RAM");
+    }
+    Ok(command.stdout(log.try_clone()?).stderr(log).status()?)
+}
+
+fn link(python: &OsStr, out: &Path, target: &Path, table: &Path) -> Result<(PathBuf, PathBuf)> {
+    let status = guest(python, out, target, table, false)?;
     let report = fs::read_to_string(out.join("build.log"))?;
     if status.code() != Some(1)
         || out.join("runtime.exe").exists()
@@ -127,4 +136,60 @@ pub(super) fn run(python: &OsStr, work: &Path, banks: &OsStr, report: &OsStr) ->
         table = next;
     }
     Err("missing relink".into())
+}
+
+/// Plan the loan table from a link's transport: the rows `hk-loan-inputs` reads, laid out.
+fn plan(out: &Path, banks: &OsStr, report: &OsStr) -> Result<PathBuf> {
+    let input = out.join("inputs.txt");
+    run_logged(
+        Command::new(std::env::current_exe()?)
+            .arg(out.join("transport-config.json"))
+            .arg(out.join("chunks"))
+            .arg(banks)
+            .arg(report),
+        &input,
+    )?;
+    let next = out.join("placements.rs");
+    fs::write(&next, format!("{:?}\n", loan_layout::plan(&fs::read_to_string(input)?)?))?;
+    Ok(next)
+}
+
+/// A publishable loan guest in `work/publish`, for `hk-psx-build disc --work`. A reserve link with
+/// the placeholder table must be refused at publication (by the pool guarantee or by the loan proof,
+/// which placeholder descriptors cannot pass); its transport plans the table; the second link with
+/// that table is then published only if the publisher's own descriptor and warm-history proofs pass
+/// on it (module_publish.rs `loan_proof`). `dev` keeps the 8 MiB dev layout (HK_DEV_RAM=8).
+pub(super) fn publish(python: &OsStr, work: &Path, banks: &OsStr, report: &OsStr, dev: bool) -> Result<()> {
+    fs::create_dir(work)?;
+    let work = work.canonicalize()?;
+    let target = match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(path) => std::path::absolute(path)?,
+        None => work.join("target"),
+    };
+    let reserve = work.join("reserve");
+    let placeholder = Path::new("host/hk-build/loan_placeholder.rs").canonicalize()?;
+    let status = guest(python, &reserve, &target, &placeholder, dev)?;
+    let log = fs::read_to_string(reserve.join("build.log"))?;
+    if status.code() != Some(1)
+        || reserve.join("runtime.exe").exists()
+        || !log.lines().any(|s| {
+            s.starts_with("hk-module-publish: ")
+                && (s.contains("cannot hold the owned ability packs")
+                    || s.contains("diagnostic room loan guest cannot be published: descriptor proof failed"))
+        })
+    {
+        return Err(format!("expected the reserve link to be refused at publication, inspect {}/build.log", reserve.display()).into());
+    }
+    let table = plan(&reserve, banks, report)?;
+    let out = work.join("publish");
+    let status = guest(python, &out, &target, &table, dev)?;
+    if !status.success() || !out.join("loan-proof.json").is_file() || !out.join("hk-psx-patched.exe").is_file() {
+        return Err(format!("the planned loan guest was not published, inspect {}/build.log", out.display()).into());
+    }
+    // The publisher's proof recomputed the same plan from this link: the table converged.
+    if fs::read_to_string(plan(&out, banks, report)?)? != fs::read_to_string(&table)? {
+        return Err("room loan plan changed after the planned link".into());
+    }
+    eprintln!("Loan guest published in {}: pack it with hk-psx-build disc --work.", out.display());
+    Ok(())
 }

@@ -168,9 +168,11 @@ class ShopRuntimeTests(unittest.TestCase):
         stale = stale_generated_data()
         if stale:
             self.skipTest(stale)
+        # modules.rs links the room loan table the way the first loan pass does.
+        env = dict(os.environ, HK_ROOM_LOANS_RS=str(ROOT / 'host/hk-build/loan_placeholder.rs'))
         check = subprocess.run(
             ['cargo', 'check', '--quiet', '--target', 'mipsel-sony-psx'],
-            cwd=ROOT / 'game', capture_output=True, text=True)
+            cwd=ROOT / 'game', capture_output=True, text=True, env=env)
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
 
 

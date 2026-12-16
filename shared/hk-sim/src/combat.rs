@@ -52,7 +52,11 @@ pub struct Nail {
     was_button: bool,
     queuing: bool,
     queue: u16,
+    /// Ticks to `nail_clash_tink`'s NailParryRecover, 0 when none is owed.
+    parry_left: u8,
 }
+/// `nail_clash_tink`'s `Pause Frame`: Wait 0.1 s before NailParryRecover.
+const PARRY_RECOVER_TICKS: u8 = 6;
 impl Default for Nail {
     fn default() -> Self {
         Self::new()
@@ -75,7 +79,12 @@ impl Nail {
             was_button: false,
             queuing: false,
             queue: 0,
+            parry_left: 0,
         }
+    }
+    /// This swing met a blade (`nail_clash_tink`): the Knight gets his arm back early.
+    pub fn parried(&mut self) {
+        self.parry_left = PARRY_RECOVER_TICKS;
     }
     /// Call after movement once per simulation tick. Returns true on a new swing.
     /// Source animation controller sees the *toggled* altAttack state: the first
@@ -93,6 +102,14 @@ impl Nail {
             self.age = self.age.saturating_add(1);
             if self.age >= p.duration {
                 self.active = false;
+            }
+        }
+        if self.parry_left != 0 {
+            self.parry_left -= 1;
+            if self.parry_left == 0 {
+                // NailParryRecover: attackDuration and attack_cooldown to 0, then CancelAttack.
+                self.active = false;
+                self.cooldown = 0;
             }
         }
         if button && !self.was_button {

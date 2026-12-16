@@ -62,9 +62,27 @@ impl Draws {
     }
 }
 
-/// Pick the gates on screen and append each sheet they use once.
-#[inline(never)]
+/// Pick the gates on screen and append each sheet they use once. The pick and the draw are the
+/// `battle_gates` room module's (host/code_modules.py), carried by the rooms with gates: elsewhere
+/// there is no gate to draw.
+#[inline(always)]
 pub fn prepare(
+    room: &Room,
+    region: usize,
+    scene: usize,
+    camera: (i32, i32),
+    needed: &mut [u16],
+    len: &mut usize,
+) -> Draws {
+    if battle_gates::here() {
+        prepare_here(room, region, scene, camera, needed, len)
+    } else {
+        Draws::NONE
+    }
+}
+
+#[inline(never)]
+fn prepare_here(
     room: &Room,
     region: usize,
     scene: usize,
@@ -138,8 +156,17 @@ pub fn prepare(
 
 impl Draws {
     /// The sprites on the gameplay plane, upright and untinted.
-    #[inline(never)]
+    #[inline(always)]
     pub fn draw(&self, camera: (i32, i32)) -> u32 {
+        if self.count != 0 && battle_gates::here() {
+            self.draw_here(camera)
+        } else {
+            0
+        }
+    }
+
+    #[inline(never)]
+    fn draw_here(&self, camera: (i32, i32)) -> u32 {
         for i in 0..self.count {
             let p = self.origin[i];
             let sprite = self.sprite[i] as usize;

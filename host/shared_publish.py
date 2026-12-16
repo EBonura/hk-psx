@@ -25,7 +25,7 @@ def publish(root, elf, link_map, out, scene_code, art):
     subprocess.run(['cargo','build','--locked','--release','--manifest-path',str(sdk/'tools/psoxide-hazard/Cargo.toml'),
                     '--bin','overlay-compose','--bin','hazard-patch','--bin','hazard-scan','--bin','stack-guard'],check=True,env=env)
     subprocess.run(['cargo','build','--locked','--release','--manifest-path',str(root/'host/hk-build/Cargo.toml'),
-                    '--bin','hk-module-publish'],check=True,env=dict(os.environ,CARGO_TARGET_DIR=str(target)))
+                    '--bin','hk-module-publish','--bin','hk-loan-inputs'],check=True,env=dict(os.environ,CARGO_TARGET_DIR=str(target)))
     publisher = target/'release/hk-module-publish'
     declarations = out/'module-declarations.json'
     declarations.write_text(json.dumps({'modules':[{'name':name,'id':i,'linked':cm.link_address(i)} for i,name in enumerate(cm.MODULES)]}))

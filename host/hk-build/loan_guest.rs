@@ -88,6 +88,59 @@ pub(super) fn verify(
     Ok((end - start, [scene.address, cover.address]))
 }
 
+/// Where host/code_modules.py links code module `k`: LINK_BASE + k * LINK_STRIDE.
+const LINK_BASE: u32 = 0x80408000;
+const LINK_STRIDE: u32 = 0x10000;
+
+/// The code modules as the final link holds them, a source apart from the transport config: each
+/// `.mod_<name>` section's name and the id its link address gives, and the module count the guest
+/// compiled (`modules::SLOTS`, one 12-byte slot per module and package).
+pub(super) fn linked_modules(linked: &[u8]) -> Result<(Vec<(usize, String)>, usize)> {
+    let elf = Elf::parse(linked)?;
+    let mut code = Vec::new();
+    for (_, section) in elf.sections() {
+        let Some(name) = section.name.strip_prefix(".mod_") else {
+            continue;
+        };
+        let offset = section.address.checked_sub(LINK_BASE).ok_or("module below its link base")?;
+        if offset % LINK_STRIDE != 0 {
+            return Err(format!("module {name} off its link stride").into());
+        }
+        code.push(((offset / LINK_STRIDE) as usize, name.to_owned()));
+    }
+    let symbols = elf.symbols()?;
+    let mut slots = symbols.iter().filter(|s| s.name.ends_with("_6hk_psx7modules5SLOTS"));
+    let table = slots.next().ok_or("missing modules::SLOTS")?;
+    if slots.next().is_some() || table.bytes % 12 != 0 {
+        return Err("ambiguous or odd modules::SLOTS".into());
+    }
+    Ok((code, table.bytes as usize / 12))
+}
+
+/// The transport's names and code count against the link: every linked module section sits at its
+/// own id among the first `code` names, and every code module either has one or is an empty package.
+pub(super) fn check_linked(
+    names: &[&str],
+    code: usize,
+    sizes: &[usize],
+    linked: &[(usize, String)],
+    count: usize,
+) -> Result<()> {
+    if count != names.len() || code > names.len() || sizes.len() != names.len() {
+        return Err("linked module count differs from the transport".into());
+    }
+    let mut seen = vec![false; code];
+    for (id, name) in linked {
+        if *id >= code || names[*id] != name || std::mem::replace(&mut seen[*id], true) {
+            return Err(format!("linked module {name} at id {id} is not that code module").into());
+        }
+    }
+    if let Some(id) = (0..code).find(|&id| !seen[id] && sizes[id] != 0) {
+        return Err(format!("code module {} has a package but no linked section", names[id]).into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,6 +158,22 @@ mod tests {
         assert!(runtime_matches(&exe[..4095], 0x800107f5, &[3; 11]).is_err());
         exe[28..32].copy_from_slice(&2047u32.to_le_bytes());
         assert!(runtime_matches(&exe, 0x800107f5, &[3; 11]).is_err());
+    }
+
+    #[test]
+    fn the_link_and_the_transport_agree_on_the_code_modules() {
+        let names = ["a", "b", "c", "art"];
+        let linked = vec![(0, "a".to_owned()), (1, "b".to_owned())];
+        // c is an empty package: no section, nothing to place.
+        assert!(check_linked(&names, 3, &[4, 8, 0, 16], &linked, 4).is_ok());
+        assert!(check_linked(&names, 3, &[4, 8, 12, 16], &linked, 4).is_err());
+        assert!(check_linked(&names, 2, &[4, 8, 0, 16], &linked, 4).is_ok());
+        assert!(check_linked(&names, 1, &[4, 8, 0, 16], &linked, 4).is_err());
+        assert!(check_linked(&names, 3, &[4, 8, 0, 16], &linked, 5).is_err());
+        let swapped = vec![(0, "b".to_owned()), (1, "a".to_owned())];
+        assert!(check_linked(&names, 3, &[4, 8, 0, 16], &swapped, 4).is_err());
+        let twice = vec![(0, "a".to_owned()), (0, "a".to_owned())];
+        assert!(check_linked(&names, 3, &[4, 0, 0, 16], &twice, 4).is_err());
     }
 
     #[test]

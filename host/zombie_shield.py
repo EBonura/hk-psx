@@ -78,8 +78,8 @@ SLOT_CLIPS = {
 # `FindAlertRange`'s own `childName`, which is what picks this object's gate out
 # of the two AlertRange children. The `Walker` reads the same one.
 ATTACK_RANGE = 'Attack Range'
-# The two `DamageHero` sword colliders the attack states switch on. They are
-# authored inactive and the guest never switches them on; see `limitations`.
+# The two `DamageHero` sword colliders the attack states switch on
+# (`ZombieShield::sword_hits` carries their polygons). Both are authored inactive.
 SLASH_CHILDREN = ('Slash', 'Slash 2')
 
 
@@ -215,9 +215,9 @@ def recognize(sc, actor):
     if len(detectors) != 1 or reference['m_FileID'] != 0 or reference['m_PathID'] != detectors[0]:
         raise ValueError('Zombie Shield sensing references differ')
     children = _children(sc, gid)
-    # The two sword hitboxes are authored inactive and nothing in this port
-    # switches them on, so an active one would be contact damage the guest
-    # silently drops rather than a hitbox it presents.
+    # The two sword hitboxes are authored inactive: the attack states switch
+    # them on (`ZombieShield::sword_hits`), so one active from the start would be
+    # contact damage the guest drops.
     for name in SLASH_CHILDREN:
         if name not in children:
             raise ValueError('Zombie Shield is missing its ' + name + ' hitbox')
@@ -258,9 +258,6 @@ def recognize(sc, actor):
             'Unshield Front and Unshield Top carry no SetInvincible, so a Shield that loses the hero'
             ' walks away still guarded until its next lunge clears it. That is the source, not a'
             ' defect of this controller.',
-            'The Slash and Slash 2 sword hitboxes are not presented: the lunge damages by the body,'
-            ' the way the Runner already does, so an attack reaches the body box rather than about'
-            ' a unit and a half further.',
             'Nothing of the corpse is presented. The source corpse prefab is a Zombie corpse that'
             " effects.py's Runner contract would likely admit, and wiring it is the one piece of"
             ' this family left outside the guest.',

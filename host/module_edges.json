@@ -741,6 +741,16 @@
   ],
   [
     "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "husks",
+    "hk_sim::zombie_shield::ZombieShield::sword_box"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
+    "husks",
+    "hk_sim::zombie_shield::ZombieShield::sword_hits"
+  ],
+  [
+    "hk_psx::enemies::EnemyWorld::tick::runner_event::frame::simulate",
     "mawlek",
     "hk_psx::enemies::Actor::strike_mawlek"
   ],
@@ -891,8 +901,28 @@
   ],
   [
     "hk_psx::frame::apply_view",
+    "battle_gates",
+    "hk_psx::battle_gates::apply_here"
+  ],
+  [
+    "hk_psx::frame::apply_view",
+    "great_door",
+    "hk_psx::great_door::apply_here"
+  ],
+  [
+    "hk_psx::frame::apply_view",
     "lifeblood",
     "hk_psx::lifeblood::presentation::apply"
+  ],
+  [
+    "hk_psx::frame::apply_view",
+    "lift",
+    "hk_psx::lift::apply_here"
+  ],
+  [
+    "hk_psx::frame::apply_view",
+    "lift",
+    "hk_psx::lift::hide_here"
   ],
   [
     "hk_psx::frame::interact",
@@ -951,6 +981,21 @@
   ],
   [
     "hk_psx::frame::render",
+    "battle_gates",
+    "hk_psx::battle_gate_art::Draws::draw_here"
+  ],
+  [
+    "hk_psx::frame::render",
+    "battle_gates",
+    "hk_psx::battle_gate_art::prepare_here"
+  ],
+  [
+    "hk_psx::frame::render",
+    "blocker_roller",
+    "hk_psx::blocker_roller::draw_here"
+  ],
+  [
+    "hk_psx::frame::render",
     "debris",
     "hk_psx::world::fragment_frame"
   ],
@@ -958,6 +1003,21 @@
     "hk_psx::frame::render",
     "debris",
     "hk_psx::world::fragment_look"
+  ],
+  [
+    "hk_psx::frame::render",
+    "drip",
+    "hk_psx::drip::Draws::draw_here"
+  ],
+  [
+    "hk_psx::frame::render",
+    "drip",
+    "hk_psx::drip::prepare_here"
+  ],
+  [
+    "hk_psx::frame::render",
+    "great_door",
+    "hk_psx::great_door::draw_here"
   ],
   [
     "hk_psx::frame::render",
@@ -993,6 +1053,11 @@
     "hk_psx::frame::render",
     "lifeblood",
     "hk_psx::lifeblood::presentation::draw"
+  ],
+  [
+    "hk_psx::frame::render",
+    "lift",
+    "hk_psx::lift::draw_here"
   ],
   [
     "hk_psx::frame::render",
@@ -1036,6 +1101,11 @@
   ],
   [
     "hk_psx::frame::simulate",
+    "battle_gates",
+    "hk_psx::battle_gates::apply_here"
+  ],
+  [
+    "hk_psx::frame::simulate",
     "debris",
     "hk_psx::world::debris::decode"
   ],
@@ -1043,6 +1113,16 @@
     "hk_psx::frame::simulate",
     "debris",
     "hk_psx::world::owner_fragments"
+  ],
+  [
+    "hk_psx::frame::simulate",
+    "drip",
+    "hk_psx::drip::tick_here"
+  ],
+  [
+    "hk_psx::frame::simulate",
+    "great_door",
+    "hk_psx::great_door::apply_here"
   ],
   [
     "hk_psx::frame::simulate",
@@ -1058,6 +1138,21 @@
     "hk_psx::frame::simulate",
     "lifeblood",
     "hk_psx::lifeblood::presentation::apply"
+  ],
+  [
+    "hk_psx::frame::simulate",
+    "lift",
+    "hk_psx::lift::apply_here"
+  ],
+  [
+    "hk_psx::frame::simulate",
+    "lift",
+    "hk_psx::lift::edges_here"
+  ],
+  [
+    "hk_psx::frame::simulate",
+    "lift",
+    "hk_psx::lift::step_here"
   ],
   [
     "hk_psx::title::load_player",
@@ -1231,7 +1326,32 @@
   ],
   [
     "main",
+    "battle_gates",
+    "hk_psx::battle_gates::apply_here"
+  ],
+  [
+    "main",
+    "great_door",
+    "hk_psx::great_door::apply_here"
+  ],
+  [
+    "main",
     "lifeblood",
     "hk_psx::lifeblood::presentation::apply"
+  ],
+  [
+    "main",
+    "lift",
+    "hk_psx::lift::apply_here"
+  ],
+  [
+    "main",
+    "lift",
+    "hk_psx::lift::enter_scene_here"
+  ],
+  [
+    "main",
+    "lift",
+    "hk_psx::lift::hide_here"
   ]
 ]

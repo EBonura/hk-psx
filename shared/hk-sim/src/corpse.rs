@@ -17,8 +17,8 @@ pub struct CorpseSpec {
     /// Climber corpses, 42 for the 0.7 Buzzer corpse).
     pub gravity: i32,
     /// Source Corpse.breaker: Land counts a bounce and smashes once the count
-    /// reaches `smash_bounces` (0 smashes on the first landing). Break pieces
-    /// are not presented.
+    /// reaches `smash_bounces` (0 smashes on the first landing). `Corpse.Smash`
+    /// stops the body where it fell and plays `land_clip` for `remove_after_land`.
     pub breaker: bool,
     pub smash_bounces: u8,
     /// Ticks after landing until the corpse is removed (0 keeps it): the
@@ -237,6 +237,9 @@ impl Corpse {
                 self.phase = CorpsePhase::Removed;
                 return;
             }
+            if spec.breaker {
+                return; // Smashed: it bursts where it lies.
+            }
         }
         let b = if self.facing < 0 {
             spec.bounds
@@ -275,10 +278,16 @@ impl Corpse {
             if spec.breaker {
                 self.bounces = self.bounces.saturating_add(1);
                 if self.bounces >= spec.smash_bounces {
-                    self.phase = CorpsePhase::Removed;
+                    self.phase = if spec.remove_after_land == 0 {
+                        CorpsePhase::Removed
+                    } else {
+                        CorpsePhase::Land
+                    };
+                    self.animation_tick = 0;
+                    self.land_ticks = 0;
                     return;
                 }
-                // Still airborne after the bounce below; Land never plays.
+                // Still airborne after the bounce below.
             } else {
                 self.phase = CorpsePhase::Land;
                 self.animation_tick = 0;

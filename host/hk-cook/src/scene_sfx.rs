@@ -59,6 +59,9 @@ use std::process::Command;
 /// Gain the scene voice plays every clip at: the source's volume 1.0 scaled
 /// by a third for mix headroom, as every other bank here (cook_audio volume_q14).
 const GAIN: i64 = 5461;
+/// The enemies whose refused blows spawn `Block Hit` (HealthManager's preventInvincibleEffect off): its sound and its spark
+/// (`break_effects::fx::FX_TINK`) go to every scene holding one.
+pub const BLOCKING_ACTORS: [&str; 5] = ["Zombie Shield", "Acid Flyer", "Acid Walker", "Moss Knight", "Blocker"];
 /// An empty scene still owns a chunk, so every scene group has the same shape.
 const EMPTY: [u8; 16] = [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 /// A trimmed clip ends in a linear fade this long, so the cut never clicks.
@@ -280,7 +283,7 @@ pub const EVENTS: &[Event] = &[
         143,
         "zombie_shield_raise",
         5512,
-        &["scene", "Crossroads_10"],
+        &["scene", "Crossroads_10", "Crossroads_15"],
         13,
         None,
     ),
@@ -290,7 +293,7 @@ pub const EVENTS: &[Event] = &[
         87,
         "zombie_shield_move",
         5512,
-        &["scene", "Crossroads_10"],
+        &["scene", "Crossroads_10", "Crossroads_15"],
         14,
         None,
     ),
@@ -400,7 +403,7 @@ pub const EVENTS: &[Event] = &[
         9,
         "mawlek_scream",
         4000,
-        &["scene", "Crossroads_09"],
+        &["scene", "Crossroads_09", "Fungus1_29"],
         8,
         None,
     ),
@@ -410,7 +413,7 @@ pub const EVENTS: &[Event] = &[
         1154,
         "hero_parry",
         5512,
-        &["scene", "Crossroads_09"],
+        &["scene", "Crossroads_09", "Crossroads_15"],
         9,
         None,
     ),
@@ -1740,7 +1743,7 @@ pub const EVENTS: &[Event] = &[
         3,
         "moss_charger_emerge",
         5512,
-        &["actor", "Moss Charger"],
+        &["actor", "Moss Charger", "Mega Moss Charger"],
         91,
         None,
     ),
@@ -1750,7 +1753,7 @@ pub const EVENTS: &[Event] = &[
         4,
         "moss_charger_leafy_explode",
         5512,
-        &["actor", "Moss Charger"],
+        &["actor", "Moss Charger", "Moss Knight"],
         92,
         None,
     ),
@@ -1760,7 +1763,7 @@ pub const EVENTS: &[Event] = &[
         5,
         "moss_charger_return",
         5512,
-        &["actor", "Moss Charger"],
+        &["actor", "Moss Charger", "Mega Moss Charger"],
         93,
         None,
     ),
@@ -2424,7 +2427,7 @@ pub const EVENTS: &[Event] = &[
         6,
         "moss_charger_charging",
         5512,
-        &["actor", "Moss Charger"],
+        &["actor", "Moss Charger", "Mega Moss Charger"],
         129,
         None,
     ),
@@ -2933,6 +2936,188 @@ pub const EVENTS: &[Event] = &[
         5512,
         &["scene", "Fungus1_08"],
         158,
+    // The Mossman_Shaker's `Attack Antic` and `Attack`, the Mossman_Runner's `Lunge`, the Grass Hopper's `Jump`, and the Husk
+    // Warrior's lunges, which draw one of five swords (two here). Late rows: they take what a scene's own clips leave.
+    ev(
+        "mossman_shaker_explode_prepare",
+        "sharedassets128.assets",
+        11,
+        "mossman_shaker_explode_prepare",
+        5512,
+        &["actor", "Mossman_Shaker"],
+        207,
+        None,
+    ),
+    ev(
+        "zombie_fungus_a_explode",
+        "sharedassets128.assets",
+        20,
+        "zombie_fungus_a_explode",
+        5512,
+        &["actor", "Mossman_Shaker"],
+        208,
+        None,
+    ),
+    ev(
+        "mossman_roll_attack",
+        "sharedassets128.assets",
+        22,
+        "mossman_roll_attack",
+        5512,
+        &["actor", "Mossman_Runner"],
+        209,
+        None,
+    ),
+    ev(
+        "grass_hopper_jump",
+        "sharedassets34.assets",
+        73,
+        "grass_hopper_jump",
+        5512,
+        &["actor", "Grass Hopper"],
+        210,
+        None,
+    ),
+    ev(
+        "sword_1",
+        "sharedassets32.assets",
+        93,
+        "sword_1",
+        5512,
+        &["actor", "Zombie Shield"],
+        211,
+        None,
+    ),
+    ev(
+        "sword_5",
+        "sharedassets32.assets",
+        77,
+        "sword_5",
+        5512,
+        &["actor", "Zombie Shield"],
+        212,
+        None,
+    ),
+    // The Moss Knight, the ones it misses least last: `Attack1 Lunge` and `Attack 2 Slash` its sword, every antic a rustle and
+    // a cry. The Massive Moss Charger's `Shake` loops the rustle; its leap lands on `mimic_spider_land`.
+    ev(
+        "moss_knight_sword",
+        "sharedassets149.assets",
+        10,
+        "moss_knight_sword",
+        5512,
+        &["actor", "Moss Knight"],
+        213,
+        None,
+    ),
+    ev(
+        "moss_knight_rustle",
+        "sharedassets137.assets",
+        15,
+        "moss_knight_rustle",
+        5512,
+        &["actor", "Moss Knight", "Mega Moss Charger"],
+        214,
+        None,
+    ),
+    ev(
+        "moss_knight_spit",
+        "sharedassets149.assets",
+        11,
+        "moss_knight_spit",
+        5512,
+        &["actor", "Moss Knight"],
+        215,
+        None,
+    ),
+    ev(
+        "moss_knight_attack_01",
+        "sharedassets149.assets",
+        18,
+        "Moss_Knight_attack_01",
+        5512,
+        &["actor", "Moss Knight"],
+        216,
+        None,
+    ),
+    ev(
+        "moss_knight_attack_04",
+        "sharedassets149.assets",
+        8,
+        "Moss_Knight_attack_04",
+        5512,
+        &["actor", "Moss Knight"],
+        217,
+        None,
+    ),
+    ev(
+        "moss_knight_attack_02",
+        "sharedassets149.assets",
+        14,
+        "Moss_Knight_attack_02",
+        5512,
+        &["actor", "Moss Knight"],
+        218,
+        None,
+    ),
+    ev(
+        "moss_knight_attack_03",
+        "sharedassets149.assets",
+        16,
+        "Moss_Knight_attack_03",
+        5512,
+        &["actor", "Moss Knight"],
+        219,
+        None,
+    ),
+    ev(
+        "moss_knight_jump",
+        "sharedassets149.assets",
+        7,
+        "moss_knight_jump",
+        5512,
+        &["actor", "Moss Knight"],
+        220,
+        None,
+    ),
+    ev(
+        "moss_knight_land",
+        "sharedassets149.assets",
+        19,
+        "moss_knight_land",
+        5512,
+        &["actor", "Moss Knight"],
+        221,
+        None,
+    ),
+    ev(
+        "moss_knight_attack_05",
+        "sharedassets149.assets",
+        9,
+        "Moss_Knight_attack_05",
+        5512,
+        &["actor", "Moss Knight"],
+        222,
+        None,
+    ),
+    ev(
+        "moss_knight_attack_06",
+        "sharedassets149.assets",
+        6,
+        "Moss_Knight_attack_06",
+        5512,
+        &["actor", "Moss Knight"],
+        223,
+        None,
+    ),
+    ev(
+        "mimic_spider_land",
+        "sharedassets156.assets",
+        6,
+        "mimic_spider_land",
+        5512,
+        &["actor", "Mega Moss Charger"],
+        224,
         None,
     ),
 ];
@@ -3642,17 +3827,14 @@ fn scene_needs(
         })
         .map(scene_of)
         .collect();
-    // The blocks the port plays `sword_hit_reject` for: the Husk Warrior's shield and the Durandoo's shell,
-    // and every TinkEffect the port carries (`scan`).
+    // The blocks the port plays `sword_hit_reject` for: `BLOCKING_ACTORS`, and every TinkEffect the port carries (`scan`).
     let mut nail_reject: HashSet<i64> = scanned.tinks.clone();
     nail_reject.extend(regions
         .iter()
         .filter(|r| {
             r["actors"].as_array().into_iter().flatten().any(|a| {
                 a.get("movement_supported").is_some_and(|m| m.as_bool().unwrap_or(false))
-                    && ["Zombie Shield", "Acid Flyer"]
-                        .iter()
-                        .any(|f| jstr(a, "name").starts_with(f))
+                    && BLOCKING_ACTORS.iter().any(|f| jstr(a, "name").starts_with(f))
             })
         })
         .map(scene_of));

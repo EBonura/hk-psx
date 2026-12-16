@@ -224,6 +224,27 @@ mod tests {
         assert_eq!(Lift::enter(&STAG, 21 * ONE).phase, Phase::Up);
     }
 
+    /// The lift keeps no state across a scene load (`Lift Control`'s `Init` reads the Knight's y), so a module unload,
+    /// a re-entry, a death or a reload rebuilds it from where he arrives: ridden to the top and re-entered from there,
+    /// it is waiting at the top again; arriving by the bottom door, at the bottom.
+    #[test]
+    fn a_reload_rebuilds_the_ride_from_where_the_knight_arrives() {
+        let mut lift = Lift::enter(&STAG, 5 * ONE);
+        let on = Contact { hero_y: 5 * ONE, touching: true, head: false };
+        let mut hero = 5 * ONE;
+        for _ in 0..1000 {
+            let e = lift.step(&STAG, Contact { hero_y: hero, ..on });
+            if e.carries {
+                hero += e.dy;
+            }
+        }
+        assert_eq!(lift.phase, Phase::Up);
+        let again = Lift::enter(&STAG, hero);
+        assert_eq!((again.y, again.phase), (lift.y, lift.phase));
+        let again = Lift::enter(&STAG, 5 * ONE);
+        assert_eq!((again.y, again.phase), (STAG.bottom, Phase::Down));
+    }
+
     #[test]
     fn stepping_on_bobs_then_carries_the_knight_to_the_top_and_settles() {
         let mut lift = Lift::enter(&STAG, 5 * ONE);

@@ -15,7 +15,7 @@ use core::mem::MaybeUninit;
 pub enum Class {
     /// NailSlash: `HealthManager.Hit` with the evasion window, the Knight's
     /// recoil and pogo, SOUL on a landed hit, and every nail-only target
-    /// (breakables, grass, switches, props, totems, rocks, the shade).
+    /// (breakables, grass, switches, props, totems, rocks). The Shade takes every class but Dream.
     Slash,
     /// A spell's `damages_enemy`: `HealthManager.Hit` with no recoil and no
     /// SOUL, and `Spell Destroy` on a hidden wall.

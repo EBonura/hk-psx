@@ -279,10 +279,16 @@ fn ui_play(index: usize) {
 /// own range when it has one (EnemyDeathEffects' .75..1.25). Silent, and not
 /// counted, if the bank never arrived.
 fn world_play(index: usize) {
+    let (_, _, _, low, high) = world::SAMPLES[index];
+    world_play_between(index, low, high);
+}
+/// `world_play` at a pitch between `low` and `high` in place of the clip's own.
+#[inline(never)]
+fn world_play_between(index: usize, low: u16, high: u16) {
     if !world_ready() {
         return;
     }
-    let (address, rate, gain, low, high) = world::SAMPLES[index];
+    let (address, rate, gain, _, _) = world::SAMPLES[index];
     let pitch = if low == high {
         low
     } else {
@@ -297,9 +303,17 @@ fn world_play(index: usize) {
         HK_WORLD_SFX[index] = HK_WORLD_SFX[index].saturating_add(1);
     }
 }
-/// `EnemyDeathEffects.enemyDeathSwordAudio`, once per kill.
-pub fn enemy_death() {
-    world_play(0);
+/// `EnemyDeathEffects.enemyDeathSwordAudio`, once per kill: a common enemy's at 0.75 to 1.25 (the clip's own range), a small
+/// one's at 1.2 to 1.4 and a large one's at 0.75.
+pub fn enemy_death(death: crate::hit_fx::Death) {
+    let (_, _, _, low, high) = world::SAMPLES[0];
+    let rate = (u32::from(low) + u32::from(high)) / 2;
+    let (low, high) = match death {
+        crate::hit_fx::Death::Infected => (low, high),
+        crate::hit_fx::Death::Small => ((rate * 6 / 5) as u16, (rate * 7 / 5) as u16),
+        crate::hit_fx::Death::Large => (low, low),
+    };
+    world_play_between(0, low, high);
 }
 /// The death FSM's `hero_death_v2` layer.
 pub fn hero_death() {

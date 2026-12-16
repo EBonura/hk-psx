@@ -2135,8 +2135,8 @@ fn collect(source: &Source, metadata: &J) -> Result<Collected> {
     };
     let mut stalactite_scenes: Vec<(i64, String)> = Vec::new();
     let mut fx_scenes: Vec<(i64, String, fx::Kinds)> = Vec::new();
-    // Scenes holding a TinkEffect: its spark is cooked last of all (`fx::collect_tink`).
-    let mut tink_scenes: Vec<i64> = Vec::new();
+    // Scenes whose blows spawn one of `fx::HIT_SPRITES`: cooked last of all (`fx::collect_hit_sprites`).
+    let mut hit_scenes = fx::HitScenes::default();
     // (scene, its SceneManager's environmentType): the variant `HardLandEffect` raises there.
     let mut surfaces: Vec<(i64, i64)> = Vec::new();
     for desc in metadata["scenes"].as_array().ok_or("no scenes")? {
@@ -2230,8 +2230,20 @@ fn collect(source: &Source, metadata: &J) -> Result<Collected> {
         if stalactites {
             stalactite_scenes.push((scene_id, jstr(desc, "file")));
         }
-        if sc.objects.iter().any(|o| o.typename == "TinkEffect") {
-            tink_scenes.push(scene_id);
+        let holds = |names: &[&str]| {
+            regions.iter().filter(|r| r["scene_id"].as_i64() == Some(scene_id)).any(|r| {
+                let mut actors = r["actors"].as_array().into_iter().flatten();
+                actors.any(|a| names.iter().any(|f| jstr(a, "name").starts_with(f)))
+            })
+        };
+        if holds(&SLAMMERS) {
+            hit_scenes[1].push(scene_id);
+        }
+        if holds(&PARRYING_ACTORS) {
+            hit_scenes[2].push(scene_id);
+        }
+        if holds(&crate::scene_sfx::BLOCKING_ACTORS) || sc.objects.iter().any(|o| o.typename == "TinkEffect") {
+            hit_scenes[0].push(scene_id);
         }
         let mut kinds = fx::detect(&sc);
         kinds.boss = scene_id == fx::FK_SCENE_ID;
@@ -2345,14 +2357,18 @@ fn collect(source: &Source, metadata: &J) -> Result<Collected> {
         .filter_map(|d| Some((d["scene_id"].as_i64()?, jstr(d, "file"))))
         .collect();
     scenery::collect(source, &files, gravity, &mut c)?;
-    // A TinkEffect's spark: optional and after everything above, so its styles come last in each
+    // The sprites blows spawn: optional and after everything above, so their styles come last in each
     // scene's art budget and never displace a style the scene had.
-    fx::collect_tink(source, gravity, &tink_scenes, &mut c)?;
+    fx::collect_hit_sprites(source, gravity, &hit_scenes, &mut c)?;
     if c.styles.len() > 253 {
         return err("particle style IDs");
     }
     Ok(c)
 }
+
+/// The bosses whose slams spawn `Slam Effect`, and the enemies whose blades parry the nail (`nail_clash_tink`).
+const SLAMMERS: [&str; 3] = ["Giant Fly", "Mawlek Body", "False Knight New"];
+const PARRYING_ACTORS: [&str; 2] = ["Mawlek Body", "Zombie Shield"];
 
 /// The Knight's Focus dust: `Dust L` and `Dust R`, children of the Knight's `Focus Effects`,
 /// which the Spell Control FSM sets to 60 particles a second while Focus runs and back to

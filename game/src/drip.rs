@@ -66,10 +66,28 @@ const fn clip_ticks(clip: usize) -> u16 {
     ((CLIP_FRAMES[clip].len() as u32 * 60).div_ceil(CLIP_FPS[clip] as u32)) as u16
 }
 
+/// The drips' code is the `drip` room module (host/code_modules.py), carried by
+/// the scenes that place a drip. Elsewhere there is nothing to tick or draw. The
+/// clock (`NOW`) is resident and restarts on a new scene, as the source's does.
+#[inline(always)]
+fn here() -> bool {
+    crate::modules::loaded(crate::modules::DRIP)
+}
+
 /// One simulation tick of the current scene's drips; a new scene starts every
 /// drop idle, as a scene load restarts each coroutine.
-#[inline(never)]
+#[inline(always)]
 pub fn tick(scene: usize) {
+    if here() {
+        tick_here(scene)
+    } else {
+        // A scene without drips: the next one with them starts every drop over.
+        unsafe { (*(&raw mut NOW)).scene = usize::MAX }
+    }
+}
+
+#[inline(never)]
+fn tick_here(scene: usize) {
     let now = unsafe { &mut *(&raw mut NOW) };
     if now.scene != scene {
         let first = DRIPS.partition_point(|d| (d.0 as usize) < scene);
@@ -98,13 +116,8 @@ pub fn tick(scene: usize) {
         let fall = DRIPS[now.first + i].3;
         let d = &mut now.drips[i];
         d.age = d.age.saturating_add(1);
-        let end = match d.phase {
-            IDLE => d.wait,
-            DRIP => clip_ticks(1),
-            FALL => fall,
-            IMPACT => clip_ticks(3),
-            _ => 0,
-        };
+        // Indexed rather than matched: a module holds no jump table.
+        let end = [d.wait, clip_ticks(1), fall, clip_ticks(3)][usize::from(d.phase & 3)];
         if d.age >= end && end != u16::MAX {
             d.phase = (d.phase + 1) % 4;
             d.age = 0;
@@ -129,8 +142,18 @@ pub struct Draws {
     x_scale: [i16; MAX],
 }
 
+impl Draws {
+    const NONE: Self = Self {
+        count: 0,
+        texture: 0,
+        at: [[0; 2]; MAX],
+        sprite: [0; MAX],
+        x_scale: [4096; MAX],
+    };
+}
+
 /// Pick the drops on screen and bind the sheet's slot.
-#[inline(never)]
+#[inline(always)]
 pub fn prepare(
     room: &Room,
     region: usize,
@@ -139,13 +162,23 @@ pub fn prepare(
     needed: &mut [u16],
     len: &mut usize,
 ) -> Draws {
-    let mut draws = Draws {
-        count: 0,
-        texture: 0,
-        at: [[0; 2]; MAX],
-        sprite: [0; MAX],
-        x_scale: [4096; MAX],
-    };
+    if here() {
+        prepare_here(room, region, scene, camera, needed, len)
+    } else {
+        Draws::NONE
+    }
+}
+
+#[inline(never)]
+fn prepare_here(
+    room: &Room,
+    region: usize,
+    scene: usize,
+    camera: (i32, i32),
+    needed: &mut [u16],
+    len: &mut usize,
+) -> Draws {
+    let mut draws = Draws::NONE;
     let now = unsafe { &*(&raw const NOW) };
     if now.scene != scene || now.count == 0 {
         return draws;
@@ -157,13 +190,16 @@ pub fn prepare(
         let (_, x, y, fall, x_scale) = DRIPS[now.first + i];
         let (x, y) = ((x as i32) << 10, (y as i32) << 10);
         let d = now.drips[i];
-        let (clip, dy) = match d.phase {
-            IDLE => (0, 0),
-            DRIP => (1, 0),
-            // y(t) = vt - g t^2 / 2 from the source's fallVelocity and gravity.
-            FALL => (2, fall_drop(d.age as i32)),
-            IMPACT => (3, fall_drop(fall as i32) + IMPACT_DROP),
-            _ => continue,
+        // The phase is the clip; only the last two have fallen (no match: a
+        // module holds no jump table). y(t) = vt - g t^2 / 2 from the source's
+        // fallVelocity and gravity.
+        let clip = usize::from(d.phase & 3);
+        let dy = if clip < FALL as usize {
+            0
+        } else if clip == FALL as usize {
+            fall_drop(d.age as i32)
+        } else {
+            fall_drop(fall as i32) + IMPACT_DROP
         };
         let y = y - dy;
         if (x - camera.0).abs() > 12 * 65536 || (y - camera.1).abs() > 10 * 65536 {
@@ -215,8 +251,18 @@ fn fall_drop(ticks: i32) -> i32 {
 }
 
 impl Draws {
-    #[inline(never)]
+    /// Nothing to draw without the module: `prepare` found no drops then.
+    #[inline(always)]
     pub fn draw(&self, camera: (i32, i32)) -> u32 {
+        if self.count != 0 && here() {
+            self.draw_here(camera)
+        } else {
+            0
+        }
+    }
+
+    #[inline(never)]
+    fn draw_here(&self, camera: (i32, i32)) -> u32 {
         for i in 0..self.count {
             let p = self.at[i];
             let s = self.sprite[i] as usize;

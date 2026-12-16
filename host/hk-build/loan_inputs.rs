@@ -19,8 +19,11 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const SECTOR: usize = 2048;
 const POOL: usize = 54 * SECTOR;
-const CODE: usize = 37;
-const HORNET: usize = 34;
+/// Code modules a retail transport may ship nowhere: in no room and in no chunk, so never installed. Only
+/// fsm3_steer: its ops (shared/hk-sim fsm3_steer.rs `TRANSFORM`, `AI`) are used by no retail room's trees, and
+/// host/code_modules.py puts it in neither BOOT_MODULES nor ON_DEMAND. The title (boot) and dev_reset (on demand)
+/// have no room either and must have their chunk.
+const CHUNKLESS: &[&str] = &["fsm3_steer"];
 const PACKS: [&str; 9] = [
     "art_shade",
     "art_death",
@@ -82,13 +85,13 @@ struct Room {
 
 // Room-local art, including the approach animations, precedes the carried
 // packages. Their IDs move when a room package is added. The order must not.
-fn pack_start(config: &Value) -> Result<usize> {
+pub(crate) fn pack_start(config: &Value, code: usize) -> Result<usize> {
     let names = list(&config["names"])?;
     let first = names
         .len()
         .checked_sub(PACKS.len())
         .ok_or("missing carried packs")?;
-    if first < CODE
+    if first < code
         || names.len() > 64
         || names[first..] != PACKS
         || config["carried"] != json!([first, first + 1, first + 2])
@@ -107,13 +110,57 @@ fn pack_start(config: &Value) -> Result<usize> {
     Ok(first)
 }
 
+/// The chunk list the transport must hold, derived from its rooms rather than read from the list: one
+/// code chunk per room with code, one art chunk per room with room art, one chunk per carried pack, and
+/// exactly one boot or on-demand chunk for each other code module no room carries, except the modules
+/// in `CHUNKLESS`. A missing or extra chunk is refused.
+fn check_chunk_list(config: &Value, code: usize, first: usize) -> Result<()> {
+    let names = list(&config["names"])?;
+    let mut expected = PACKS.len();
+    let mut roomless: BTreeSet<usize> = (0..code).collect();
+    for room in list(&config["rooms"])? {
+        let ids = list(room)?.iter().map(number).collect::<Result<Vec<_>>>()?;
+        expected += usize::from(ids.iter().any(|&m| m < code));
+        expected += usize::from(ids.iter().any(|&m| (code..first).contains(&m)));
+        for m in &ids {
+            roomless.remove(m);
+        }
+    }
+    let chunks = list(&config["chunks"])?;
+    let mut alone = BTreeSet::new();
+    for chunk in chunks {
+        if matches!(chunk["kind"].as_str(), Some("data" | "boot")) {
+            let ids = list(&chunk["modules"])?;
+            if let [id] = ids {
+                let id = number(id)?;
+                if id < code && (!roomless.contains(&id) || !alone.insert(id)) {
+                    return Err(format!("code module {id} has a second chunk").into());
+                }
+            }
+        }
+    }
+    for &id in roomless.difference(&alone) {
+        let name = names.get(id).and_then(Value::as_str).ok_or("module name")?;
+        if !CHUNKLESS.contains(&name) {
+            return Err(format!("code module {name} is in no room and has no boot or on-demand chunk").into());
+        }
+    }
+    expected += alone.len();
+    if chunks.len() != expected {
+        return Err(format!("transport has {} chunks, its rooms and packs need {expected}", chunks.len()).into());
+    }
+    Ok(())
+}
+
 fn read_chunks(
     config: &Value,
     dir: &Path,
     rooms: &mut [Room],
     history: &mut loan_history::Inputs,
+    code: usize,
 ) -> Result<([usize; 9], [usize; 3])> {
-    let first = pack_start(config)?;
+    let first = pack_start(config, code)?;
+    check_chunk_list(config, code, first)?;
     let mut packs = [0; 9];
     let mut legacy = [0; 3];
     let mut chunks = BTreeSet::new();
@@ -174,12 +221,12 @@ fn read_chunks(
             *history.sizes.get_mut(id).ok_or("module out of range")? = bytes;
             if id != pkg.id as usize
                 || pkg.anywhere
-                || (id >= CODE && (pkg.code_end != 0 || !pkg.fixups.is_empty()))
+                || (id >= code && (pkg.code_end != 0 || !pkg.fixups.is_empty()))
             {
                 return Err(format!("invalid package {stem} module {id}").into());
             }
             match kind {
-                "code" | "art" if id < first && (id < CODE) == (kind == "code") => {
+                "code" | "art" if id < first && (id < code) == (kind == "code") => {
                     let scene = number(&chunk["scene_index"])?;
                     let room = rooms.get_mut(scene).ok_or("bad room index")?;
                     if room.modules.insert(id, bytes).is_some() {
@@ -202,7 +249,7 @@ fn read_chunks(
                         legacy[i] = (bytes + 20).div_ceil(SECTOR);
                     }
                 }
-                "data" | "boot" if id < CODE => {}
+                "data" | "boot" if id < code => {}
                 _ => return Err(format!("unexpected package {stem}").into()),
             }
         }
@@ -221,6 +268,9 @@ fn main() -> Result<()> {
     if let [flag, python, work, banks, report] = args.as_slice() {
         if flag == "--probe" {
             return loan_probe::run(python, Path::new(work), banks, report);
+        }
+        if flag == "--publish" || flag == "--publish-dev" {
+            return loan_probe::publish(python, Path::new(work), banks, report, flag == "--publish-dev");
         }
     }
     let usage = "usage: hk-loan-inputs CONFIG CHUNKS BANK_ROOT COVERAGE_REPORT [--verify-guest ELF RUNTIME_EXE [--history]]";
@@ -242,10 +292,15 @@ fn main() -> Result<()> {
     let config: Value = serde_json::from_slice(&fs::read(config)?)?;
     let base = number(&config["pool_base"])?;
     let names = list(&config["names"])?;
+    // Module ids follow host/code_modules.py: code modules first, so the count and Hornet's id are read, not pinned.
+    let code = number(&config["code_count"])?;
+    let hornet = names
+        .iter()
+        .position(|n| n.as_str() == Some("hornet"))
+        .ok_or("no hornet module")?;
     if config["pool"] != POOL
-        || config["code_count"] != CODE
-        || names.get(HORNET).and_then(Value::as_str) != Some("hornet")
-        || config["retire"] != json!([HORNET])
+        || hornet >= code
+        || config["retire"] != json!([hornet])
         || config["owned"] != 4
     {
         return Err("unsupported trial module layout".into());
@@ -268,7 +323,7 @@ fn main() -> Result<()> {
     }
     let mut rooms: Vec<Room> = (0..scenes.len()).map(|_| Room::default()).collect();
     let mut history = loan_history::Inputs::new(names.len());
-    let (packs, legacy) = read_chunks(&config, Path::new(dir), &mut rooms, &mut history)?;
+    let (packs, legacy) = read_chunks(&config, Path::new(dir), &mut rooms, &mut history, code)?;
     let mut expected = vec![Vec::new(); scenes.len()];
     let indices = list(&config["room_scenes"])?;
     let sets = list(&config["rooms"])?;
@@ -316,7 +371,7 @@ fn main() -> Result<()> {
         let need = room.modules.values().sum::<usize>();
         let clips = legacy[1].max(legacy[2]);
         let budget = |own, carried| (POOL - 4096).saturating_sub(own + carried * SECTOR) / SECTOR;
-        let hornet = room.modules.get(&HORNET);
+        let hornet = room.modules.get(&hornet);
         let light = if room.modules.is_empty() {
             255
         } else {
@@ -346,7 +401,7 @@ fn main() -> Result<()> {
         ));
         for n in packs.iter().chain(
             room.modules
-                .range(..CODE)
+                .range(..code)
                 .map(|(_, n)| n)
                 .filter(|&&n| n != 0),
         ) {
@@ -358,10 +413,14 @@ fn main() -> Result<()> {
         return Err("coverage capacity mismatch".into());
     }
     if let Some((elf, exe, warm)) = guest {
+        let linked = fs::read(elf)?;
+        let (modules, count) = loan_guest::linked_modules(&linked)?;
+        let names: Vec<&str> = names.iter().map(|n| n.as_str().unwrap_or("")).collect();
+        loan_guest::check_linked(&names, code, &history.sizes, &modules, count)?;
         let plan = loan_layout::plan(&rows)?;
         let expected: Vec<u8> = plan.iter().flatten().copied().collect();
         let (remaining, addresses) = loan_guest::verify(
-            &fs::read(elf)?,
+            &linked,
             &fs::read(exe)?,
             base.try_into()?,
             cap.try_into()?,
@@ -391,9 +450,59 @@ mod tests {
         names.extend(PACKS);
         let mut config =
             json!({"names":names, "carried":[44,45,46], "optional":[47,48,50,51,49,52]});
-        assert_eq!(pack_start(&config).expect("current pack order"), 44);
+        assert_eq!(pack_start(&config, 37).expect("current pack order"), 44);
         config["carried"] = json!([43, 44, 45]);
-        assert!(pack_start(&config).is_err());
+        assert!(pack_start(&config, 37).is_err());
+    }
+
+    fn transport() -> Value {
+        // Codes 0 to 2 (2 is the title, a boot chunk), room art 3, then the nine packs.
+        let mut names = vec!["shop", "drip", "title", "art_room"];
+        names.extend(PACKS);
+        let mut chunks = vec![
+            json!({"kind":"code","scene_index":0,"modules":[0,1]}),
+            json!({"kind":"art","scene_index":0,"modules":[3]}),
+            json!({"kind":"code","scene_index":1,"modules":[1]}),
+            json!({"kind":"boot","scene_index":null,"modules":[2]}),
+        ];
+        for i in 0..PACKS.len() {
+            chunks.push(json!({"kind":"data","scene_index":null,"modules":[4 + i]}));
+        }
+        json!({"names":names, "rooms":[[0,1,3],[1]], "chunks":chunks})
+    }
+
+    #[test]
+    fn the_chunk_list_matches_the_rooms_and_packs() {
+        let config = transport();
+        assert!(check_chunk_list(&config, 3, 4).is_ok());
+        let mut missing = config.clone();
+        missing["chunks"].as_array_mut().unwrap().remove(2);
+        assert!(check_chunk_list(&missing, 3, 4).is_err());
+        let mut doubled = config.clone();
+        let again = doubled["chunks"][3].clone();
+        doubled["chunks"].as_array_mut().unwrap().push(again);
+        assert!(check_chunk_list(&doubled, 3, 4).is_err());
+        let mut extra_room_chunk = config.clone();
+        let again = extra_room_chunk["chunks"][0].clone();
+        extra_room_chunk["chunks"].as_array_mut().unwrap().push(again);
+        assert!(check_chunk_list(&extra_room_chunk, 3, 4).is_err());
+        let mut no_title = config.clone();
+        no_title["chunks"].as_array_mut().unwrap().remove(3);
+        assert!(check_chunk_list(&no_title, 3, 4).is_err(), "a dropped title chunk");
+        let mut steer = config.clone();
+        steer["names"][2] = json!("fsm3_steer");
+        steer["chunks"].as_array_mut().unwrap().remove(3);
+        assert!(check_chunk_list(&steer, 3, 4).is_ok(), "fsm3_steer ships nowhere in retail");
+        let mut no_dev_reset = config.clone();
+        no_dev_reset["names"][2] = json!("dev_reset");
+        no_dev_reset["chunks"].as_array_mut().unwrap().remove(3);
+        assert!(check_chunk_list(&no_dev_reset, 3, 4).is_err(), "a dropped dev_reset chunk");
+        let mut no_pack = config.clone();
+        no_pack["chunks"].as_array_mut().unwrap().pop();
+        assert!(check_chunk_list(&no_pack, 3, 4).is_err());
+        let mut room_code_alone = config;
+        room_code_alone["chunks"].as_array_mut().unwrap().push(json!({"kind":"data","scene_index":null,"modules":[1]}));
+        assert!(check_chunk_list(&room_code_alone, 3, 4).is_err());
     }
 
     #[test]

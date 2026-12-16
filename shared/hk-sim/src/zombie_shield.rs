@@ -48,6 +48,25 @@ pub const TURN_COOLDOWN: u16 = 60;
 /// `Rigidbody2D::gravityScale` 1 times the installed Physics2D gravity.
 pub const GRAVITY: i32 = 60 * ONE;
 
+/// `Slash` and `Slash 2`, the sword's `DamageHero` 1 polygons about the actor,
+/// authored for a Shield that faces left.
+const SLASH: [[i32; 2]; 6] = [
+    [-147893, -22338],
+    [-122383, 14859],
+    [-58392, 41644],
+    [21868, -80782],
+    [-79179, -70957],
+    [-119369, -55339],
+];
+const SLASH_2: [[i32; 2]; 7] = [
+    [-155356, 5276],
+    [-130593, 52175],
+    [-55406, 84185],
+    [-45997, 36762],
+    [21868, -80782],
+    [-82911, -64987],
+    [-140267, -30710],
+];
 /// `invincibleFromDirection` codes this FSM writes.
 const GUARD_NONE: u8 = 255;
 const GUARD_ALL: u8 = 0;
@@ -281,6 +300,47 @@ impl ZombieShield {
             );
         }
         out
+    }
+    /// The sword collider switched on now. `Slash` belongs to `Attack1 Slash`,
+    /// `A3 Slash 1` and `A3 Lunge 2`, `Slash 2` to `A3 Slash3`, and the state
+    /// after each switches its own off again.
+    fn sword(&self) -> Option<&'static [[i32; 2]]> {
+        match self.clip() {
+            Clip::A1Slash | Clip::A3Slash1 | Clip::A3Lunge2 => Some(&SLASH),
+            Clip::A3Slash3 => Some(&SLASH_2),
+            _ => None,
+        }
+    }
+    /// Whether the sword reaches `body` (left, bottom, right, top) from an actor
+    /// at `at`.
+    pub fn sword_hits(&self, at: [i32; 2], body: [i32; 4]) -> bool {
+        let Some(polygon) = self.sword() else {
+            return false;
+        };
+        let mut points = [[0; 2]; SLASH_2.len()];
+        for (point, authored) in points.iter_mut().zip(polygon) {
+            *point = [
+                at[0] - authored[0] * self.facing as i32,
+                at[1] + authored[1],
+            ];
+        }
+        crate::polygon_hits_box(&points[..polygon.len()], body)
+    }
+    /// The box round the sword, for the nail that clashes with it.
+    pub fn sword_box(&self, at: [i32; 2]) -> Option<[i32; 4]> {
+        let polygon = self.sword()?;
+        let mut bounds = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+        for authored in polygon {
+            let x = at[0] - authored[0] * self.facing as i32;
+            let y = at[1] + authored[1];
+            bounds = [
+                bounds[0].min(x),
+                bounds[1].min(y),
+                bounds[2].max(x),
+                bounds[3].max(y),
+            ];
+        }
+        Some(bounds)
     }
     pub fn die(&mut self) {
         self.phase = Phase::Dead;
@@ -602,6 +662,32 @@ mod tests {
         )
     }
 
+    /// The counter-attack reaches past the body only while its slash frame plays.
+    #[test]
+    fn the_sword_hurts_for_its_slash_and_no_longer() {
+        let (mut shield, senses) = walking();
+        let seen = Senses {
+            in_attack_range: true,
+            can_see_hero: true,
+            hero: [-3 * ONE, 0],
+            ..senses
+        };
+        let ahead = [-9 * ONE / 4, -ONE, -2 * ONE, ONE / 2];
+        let behind = [2 * ONE, -ONE, 9 * ONE / 4, ONE / 2];
+        while !matches!(shield.phase(), Phase::Attack { .. }) {
+            shield.tick(seen, counter);
+            assert!(!shield.sword_hits([0; 2], ahead));
+        }
+        let mut reached = [false; 4];
+        for hit in &mut reached {
+            *hit = shield.sword_hits([0; 2], ahead);
+            assert_eq!(shield.sword_box([0; 2]).is_some(), *hit);
+            assert!(!shield.sword_hits([0; 2], behind));
+            complete(&mut shield, senses);
+        }
+        // Antic, lunge, slash, cooldown.
+        assert_eq!(reached, [false, false, true, false]);
+    }
     #[test]
     fn waits_for_the_camera_then_walks_without_pausing() {
         let mut shield = ZombieShield::new();

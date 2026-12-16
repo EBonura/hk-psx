@@ -14,7 +14,7 @@
 //! Everything here is the `moss_walker` room module's (host/code_modules.py): the resident side
 //! only asks whether the module is in, then calls these.
 use super::{
-    draw_bank_parts, edges_near, segment_hits_terrain, Actor, ActorSpec, Draws,
+    draw_bank_parts, edges_near, grains, segment_hits_terrain, Actor, ActorSpec, Draws,
     RunnerContext, RunnerEvent, RunnerEventKind, Runtime,
 };
 use hk_format::Room;
@@ -204,11 +204,17 @@ fn advance_knight(
         senses.wall_left = segment_hits_terrain(pos, [pos[0] - mk::EVADE_RAY, pos[1]], count, edge);
         senses.camera_in_start_range = hk_sim::runner::camera_in_start_range(context.camera, [actor.x, actor.y, 66]);
     }
+    let before = k.controller.phase();
     k.controller.tick(senses);
+    if k.controller.phase() != before {
+        voice(k.controller.phase(), pos);
+    }
+    grow_grass(k, pos);
     if k.controller.take_shake() {
         crate::camera::request(crate::camera::Shake::Kill);
     }
     if let Some(spit) = k.controller.take_spit() {
+        crate::hit_fx::throw(&grains::KNIGHT_SHOT, pos, -k.controller.facing(), 0);
         emit(RunnerEvent {
             scene: actor.scene,
             source_id: actor.source_id,
@@ -219,6 +225,59 @@ fn advance_knight(
     }
     actor.walk.direction = k.controller.facing();
     k.controller.velocity_x()
+}
+
+/// The sounds of the state he enters (Moss Knight Control, level149): a rustle or a cry for every antic, the sword in each
+/// slash. `AudioPlayerOneShotSingle`'s pitches are over 4096.
+// Compares, not a `match`: a jump table cannot sit in a module (host/code_modules.py rule 2).
+#[inline(never)]
+fn voice(phase: Phase, at: [i32; 2]) {
+    use crate::scene_sfx as sfx;
+    let pitched = |event, low, high| sfx::play_at_pitch(event, at, low, high);
+    if phase == Phase::Shake {
+        pitched(sfx::MOSS_KNIGHT_RUSTLE, 4096, 4096);
+    } else if phase == Phase::Waking {
+        sfx::play_at(sfx::MOSS_KNIGHT_ATTACK_03, at);
+        pitched(sfx::MOSS_CHARGER_LEAFY_EXPLODE, 3686, 3686);
+    } else if phase == (Phase::Attack1 { step: 0 }) {
+        pitched(sfx::MOSS_KNIGHT_RUSTLE, 4506, 4506);
+        sfx::play_at(sfx::MOSS_KNIGHT_ATTACK_04, at);
+    } else if phase == (Phase::Attack1 { step: 1 }) {
+        pitched(sfx::MOSS_KNIGHT_SWORD, 3891, 4301);
+        sfx::play_at(sfx::MOSS_KNIGHT_ATTACK_01, at);
+    } else if phase == (Phase::Attack2 { step: 0 }) {
+        pitched(sfx::MOSS_KNIGHT_RUSTLE, 3482, 3482);
+        sfx::play_at(sfx::MOSS_KNIGHT_ATTACK_02, at);
+    } else if phase == (Phase::Attack2 { step: 1 }) {
+        pitched(sfx::MOSS_KNIGHT_SWORD, 4710, 5120);
+        sfx::play_at(sfx::MOSS_KNIGHT_ATTACK_04, at);
+    } else if phase == (Phase::Evade { step: 0 }) {
+        sfx::play_at(sfx::MOSS_KNIGHT_JUMP, at);
+        sfx::play_any_at(&[sfx::MOSS_KNIGHT_ATTACK_05, sfx::MOSS_KNIGHT_ATTACK_06], at);
+    } else if phase == (Phase::Evade { step: 2 }) {
+        sfx::play_at(sfx::MOSS_KNIGHT_LAND, at);
+    } else if phase == (Phase::Shoot { step: 0 }) {
+        sfx::play_at(sfx::MOSS_KNIGHT_SPIT, at);
+    }
+}
+
+/// His grass: shaken off as he stirs, thrown as he wakes, trailing in the slash's lunge and the evade, and always a little
+/// falling once he stands.
+fn grow_grass(k: &Knight, at: [i32; 2]) {
+    let facing = -k.controller.facing();
+    let phase = k.controller.phase();
+    if phase == Phase::Sleep || phase == Phase::Dead {
+        return;
+    }
+    if phase == Phase::Shake {
+        crate::hit_fx::stream(&grains::KNIGHT_SHAKE, at, facing, 0);
+        return;
+    }
+    if phase == Phase::Waking && k.controller.clip() == mk::Clip::Wake && k.controller.clip_tick() == 0 {
+        crate::hit_fx::throw(&grains::KNIGHT_WAKE, at, facing, 0);
+    }
+    let moving = phase == Phase::Evade { step: 1 } || matches!(phase, Phase::Attack1 { step } if step > 0);
+    crate::hit_fx::stream(if moving { &grains::KNIGHT_MOVE } else { &grains::KNIGHT_IDLE }, at, facing, 0);
 }
 
 /// `Start`: `BATTLE START` wakes B and `BG CLOSE` seals the room (and arms its battle camera lock).

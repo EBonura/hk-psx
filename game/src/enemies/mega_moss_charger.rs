@@ -10,7 +10,7 @@
 //! Everything here is the `moss_charger` room module's (host/code_modules.py): the resident side asks
 //! whether the module is in, then calls these.
 use super::{
-    draw_bank_parts, overlap, Actor, ActorSpec, Draws, Params, Player, RunnerContext, Runtime,
+    draw_bank_parts, grains, overlap, Actor, ActorSpec, Draws, Params, Player, RunnerContext, Runtime,
     NO_FRAME_BOX, ONE,
 };
 use hk_format::Room;
@@ -104,6 +104,7 @@ pub(super) fn advance(
         senses.y = senses.y.min(m.controller.start()[1]);
     }
     let encountered = crate::persist::player(crate::player_data::MEGA_MOSS_CHARGER_ENCOUNTERED as u32);
+    let before = m.controller.phase();
     let step = m.controller.tick(senses, encountered);
     if let Some(p) = step.teleport {
         if p[0] != i32::MIN {
@@ -129,8 +130,55 @@ pub(super) fn advance(
     m.tick = if step.play.is_some() { 0 } else { m.tick.saturating_add(1) };
     actor.walk.direction = m.controller.dir();
     unsafe { HK_MEGA_PHASE = phase_number(m.controller.phase()) }
+    present(&m, before, [actor.x, actor.y]);
     step_body(actor, &mut m, count, edge);
     actor.runtime = Runtime::MegaMossCharger(m);
+}
+
+/// The sounds and the grass of the state it is in or has just entered (`Mossy Control`, level156).
+#[inline(never)]
+fn present(m: &Mega, before: Phase, at: [i32; 2]) {
+    use crate::{hit_fx, scene_sfx as sfx};
+    let (phase, dir) = (m.controller.phase(), m.controller.dir());
+    let entered = phase != before;
+    // Compares, not a `match`: a jump table cannot sit in a module (host/code_modules.py rule 2).
+    if phase == Phase::Shake {
+        sfx::loop_near(sfx::MOSS_KNIGHT_RUSTLE, at, 4096, 4096);
+        hit_fx::stream(&grains::MEGA_SHAKE, at, dir, 0);
+        // CameraShake's `RumblingSmall`, as the bosses' corpses keep theirs going.
+        if m.tick % 30 == 1 {
+            crate::camera::request(crate::camera::Shake::Small);
+        }
+    } else if phase == Phase::Roar {
+        if entered {
+            // `mawlek_scream` at a pitch of 1.25 over its own emerge.
+            sfx::play_at_pitch(sfx::MAWLEK_SCREAM, at, 5120, 5120);
+            sfx::play_at(sfx::MOSS_CHARGER_EMERGE, at);
+        }
+        hit_fx::stream(&grains::MEGA_ROAR, at, dir, 0);
+        // Its `Roar Point`, level156:583.
+        hit_fx::roar([at[0] + dir * 229_376, at[1] - 107_479], None);
+    } else if phase == Phase::Emerge || phase == Phase::LeapAntic {
+        if entered {
+            sfx::play_at(sfx::MOSS_CHARGER_EMERGE, at);
+            hit_fx::throw(&grains::MEGA_BURST, at, dir, 0);
+        }
+    } else if phase == Phase::Charge {
+        sfx::loop_near(sfx::MOSS_CHARGER_CHARGING, at, 4096, 4096);
+        hit_fx::stream(&grains::MEGA_CHARGE, at, dir, 0);
+    } else if phase == Phase::Submerge(0) {
+        if entered {
+            if before == Phase::InAir {
+                // `Land`.
+                sfx::play_at_pitch(sfx::MIMIC_SPIDER_LAND, at, 3482, 3482);
+            }
+            sfx::play_at(sfx::MOSS_CHARGER_RETURN, at);
+        }
+    } else if phase == Phase::Submerge(2) || phase == Phase::Submerge(3) {
+        hit_fx::stream(&grains::MEGA_SUBMERGE, at, dir, 0);
+    } else if phase == Phase::Hidden || phase == Phase::EmergePause {
+        hit_fx::stream(&grains::MEGA_RANGE, at, dir, 0);
+    }
 }
 
 /// The body against terrain: the union of the colliders on, or the body polygon's box while none is
@@ -195,6 +243,7 @@ pub(super) fn struck(actor: &mut Actor, cardinal: u8) {
 pub(super) fn died(actor: &mut Actor) {
     let Runtime::MegaMossCharger(mut m) = actor.runtime else { return };
     m.controller.die();
+    crate::hit_fx::throw(&grains::MEGA_EXPLODE, [actor.x, actor.y], m.controller.dir(), 0);
     unsafe {
         super::ROAR_LOCK = false;
         HK_MEGA_PHASE = phase_number(Phase::Dead);

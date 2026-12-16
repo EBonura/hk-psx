@@ -916,7 +916,7 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
         }
     }
     if symbols.iter().any(|s| s.name == "HK_ROOM_LOANS") {
-        return Err("diagnostic room loan guest cannot be published".into());
+        loan_proof(&tool_dir()?, elf_path, config_path, publication, output)?;
     }
     fs::write(output.join("runtime.exe"), runtime)?;
     let report = serde_json::to_vec_pretty(
@@ -926,6 +926,61 @@ fn assemble(elf_path: &Path, config_path: &Path, publication: &Path, output: &Pa
     fs::write(output.join("modules.json"), &report)?;
     Ok(())
 }
+fn tool_dir() -> Result<std::path::PathBuf> {
+    Ok(std::env::current_exe()?.parent().ok_or("publisher directory")?.to_path_buf())
+}
+
+/// A guest linking the room loan table (modules.rs `HK_ROOM_LOANS`) is published only once the loan
+/// probe's proofs pass on this very link (docs/BUDGET.md): `hk-loan-inputs --verify-guest` recomputes the
+/// cold plan from this link's transport and chunks and compares every descriptor byte in the ELF and the
+/// publication's runtime, and the warm history it emits must compile with overflow checks and run clean.
+/// Any failure keeps the refusal. The passing proof is written beside the runtime with the ELF's hash.
+fn loan_proof(tools: &Path, elf_path: &Path, config_path: &Path, publication: &Path, output: &Path) -> Result<()> {
+    let refuse = |why: &str| -> Result<()> { Err(format!("diagnostic room loan guest cannot be published: {why}").into()) };
+    let root = std::env::current_dir()?;
+    let coverage = root.join(".hkpsx/scene-certificates.json");
+    if !root.join(".hkpsx/packed-scenes.json").is_file() || !coverage.is_file() {
+        return refuse("no packed scenes or coverage report in the working directory");
+    }
+    let exe = publication.join("runtime.exe");
+    let history = output.join("loan-history.rs");
+    let verified = Command::new(tools.join("hk-loan-inputs"))
+        .arg(config_path)
+        .arg(output.join("chunks"))
+        .arg(&root)
+        .arg(&coverage)
+        .arg("--verify-guest")
+        .arg(elf_path)
+        .arg(&exe)
+        .arg("--history")
+        .stdout(fs::File::create(&history)?)
+        .status();
+    if !matches!(verified, Ok(s) if s.success()) {
+        return refuse("descriptor proof failed");
+    }
+    let check = output.join("loan-history");
+    let built = Command::new("rustc")
+        .args(["--edition=2021", "-O", "-C", "overflow-checks=yes"])
+        .arg(&history)
+        .arg("-o")
+        .arg(&check)
+        .status()?;
+    if !built.success() || !Command::new(&check).stdin(std::process::Stdio::null()).status()?.success() {
+        return refuse("warm history failed");
+    }
+    let digest = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
+    fs::write(
+        output.join("loan-proof.json"),
+        serde_json::to_vec_pretty(&json!({
+            "status": "PASS",
+            "elf_sha256": digest(&fs::read(elf_path)?),
+            "publication_runtime_sha256": digest(&fs::read(&exe)?),
+            "history_sha256": digest(&fs::read(&history)?),
+        }))?,
+    )?;
+    Ok(())
+}
+
 fn main() {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let result = match args.as_slice() {
@@ -947,6 +1002,19 @@ fn main() {
 #[cfg(test)]
 mod edge_tests {
     use super::*;
+
+    #[test]
+    fn a_loan_guest_without_a_passing_proof_is_refused() {
+        let work = std::env::temp_dir().join(format!("hk-loan-proof-test-{}", std::process::id()));
+        fs::create_dir_all(&work).unwrap();
+        // No loan tool here: the descriptor proof cannot run, so the guest stays unpublishable.
+        let error = loan_proof(&work, &work.join("hk-psx.exe"), &work.join("transport-config.json"), &work, &work)
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("diagnostic room loan guest cannot be published"), "{error}");
+        assert!(!work.join("loan-proof.json").exists());
+        fs::remove_dir_all(&work).unwrap();
+    }
 
     #[test]
     fn a_symbol_is_its_path_without_the_builds_disambiguators() {
