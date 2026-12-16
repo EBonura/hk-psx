@@ -294,6 +294,12 @@ if HORNET:
 MODULES['dev_reset'] = ('*6hk_psx5frame11debug_reset*', '*6hk_psx7persist5reset*')
 # Water drips (game/src/drip.rs): the clock's tick, the visible drops' pick and their draw. The clock itself, the
 # cooked tables and the guards stay resident; the scenes that place a drip carry it (ROOM_MODULES).
+# The arena gates' room work (game/src/battle_gates.rs, battle_gate_art.rs): the exclusions of open gates and of the False
+# Knight's floor, the pick of the gate sprites and their draw. The gate state (CLOSED, the poses, the floor), `arena_entry`,
+# `close`, `open`, `reset` and `fighting` stay resident: enemies, the camera and a death change it from any room.
+MODULES['battle_gates'] = ('*6hk_psx12battle_gates10apply_here*', '*6hk_psx12battle_gates7sprites*',
+                           '*6hk_psx15battle_gate_art12prepare_here*', '*6hk_psx15battle_gate_artNt*5Draws9draw_here*',
+                           '*6hk_psx15battle_gate_art4base*')
 # The lifts (game/src/lift.rs): each guarded entry's body, and what only they call. `hk_sim::lift::Lift::step` stays
 # resident: its phase match compiles to a jump table, which a module may not hold. The scenes that place a lift carry it.
 MODULES['lift'] = tuple(f'*6hk_psx4lift{len(f)}{f}*' for f in ('enter_scene_here', 'step_here', 'edges_here', 'apply_here',
@@ -312,7 +318,10 @@ ROOM_MODULES = {'shop': [('shop.rs', r'Counter\{scene:(\d+),'), ('sly.rs', 'SLY_
                 # Every scene with a drip: the first field of each `DRIPS` row (host/props.py).
                 'drip': ('drips.rs', r'\((\d+),-?\d+,-?\d+,\d+,-?\d+\)'),
                 # Every scene with a lift: one `Spec { scene: N,` row each (host/lift.py).
-                'lift': ('lift.rs', r'Spec \{ scene: (\d+),')}
+                'lift': ('lift.rs', r'Spec \{ scene: (\d+),'),
+                # Every scene with a gate: one `(scene,mask)` row of `SCENE_GATES` each (host/battle_gates.py). The False
+                # Knight's floor is in one of them (tests/test_code_modules.py checks every view the gate tables name).
+                'battle_gates': ('battle_gates.rs', r'\((\d+),0b[01]+\)')}
 if HORNET:
     ROOM_MODULES['hornet'] = ('hornet_art.rs', 'HORNET_ART_SCENE')
     ROOM_MODULES['hornet_art'] = ('hornet_art.rs', 'HORNET_ART_SCENE')

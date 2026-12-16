@@ -2,6 +2,7 @@ import hashlib
 import struct
 import sys
 import tempfile
+import re
 import unittest
 from pathlib import Path
 
@@ -86,6 +87,43 @@ class DebrisInventoryTest(unittest.TestCase):
         self.packed['world_metadata'].pop()
         with self.assertRaisesRegex(ValueError, 'exactly one bank'):
             cm.debris_scenes(self.packed, self.root)
+
+
+class RoomModuleCoverageTest(unittest.TestCase):
+    """A room module's guards skip its work wherever it is not resident, so every view its cooked
+    tables name must be in a scene that carries it."""
+
+    def views_in(self, text, *tables):
+        out = set()
+        for table in tables:
+            body = re.search(rf'{table}\s*:[^=]*=\s*&?\[(.*?)\];', text, flags=re.S)[1]
+            out |= {int(m) for m in re.findall(r'\((\d+),', body)}
+        return out
+
+    def test_saved_and_scene_state_stays_resident(self):
+        """What a room left, a death or a reload must find again lives in resident code and statics: the
+        room modules hold only the per-frame work that reads it."""
+        from fnmatch import fnmatchcase
+        resident = {'battle_gates': ('arena_entry', 'leave_scene', 'close', 'open', 'reset', 'fighting', 'tick',
+                                     'set_poses', 'floor_crack', 'floor_break', 'armour_tinger', 'scene_mask'),
+                    'lift': ('enter_scene', 'step', 'edges', 'apply', 'hide', 'draw'),
+                    'drip': ('tick', 'prepare')}
+        prefix = {'battle_gates': '12battle_gates', 'lift': '4lift', 'drip': '4drip'}
+        for module, functions in resident.items():
+            for f in functions:
+                name = f'_RNvNtCs0_6hk_psx{prefix[module]}{len(f)}{f}'
+                self.assertFalse(any(fnmatchcase(name, p) for p in cm.MODULES[module]), (module, f))
+
+    def test_battle_gate_views_are_in_rooms_that_carry_the_module(self):
+        data = Path(cm.__file__).resolve().parents[1] / 'data'
+        region_scenes = [int(v) for v in re.search(r'REGION_SCENES: &\[u8\] = &\[(.*?)\];',
+                                                   (data / 'regions.rs').read_text(), flags=re.S)[1].split(',')]
+        views = self.views_in((data / 'battle_gates.rs').read_text(), 'REGIONS', 'ART')
+        views |= self.views_in((data / 'false_knight_floor.rs').read_text(), 'FK_FLOOR_NORMAL_DRAWS', 'FK_ARMOUR_DRAWS',
+                               'FK_BREAK_FLOOR_EDGES')
+        carried = {sid for sid, mods in cm.room_scenes().items() if 'battle_gates' in mods}
+        self.assertTrue(views)
+        self.assertEqual({region_scenes[v] for v in views} - carried, set())
 
 
 class SceneTableTest(unittest.TestCase):

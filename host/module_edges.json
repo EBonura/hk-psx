@@ -891,6 +891,11 @@
   ],
   [
     "hk_psx::frame::apply_view",
+    "battle_gates",
+    "hk_psx::battle_gates::apply_here"
+  ],
+  [
+    "hk_psx::frame::apply_view",
     "lifeblood",
     "hk_psx::lifeblood::presentation::apply"
   ],
@@ -958,6 +963,16 @@
     "hk_psx::frame::render",
     "actor_fsm",
     "hk_sim::fsm_actor::finished"
+  ],
+  [
+    "hk_psx::frame::render",
+    "battle_gates",
+    "hk_psx::battle_gate_art::Draws::draw_here"
+  ],
+  [
+    "hk_psx::frame::render",
+    "battle_gates",
+    "hk_psx::battle_gate_art::prepare_here"
   ],
   [
     "hk_psx::frame::render",
@@ -1058,6 +1073,11 @@
     "hk_psx::frame::simulate",
     "baldur",
     "hk_sim::baldur::Baldur::tick"
+  ],
+  [
+    "hk_psx::frame::simulate",
+    "battle_gates",
+    "hk_psx::battle_gates::apply_here"
   ],
   [
     "hk_psx::frame::simulate",
@@ -1273,6 +1293,11 @@
     "main",
     "actor_fsm",
     "hk_sim::fsm_actor::turned"
+  ],
+  [
+    "main",
+    "battle_gates",
+    "hk_psx::battle_gates::apply_here"
   ],
   [
     "main",
