@@ -2,6 +2,7 @@
 //! and finalized module transports. No guest writes or overrides of the pool guard.
 //! With --verify-guest, compare the regenerated placement against both the
 //! linked ELF and the assembled runtime before emitting any planner inputs.
+mod loan_binding;
 mod loan_guest;
 mod loan_history;
 #[allow(dead_code)]

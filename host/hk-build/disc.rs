@@ -493,6 +493,12 @@ pub fn package(
     intro: Option<&Intro>,
     route_input: Option<bool>,
 ) -> Result<()> {
+    // A room loan guest is packed only with the image, history and chunks its passing proof was made on
+    // (module_publish.rs `loan_proof`); the gate receipt written since is the only difference allowed.
+    let loans = std::fs::read_to_string(work.join("hk-psx.map")).is_ok_and(|map| crate::loan_binding::links_room_loans(&map));
+    if loans || work.join("loan-proof.json").exists() {
+        crate::loan_binding::check(work, &std::fs::read(exe)?)?;
+    }
     let modules = json(&work.join("modules.json"))?;
     let chunks = work.join("disc-chunks");
     let _ = std::fs::remove_dir_all(&chunks);

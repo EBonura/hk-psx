@@ -17,6 +17,7 @@ mod earned_focus;
 mod guest_manifest;
 mod host_tests;
 mod intro;
+mod loan_binding;
 mod pacing;
 mod phase_sweep;
 mod prelink;

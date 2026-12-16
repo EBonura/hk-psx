@@ -59,6 +59,11 @@ fn link(python: &OsStr, out: &Path, target: &Path, table: &Path) -> Result<(Path
         )
         .into());
     }
+    publication(out, target)
+}
+
+/// The ELF and the shared publication's runtime of the guest link in `out`.
+fn publication(out: &Path, target: &Path) -> Result<(PathBuf, PathBuf)> {
     let publications = fs::read_dir(out)?.collect::<std::io::Result<Vec<_>>>()?;
     let mut publications = publications.iter().filter(|e| {
         e.file_name()
@@ -183,8 +188,16 @@ pub(super) fn publish(python: &OsStr, work: &Path, banks: &OsStr, report: &OsStr
     let table = plan(&reserve, banks, report)?;
     let out = work.join("publish");
     let status = guest(python, &out, &target, &table, dev)?;
-    if !status.success() || !out.join("loan-proof.json").is_file() || !out.join("hk-psx-patched.exe").is_file() {
+    if !status.success() || !out.join("hk-psx-patched.exe").is_file() {
         return Err(format!("the planned loan guest was not published, inspect {}/build.log", out.display()).into());
+    }
+    // The proof's hashes, not its presence: the patched EXE (receipt aside), runtime.exe, history and chunks,
+    // and the ELF this link wrote.
+    super::loan_binding::check(&out, &fs::read(out.join("hk-psx-patched.exe"))?)?;
+    let (elf, _) = publication(&out, &target)?;
+    let proof: serde_json::Value = serde_json::from_slice(&fs::read(out.join("loan-proof.json"))?)?;
+    if proof["elf_sha256"] != digest(&fs::read(&elf)?) {
+        return Err("loan proof was made on another ELF".into());
     }
     // The publisher's proof recomputed the same plan from this link: the table converged.
     if fs::read_to_string(plan(&out, banks, report)?)? != fs::read_to_string(&table)? {
