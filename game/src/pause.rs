@@ -337,13 +337,11 @@ impl State {
                 PANE_INVENTORY => self.inventory.step_live(press),
                 PANE_JOURNAL => self.journal.step_live(press),
                 PANE_MAP => self.map.step(press),
-                _ => {
-                    if self.charms.step(press) {
-                        crate::journal::Step::Close
-                    } else {
-                        crate::journal::Step::Stay
-                    }
-                }
+                _ => match self.charms.step(press) {
+                    crate::charms::Next::Close => crate::journal::Step::Close,
+                    crate::charms::Next::Pane => crate::journal::Step::Pane,
+                    crate::charms::Next::Stay => crate::journal::Step::Stay,
+                },
             };
             match step {
                 crate::journal::Step::Close => {
@@ -355,6 +353,7 @@ impl State {
                     let dir = match pane {
                         PANE_INVENTORY => self.inventory.arrow,
                         PANE_JOURNAL => self.journal.arrow,
+                        PANE_CHARMS => self.charms.arrow,
                         _ => self.map.arrow,
                     };
                     self.move_pane(pane, if dir < 0 { -1 } else { 1 });
@@ -546,6 +545,9 @@ mod tests {
         assert!(p.charms.open);
         tap(&mut p, &mut s, DOWN);
         assert_eq!(p.charms.row, crate::charms::GRID_COLS);
+        tap(&mut p, &mut s, UP);
+        tap(&mut p, &mut s, UP);
+        assert_eq!(p.charms.worn, 1, "Up from the top row is the worn row");
         assert!(!tap(&mut p, &mut s, CIRCLE));
         assert!(!p.charms.open);
         assert_eq!(row_at(p.row), Row::Charms);
@@ -609,6 +611,24 @@ mod tests {
         assert!(p.quit_requested);
         p.enter(0);
         assert!(!p.quit_requested);
+    }
+    #[test]
+    fn the_charm_board_s_pane_arrows_move_pane_as_the_bumpers_do() {
+        let mut p = State::new();
+        let mut s = crate::menu::Settings::new();
+        unsafe { TEST_OWNED = 0b1111 };
+        p.enter_inventory(0);
+        p.open_pane(PANE_CHARMS);
+        // Left from the first column rests on the arrow; Left again shifts to the Inventory pane.
+        tap(&mut p, &mut s, LEFT);
+        assert_eq!((p.pane(), p.charms.arrow), (Some(PANE_CHARMS), -1));
+        tap(&mut p, &mut s, LEFT);
+        assert_eq!(p.pane(), Some(PANE_INVENTORY));
+        p.open_pane(PANE_CHARMS);
+        p.charms.row = crate::charms::GRID_COLS - 1;
+        tap(&mut p, &mut s, RIGHT);
+        tap(&mut p, &mut s, CROSS);
+        assert_eq!(p.pane(), Some(PANE_JOURNAL), "X on the right arrow shifts too");
     }
     #[test]
     fn the_inventory_opens_the_remembered_pane_and_bumpers_skip_unowned_ones() {

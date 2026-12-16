@@ -209,6 +209,8 @@ impl State {
     }
     /// `PlayerData::CalculateNotchesUsed`: the cost of everything equipped.
     /// Derived rather than stored so a save can never disagree with itself.
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     pub fn filled(&self) -> u8 {
         (1..=CHARM_COUNT)
             .filter(|&n| self.equipped(n))
@@ -243,6 +245,8 @@ impl State {
         None
     }
     /// One `UI CONFIRM` on a charm: equip it, or unequip it if it is worn.
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     pub fn toggle(&mut self, charm: usize) -> Result<bool, Refusal> {
         if let Some(refusal) = self.refuse(charm) {
             return Err(refusal);
@@ -375,6 +379,8 @@ pub fn record() -> (psx_math::Mask64, psx_math::Mask64, u8, bool) {
 static mut GRANTED: psx_math::Mask64 = psx_math::Mask64::EMPTY;
 /// The cheat grant, kept out of the equipped set: it only marks charms found,
 /// so equipping still runs the same notch board a real pickup would.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn grant_all(on: bool) {
     let s = state();
     if on {
@@ -585,19 +591,48 @@ pub const DOWN: u16 = 0x40;
 pub const LEFT: u16 = 0x80;
 pub const CIRCLE: u16 = 0x2000;
 pub const CROSS: u16 = 0x4000;
-/// The cursor (a charm's index, 0 to 39) and the last refusal on the pause charm screen.
+/// What a press did to the charm screen, for the pause list (as the other panes' `Step`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Next {
+    Stay,
+    /// Circle: the screen closed.
+    Close,
+    /// `Shift Pane L` / `Shift Pane R`, the way `arrow` points.
+    Pane,
+}
+/// The cursor and the last refusal on the pause charm screen, as `UI Charms` keeps them: `Collection Pos` (`row`, a
+/// charm's index, 0 to 39), `Current Item Number` on the worn row (`worn`, from 1, 0 while the cursor is in the
+/// collection) and the pane arrow it rests on (`Arrow L` / `Arrow R`).
 pub struct Screen {
     pub open: bool,
     pub row: usize,
+    pub worn: u8,
+    pub arrow: i8,
     pub message: Option<Refusal>,
     /// `PlayerData.atBench`, which the caller sets from the bench before each step.
     pub at_bench: bool,
+}
+/// The worn row's items, as `BuildEquippedCharms.BuildCharmList` lists them: each worn charm (here in the board's
+/// own order), then the `Next Dot` while a notch is free. `uiItems` is its length.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+pub fn worn_items(s: &State) -> u8 {
+    let worn = (1..=CHARM_COUNT).filter(|&n| s.equipped(n)).count();
+    (worn + usize::from(s.filled() < s.notches)) as u8
+}
+/// The charm at `Current Item Number` `item` (from 1), or None on the `Next Dot`.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+pub fn worn_at(s: &State, item: u8) -> Option<usize> {
+    (1..=CHARM_COUNT).filter(|&n| s.equipped(n)).nth(usize::from(item) - 1)
 }
 impl Screen {
     pub const fn new() -> Self {
         Self {
             open: false,
             row: 0,
+            worn: 0,
+            arrow: 0,
             message: None,
             at_bench: false,
         }
@@ -605,34 +640,83 @@ impl Screen {
     pub fn enter(&mut self) {
         self.open = true;
         self.row = 0;
+        self.worn = 0;
+        self.arrow = 0;
         self.message = None;
     }
-    /// One edge-triggered step. Returns true when the screen has closed.
-    pub fn step(&mut self, press: u16) -> bool {
+    /// Where the cursor is, for the select sound.
+    pub fn place(&self) -> (usize, u8, i8) {
+        (self.row, self.worn, self.arrow)
+    }
+    /// One edge-triggered step.
+    pub fn step(&mut self, press: u16) -> Next {
         if press & CIRCLE != 0 {
             self.open = false;
-            return true;
+            return Next::Close;
         }
-        // The board is a grid of GRID_COLS slots a row, as the source's is: left and right step a
-        // slot (and wrap through the whole collection), up and down a row (and wrap round the
-        // columns, so the cursor stays in its column).
-        let before = self.row;
-        if press & LEFT != 0 {
-            self.row = (self.row + CHARM_COUNT - 1) % CHARM_COUNT;
-        }
-        if press & RIGHT != 0 {
-            self.row = (self.row + 1) % CHARM_COUNT;
-        }
-        if press & UP != 0 {
-            self.row = (self.row + CHARM_COUNT - GRID_COLS) % CHARM_COUNT;
-        }
-        if press & DOWN != 0 {
-            self.row = (self.row + GRID_COLS) % CHARM_COUNT;
-        }
-        if self.row != before {
-            self.message = None;
-        }
-        if press & CROSS != 0 {
+        let before = self.place();
+        let side = i8::from(press & RIGHT != 0) - i8::from(press & LEFT != 0);
+        let col = self.row % GRID_COLS;
+        if self.arrow != 0 {
+            // `Arrow L` / `Arrow R`: the same way again (or X) shifts the pane, the other way goes back to the
+            // collection at `Collection Pos`.
+            if side == self.arrow || press & CROSS != 0 {
+                self.open = false;
+                return Next::Pane;
+            }
+            if side == -self.arrow {
+                self.arrow = 0;
+                self.worn = 0;
+            }
+        } else if self.worn != 0 {
+            // `Idle Equipped`: Left stops at the first item onto `Arrow L`, Right at the last (`uiItems`), Down goes
+            // to the collection's first slot (`To Bot`).
+            let items = worn_items(state());
+            if press & DOWN != 0 {
+                self.worn = 0;
+                self.row = 0;
+            } else if side < 0 {
+                if self.worn <= 1 {
+                    self.arrow = -1;
+                } else {
+                    self.worn -= 1;
+                }
+            } else if side > 0 && self.worn < items {
+                self.worn += 1;
+            } else if press & CROSS != 0 && self.at_bench {
+                // `Set Current Item Num`: nothing on the `Next Dot` or away from a bench; otherwise the charm comes
+                // off and the cursor stays where it was (`Activate UI Equipped`).
+                if let Some(charm) = worn_at(state(), self.worn) {
+                    self.message = state().toggle(charm).err();
+                    self.worn = self.worn.min(worn_items(state())).max(1);
+                    publish();
+                }
+            }
+        } else if side < 0 {
+            // `Left` / `Right`: the grid's outer columns rest on the pane arrows, the rest step a slot.
+            if col == 0 {
+                self.arrow = -1;
+            } else {
+                self.row -= 1;
+            }
+        } else if side > 0 {
+            if col == GRID_COLS - 1 {
+                self.arrow = 1;
+            } else {
+                self.row += 1;
+            }
+        } else if press & UP != 0 {
+            // `Up` from the top row goes to the worn row's first item (`To Equipment`); `Down` stops at the last.
+            if self.row < GRID_COLS {
+                self.worn = 1;
+            } else {
+                self.row -= GRID_COLS;
+            }
+        } else if press & DOWN != 0 {
+            if self.row + GRID_COLS < CHARM_COUNT {
+                self.row += GRID_COLS;
+            }
+        } else if press & CROSS != 0 {
             // `Got Charm` is tested before `atBench`, so an empty slot still says so.
             let charm = self.row + 1;
             self.message = if self.at_bench || !state().owns(charm) {
@@ -642,7 +726,10 @@ impl Screen {
             };
             publish();
         }
-        false
+        if self.place() != before {
+            self.message = None;
+        }
+        Next::Stay
     }
 }
 
@@ -838,8 +925,18 @@ mod presentation {
         crate::journal::give_back_clut();
         let s = state();
         let sel = screen.row;
-        let (sx, sy) = slot_xy(sel);
-        crate::dialogue::board_backdrop(sx - 8, sx + SLOT_PX + 8, sy - 2, SLOT_PX + 4);
+        // The cursor: a collection slot, a worn row item, or (on a pane arrow) none.
+        if screen.arrow == 0 {
+            let (sx, sy, size) = if screen.worn != 0 {
+                (ROW_X + (i16::from(screen.worn) - 1) * ICON_PITCH, EQUIPPED_Y, ICON_PX as i16)
+            } else {
+                let (sx, sy) = slot_xy(sel);
+                (sx, sy, SLOT_PX)
+            };
+            crate::dialogue::board_backdrop(sx - 8, sx + size + 8, sy - 2, size + 4);
+        }
+        panel_text_gain(4, 112, "<", if screen.arrow < 0 { 0x80 } else { 0x40 });
+        panel_text_gain(308, 112, ">", if screen.arrow > 0 { 0x80 } else { 0x40 });
         let now = psx_rt::interrupts::vblank_count();
         let fly = unsafe {
             if crate::dialogue::panel_age() < 3 {
@@ -915,20 +1012,39 @@ mod presentation {
             let (x, y) = slot_xy(charm - 1);
             if s.owns(charm) {
                 if icons {
-                    icon(charm - 1, x + 1, y + 1, if charm - 1 == sel { 128 } else { 100 });
+                    icon(charm - 1, x + 1, y + 1, if charm - 1 == sel && screen.worn == 0 { 128 } else { 100 });
                 }
                 if s.equipped(charm) && art {
                     crate::dialogue::board_art(DIALOGUE_BOARD_NOTCH_LIT, x + SLOT_PX - 8, y - 3, 0x80);
                 }
             } else if art {
-                crate::dialogue::board_art(DIALOGUE_BOARD_SLOT, x, y, if charm - 1 == sel { 0x80 } else { 0x50 });
+                let lit = charm - 1 == sel && screen.worn == 0;
+                crate::dialogue::board_art(DIALOGUE_BOARD_SLOT, x, y, if lit { 0x80 } else { 0x50 });
             }
         }
         // The chosen charm, once it has been found; the source's `Collected Charms` shows nothing
-        // for an empty slot either.
-        let charm = State::charm(sel + 1);
+        // for an empty slot either. On the worn row it is the worn charm (`Charm`), nothing on the `Next Dot`, and
+        // with nothing worn `Notch?`'s alert; on a pane arrow nothing (UI_BLANK).
+        let shown = if screen.arrow != 0 {
+            None
+        } else if screen.worn != 0 {
+            worn_at(s, screen.worn)
+        } else {
+            Some(sel + 1).filter(|&n| s.owns(n))
+        };
         let centre = COL_X + COL_W / 2;
-        if s.owns(sel + 1) {
+        if screen.arrow == 0 && screen.worn != 0 && worn_items(s) <= 1 {
+            let mut y = DESC_TOP;
+            for line in NONE_ALERT[usize::from(screen.at_bench)].split('\n') {
+                if !line.is_empty() {
+                    panel_text(centre - panel_width(line) / 2, y, line);
+                }
+                y += if line.is_empty() { BLANK_PITCH } else { DESC_PITCH };
+            }
+        }
+        if let Some(chosen) = shown {
+            let sel = chosen - 1;
+            let charm = State::charm(chosen);
             if art {
                 let n = i16::from(charm.cost);
                 let left = centre - (n * NOTCH_PITCH - 2) / 2;
@@ -956,13 +1072,14 @@ mod presentation {
                 y += DESC_PITCH;
             }
         }
-        let footer = match screen.message {
-            Some(Refusal::NotAtBench) => None,
-            Some(refusal) => Some(refusal.message()),
+        let footer = match (screen.message, shown) {
+            (Some(Refusal::NotAtBench), _) => None,
+            (Some(refusal), _) => Some(refusal.message()),
             // `Equip Prompt` moves the prompt off screen away from a bench.
-            None if !s.owns(sel + 1) || !screen.at_bench => None,
-            None if s.equipped(sel + 1) => Some("Unequip"),
-            None => Some("Equip"),
+            (None, None) => None,
+            (None, Some(_)) if !screen.at_bench => None,
+            (None, Some(n)) if s.equipped(n) => Some("Unequip"),
+            (None, Some(_)) => Some("Equip"),
         };
         if let Some(footer) = footer {
             panel_text(COL_X + 4, FOOTER_Y, footer);
@@ -1360,31 +1477,80 @@ mod tests {
         assert!(State::restore(owned, equipped, notches, true).is_some());
     }
     #[test]
-    fn the_cursor_walks_the_grid_and_reports_the_refusal() {
+    fn the_cursor_walks_the_grid_as_ui_charms_does_and_reports_the_refusal() {
         *state() = State::new();
         let mut screen = Screen::new();
         screen.enter();
-        assert_eq!(screen.row, 0);
-        // Right and left step a slot and wrap through the whole collection.
-        screen.step(RIGHT);
+        assert_eq!(screen.place(), (0, 0, 0));
+        // Right and Left step a slot; the outer columns rest on the pane arrows, and the same way again shifts
+        // the pane while the other way comes back to the same slot.
+        assert_eq!(screen.step(RIGHT), Next::Stay);
         assert_eq!(screen.row, 1);
         screen.step(LEFT);
-        screen.step(LEFT);
-        assert_eq!(screen.row, CHARM_COUNT - 1);
-        // Down and up step a row and keep the column, wrapping round it.
-        screen.row = 3;
+        assert_eq!(screen.step(LEFT), Next::Stay);
+        assert_eq!(screen.place(), (0, 0, -1));
+        screen.step(RIGHT);
+        assert_eq!(screen.place(), (0, 0, 0));
+        screen.row = GRID_COLS - 1;
+        screen.step(RIGHT);
+        assert_eq!(screen.arrow, 1);
+        assert_eq!(screen.step(RIGHT), Next::Pane);
+        assert!(!screen.open);
+        // Down stops on the last row; Up from the top row goes to the worn row's first item.
+        screen.enter();
+        screen.row = CHARM_COUNT - 3;
         screen.step(DOWN);
-        assert_eq!(screen.row, 3 + GRID_COLS);
+        assert_eq!(screen.row, CHARM_COUNT - 3);
         screen.step(UP);
+        assert_eq!(screen.row, CHARM_COUNT - 3 - GRID_COLS);
+        screen.row = 3;
         screen.step(UP);
-        assert_eq!(screen.row, 3 + CHARM_COUNT - GRID_COLS);
+        assert_eq!(screen.place(), (3, 1, 0));
+        screen.step(DOWN);
+        assert_eq!(screen.place(), (0, 0, 0), "To Bot: the collection's first slot");
         *state() = State::new();
-        screen.row = 0;
         screen.step(0x4000);
         assert_eq!(screen.message, Some(Refusal::NotOwned));
         screen.step(DOWN);
         assert_eq!(screen.message, None);
-        assert!(screen.step(0x2000) && !screen.open);
+        assert_eq!(screen.step(0x2000), Next::Close);
+        assert!(!screen.open);
+    }
+    #[test]
+    fn the_worn_row_lists_the_worn_charms_then_a_free_notch_and_unequips_at_a_bench() {
+        *state() = State::new();
+        state().give(GRUBSONG);
+        state().give(STEADY_BODY);
+        let mut screen = Screen::new();
+        screen.enter();
+        // Nothing worn: the `Next Dot` alone (`Notch?` shows the alert).
+        assert_eq!(worn_items(state()), 1);
+        assert_eq!(worn_at(state(), 1), None);
+        assert_eq!(state().toggle(GRUBSONG), Ok(true));
+        assert_eq!(state().toggle(STEADY_BODY), Ok(true));
+        assert_eq!(worn_items(state()), 2 + usize::from(state().filled() < state().notches) as u8);
+        screen.step(UP);
+        assert_eq!(screen.worn, 1);
+        // Right stops at `uiItems`, Left at the first item goes onto the left arrow.
+        for _ in 0..5 {
+            screen.step(RIGHT);
+        }
+        assert_eq!(screen.worn, worn_items(state()));
+        screen.worn = 2;
+        let second = worn_at(state(), 2).unwrap();
+        // Away from a bench X does nothing here (`Set Current Item Num` cancels without a message).
+        screen.step(CROSS);
+        assert!(state().equipped(second) && screen.message.is_none());
+        screen.at_bench = true;
+        screen.step(CROSS);
+        assert!(!state().equipped(second));
+        assert_eq!(screen.worn, 2, "the cursor stays where the charm was");
+        screen.step(LEFT);
+        screen.step(LEFT);
+        assert_eq!(screen.arrow, -1);
+        // From the arrow, Right returns to the collection, not the worn row.
+        screen.step(RIGHT);
+        assert_eq!(screen.place(), (0, 0, 0));
     }
     #[test]
     fn fragile_greed_adds_a_ceiling_fifth_to_every_drop_size() {

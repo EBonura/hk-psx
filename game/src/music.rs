@@ -499,8 +499,32 @@ pub fn enter_scene(scene: usize) {
 pub fn respawn() {
     area().scene = u16::MAX;
 }
+/// `inside`'s top bit: the scene's music regions are gone until the next scene applies (`drop_regions`).
+const REGIONS_GONE: u8 = 0x80;
+// Each scene's regions take one of `inside`'s other seven bits.
+const _: () = {
+    let mut i = 0;
+    while i < MUSIC_REGIONS.len() {
+        let (mut n, mut j) = (0, 0);
+        while j < MUSIC_REGIONS.len() {
+            n += (MUSIC_REGIONS[j].scene == MUSIC_REGIONS[i].scene) as usize;
+            j += 1;
+        }
+        assert!(n < 8);
+        i += 1;
+    }
+};
+/// `TransitionToAudioSnapshot` to `Silent` over `ticks` and `DestroyObject` of the scene's `Music Region` (the
+/// Hunter's `Meet`): the music fades and stays out while this scene stays loaded.
+pub fn drop_regions(ticks: u16) {
+    boss_silence(ticks);
+    area().inside |= REGIONS_GONE;
+}
 /// Once per simulation tick: music regions the Knight enters or leaves.
 pub fn tick_regions(x: i32, y: i32) {
+    if area().inside & REGIONS_GONE != 0 {
+        return;
+    }
     let scene = area().scene;
     let mut index = 0u8;
     for r in MUSIC_REGIONS.iter() {

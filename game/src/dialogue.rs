@@ -745,7 +745,7 @@ pub fn npc_tick(
 pub(crate) fn advance(b: u8) -> i16 {
     ADVANCES[(b - 32) as usize] as i16
 }
-fn width(text: &str) -> i16 {
+pub(crate) fn width(text: &str) -> i16 {
     text.bytes()
         .map(|b| ADVANCES[(b - 32) as usize] as i16)
         .sum()

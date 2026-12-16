@@ -211,8 +211,14 @@ pub const ELDERBUG_SPEECH_EGG_TEMPLE: Field = 157;
 /// `hasPinStag`: Iselda's stag station pin (`PinStag`, offered once `metStag`), which the map's `pin_stag_station`
 /// markers show by.
 pub const HAS_PIN_STAG: Field = 158;
+/// `seenJournalMsg` and `seenHunterMsg`: the journal update message (`Journal Msg` Half and Full) has been shown once
+/// at its large size; later ones are the small one (journal.rs `show`).
+pub const SEEN_JOURNAL_MSG: Field = 159;
+pub const SEEN_HUNTER_MSG: Field = 160;
+/// `charmBenchMsg`: Bench Control's `Charm Prompt?` has raised the charm reminder once (bench.rs).
+pub const CHARM_BENCH_MSG: Field = 161;
 
-pub const COUNT: usize = 159;
+pub const COUNT: usize = 162;
 pub const NAMES: [&str; COUNT] = [
     "falseKnightDefeated",
     "falseKnightFirstPlop",
@@ -373,6 +379,9 @@ pub const NAMES: [&str; COUNT] = [
     "eggTempleVisited",
     "elderbugSpeechEggTemple",
     "hasPinStag",
+    "seenJournalMsg",
+    "seenHunterMsg",
+    "charmBenchMsg",
 ];
 /// A new game's value. Matches what the owners start on: `shop::State::new`'s
 /// five masks and `charms::State::new`'s three notches (checked where both are
@@ -671,7 +680,10 @@ const _: () = {
     assert!(
         same(NAMES[ELDERBUG_SPEECH_EGG_TEMPLE], "elderbugSpeechEggTemple") && ELDERBUG_SPEECH_EGG_TEMPLE + 1 == HAS_PIN_STAG
     );
-    assert!(same(NAMES[HAS_PIN_STAG], "hasPinStag") && HAS_PIN_STAG + 1 == COUNT);
+    assert!(same(NAMES[HAS_PIN_STAG], "hasPinStag") && HAS_PIN_STAG + 1 == SEEN_JOURNAL_MSG);
+    assert!(same(NAMES[SEEN_JOURNAL_MSG], "seenJournalMsg") && same(NAMES[SEEN_HUNTER_MSG], "seenHunterMsg"));
+    assert!(SEEN_JOURNAL_MSG + 1 == SEEN_HUNTER_MSG && SEEN_HUNTER_MSG + 1 == CHARM_BENCH_MSG);
+    assert!(same(NAMES[CHARM_BENCH_MSG], "charmBenchMsg") && CHARM_BENCH_MSG + 1 == COUNT);
     assert!(same(NAMES[MINER_EARLY], "minerEarly"));
     assert!(same(NAMES[MAP_GREENPATH], "mapGreenpath"));
     assert!(same(NAMES[CORN_CROSSROADS_ENCOUNTERED], "corn_crossroadsEncountered"));

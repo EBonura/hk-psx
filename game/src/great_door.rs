@@ -67,6 +67,10 @@ pub const BOTTOM_ENTRY_RAISE: i32 = 3 * 65536;
 pub const ENTER_HOR: i32 = 6 * 65536;
 const ENTER_UP: i32 = 616038;
 const ENTER_BOT_TICKS: u16 = 6;
+/// GatePosition.door (`<EnterScene>d__487` IL 0x0b9b): a 0.4 s wait, then `FadeSceneIn` and `Exit Door To Idle`
+/// together; control comes back when the clip ends (`GetClipDuration`, DOOR_OUT_TICKS). A side gate's wait
+/// before its fade is 0.165 s (`settle`). The camera's own 0.1 s fade delay (`fade_delay`) applies to both.
+const DOOR_HOLD: u16 = 24;
 #[no_mangle]
 pub static mut HK_GREAT_DOOR_HITS: u32 = 0;
 #[no_mangle]
@@ -162,13 +166,28 @@ impl World {
     fn entry_spec(&self) -> &'static Entry {
         &ENTRY
     }
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     fn walk_ticks(&self) -> u16 {
         if self.from_below {
             ENTER_BOT_TICKS
+        } else if self.entry_direction == 0 {
+            // A door arrival ends DOOR_HOLD + DOOR_OUT_TICKS after it begins (settle + lead + walk).
+            DOOR_HOLD + crate::DOOR_OUT_TICKS - self.entry_spec().settle - self.entry_spec().lead
         } else if self.entry_vertical {
             Self::TOP_WALK
         } else {
             self.entry_spec().walk
+        }
+    }
+    /// The black wait before `FadeSceneIn`: a door's own, or a side gate's settle.
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
+    fn hold(&self) -> u16 {
+        if self.entry_direction == 0 {
+            DOOR_HOLD
+        } else {
+            self.entry_spec().settle
         }
     }
     fn entry_direction(&self) -> i32 {
@@ -200,7 +219,7 @@ impl World {
         }
         let e = self.entry_spec();
         let elapsed = e.settle + self.entry_delay + e.lead + self.walk_ticks() - self.entry;
-        let fade_elapsed = elapsed.saturating_sub(e.settle + e.fade_delay);
+        let fade_elapsed = elapsed.saturating_sub(self.hold() + e.fade_delay);
         255 - ((fade_elapsed.min(e.fade) as u32 * 255) / e.fade as u32) as u8
     }
     /// Apply after tick(), instead of ordinary input/gravity/collision motion.
@@ -239,6 +258,10 @@ impl World {
             player.jumping = false;
             return true;
         }
+        if self.entry_direction == 0 {
+            self.door_pose(player);
+            return true;
+        }
         let dir = self.forced_direction();
         player.x += dir * (self.entry_spec().speed / 60);
         player.vy = 0;
@@ -256,6 +279,18 @@ impl World {
         }
         true
     }
+    /// GatePosition.door: he stands at the door, `Exit Door To Idle` from the end of DOOR_HOLD, no input.
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
+    fn door_pose(&self, player: &mut hk_sim::Player) {
+        let e = self.entry_spec();
+        let elapsed = e.settle + e.lead + self.walk_ticks() - self.entry;
+        player.vy = 0;
+        player.grounded = true;
+        player.jumping = false;
+        player.animation = crate::DOOR_CLIP_BASE as u16 + 1;
+        player.animation_tick = u32::from(elapsed.saturating_sub(DOOR_HOLD));
+    }
     /// Call only after the successful Great Door destination spawn. Repeated
     /// scene activations must not restart this session's one entry delay.
     pub fn begin_entry(&mut self, scene: usize) {
@@ -269,6 +304,11 @@ impl World {
     /// additional destination delay. `direction` is the walk-in direction.
     pub fn begin_gate_entry(&mut self, scene: usize, direction: i32) {
         self.start_entry(scene, 0, direction, false);
+    }
+    /// Entering at a door (HeroController `<EnterScene>d__487`, GatePosition.door): DOOR_HOLD black, then the
+    /// fade and `Exit Door To Idle` where he stands, control back when it ends. Direction 0 marks it.
+    pub fn begin_door_entry(&mut self, scene: usize) {
+        self.start_entry(scene, 0, 0, false);
     }
     /// Top entry: hidden with gravity off for the settle and lead waits, then
     /// the -12 units/s drop with input ignored for 0.33 s.
@@ -303,7 +343,7 @@ impl World {
         // polls repeats every 5 ticks, so a recorded input tape stays in phase with the
         // entry timeline after a credited hold.
         let ticks = ticks - ticks % 5;
-        let credit = ticks.min((e.settle + e.fade_delay).saturating_sub(elapsed) / 5 * 5);
+        let credit = ticks.min((self.hold() + e.fade_delay).saturating_sub(elapsed) / 5 * 5);
         self.entry -= credit;
         self.publish();
     }

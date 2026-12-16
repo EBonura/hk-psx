@@ -974,7 +974,7 @@ def charm_table(catalogue, shell, bonuses, heart, nails, grub, table, numeric):
     return rows
 
 
-def generated_charms_rs(rows, rules, defaults, layout, art, reminder, greed, reserve_soul, pivots):
+def generated_charms_rs(rows, rules, defaults, layout, art, reminder, alerts, greed, reserve_soul, pivots):
     """The guest table. `Charm` and `Effect` are declared in game/src/charms.rs.
 
     The panel geometry is cooked with the table because the icon size sets the
@@ -1010,6 +1010,9 @@ def generated_charms_rs(rows, rules, defaults, layout, art, reminder, greed, res
         'pub const NAIL_PIVOTS:[[i32;2];4]=[' + ','.join('[%d,%d]' % tuple(p) for p in pivots) + '];',
         f"/// `Charm Equip Msg` ({reminder['sheet']} {reminder['key']}), wrapped as a description is.",
         'pub const BENCH_REMINDER:&str="' + '\\n'.join(quoted(l)[1:-1] for l in reminder['lines']) + '";',
+        "/// `Notch?` with nothing worn: UI CHARM_ALERT_NONE away from a bench, CHARM_ALERT_NONE_BENCH at one.",
+        'pub const NONE_ALERT:[&str;2]=[' + ','.join('"' + '\\n'.join(quoted(l)[1:-1] for l in lines) + '"'
+                                              for lines in alerts) + '];',
         '/// The board, derived by `host/charms.py::panel_layout` against the 320x240',
         '/// screen: the icon size picked the slot, the slot picked the grid.',
         f"pub const GRID_COLS:usize={GRID_COLS};",
@@ -1353,6 +1356,13 @@ def source_charm_values(source, assembly, scenes):
     catalogue = items.charms(source, defaults, ui)
     rules = equip_rules(source)
     reminder = bench_reminder(source, advances())
+    # `Notch?` with no charm worn: CHARM_ALERT_NONE away from a bench (`Not Bench`), CHARM_ALERT_NONE_BENCH at one
+    # (`Bench`), in the description column.
+    alerts = []
+    for key in ('CHARM_ALERT_NONE', 'CHARM_ALERT_NONE_BENCH'):
+        pages = wrap_page(ui[key], advances(), DESC_WIDTH, DESC_LINES)
+        assert len(pages) == 1, f'UI/{key} needs {len(pages)} panels'
+        alerts.append(pages[0])
     bodies = _method_bodies(Path(assembly), {
         ('HeroController', 'SoulGain'), ('HeroController', 'CharmUpdate'),
         ('HeroController', 'TakeDamageCharmEffects'), ('PlayerData', 'CalculateNotchesUsed'),
@@ -1408,6 +1418,7 @@ def source_charm_values(source, assembly, scenes):
         'starting_notches': defaults['charmSlots'],
         'equip_rules': rules,
         'bench_reminder': reminder,
+        'none_alerts': alerts,
         'effects': {
             'soul_per_hit_base': base_soul, 'soul_per_hit_charms': bonuses,
             'fragile_heart_masks': heart, 'nail_multipliers': nails,
@@ -1465,7 +1476,7 @@ def cook():
         preview.save(ROOT / f'.hkpsx/charm-icons/palette{i}.png')
     (ROOT / 'data/charms.rs').write_text(generated_charms_rs(
         values['charms'], values['equip_rules'], {'charmSlots': values['starting_notches']},
-        icons['layout'], art, values['bench_reminder'],
+        icons['layout'], art, values['bench_reminder'], values['none_alerts'],
         values['effects']['parameter_charms']['fragile_greed'],
         values['effects']['parameter_charms']['reserve_soul_per_hit'],
         values['effects']['parameter_charms']['nail_pivots']))

@@ -36,3 +36,17 @@ class MenuRuntimeTests(unittest.TestCase):
             self.assertEqual(compiled.returncode,0,compiled.stdout+compiled.stderr)
             run=subprocess.run([str(binary)],capture_output=True,text=True)
             self.assertEqual(run.returncode,0,run.stdout+run.stderr)
+
+
+class PauseRuntimeTests(unittest.TestCase):
+    def test_the_pause_list_and_its_panes(self):
+        """game/src/pause.rs's own tests, in tests/pause_runtime.rs. One thread: they share the panes' statics."""
+        from hk_externs import externs
+        with tempfile.TemporaryDirectory(prefix='hk-pause-test-') as temp:
+            binary=Path(temp)/'pause-tests'
+            env=dict(os.environ,CARGO_MANIFEST_DIR=str(ROOT/'game'))
+            compiled=subprocess.run(['rustc','--edition=2021','-Awarnings','--test',str(ROOT/'tests/pause_runtime.rs'),*externs(),'-o',str(binary)],env=env,capture_output=True,text=True)
+            self.assertEqual(compiled.returncode,0,compiled.stdout+compiled.stderr)
+            run=subprocess.run([str(binary),'pause::','--test-threads=1'],capture_output=True,text=True)
+            self.assertEqual(run.returncode,0,run.stdout+run.stderr)
+            self.assertIn('9 passed',run.stdout)

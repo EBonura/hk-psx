@@ -241,6 +241,11 @@ mod live {
             const VOICES: [sfx::Sfx; 5] =
                 [sfx::HUNTER_TALK_01, sfx::HUNTER_TALK_03, sfx::HUNTER_TALK_04, sfx::HUNTER_TALK_01, sfx::HUNTER_TALK_02];
             sfx::voice_one(VOICES[talk]);
+            if talk == MEET {
+                // `Meet`: TransitionToAudioSnapshot `Silent` over 2 s (the Music mixer's, level137 4367), and the
+                // room's `Music Region` destroyed, so the music stays out until the scene loads again.
+                crate::music::drop_regions(120);
+            }
         }
         if meeting && !convo.meeting() {
             // `Spit`: the Journal comes out of the dark.

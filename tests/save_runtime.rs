@@ -1200,3 +1200,44 @@ fn the_telemetry_code_distinguishes_every_phase() {
         Ui::Saved(1), Ui::Failed(Fault::Write)].map(|u| u.code());
     assert_eq!(codes, [0, 1, 2, 3, 4, 5]);
 }
+
+/// Two records r12 (e4cf767c, 159 PlayerData fields) wrote with its own encoder: every live field off its default,
+/// and its bench save after the r12hornet card. A later build adds fields at the end; each of these has to load with
+/// every value it holds, the new fields at their defaults, and save again to the same bytes, which is what keeps a
+/// save made before any new field is set readable on the older disc.
+#[test]
+fn an_r12_record_loads_with_every_value_and_saves_to_the_same_bytes() {
+    const R12_COUNT: usize = 159;
+    // save.rs `HEADER`, private there: the frame's fields ahead of the PlayerData section.
+    const HEADER: usize = 52;
+    let bank = bank();
+    let root = std::path::Path::new(file!()).parent().unwrap().join("fixtures/save");
+    for name in ["r12-every-field.hks6", "r12-hornet-bench.hks6"] {
+        let bytes = std::fs::read(root.join(name)).unwrap();
+        let (save, pd, store, _) = load(&bytes, &bank).unwrap_or_else(|| panic!("{name}: refused"));
+        let section = &bytes[HEADER..];
+        let count = u16::from_le_bytes([section[0], section[1]]) as usize;
+        let mut written = [None; COUNT];
+        for entry in section[2..2 + count * 6].chunks_exact(6) {
+            let id = u16::from_le_bytes([entry[0], entry[1]]) as usize;
+            assert!(id < R12_COUNT, "{name}: r12 has no field {id}");
+            written[id] = Some(i32::from_le_bytes(entry[2..6].try_into().unwrap()));
+        }
+        for id in 0..COUNT {
+            let want = written[id].unwrap_or(PlayerData::new().get(id));
+            assert_eq!(pd.get(id), want, "{name}: {}", player_data::NAMES[id]);
+        }
+        assert_eq!((pd.get(player_data::SEEN_JOURNAL_MSG), pd.get(player_data::SEEN_HUNTER_MSG)), (0, 0));
+        assert_eq!(encode(&save, &pd, store.items()), bytes, "{name}: not what r12 wrote");
+        // The same state once a journal message has been seen, and as saved before that: written out when asked,
+        // for r12's own reader to be tried on (hk-town NOTES.md).
+        let mut seen = pd;
+        seen.set(player_data::SEEN_JOURNAL_MSG, 1);
+        let newer = encode(&save, &seen, store.items());
+        if let Ok(out) = std::env::var("HK_R13_SAVE_OUT") {
+            let out = std::path::Path::new(&out);
+            std::fs::write(out.join(format!("r13-seen-{name}")), &newer).unwrap();
+            std::fs::write(out.join(format!("r13-unseen-{name}")), encode(&save, &pd, store.items())).unwrap();
+        }
+    }
+}

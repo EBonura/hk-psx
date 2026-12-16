@@ -163,10 +163,13 @@ impl Game {
     pub fn carry_streamed_art(&self, current: usize) {
         // Nearly every frame nothing is wanted and nothing was: two compares, no table work.
         static mut CARRYING: bool = false;
-        let quiet = !self.vitals.dead
-            && u32::from(self.vitals.health) + u32::from(self.vitals.blue_health) > LOW_HEALTH
-            && !self.bench.respawning()
-            && !music::boss_active();
+        // Each test once: inlined twice, the bench's and the music's tests were paid twice.
+        let dying = self.vitals.dead;
+        let respawning = self.bench.respawning();
+        let drowsy = self.bench.drowsy();
+        let low = u32::from(self.vitals.health) + u32::from(self.vitals.blue_health) <= LOW_HEALTH
+            || music::boss_active();
+        let quiet = !dying && !low && !respawning && !drowsy;
         if quiet && unsafe { !CARRYING } {
             return;
         }
@@ -183,7 +186,10 @@ impl Game {
         let death = (dying && !clip_over) || (!dying && !respawning && low);
         let wake = if respawning {
             crate::disc::manifest_index(world::scene_of(self.respawn.map_or(0, |r| r.3)))
-        } else if clip_over {
+        } else if clip_over || (self.bench.drowsy() && !death) {
+            // A bench rest near `Resting`'s 10 s: `Sit Fall Asleep` is in the same pack. The Death clip takes the
+            // same pool place (HK_ROOM_LOANS), so while it is wanted the pack is not asked for: the Knight keeps
+            // sitting (bench.rs asks once a rest) and nothing is retried or pushed out.
             here
         } else {
             None
@@ -780,6 +786,7 @@ pub fn render(
     }
     title_card::prepare(game.paused);
     crate::reminder::prepare(game.paused);
+    crate::hud_msg::prepare(game.paused);
     crate::scene_triggers::prepare(game.paused);
     render::submit(
         game.vitals.health,
@@ -829,7 +836,7 @@ fn pause_tick(game: &mut Game, r: &world::Region, pad: ButtonState) {
     );
     // The charm board's own cursor and whether it is up: the same select and submit
     // clips the pause list answers with (the inventory's own clips are not cooked).
-    let board = (game.pause_menu.charms.open, game.pause_menu.charms.row);
+    let board = (game.pause_menu.charms.open, game.pause_menu.charms.place());
     let page = (game.pause_menu.journal.open, game.pause_menu.journal.cursor, game.pause_menu.journal.arrow);
     game.pause_menu.charms.at_bench = game.bench.at_bench();
     let blue_before = charms::blue_health();
@@ -858,7 +865,7 @@ fn pause_tick(game: &mut Game, r: &world::Region, pad: ButtonState) {
                 game.pause_menu.controls,
                 game.pause_menu.cheats,
             )
-            || board.1 != game.pause_menu.charms.row
+            || board.1 != game.pause_menu.charms.place()
             || (page.1, page.2) != (game.pause_menu.journal.cursor, game.pause_menu.journal.arrow)
             || cursor
                 != (
@@ -948,11 +955,11 @@ pub fn interact(
         && !game.nail.active
         && !game.focus.locks_control();
     // `Map Control`: the map button held opens the quick map when nothing else
-    // owns the Knight (`CanQuickMap`, not at a bench, no panel, no shop).
+    // owns the Knight (`CanQuickMap`, no panel, no shop), or from a bench's `Resting` (`Open Map`).
     game_map::tick(
         pad.bits(),
         can_inspect
-            && !game.bench.locks_control()
+            && (!game.bench.locks_control() || game.bench.resting())
             && !game.shop_screen.open
             && !dialogue::open()
             && !game.save_ui.modal(),
@@ -1695,6 +1702,20 @@ fn hazard_respawn(game: &mut Game, target: &mut Option<usize>) {
     *target = Some(game.safe.2);
 }
 
+/// `Grub Control`'s AudioPlayRandom tables (level39 FSM 4852), by `props::GRUB_CRY`, `GRUB_ALERT`,
+/// `GRUB_SAD` and `GRUB_LEAVE`: `Cry`, `Hero Close`, `Sad Sound` and `Leave`.
+static GRUB_SOUNDS: [&[scene_sfx::Sfx]; 4] = [
+    &[
+        scene_sfx::GRUB_SAD_IDLE_01,
+        scene_sfx::GRUB_SAD_IDLE_02,
+        scene_sfx::GRUB_SAD_IDLE_03,
+        scene_sfx::GRUB_SAD_IDLE_04,
+    ],
+    &[scene_sfx::GRUB_ALERT, scene_sfx::GRUB_IDLE_OR_LOOK_1, scene_sfx::GRUB_IDLE_OR_LOOK_2],
+    &[scene_sfx::GRUB_SAD_1, scene_sfx::GRUB_SAD_2, scene_sfx::GRUB_SAD_3],
+    &[scene_sfx::GRUB_FREE_1, scene_sfx::GRUB_FREE_2],
+];
+
 #[inline(never)]
 pub fn simulate(
     game: &mut Game,
@@ -1732,6 +1753,11 @@ pub fn simulate(
             } else {
                 p.animation_tick = p.animation_tick.wrapping_add(1);
             }
+        } else if e.gate.side == world::DOOR {
+            // `Door Control` `Enter Anim?`: `Enter` (no admitted door sets `Over Hero`) while the screen fades.
+            let p = &mut game.player;
+            p.animation = DOOR_CLIP_BASE as u16;
+            p.animation_tick = u32::from(e.age - 1);
         }
         if e.age >= EXIT_LIVE_TICKS {
             if e.age < EXIT_FADE_TICKS {
@@ -2021,8 +2047,16 @@ pub fn simulate(
                 !asking && pressed(button::UP),
                 leave,
                 turn,
+                game_map::open(),
             )
         };
+        // `Charm Equip Msg`'s `Up` ends on a direction or jump press; `Charm Msg Down` 1 s after the Knight gets up.
+        if bench_events.got_up {
+            crate::hud_msg::end_in(crate::hud_msg::CENTRE, 60);
+        }
+        if [button::UP, button::DOWN, button::LEFT, button::RIGHT, button::CROSS].iter().any(|&b| pressed(b)) {
+            crate::hud_msg::end_in(crate::hud_msg::CENTRE, 0);
+        }
         if bench_events.sat {
             game.vitals.restore_shell();
             scene_sfx::play(scene_sfx::BENCH_REST);
@@ -2048,8 +2082,20 @@ pub fn simulate(
             let stand = [game.bench.seat()[0], game.player.y];
             game.respawn = Some((r.scene, stand, game.player.facing, game.region_id));
             crate::player_data::store().put(crate::player_data::PORT_RESPAWN_ON_GROUND, false);
-            // The bench updates the map with the quill (`UpdateGameMap`).
-            game_map::update_game_map();
+            // The bench updates the map with the quill (`Update Map`: UpdateGameMap, then Map Update Msg if a room
+            // joined it; its `Set` always takes `Unseen`, the large board, for 3 s, and plays ui_map_update).
+            if game_map::update_game_map() {
+                crate::hud_msg::show(crate::hud_msg::CORNER, crate::hud_msg::corner(crate::mapper::MAP_UPDATED, 44, 180, crate::hud_msg::UPDATE), 0);
+                scene_sfx::voice_one(scene_sfx::UI_MAP_UPDATE);
+            }
+            // `Charm Prompt?`: once a charm is owned, the first rest raises `Charm Equip Msg` (CHARM_REMINDER, without
+            // its button info) at y 2.77 on the HUD; its 4.5 s `Up`. Centred: the prefab's x is off the 4:3 view.
+            let store = crate::player_data::store();
+            if crate::shop::charms_owned(charms::state()) > 0 && !store.flag(crate::player_data::CHARM_BENCH_MSG) {
+                store.put(crate::player_data::CHARM_BENCH_MSG, true);
+                let msg = crate::hud_msg::Msg { line: charms::BENCH_REMINDER, x: 160, y: 81 - 18, hold: 270, board: 0 };
+                crate::hud_msg::show(crate::hud_msg::CENTRE, msg, 0);
+            }
             // A title card that is up fades out quickly first (the source's fadeOutTimeFast,
             // which its Area Title Control runs when a conversation starts); the prompt follows.
             if title_card::up() {
@@ -2700,9 +2746,8 @@ pub fn simulate(
                 room.counts[5],
                 game.state.edge_reader(r, room),
             );
-            // `Grub Control`'s Leave: `grub_free`.
-            if touched.left.is_some() && scene_sfx::resident(scene_sfx::GRUB_FREE_1) {
-                scene_sfx::play(scene_sfx::GRUB_FREE_1);
+            if let Some((sound, at)) = touched.grub {
+                scene_sfx::play_held_at(GRUB_SOUNDS[sound as usize], at);
             }
             if touched.fell > 0 && scene_sfx::resident(scene_sfx::STALACTITE_BREAK) {
                 scene_sfx::play(scene_sfx::STALACTITE_BREAK);
@@ -3352,6 +3397,9 @@ fn take_gate(
         game.door
             .begin_gate_entry(g.target_scene, if g.side == 2 { 1 } else { -1 });
         game.player.facing = if g.side == 2 { 1 } else { -1 };
+        game.player.grounded = true;
+    } else if g.enters_door {
+        game.door.begin_door_entry(g.target_scene);
         game.player.grounded = true;
     } else if g.side == 3 {
         // Up through a top gate is in through the destination's

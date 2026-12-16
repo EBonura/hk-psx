@@ -443,7 +443,10 @@ fn weight(event: Sfx) -> Weight {
 /// footsteps go first, so a rustle or a step never cuts a roar.
 const fn weight_of(event: Sfx) -> Weight {
     match event {
-        ZOMBIE_GUARD_FOOTSTEP => Weight::Ambient,
+        // A grub's idle cry repeats every 3 to 6 s: it never takes a voice from anything else.
+        ZOMBIE_GUARD_FOOTSTEP | GRUB_SAD_IDLE_01 | GRUB_SAD_IDLE_02 | GRUB_SAD_IDLE_03 | GRUB_SAD_IDLE_04 => {
+            Weight::Ambient
+        }
         FALSE_KNIGHT_STRIKE_GROUND
         | FALSE_KNIGHT_RAGE
         | BOSS_FINAL_HIT
@@ -899,9 +902,14 @@ pub fn play_at_pitch(event: Sfx, at: [i32; 2], low: u32, high: u32) {
 /// miss counted, where the bank holds none of them.
 #[inline(never)]
 pub fn voice(table: &[Sfx]) {
+    play_held_at(table, unsafe { [crate::camera::HK_CAMERA_X, crate::camera::HK_CAMERA_Y] });
+}
+/// `play_any_at` where the bank holds one of `table`'s clips; nothing, and no miss counted, where it
+/// holds none (a spare row its scene had no room for).
+#[inline(never)]
+pub fn play_held_at(table: &[Sfx], at: [i32; 2]) {
     if table.iter().any(|&e| resident(e)) {
-        let (cx, cy) = unsafe { (crate::camera::HK_CAMERA_X, crate::camera::HK_CAMERA_Y) };
-        play_one_of(table, [cx, cy], hk_sim::fixed::ACTOR_ROLLOFF, 4096);
+        play_one_of(table, at, hk_sim::fixed::ACTOR_ROLLOFF, 4096);
     }
 }
 /// `voice` with a single clip. Module code calls this rather than `voice(&[clip])`: a one-entry

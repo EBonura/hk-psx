@@ -18,7 +18,11 @@
 //! first CLUT row while the page is up: the board is not drawn then, and `give_back_clut` restores its palettes
 //! before the board draws again (`charms::panel`).
 //!
-//! Not reproduced: the journal update message (`ShowJournalUpdateMsg`), the list's new dot and completed frame as
+//! The journal update message (`ShowJournalUpdateMsg`, `msg_show` below, drawn by hud_msg.rs) shows its text,
+//! its backboard and its sound; its book animation (`Journal Half` / `Journal Full` and their `Down` clips) is not
+//! drawn.
+//!
+//! Not reproduced: the list's new dot and completed frame as
 //! the source draws them (a lit notch circle and the Hunter's mark colour stand in), the page's own backdrop (the
 //! charm board's is used), `lastNewJournalDataField` across a save.
 use crate::player_data::{
@@ -98,9 +102,12 @@ pub static mut HK_JOURNAL_ENTRY: u32 = 0;
 #[no_mangle]
 pub static mut HK_JOURNAL_OPEN: u32 = 0;
 
-/// `RecordKillForJournal` for a slot.
-pub fn record(pd: &mut PlayerData, slot: usize) {
+/// `RecordKillForJournal` for a slot. Returns what `ShowJournalUpdateMsg` would be told, whatever `hasJournal`:
+/// MSG_FULL when the kill brought `kills<Name>` to zero, MSG_HALF when it was the name's first, else MSG_NONE.
+pub fn record(pd: &mut PlayerData, slot: usize) -> u8 {
+    let mut shown = MSG_NONE;
     if !killed(pd, slot) {
+        shown = MSG_HALF;
         put_bit(pd, PORT_JOURNAL_KILLED, slot, !NAMES[slot].killed);
         put_bit(pd, PORT_JOURNAL_NEW, slot, true);
         unsafe { LAST_NEW = slot as u8 };
@@ -111,8 +118,45 @@ pub fn record(pd: &mut PlayerData, slot: usize) {
         if kills_left(pd, slot) == 0 {
             put_bit(pd, PORT_JOURNAL_NEW, slot, true);
             unsafe { LAST_NEW = slot as u8 };
+            shown = MSG_FULL;
         }
     }
+    shown
+}
+
+pub const MSG_NONE: u8 = 0;
+pub const MSG_HALF: u8 = 1;
+pub const MSG_FULL: u8 = 2;
+/// `Unseen` and `Seen` waits (4.25 s and 3 s), from `Up` on.
+const MSG_HOLD: [u16; 2] = [255, 180];
+/// The `Text` child's anchored x (4.28 units), at 14 px a unit, and at 0.8 of that once seen.
+const MSG_TEXT_DX: [i16; 2] = [60, 48];
+
+/// `ShowJournalUpdateMsg(full)`: the message starts over even if it is up (`SetActive(false)` then `true`). `Full`
+/// and `Half` set seenHunterMsg and seenJournalMsg after testing them, so only the first of each is the large one.
+#[cfg(not(test))]
+fn msg_show(full: bool) {
+    let seen = if full { pd::SEEN_HUNTER_MSG } else { pd::SEEN_JOURNAL_MSG };
+    let store = pd::store();
+    let was = usize::from(store.flag(seen));
+    store.put(seen, true);
+    // `Init`: one NextFrameEvent, then `Full` or `Half` and `Seen` or `Unseen` straight into `Up`.
+    crate::hud_msg::show(
+        crate::hud_msg::CORNER,
+        crate::hud_msg::corner(
+            if full { NOTIFICATION.1 } else { NOTIFICATION.0 },
+            MSG_TEXT_DX[was],
+            MSG_HOLD[was],
+            if was == 1 { crate::hud_msg::SMALL } else { crate::hud_msg::LARGE },
+        ),
+        1,
+    );
+    // `Full` / `Half`: AudioPlaySimple Hunter_Journal_Long / Hunter_Journal_Short.
+    crate::scene_sfx::voice_one(if full {
+        crate::scene_sfx::HUNTER_JOURNAL_LONG
+    } else {
+        crate::scene_sfx::HUNTER_JOURNAL_SHORT
+    });
 }
 /// A death the bank or a fight names by its journal byte (`EnemyWorld::take_journal_deaths`, Hornet's fight).
 #[inline(never)]
@@ -121,7 +165,10 @@ pub fn record(pd: &mut PlayerData, slot: usize) {
 #[cfg_attr(not(test), optimize(size))]
 pub fn record_kill(original: u8) {
     if let Some(slot) = slot_of(original) {
-        record(pd::store(), slot);
+        let shown = record(pd::store(), slot);
+        if shown != MSG_NONE && pd::store().flag(HAS_JOURNAL) {
+            msg_show(shown == MSG_FULL);
+        }
         unsafe {
             HK_JOURNAL_KILLS = HK_JOURNAL_KILLS.wrapping_add(1);
             HK_JOURNAL_LAST = slot as u32 + 1;
@@ -466,16 +513,17 @@ mod tests {
         let slot = (0..NAME_COUNT).find(|&s| NAMES[s].target > 0 && !NAMES[s].killed).expect("a name with kills");
         let target = NAMES[slot].target;
         assert!(!killed(&pd, slot) && kills_left(&pd, slot) == target);
-        record(&mut pd, slot);
+        // `ShowJournalUpdateMsg`: Half on the first kill, Full on the one that finishes the notes (Full when both).
+        assert_eq!(record(&mut pd, slot), if target == 1 { MSG_FULL } else { MSG_HALF });
         assert!(killed(&pd, slot) && new_data(&pd, slot));
         assert_eq!(kills_left(&pd, slot), target - 1);
         put_bit(&mut pd, PORT_JOURNAL_NEW, slot, false);
-        for _ in 1..target {
-            record(&mut pd, slot);
+        for k in 1..target {
+            assert_eq!(record(&mut pd, slot), if k == target - 1 { MSG_FULL } else { MSG_NONE });
         }
         assert_eq!(kills_left(&pd, slot), 0);
         assert!(new_data(&pd, slot), "the kill that completes the notes is new data again");
-        record(&mut pd, slot);
+        assert_eq!(record(&mut pd, slot), MSG_NONE);
         assert_eq!(kills_left(&pd, slot), 0);
     }
     #[test]

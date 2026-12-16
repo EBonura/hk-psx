@@ -798,8 +798,9 @@ def cook(source=None,scene=None,region=None,output=None,shared_pixels=None,share
     actors=actor_sources(sc,region.get('interaction_bounds',region['activation_bounds']))
     hazards=hazard_sources(sc,region.get('interaction_bounds',region['activation_bounds']))
     shrooms=shroom_sources(sc,region.get('interaction_bounds',region['activation_bounds']))
-    from benches import bench_sources
+    from benches import bench_sources,door_sources
     benches=bench_sources(sc,region.get('interaction_bounds',region['activation_bounds']))
+    doors=door_sources(sc,region.get('interaction_bounds',region['activation_bounds']))
     forced_renderers=cut_renderers|{i for b in breakables for key in ('off_renderer_ids','on_renderer_ids') for i in b[key]}
     bit_gids,bit_renderers=bit_enabled(sc)
     forced_renderers|=bit_renderers
@@ -920,10 +921,11 @@ def cook(source=None,scene=None,region=None,output=None,shared_pixels=None,share
     nails=nail_sources(s,rf,hero_gid)
     frames=[];clips=[];framecache={};textures={}
     focus_clip_base=len(CLIPS)+len(nails)
-    # Bench clips ride only in views that contain a bench trigger; their index
-    # is constant (BENCH_CLIP_BASE) because actor art is appended afterwards.
-    from benches import BENCH_CLIPS
-    knight_clip_names=CLIPS+tuple(n['clip'] for n in nails)+FOCUS_CLIPS+(BENCH_CLIPS if benches else ())
+    # Door clips ride only in views that hold a door gate, at DOOR_CLIP_BASE straight after the Focus clips; bench
+    # clips only in views that contain a bench trigger, after them (each bench row carries its base). Actor art is
+    # appended afterwards.
+    from benches import BENCH_CLIPS,DOOR_CLIPS
+    knight_clip_names=CLIPS+tuple(n['clip'] for n in nails)+FOCUS_CLIPS+(DOOR_CLIPS if doors else ())+(BENCH_CLIPS if benches else ())
     for clip_index,name in enumerate(knight_clip_names):
         nail=nails[clip_index-len(CLIPS)] if len(CLIPS)<=clip_index<focus_clip_base else None
         c=next(c for c in animation['clips'] if c['name']==name);start=len(frames)
@@ -1125,6 +1127,10 @@ def cook(source=None,scene=None,region=None,output=None,shared_pixels=None,share
         focus_values=source_focus_values(s,constants)
         params+=generated_focus_params(focus_values)
         params+=f'pub const FOCUS_CLIP_BASE: usize = {focus_clip_base};\n'
+        params+=f'pub const DOOR_CLIP_BASE: usize = {focus_clip_base+len(FOCUS_CLIPS)};\n'
+        # HeroController `<EnterScene>d__487` waits GetClipDuration('Exit Door To Idle') before control comes back.
+        door_out=next(c for c in animation['clips'] if c['name']==DOOR_CLIPS[1])
+        params+=f'pub const DOOR_OUT_TICKS: u16 = {math.ceil(len(door_out["frames"])*60/door_out["fps"])};\n'
         dump(ROOT/'.hkpsx/focus-source.json',focus_values)
         dump(ROOT/'.hkpsx/vitals-source.json',vital_values)
         (ROOT/'data/params.rs').write_text(params)
@@ -1147,7 +1153,7 @@ def cook(source=None,scene=None,region=None,output=None,shared_pixels=None,share
     for e in edges:pack.extend(struct.pack('<4i',*[round(v*65536) for p in [e['a'],e['b']] for v in p]))
     pack.extend(b''.join(atlas.palettes));pack.extend(b''.join(atlas.pages));pack.extend(atlas.stream);(out/'room.hk').write_bytes(pack)
     if len(edges)>1024 or len(draws)>1024 or len(pack)-len(atlas.pages)*32768>ROOM_BYTE_BUDGET:raise ValueError('region RAM/draw/edge budget exceeded')
-    report={'tilemap_fill':tilemap_summary,'source':str(s.directory),'scene':region.get('scene_name','Tutorial_01'),'scene_file':scene_file,'knight_collection':s.sid(col_o),'knight_animation':s.sid(anim_o),'pack_sha256':hashlib.sha256(pack).hexdigest(),'pack_bytes':len(pack),'draws':len(draws),'textures':len(atlas.entries),'cluts':atlas.cluts,'pages':len(atlas.pages),'edges':len(edges),'format':'HKROOM02','scenery_max_axis':scenery_cap,'static_page_budget':STATIC_PAGE_BUDGET,'texture_request_to_canonical':atlas.request_map,'stream_bytes':len(atlas.stream),'animation_bytes':atlas.animation_bytes,'alpha_cover_bytes':atlas.alpha_cover_bytes,'format_features':atlas.flags,'stream_textures':len(atlas.streamed),'static_texture_bytes':len(atlas.pages)*32768,'palette_bytes':len(atlas.palettes)*32,'focus_clips':{name:focus_clip_base+i for i,name in enumerate(FOCUS_CLIPS)},'focus_parameter_source':'.hkpsx/focus-source.json','animation_storage':'resident RAM bank with bounded VRAM frame cache','grass':grass,'grass_impact':grass_impact,'door_debris':door_debris,'door_debris_refused':dict(__import__('collections').Counter(x['reason']for x in door_refusals)),'particle_effects':particle_effects,'breakables':breakables,'secrets':secrets,'actors':actors,'hazards':hazards,'benches':benches,'shrooms':shrooms,'bench_clip_base':focus_clip_base+len(FOCUS_CLIPS),'decor':decor,'edge_sources':[e['source'] for e in edges]}
+    report={'tilemap_fill':tilemap_summary,'source':str(s.directory),'scene':region.get('scene_name','Tutorial_01'),'scene_file':scene_file,'knight_collection':s.sid(col_o),'knight_animation':s.sid(anim_o),'pack_sha256':hashlib.sha256(pack).hexdigest(),'pack_bytes':len(pack),'draws':len(draws),'textures':len(atlas.entries),'cluts':atlas.cluts,'pages':len(atlas.pages),'edges':len(edges),'format':'HKROOM02','scenery_max_axis':scenery_cap,'static_page_budget':STATIC_PAGE_BUDGET,'texture_request_to_canonical':atlas.request_map,'stream_bytes':len(atlas.stream),'animation_bytes':atlas.animation_bytes,'alpha_cover_bytes':atlas.alpha_cover_bytes,'format_features':atlas.flags,'stream_textures':len(atlas.streamed),'static_texture_bytes':len(atlas.pages)*32768,'palette_bytes':len(atlas.palettes)*32,'focus_clips':{name:focus_clip_base+i for i,name in enumerate(FOCUS_CLIPS)},'focus_parameter_source':'.hkpsx/focus-source.json','animation_storage':'resident RAM bank with bounded VRAM frame cache','grass':grass,'grass_impact':grass_impact,'door_debris':door_debris,'door_debris_refused':dict(__import__('collections').Counter(x['reason']for x in door_refusals)),'particle_effects':particle_effects,'breakables':breakables,'secrets':secrets,'actors':actors,'hazards':hazards,'benches':benches,'shrooms':shrooms,'doors':doors,'bench_clip_base':focus_clip_base+len(FOCUS_CLIPS)+(len(DOOR_CLIPS) if doors else 0),'decor':decor,'edge_sources':[e['source'] for e in edges]}
     if not write_shared:
         print('cooked',len(pack),'bytes',len(edges),'edges',flush=True)
         return report

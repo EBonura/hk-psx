@@ -3248,6 +3248,273 @@ pub const EVENTS: &[Event] = &[
         &["scene", "Crossroads_10"],
         230,
         None,
+    ),    // In Crossroads_05 the bank leaves no room for spare rows, so a minimal set (grub_alert, grub_sad_3 and one cry,
+    // grub_sad_idle_02) joins that scene's fit instead (GRUB_FIT_IN).
+    // `Grub Control` (level39 FSM 4852): Leave's second grub_free, Hero Close's AudioPlayRandom (grub_alert and two
+    // looks), Sad Sound's three and Cry's four (Idle's WaitRandom 3 to 6 s while the Knight is away). Spare rows, in
+    // that order, in grub_free_1's scenes at its rate: each sounds only where its scene leaves room, never in another
+    // clip's place (game/src/frame.rs GRUB_SOUNDS).
+    ev(
+        "grub_free_2",
+        "sharedassets39.assets",
+        19,
+        "grub_free_2",
+        5512,
+        &[
+            "scene",
+            "Crossroads_03",
+            "Crossroads_05",
+            "Crossroads_31",
+            "Crossroads_35",
+            "Crossroads_48",
+            "Fungus1_06",
+            "Fungus1_07",
+            "Fungus1_13",
+            "Fungus1_21",
+        ],
+        231,
+        None,
+    ),
+    ev(
+        "grub_alert",
+        "sharedassets33.assets",
+        36,
+        "grub_alert",
+        5512,
+        &[
+            "scene",
+            "Crossroads_03",
+            "Crossroads_31",
+            "Crossroads_35",
+            "Crossroads_48",
+            "Fungus1_06",
+            "Fungus1_07",
+            "Fungus1_13",
+            "Fungus1_21",
+        ],
+        232,
+        None,
+    ),
+    ev(
+        "grub_idle_or_look_1",
+        "sharedassets33.assets",
+        92,
+        "grub_idle_or_look_1",
+        5512,
+        &[
+            "scene",
+            "Crossroads_03",
+            "Crossroads_05",
+            "Crossroads_31",
+            "Crossroads_35",
+            "Crossroads_48",
+            "Fungus1_06",
+            "Fungus1_07",
+            "Fungus1_13",
+            "Fungus1_21",
+        ],
+        233,
+        None,
+    ),
+    ev(
+        "grub_idle_or_look_2",
+        "sharedassets33.assets",
+        40,
+        "grub_idle_or_look_2",
+        5512,
+        &[
+            "scene",
+            "Crossroads_03",
+            "Crossroads_05",
+            "Crossroads_31",
+            "Crossroads_35",
+            "Crossroads_48",
+            "Fungus1_06",
+            "Fungus1_07",
+            "Fungus1_13",
+            "Fungus1_21",
+        ],
+        234,
+        None,
+    ),
+    ev(
+        "grub_sad_1",
+        "sharedassets33.assets",
+        76,
+        "grub_sad_1",
+        5512,
+        &[
+            "scene",
+            "Crossroads_03",
+            "Crossroads_05",
+            "Crossroads_31",
+            "Crossroads_35",
+            "Crossroads_48",
+            "Fungus1_06",
+            "Fungus1_07",
+            "Fungus1_13",
+            "Fungus1_21",
+        ],
+        235,
+        None,
+    ),
+    ev(
+        "grub_sad_2",
+        "sharedassets33.assets",
+        52,
+        "grub_sad_2",
+        5512,
+        &[
+            "scene",
+            "Crossroads_03",
+            "Crossroads_05",
+            "Crossroads_31",
+            "Crossroads_35",
+            "Crossroads_48",
+            "Fungus1_06",
+            "Fungus1_07",
+            "Fungus1_13",
+            "Fungus1_21",
+        ],
+        236,
+        None,
+    ),
+    ev(
+        "grub_sad_3",
+        "sharedassets33.assets",
+        28,
+        "grub_sad_3",
+        5512,
+        &[
+            "scene",
+            "Crossroads_03",
+            "Crossroads_31",
+            "Crossroads_35",
+            "Crossroads_48",
+            "Fungus1_06",
+            "Fungus1_07",
+            "Fungus1_13",
+            "Fungus1_21",
+        ],
+        237,
+        None,
+    ),
+    ev(
+        "grub_sad_idle_01",
+        "sharedassets33.assets",
+        100,
+        "Grub_sad_idle_01",
+        5512,
+        &[
+            "scene",
+            "Crossroads_03",
+            "Crossroads_05",
+            "Crossroads_31",
+            "Crossroads_35",
+            "Crossroads_48",
+            "Fungus1_06",
+            "Fungus1_07",
+            "Fungus1_13",
+            "Fungus1_21",
+        ],
+        238,
+        None,
+    ),
+    ev(
+        "grub_sad_idle_02",
+        "sharedassets33.assets",
+        88,
+        "Grub_sad_idle_02",
+        5512,
+        &[
+            "scene",
+            "Crossroads_03",
+            "Crossroads_31",
+            "Crossroads_35",
+            "Crossroads_48",
+            "Fungus1_06",
+            "Fungus1_07",
+            "Fungus1_13",
+            "Fungus1_21",
+        ],
+        239,
+        None,
+    ),
+    ev(
+        "grub_sad_idle_03",
+        "sharedassets33.assets",
+        45,
+        "Grub_sad_idle_03",
+        5512,
+        &[
+            "scene",
+            "Crossroads_03",
+            "Crossroads_05",
+            "Crossroads_31",
+            "Crossroads_35",
+            "Crossroads_48",
+            "Fungus1_06",
+            "Fungus1_07",
+            "Fungus1_13",
+            "Fungus1_21",
+        ],
+        240,
+        None,
+    ),
+    ev(
+        "grub_sad_idle_04",
+        "sharedassets33.assets",
+        29,
+        "Grub_sad_idle_04",
+        5512,
+        &[
+            "scene",
+            "Crossroads_03",
+            "Crossroads_05",
+            "Crossroads_31",
+            "Crossroads_35",
+            "Crossroads_48",
+            "Fungus1_06",
+            "Fungus1_07",
+            "Fungus1_13",
+            "Fungus1_21",
+        ],
+        241,
+        None,
+    ),
+    // `Journal Msg` (resources.assets FSM 22661): `Half` plays Hunter_Journal_Short on the first kill of a name, `Full`
+    // Hunter_Journal_Long when its kills are done (EnemyDeathEffects.ShowJournalUpdateMsg, only once hasJournal).
+    // Spare rows in every scene: a kill can come anywhere, and each sounds only where its scene leaves room.
+    ev(
+        "hunter_journal_short",
+        "resources.assets",
+        1274,
+        "Hunter_Journal_Short",
+        5512,
+        &["all"],
+        242,
+        None,
+    ),
+    ev(
+        "hunter_journal_long",
+        "resources.assets",
+        1291,
+        "Hunter_Journal_Long",
+        5512,
+        &["all"],
+        243,
+        None,
+    ),    // Map Update Msg (sharedassets7 FSM 663) `Set`: AudioPlaySimple on its own AudioSource, ui_map_update, as a bench
+    // rest adds rooms to the quill's map. Spare in every scene: a bench is in many, and it sounds where there is room.
+    ev(
+        "ui_map_update",
+        "sharedassets7.assets",
+        111,
+        "ui_map_update",
+        5512,
+        &["all"],
+        244,
+        None,
     ),
 ];
 
@@ -3272,6 +3539,19 @@ const LATE_IN: [(&str, &str, i64); 14] = [
     // The Hunter's first roar and his `Spit`.
     ("mawlek_scream", "Fungus1_08", 152),
     ("mawlek_spit", "Fungus1_08", 153),
+];
+
+/// A jarred grub with no sound is hard to find: in Crossroads_05, whose bank has no spare room for the grub rows, a
+/// minimal set of its clips joins the scene's own fit at priority 59 (the last before LATE_PRIORITY) and 1600 Hz. The
+/// allocator then lowers six clips one ladder step each (11,025 to 10,000 Hz: nail_terrain, splat_3, water_drip_1 to
+/// _4) and refuses nothing. Crossroads_03 and Fungus1_21 were tried the same way and left out: there the fit lowered
+/// clips by more than one step, and in Fungus1_21 it refused moss_knight_rustle.
+const GRUB_FIT_PRIORITY: i64 = 59;
+const GRUB_FIT_RATE: i64 = 1600;
+const GRUB_FIT_IN: [(&str, &str, i64); 3] = [
+    ("grub_alert", "Crossroads_05", GRUB_FIT_PRIORITY),
+    ("grub_sad_idle_02", "Crossroads_05", GRUB_FIT_PRIORITY),
+    ("grub_sad_3", "Crossroads_05", GRUB_FIT_PRIORITY),
 ];
 
 /// The `["spells"]` rows, in the order of their offsets in the spell block (`spell_block`).
@@ -4131,15 +4411,18 @@ fn scene_needs(
     // A shared row a later arena needs as well, at a late priority there so
     // that scene's existing clips keep their fit (see LATE_PRIORITY).
     for event in EVENTS {
-        for &(name, scene_name, priority) in &LATE_IN {
+        for &(name, scene_name, priority) in LATE_IN.iter().chain(&GRUB_FIT_IN) {
             if name != event.name {
                 continue;
             }
             let scene = *by_name.get(scene_name).ok_or("late scene")?;
             if let Some(list) = needs.get_mut(&scene) {
                 if !list.contains(event) {
+                    // GRUB_FIT_IN's rows start at the ladder's floor, so the fit makes room for the least.
+                    let grub = priority == GRUB_FIT_PRIORITY;
                     list.push(Event {
                         priority,
+                        rate: if grub { GRUB_FIT_RATE } else { event.rate },
                         ..event.clone()
                     });
                 }

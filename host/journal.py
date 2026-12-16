@@ -391,6 +391,8 @@ def cook():
            f'pub static PORTRAIT_ART:[u8;{len(art)}]=[' + ','.join(map(str, art)) + '];',
            f'pub static PORTRAIT_PALETTES:[u8;{len(palettes)}]=[' + ','.join(map(str, palettes)) + '];',
            f'pub const KILL_COUNT:(&str,&str)=({q(kill_count[0])},{q(kill_count[1])});',
+           '/// `Journal Msg`\'s text: NOTIFICATION_HALF (a name\'s first kill) and NOTIFICATION_FULL (its kills done).',
+           f'pub const NOTIFICATION:(&str,&str)=({q(_ascii(words["NOTIFICATION_HALF"]))},{q(_ascii(words["NOTIFICATION_FULL"]))});',
            f'pub const LIST_ROWS:usize={LIST_ROWS};',
            f'pub const HEADING:&str={q(HEADING)};',
            f'/// The page\'s worst frame in glyph packets.',

@@ -675,6 +675,22 @@ def census_line(scenes):
             f'unadmitted targets: {", ".join(behind) or "none"}')
 
 
+def door_clip_views(regions, scenes):
+    """The guest plays a door's Knight clips (host/benches.py DOOR_CLIPS) at DOOR_CLIP_BASE in the view he leaves
+    a door gate from and in the view a door entry puts him in; refuse a catalogue where either view was cooked
+    without them, since that index would then be another clip."""
+    for scene in scenes:
+        for gate in scene.get('resolved_gates', []):
+            if gate['side'] & 7 == 5:
+                b = gate['bounds']
+                for region in regions:
+                    a = region.get('activation_bounds')
+                    if region.get('scene_id') == scene['scene_id'] and a and a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3] and not region.get('doors'):
+                        raise ValueError(f'door gate {gate["source"]}: view {region["chunk_id"]} meets it without the door clips')
+            if gate['side'] & DOOR_ENTRY and not regions[gate['target_region']].get('doors'):
+                raise ValueError(f'gate {gate["source"]}: enters a door in view {gate["target_region"] + 1}, cooked without the door clips')
+
+
 def generate(report, out_path=None):
     """Write the guest region metadata. `out_path` diverts it for a dry run,
     so a catalogue change can be checked without touching the shared table."""
@@ -779,6 +795,7 @@ def generate(report, out_path=None):
     entry_terrain_prefetch(entry_terrain_targets(report))
     for scene in report['scenes']:
         scene['resolved_gates'] = resolve_gates(report, regions, scene)
+    door_clip_views(regions, report['scenes'])
     print(census_line(report['scenes']))
     result = '\n'.join(out) + '\n'
     Path(out_path or ROOT/'data/regions.rs').write_text(result)

@@ -110,6 +110,9 @@ class CookedStockTests(unittest.TestCase):
             self.assertIn(name, names[14:], f'Iselda does not sell {name}')
         prices = {name: int(cost) for name, _, cost in self.rows[14:]}
         self.assertEqual((prices['Quill'], prices['Bench Pin'], prices['Greenpath']), (120, 100, 80))
+        # Her markers are left out until the map has a marker menu to place them with (host/shops.py LEFT_OUT_TYPES).
+        for name in ('Scarab Marker', 'Shell Marker', 'Token Marker', 'Gleaming Marker'):
+            self.assertNotIn(name, names)
 
     def test_salubras_counter_sells_her_charms_and_notches_once_she_is_met(self):
         # Room_Charm_Shop, scene 70: her `Shop Region` is off until metCharmSlug (player_data id 100), the
@@ -117,12 +120,13 @@ class CookedStockTests(unittest.TestCase):
         self.assertIn('Counter{scene:70,', self.text)
         self.assertIn('needs:Some(Flag::Field(100))', self.text)
         names = [name for name, _, _ in self.rows]
-        salubra = {name: int(cost) for name, _, cost in self.rows[28:]}
+        first = int(re.search(r'Counter\{scene:70,[^}]*?base:&\[(\d+)', self.text).group(1))
+        salubra = {name: int(cost) for name, _, cost in self.rows[first:]}
         self.assertEqual({k: salubra[k] for k in ('Lifeblood Heart', 'Longnail', 'Steady Body', 'Shaman Stone',
                                                    'Quick Focus')},
                          {'Lifeblood Heart': 250, 'Longnail': 300, 'Steady Body': 120, 'Shaman Stone': 220,
                           'Quick Focus': 800})
-        notches = [(int(cost)) for name, _, cost in self.rows[28:] if name == 'Charm Notch']
+        notches = [(int(cost)) for name, _, cost in self.rows[first:] if name == 'Charm Notch']
         self.assertEqual(notches, [120, 500, 900, 1400])
         self.assertEqual(re.findall(r'delivery:Delivery::Notch,charms_required:(\d+)', self.text), ['5', '10', '18', '25'])
         self.assertNotIn("Salubra's Blessing", names)
