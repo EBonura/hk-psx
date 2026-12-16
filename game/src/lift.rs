@@ -71,6 +71,7 @@ pub fn enter_scene(scene: usize, hero_y: i32) {
     }
 }
 #[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 fn enter_scene_here(scene: usize, hero_y: i32) {
     let mut n = 0;
     *live() = [None; MAX];
@@ -133,6 +134,7 @@ pub fn edges(out: &mut [[i32; 4]; EDGES]) -> usize {
     }
 }
 #[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 fn edges_here(out: &mut [[i32; 4]; EDGES]) -> usize {
     let mut n = 0;
     for (index, lift) in live().iter().flatten() {
@@ -157,6 +159,7 @@ pub fn apply(state: &mut crate::world::State, region: usize) {
     }
 }
 #[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 fn apply_here(state: &mut crate::world::State, region: usize) {
     for &(_, index, _, edges) in rows(region) {
         if y_of(index).is_some() {
@@ -172,6 +175,7 @@ pub fn hide(view: usize) {
     }
 }
 #[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 fn hide_here(view: usize) {
     for &(_, index, draws, _) in rows(view) {
         if y_of(index).is_some() {
@@ -191,6 +195,7 @@ pub fn draw(view: usize, camera: (i32, i32), front: bool) -> u32 {
     }
 }
 #[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 fn draw_here(view: usize, camera: (i32, i32), front: bool) -> u32 {
     let mut n = 0;
     for &(_, index, draws, _) in rows(view) {
