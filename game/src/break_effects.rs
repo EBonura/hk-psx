@@ -55,6 +55,8 @@ pub struct Style {
     pub spin_speed: [i32; 2],
     pub spin_range: [i32; 2],
     pub collision: bool,
+    /// HKFX style byte 43, bit 3. GlobControl lands only on contact from below.
+    pub bottom_only: bool,
     pub bounce: i32,
     pub collision_dampen: i32,
     pub life_loss: i32,
@@ -70,6 +72,9 @@ pub struct Style {
     pub samples: &'static Curve,
     pub frames: &'static [[u16; 3]],
 }
+// The flag uses existing padding. Keep the resident style budget unchanged.
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::size_of::<Style>() <= 176);
 impl Style {
     /// A particle of this style turns into a splash where it lands.
     #[inline(always)]
@@ -216,6 +221,7 @@ const EMPTY_STYLE: Style = Style {
     spin_speed: [0; 2],
     spin_range: [0; 2],
     collision: false,
+    bottom_only: false,
     bounce: 0,
     collision_dampen: 0,
     life_loss: 0,
@@ -464,6 +470,7 @@ pub fn load_scene(scene: usize, data: &[u8]) -> bool {
             spin_speed: pair(b, 120),
             spin_range: pair(b, 128),
             collision: u32_at(b, 136) != 0,
+            bottom_only: b[43] & 8 != 0,
             bounce: i32_at(b, 140),
             collision_dampen: i32_at(b, 144),
             life_loss: i32_at(b, 148),
@@ -1107,6 +1114,7 @@ fn tick_specs_with_tracks(
                 let s = &styles[(p.kind - 2) as usize];
                 let old = p.position;
                 let (mut next, radius) = unsafe { sweeps[index].assume_init() };
+                let target_y = next[1];
                 let mut normal = [0, 0];
                 collide(old, &mut next, &mut normal, radius, edges);
                 // Preserve edge order and the normal from any earlier contact.
@@ -1121,8 +1129,12 @@ fn tick_specs_with_tracks(
                     }
                 }
                 p.position = next;
-                if (normal[0] | normal[1]) != 0 && s.lands() && p.cell == 0 {
-                    // Lands: stops where it hit and shows its splash, turned to the surface.
+                // GlobControl.Start checks again after a wall or ceiling contact.
+                // A floor arrests a downward sweep regardless of edge winding.
+                // A later wall in the same sweep can overwrite the floor normal.
+                // Other contacts keep ordinary velocity response and gravity.
+                let bottom = target_y < old[1] && (normal[1] != 0 || next[1] > target_y);
+                if (normal[0] | normal[1]) != 0 && s.lands() && p.cell == 0 && (!s.bottom_only || bottom) {
                     p.cell = ((s.splash >> 8) & 15) as u8;
                     p.velocity = [0; 3];
                     p.force = 0;
@@ -1133,7 +1145,9 @@ fn tick_specs_with_tracks(
                     p.life = super::NonZeroU16::new((s.splash & 0xff).max(1))
                         .expect("positive splash lifetime");
                     p.age = 0;
-                    p.angle = if normal[1].abs() >= normal[0].abs() {
+                    p.angle = if s.bottom_only {
+                        0
+                    } else if normal[1].abs() >= normal[0].abs() {
                         if normal[1] > 0 {
                             0
                         } else {
@@ -1604,6 +1618,7 @@ mod tests {
         spin_speed: [0, 0],
         spin_range: [0, ONE],
         collision: false,
+        bottom_only: false,
         bounce: 39322,
         collision_dampen: 3277,
         life_loss: 0,
@@ -2213,6 +2228,68 @@ mod tests {
         }
         assert!(floor.particles[0].unwrap().position[1] < last);
     }
+    #[test]
+    fn glob_slides_off_walls_and_ceilings_then_settles_on_either_floor_winding() {
+        let glob = Style {
+            count: 1,
+            life: [200; 2],
+            collision: true,
+            bottom_only: true,
+            bounce: 0,
+            collision_dampen: 0,
+            splash: 100 | 1 << 8 | 4 << 12,
+            ..STYLE
+        };
+        let wall = [ONE, -4 * ONE, ONE, 4 * ONE];
+        let ceiling = [-4 * ONE, ONE, 4 * ONE, ONE];
+        let floor = [-4 * ONE, -ONE, 4 * ONE, -ONE];
+        let reverse = [floor[2], floor[3], floor[0], floor[1]];
+        for (obstacle, velocity) in [
+            (wall, [40 * ONE, 0, 0]),
+            (ceiling, [0, 40 * ONE, 0]),
+        ] {
+            for ground in [floor, reverse] {
+                let mut pool = Pool::new();
+                spawn_specs(&mut pool, 0, 7, 0, 1, &[EMITTER], &[glob]);
+                let p = pool.particles[0].as_mut().unwrap();
+                p.position = [0; 3];
+                p.velocity = velocity;
+                p.force = -ONE;
+                tick_specs(&mut pool, 0, &[glob], COVER, 1, |_| obstacle);
+                let p = pool.particles[0].unwrap();
+                assert_eq!(p.cell, 0, "a side or top impact is not a landing");
+                assert_eq!((p.force, p.age, p.life.get()), (-ONE, 1, 200));
+                for _ in 0..15 {
+                    tick_specs(&mut pool, 0, &[glob], COVER, 2, |i| [obstacle, ground][i]);
+                    if pool.particles[0].unwrap().cell == 1 {
+                        break;
+                    }
+                }
+                let p = pool.particles[0].unwrap();
+                assert_eq!((p.cell, p.angle, p.age, p.life.get()), (1, 0, 0, 100));
+                assert_eq!((p.velocity, p.force), ([0; 3], 0));
+            }
+            let spatter = Style { bottom_only: false, ..glob };
+            let mut pool = Pool::new();
+            spawn_specs(&mut pool, 0, 7, 0, 1, &[EMITTER], &[spatter]);
+            let p = pool.particles[0].as_mut().unwrap();
+            p.position = [0; 3];
+            p.velocity = velocity;
+            tick_specs(&mut pool, 0, &[spatter], COVER, 1, |_| obstacle);
+            assert_eq!(pool.particles[0].unwrap().cell, 1, "other splashes still stick");
+        }
+        for corner in [[wall, floor], [floor, wall]] {
+            let mut pool = Pool::new();
+            spawn_specs(&mut pool, 0, 7, 0, 1, &[EMITTER], &[glob]);
+            let p = pool.particles[0].as_mut().unwrap();
+            p.position = [0; 3];
+            p.velocity = [40 * ONE, -40 * ONE, 0];
+            tick_specs(&mut pool, 0, &[glob], COVER, 2, |i| corner[i]);
+            let p = pool.particles[0].unwrap();
+            assert_eq!((p.cell, p.angle), (1, 0), "floor at wall corner");
+        }
+    }
+
     #[test]
     fn a_landing_particle_stops_and_turns_into_its_splash() {
         // Splash: 12 ticks, frame 1, drawn at one and a half times its size.

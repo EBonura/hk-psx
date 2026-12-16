@@ -2414,7 +2414,9 @@ fn blue_glob(size: [f64; 2]) -> Burst {
 // Keep the admitted 87-texel sheet's cut at 1.2 times its world side (64
 // texels per unit). Shrinking the quads must not shrink the source cells,
 // move other effects in VRAM, or change the existing 2x sample curve.
-fn keep_glob_detail(style: &mut Style) {
+fn configure_blue_glob(style: &mut Style) {
+    // HKFX style byte 43, bit 3. Only GlobControl waits for a bottom contact.
+    style.additive |= 1 << 3;
     style.art_size = py_round(87.0 / 64.0 * 1.2 * 65536.0);
 }
 
@@ -2535,7 +2537,7 @@ fn collect_cocoon(
         COCOON_BODY,
         "blue_glob",
         "Blue Glob x8..10",
-        keep_glob_detail,
+        configure_blue_glob,
     )?;
     // The cap: the Cocoon Cap's SpriteRenderer sprite, knocked away from the Knight. Tutorial_01's
     // effect art has no room for it beside the splat and the globs (the cook drops the costliest
@@ -2688,11 +2690,25 @@ mod tests {
     }
 
     #[test]
+    fn blue_glob_bottom_contact_changes_only_the_style_flag_byte() {
+        let mut style = burst_style(&blue_glob([0.6, 1.6]), 87.0 / 64.0, -60., 2, "fx:blue_glob").unwrap();
+        let encode = |s: &Style| {
+            let data = SceneArt { styles: vec![s.clone()], emitters: vec![], bank: None };
+            pack_scene_effects(&data, &mut Vec::new()).unwrap()
+        };
+        let mut expected = encode(&style);
+        expected[32 + 43] |= 8;
+        configure_blue_glob(&mut style);
+        assert_eq!(encode(&style), expected);
+    }
+
+    #[test]
     fn blue_glob_scales_both_cells_without_repacking_the_sheet() {
         let side = 87.0 / 64.0;
         let b = blue_glob([0.6, 1.6]);
         let mut s = burst_style(&b, side, -60., 2, "fx:blue_glob").unwrap();
-        keep_glob_detail(&mut s);
+        configure_blue_glob(&mut s);
+        assert_eq!(s.additive, 8, "bottom contact only, with no change to blending");
         assert_eq!(s.art_size, 106906);
         assert_eq!(s.samples[0].size, [2 * 65536; 2]);
         for (n, scale) in [0.6, 1.6].into_iter().enumerate() {
@@ -2709,6 +2725,11 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let source = Source::from_doctor(&root).unwrap();
         let size = blue_glob_scale(&source).unwrap();
+        let event = prefab_obj(&source, "sharedassets6.assets", 1330).unwrap();
+        let event = source.read(&event).unwrap();
+        assert_eq!(i(get(&event, "m_GameObject").unwrap(), "m_PathID").unwrap(), 495);
+        assert!(truthy(&event, "checkDirection").unwrap());
+        assert_eq!(i(&event, "otherLayer").unwrap(), 8);
         assert_eq!(size.map(|v| v as f32), [0.6_f32, 1.6_f32]);
         let sprites = tk2d_ids(&source, "sharedassets6.assets", 1135, &[95, 101]).unwrap();
         let (image, side) = sheet(&sprites).unwrap();
@@ -2748,7 +2769,7 @@ mod tests {
             let sprites = tk2d_ids(&source, file, 1135, poses).unwrap();
             let (image, side) = sheet(&sprites).unwrap();
             let mut s = burst_style(&blue_glob([0.6, 1.6]), side, -60., poses.len() as i64, "fx:blue_glob").unwrap();
-            keep_glob_detail(&mut s);
+            configure_blue_glob(&mut s);
             let textures = [(s.texture.clone(), Arc::new(image))];
             let bank = art_bank_split(&[s], &textures, 1, true).unwrap();
             let planes = bank.uploads.iter().filter(|u| u[3..] == [7, 25]).count();
@@ -2770,6 +2791,7 @@ mod tests {
         assert_eq!(s.force[1], [-60 * 65536; 2]);
         assert!(s.count <= POOL_CAPACITY && s.rate > 0 && s.life[0] > 0);
         // free flight, ticks 12, cell 1, quarters 4.
+        assert_eq!(s.additive, 0, "ordinary bursts have no contact-side restriction");
         assert_eq!(s.splash, 0x8000 | 12 | 1 << 8 | 4 << 12);
         assert!(s.splash >> 8 & 15 > 0, "the splash is another cell, never the flying one");
     }

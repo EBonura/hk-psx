@@ -110,6 +110,14 @@ two visible bugs plus the splat use at most six parts in the admitted states.
   approximation retires at the blank-frame onset of 15 ticks, including outside
   the collision apron, and is expired on a real scene exit. Intermediate
   animation frames remain unimplemented.
+- A Blue Glob uses the original GlobControl scale interval of 0.6 to 1.6.
+  Only bottom contact can start its landing pose. Wall and ceiling impacts
+  leave it in flight under gravity. Other spatter still sticks on contact.
+  The port uses swept terrain edges. The original uses a box and two extra
+  inset support rays, playing Break at a poorly supported ledge. That test,
+  Break, Wobble and the intermediate Fall and Land poses remain missing.
+  Land has eight frames at 12 Hz and holds the last frame, whereas the
+  two-cell particle approximation currently shows the first pose for 100 ticks.
 - The particle bank supplies the flying cap, burst and Scuttler blood. The
   Scuttler's splat child and the cocoon's Fireball Hit still need visual checks.
   Validate the particle placement and timing in all three scenes on hardware.

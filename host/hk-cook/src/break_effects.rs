@@ -272,8 +272,8 @@ struct Style {
     rotation: [i64; 2],
     colors: [[i64; 3]; 2],
     start_alpha: [i64; 2],
-    /// 1 for `Legacy Shaders/Particles/Additive (Soft)`: drawn as full additive light (the guest's
-    /// soft path with `B + F`), not as a faint coverage or a quarter of it.
+    /// HKFX style byte 43. Bit 0 selects full additive light (the guest's soft path with `B + F`),
+    /// bit 1 selects the front layer, bit 2 advances the sheet and bit 3 restricts landing to the bottom.
     additive: i64,
     count: i64,
     rate: i64,
