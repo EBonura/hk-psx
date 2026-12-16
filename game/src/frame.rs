@@ -163,11 +163,13 @@ impl Game {
     pub fn carry_streamed_art(&self, current: usize) {
         // Nearly every frame nothing is wanted and nothing was: two compares, no table work.
         static mut CARRYING: bool = false;
-        let quiet = !self.vitals.dead
-            && u32::from(self.vitals.health) + u32::from(self.vitals.blue_health) > LOW_HEALTH
-            && !self.bench.respawning()
-            && !self.bench.drowsy()
-            && !music::boss_active();
+        // Each test once: inlined twice, the bench's and the music's tests were paid twice.
+        let dying = self.vitals.dead;
+        let respawning = self.bench.respawning();
+        let drowsy = self.bench.drowsy();
+        let low = u32::from(self.vitals.health) + u32::from(self.vitals.blue_health) <= LOW_HEALTH
+            || music::boss_active();
+        let quiet = !dying && !low && !respawning && !drowsy;
         if quiet && unsafe { !CARRYING } {
             return;
         }
