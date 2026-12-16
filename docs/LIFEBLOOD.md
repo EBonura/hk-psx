@@ -90,14 +90,22 @@ two visible bugs plus the splat use at most six parts in the admitted states.
   transparent/half/full alpha approximation. Intact cocoon and bug frames use
   the existing camera projection. The cyan splat retains its exact 2×3 world
   scale, but samples its source image at 33×21 to fit the bounded bank.
-- Cocoon sweat and blue-mask appearance/break animation are not implemented.
+- Cocoon sweat is missing. The blue mask scales and darkens using the first
+  Blue Idle pose in place of the original appear and break frames.
   The source cocoon splat is **not a permanent remnant**: Splat2 has seven
   frames at 24 fps, with its last frame fully transparent. The first-pose runtime
   approximation retires at the blank-frame onset of 15 ticks, including outside
   the collision apron, and is expired on a real scene exit. Intermediate
   animation frames remain unimplemented.
-- Cocoon cap/burst debris, dedicated sounds, the Scuttler death splat/particles,
-  charm interactions and original spatial audio are not yet implemented.
+- The particle bank supplies the flying cap, burst and Scuttler blood. The
+  Scuttler's splat child and the cocoon's Fireball Hit still need visual checks.
+  The particle bank contains cocoon entries outside the tutorial but the live
+  cocoon spec, hit test and drawing still require scene 0.
+- ScuttlerControl.Hit plays two one-shots per bug. The template in
+  sharedassets6.assets:1353 names resources.assets:1308 (enemy_death_sword)
+  and 1248 (enemy_damage), each with its own 0.9 to 1.1 pitch draw. These
+  clips use separate PS1 voices. Two bugs struck together retrigger the pair
+  on the same tick. Spatial playback and four independent voices remain open.
 
 ## Validation and route evidence
 

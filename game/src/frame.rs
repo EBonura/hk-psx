@@ -2573,14 +2573,10 @@ pub fn simulate(
         // written anyway because the symptom is a wall that exists for one
         // simulation tick, which is close to undiagnosable from a bug report.
         let (life_strike, spell_opened) = strike_lifeblood(game.life, r.scene, &attacks);
-        // A struck Health Scuttler plays `ScuttlerControl.deathSound1` and
-        // `deathSound2`. The second is `enemy_damage`, the resident enemy-hit
-        // clip; the first is not identified here, so it stays silent. The
-        // cocoon's own `health_cocoon_break` plays from the world bank.
         // `ScuttlerControl.Hit` runs once per struck bug: its sound, the nail's strike and slash
         // impact where it was, `EnemyKillShake` and the blue blood, for each of them.
         for at in life_strike.hits() {
-            audio::enemy_hit();
+            audio::scuttler_hit();
             if attacks.slash().is_some() {
                 let quarter = hk_sim::ONE / 4;
                 game.state.hit_impact(

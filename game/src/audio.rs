@@ -289,19 +289,21 @@ fn world_play_between(index: usize, low: u16, high: u16) {
         return;
     }
     let (address, rate, gain, _, _) = world::SAMPLES[index];
-    let pitch = if low == high {
-        low
-    } else {
-        let random = unsafe {
-            WORLD_RANDOM = NrLcg::step(WORLD_RANDOM);
-            WORLD_RANDOM >> 16
-        };
-        (low as u32 + random * (high as u32 - low as u32 + 1) / 65536) as u16
-    };
+    let pitch = random_pitch(low, high);
     play_shared(address, rate, gain, Some(pitch));
     unsafe {
         HK_WORLD_SFX[index] = HK_WORLD_SFX[index].saturating_add(1);
     }
+}
+fn random_pitch(low: u16, high: u16) -> u16 {
+    if low == high {
+        return low;
+    }
+    let random = unsafe {
+        WORLD_RANDOM = NrLcg::step(WORLD_RANDOM);
+        WORLD_RANDOM >> 16
+    };
+    (low as u32 + random * (high as u32 - low as u32 + 1) / 65536) as u16
 }
 /// `EnemyDeathEffects.enemyDeathSwordAudio`, once per kill: a common enemy's at 0.75 to 1.25 (the clip's own range), a small
 /// one's at 1.2 to 1.4 and a large one's at 0.75.
@@ -579,6 +581,22 @@ fn hard_land() {
     }
 }
 pub fn enemy_hit() {
+    // A previous Health Scuttler can have detuned the dedicated damage voice.
+    Voice::new(VOICES[5]).set_pitch(Pitch::raw(pitch_of(SAMPLES[5].1)));
+    play(5);
+}
+
+/// ScuttlerControl.Hit fires resources.assets 1308 and 1248 independently,
+/// each at 0.9..1.1 of its own base pitch (sharedassets6.assets:1353).
+pub fn scuttler_hit() {
+    const fn range(rate: u32) -> (u16, u16) {
+        let pitch = pitch_of(rate) as u32;
+        (((pitch * 9 + 5) / 10) as u16, ((pitch * 11 + 5) / 10) as u16)
+    }
+    let (low, high) = range(world::SAMPLES[0].1);
+    world_play_between(0, low, high);
+    let (low, high) = range(SAMPLES[5].1);
+    Voice::new(VOICES[5]).set_pitch(Pitch::raw(random_pitch(low, high)));
     play(5);
 }
 
