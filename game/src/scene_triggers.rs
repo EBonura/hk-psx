@@ -48,10 +48,11 @@ pub struct BenchMarker {
 /// A `Door Control` door's `Prompt Marker` (host/scene_triggers.py `door_markers`); its x lies inside the door's
 /// own trigger, which is the door gate's bounds.
 pub struct DoorMarker {
-    pub scene: u16,
+    pub scene: u8,
     /// Its `Prompt Name`, an index into `DOOR_LABELS`.
     pub label: u8,
-    pub marker: [i32; 2],
+    /// In eighths of a world unit (host/scene_triggers.py DOOR_EIGHTHS).
+    pub marker: [i16; 2],
 }
 /// The doors' `Prompt Name`s (host/scene_triggers.py DOOR_LABELS).
 pub const DOOR_LABELS: [&str; 3] = ["Enter", "Ascend", "Descend"];
@@ -170,14 +171,29 @@ pub fn bench_marker(scene: usize, seat: [i32; 2]) -> [i32; 2] {
         .map_or([seat[0], seat[1] + (3 << 16)], |m| m.marker)
 }
 
-/// The prompt marker and label of the door gate whose trigger spans `bounds` in `scene`. None for a door the source
-/// raises no prompt over (no `Prompt Name`, or none cooked).
-pub fn door_marker(scene: usize, bounds: [i32; 4]) -> Option<([i32; 2], &'static str)> {
-    DOOR_MARKERS
-        .iter()
-        .find(|m| usize::from(m.scene) == scene && bounds[0] <= m.marker[0] && m.marker[0] <= bounds[2])
-        .map(|m| (m.marker, DOOR_LABELS[usize::from(m.label)]))
+/// The `DOOR_MARKERS` row of the door gate whose trigger spans `bounds` in `scene`. None for a door the source raises
+/// no prompt over (no `Prompt Name`, or none cooked). Out of line and a plain loop: as an iterator chain over the
+/// table it unrolled to 1.4 KB of resident code.
+#[inline(never)]
+#[cfg_attr(target_arch = "mips", optimize(size))]
+pub fn door_marker(scene: usize, bounds: [i32; 4]) -> Option<u8> {
+    let mut i = 0;
+    while i < DOOR_MARKERS.len() {
+        let m = &DOOR_MARKERS[i];
+        let x = i32::from(m.marker[0]) << 13;
+        if usize::from(m.scene) == scene && bounds[0] <= x && x <= bounds[2] {
+            return Some(i as u8);
+        }
+        i += 1;
+    }
+    None
 }
+/// Row `i`'s marker point and label.
+pub fn door_prompt(i: u8) -> ([i32; 2], &'static str) {
+    let m = &DOOR_MARKERS[usize::from(i) % DOOR_MARKERS.len()];
+    ([i32::from(m.marker[0]) << 13, i32::from(m.marker[1]) << 13], DOOR_LABELS[usize::from(m.label) % DOOR_LABELS.len()])
+}
+const _: () = assert!(DOOR_MARKERS.len() <= 256);
 
 fn visited(title: u8) -> bool {
     persist::get(Kind::Visited, title as usize, 0).is_some()

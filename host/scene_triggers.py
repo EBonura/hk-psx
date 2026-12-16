@@ -252,6 +252,8 @@ def bench_markers(sc, scene_id):
     return out
 
 
+# DoorMarker's marker unit: an eighth of a world unit.
+DOOR_EIGHTHS = 8
 # The `Prompt Name`s a door shows, in the order game/src/scene_triggers.rs DOOR_LABELS lists them.
 DOOR_LABELS = ('Enter', 'Ascend', 'Descend')
 
@@ -283,8 +285,10 @@ def door_markers(sc, scene_id, refused):
             refused.append({'scene_id': scene_id, 'object': name, 'error': str(error)})
             continue
         mx, my = sc.point(kids[0])[:2]
-        if not x0 <= mx <= x1:
-            raise ValueError(f'door {name}: Prompt Marker x {mx} outside its trigger {x0}..{x1}')
+        # The guest keeps the marker in eighths of a unit (i16): the rounded point must still lie in the trigger.
+        qx, qy = round(mx * DOOR_EIGHTHS), round(my * DOOR_EIGHTHS)
+        if not x0 <= qx / DOOR_EIGHTHS <= x1 or not (-32768 <= qx < 32768 and -32768 <= qy < 32768):
+            raise ValueError(f'door {name}: Prompt Marker ({mx}, {my}) outside its trigger {x0}..{x1} or the i16 range')
         out.append({'scene': scene_id, 'object': name, 'span': [x0, x1], 'marker': [mx, my],
                     'label': DOOR_LABELS.index(variables['Prompt Name'])})
     return out
@@ -660,7 +664,8 @@ def rust(rows, benches, credits, glows, glow_rows, doors):
     out.append('];')
     out.append(f'pub static DOOR_MARKERS:[DoorMarker;{len(doors)}]=[')
     for m in doors:
-        out.append(f'DoorMarker{{scene:{m["scene"]},label:{m["label"]},marker:[{_q(m["marker"][0])},{_q(m["marker"][1])}]}},')
+        x, y = (round(v * DOOR_EIGHTHS) for v in m['marker'])
+        out.append(f'DoorMarker{{scene:{m["scene"]},label:{m["label"]},marker:[{x},{y}]}},')
     out.append('];')
     out.append(f'pub static BENCH_GLOWS:[BenchGlow;{len(glows)}]=[')
     for g in glows:
