@@ -26,6 +26,7 @@ const FALL: u8 = 2;
 const IMPACT: u8 = 3;
 /// The most drips one scene places (host/hk-cook/src/props.rs refuses more).
 const MAX: usize = 16;
+const _: () = assert!(MAX.is_power_of_two(), "prepare_here masks the draw index with MAX - 1");
 
 #[derive(Clone, Copy)]
 struct State {
@@ -65,6 +66,9 @@ fn idle(rng: &mut u32) -> u16 {
 const fn clip_ticks(clip: usize) -> u16 {
     ((CLIP_FRAMES[clip].len() as u32 * 60).div_ceil(CLIP_FPS[clip] as u32)) as u16
 }
+/// `Drip`'s and `Impact`'s lengths, folded at compile time: the module carries no call for them.
+const DRIP_TICKS: u16 = clip_ticks(DRIP as usize);
+const IMPACT_TICKS: u16 = clip_ticks(IMPACT as usize);
 
 /// The drips' code is the `drip` room module (host/code_modules.py), carried by
 /// the scenes that place a drip. Elsewhere there is nothing to tick or draw. The
@@ -118,7 +122,7 @@ fn tick_here(scene: usize) {
         let d = &mut now.drips[i];
         d.age = d.age.saturating_add(1);
         // Indexed rather than matched: a module holds no jump table.
-        let end = [d.wait, clip_ticks(1), fall, clip_ticks(3)][usize::from(d.phase & 3)];
+        let end = [d.wait, DRIP_TICKS, fall, IMPACT_TICKS][usize::from(d.phase & 3)];
         if d.age >= end && end != u16::MAX {
             d.phase = (d.phase + 1) % 4;
             d.age = 0;
@@ -149,7 +153,8 @@ impl Draws {
         texture: 0,
         at: [[0; 2]; MAX],
         sprite: [0; MAX],
-        x_scale: [4096; MAX],
+        // Read only below `count`: zero, so the whole value is one fill.
+        x_scale: [0; MAX],
     };
 }
 
@@ -188,10 +193,9 @@ fn prepare_here(
     let Some(sheet) = sheet_frame(scene, region) else {
         return draws;
     };
-    for i in 0..now.count {
-        let (_, x, y, fall, x_scale) = DRIPS[now.first + i];
+    for (d, row) in now.drips[..now.count].iter().zip(&DRIPS[now.first..]) {
+        let (_, x, y, fall, x_scale) = *row;
         let (x, y) = ((x as i32) << 10, (y as i32) << 10);
-        let d = now.drips[i];
         // The phase is the clip; only the last two have fallen (no match: a
         // module holds no jump table). y(t) = vt - g t^2 / 2 from the source's
         // fallVelocity and gravity.
@@ -209,9 +213,11 @@ fn prepare_here(
         }
         let frames = CLIP_FRAMES[clip];
         let step = ((d.age as u32 * CLIP_FPS[clip] as u32 / 60) as usize).min(frames.len() - 1);
-        draws.at[draws.count] = [x, y];
-        draws.sprite[draws.count] = frames[step];
-        draws.x_scale[draws.count] = x_scale;
+        // At most one draw per drop, and a scene holds at most MAX drops.
+        let k = draws.count & (MAX - 1);
+        draws.at[k] = [x, y];
+        draws.sprite[k] = frames[step];
+        draws.x_scale[k] = x_scale;
         draws.count += 1;
     }
     if draws.count == 0 {
@@ -266,13 +272,13 @@ impl Draws {
     #[inline(never)]
     #[cfg_attr(not(test), optimize(size))]
     fn draw_here(&self, camera: (i32, i32)) -> u32 {
-        for i in 0..self.count {
-            let p = self.at[i];
-            let s = self.sprite[i] as usize;
+        let n = self.count;
+        for ((&p, &s), &x_scale) in self.at[..n].iter().zip(&self.sprite[..n]).zip(&self.x_scale[..n]) {
+            let s = s as usize;
             let b = SPRITE_BOX[s];
             let r = SPRITE_RECT[s];
             // The parent's x scale (Crossroads_46, mirrored in 46b) on the box.
-            let sx = |v: i32| psx_math::int32::mul_shr_i32(v, self.x_scale[i] as i32, 12);
+            let sx = |v: i32| psx_math::int32::mul_shr_i32(v, x_scale as i32, 12);
             let coords = [
                 (sx(b[0]), b[3]),
                 (sx(b[2]), b[3]),
