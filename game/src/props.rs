@@ -502,6 +502,7 @@ impl World {
     }
     /// `Grub Control` for the grub in `slot`, one tick: the sound it plays, if any, and where it stands.
     #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     fn grub_tick(&mut self, slot: usize, body: [i32; 4], centre: [i32; 2]) -> Option<(u8, [i32; 2])> {
         let mut g = self.grubs[slot]?;
         let mut sound = None;
