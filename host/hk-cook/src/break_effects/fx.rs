@@ -80,7 +80,7 @@ pub const FK_SCENE_ID: i64 = 11;
 /// the `Cocoon Cap`'s local position (Tutorial_01, level6).
 const COCOON_BODY: [f64; 3] = [0.388, 0.668, 0.0];
 /// Whether the cocoon's flung cap is cooked (see `collect_cocoon`).
-const COCOON_CAP_ART: bool = false;
+const COCOON_CAP_ART: bool = true;
 const COCOON_CAP: [f64; 3] = [0.28, 2.31, 0.01];
 
 /// Smoke emitters cooked with half their authored puffs (see `prefab_owner`).

@@ -64,7 +64,7 @@ SCENE_ARENA_BYTES=354032
 MAX_PAGES=19
 # Scene ids whose stream is read after their gate (host/scene_bank.py split_stream).
 SPLIT_SCENES=(11,)
-MAX_PALETTES=832  # Two CLUT banks: the third bank's region holds the font image (hk-cache residency.rs FONT_RECT).
+MAX_PALETTES=416  # One CLUT bank: the second bank's region is break-effect art, the third's the font image (hk-cache residency.rs BREAK_RECTS, FONT_RECT).
 
 GEO_REPORT=ROOT/'.hkpsx/geo-provenance.json'
 
