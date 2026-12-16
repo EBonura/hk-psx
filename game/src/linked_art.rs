@@ -25,6 +25,7 @@ pub fn upload(rect: psx_vram::VramRect, src: &[u8], len: usize) -> u32 {
 /// A tile of a linked table (`NAME_CODED`), `rect` its size and `len` its texel bytes, decoded with `code`, the table's
 /// own `NAME_CODE` (linked_code.rs). Returns the decoded byte count.
 #[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn upload_coded(rect: psx_vram::VramRect, code: crate::linked_code::Code, src: &[u8], len: usize) -> u32 {
     begin(&rect);
     let (w, h) = (usize::from(rect.w), usize::from(rect.h));
