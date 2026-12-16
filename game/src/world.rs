@@ -1790,6 +1790,7 @@ impl State {
     /// wall recoiling, a floor sagging); `apply` hid their cooked draws. Front
     /// draws go with the front pass so each stays in its own layer.
     #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     pub fn draw_secrets(&self, view: &Region, camera: (i32, i32), front: bool) -> u32 {
         let mut n = 0;
         let Some(bank) = bank_region(view) else {
