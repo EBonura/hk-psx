@@ -274,14 +274,18 @@ pub(crate) fn plan(input: &str) -> Result<Vec<[u8; 11]>, String> {
             return Err("bank count or coverage capacity mismatch".into());
         }
     }
-    rooms
+    // Every unplaced scene is named in the one refusal, so a run shows the whole list.
+    let rows: Vec<_> = rooms.iter().map(|room| room.plan_with_coverage(coverage)).collect();
+    let unplaced: Vec<String> = rows
         .iter()
         .enumerate()
-        .map(|(i, room)| {
-            room.plan_with_coverage(coverage)
-                .ok_or_else(|| format!("scene {i}: no safe placement"))
-        })
-        .collect()
+        .filter(|(_, row)| row.is_none())
+        .map(|(i, _)| format!("scene {i}: no safe placement"))
+        .collect();
+    if !unplaced.is_empty() {
+        return Err(unplaced.join("; "));
+    }
+    Ok(rows.into_iter().flatten().collect())
 }
 
 fn main() -> Result<(), String> {
@@ -307,6 +311,11 @@ mod tests {
         assert_eq!(compact[0][10], 35);
         assert!(usize::from(compact[0][9]) * SECTOR >= parse_room(row).unwrap().cold_end + RESERVE);
         assert!(plan(&format!("banks 2 45240\n{row}")).is_err());
+        let big = row.replace("351404", "423936");
+        assert_eq!(
+            plan(&format!("banks 3 45240\n{big}\n{row}\n{big}")).expect_err("two unplaced"),
+            "scene 0: no safe placement; scene 2: no safe placement"
+        );
         assert!(plan(&format!("banks 1 59724\n{row}")).is_err());
         let old = row.replace("351404 45240", "401080 59724");
         assert_eq!(
