@@ -412,7 +412,7 @@ mod live {
             // `Greet` one of four, `Again` `Cornifer_02`, `Refuse`, `Not Enough` and the Iselda mention `Cornifer_05`.
             if let Some(Step::Pages(talk, 0)) = convo.step {
                 if before != convo.step {
-                    let table: &[u8] = if talk == Talk::Greet {
+                    let table: &[sfx::Sfx] = if talk == Talk::Greet {
                         &[sfx::CORNIFER_03, sfx::CORNIFER_06, sfx::CORNIFER_07, sfx::CORNIFER_08]
                     } else if talk == Talk::Again {
                         &[sfx::CORNIFER_02]

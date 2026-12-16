@@ -1063,7 +1063,7 @@ pub static mut HK_FSM_SOUNDS: u32 = 0;
 /// The scene sound of an AudioClip a compact-tier family names (`fsm_actor::Family::sounds` and `voice_loop`), by the
 /// clip's name: the catalogue rows of those clips (host/hk-cook/src/scene_sfx.rs). A clip with no row is silent.
 #[inline(never)]
-fn fsm_clip_event(clip: &str) -> Option<u8> {
+fn fsm_clip_event(clip: &str) -> Option<crate::scene_sfx::Sfx> {
     use crate::scene_sfx as sfx;
     Some(match clip {
         "plant_trap_bite_new" => sfx::PLANT_TRAP_BITE_NEW,
@@ -5533,9 +5533,9 @@ impl Actor {
             } else if step.sound == Some(Sound::Dig) {
                 sfx::GRUB_BURROW
             } else {
-                u8::MAX
+                sfx::Sfx::MAX
             };
-            if event != u8::MAX {
+            if event != sfx::Sfx::MAX {
                 sfx::play_at(event, at);
             }
             use hk_sim::moss_charger::Clip;
@@ -7295,14 +7295,14 @@ impl Actor {
                     } else if a.clip == Clip::Close1 {
                         sfx::BLOCKER_CLOSE
                     } else {
-                        u8::MAX
+                        sfx::Sfx::MAX
                     }
                 } else {
-                    u8::MAX - 1
+                    sfx::Sfx::MAX - 1
                 };
-                if event == u8::MAX - 1 {
+                if event == sfx::Sfx::MAX - 1 {
                     sfx::play_any_at(&[sfx::BLOCKER_SPIT, sfx::BLOCKER_SPIT_B], [self.x, self.y]);
-                } else if event != u8::MAX {
+                } else if event != sfx::Sfx::MAX {
                     sfx::play_at(event, [self.x, self.y]);
                 }
             }

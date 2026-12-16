@@ -4416,8 +4416,10 @@ fn frame_rows(banks: &mut BTreeMap<i64, Bank>) {
         let mut framed = Vec::with_capacity(head + bank.chunk.len());
         for e in &bank.entries {
             let index = EVENTS.iter().position(|x| x.name == e.event).unwrap();
-            framed.push(u8::try_from(index).expect("more than 256 scene events"));
-            framed.push(u8::from(e.fight));
+            // The event's low byte, then the fight bit and the event's high bits (`fight | (index >> 8) << 1`).
+            assert!(index < 1 << 15, "more scene events than an entry row's event field holds");
+            framed.push(index as u8);
+            framed.push(u8::from(e.fight) | ((index >> 8) << 1) as u8);
             for field in [
                 packed(e.spu_address, 8),
                 packed(e.offset as i64, 16),
@@ -4454,7 +4456,7 @@ fn rust(
         format!("pub const EVENTS:usize={};", EVENTS.len()),
     ];
     for (index, e) in EVENTS.iter().enumerate() {
-        lines.push(format!("pub const {}:u8={index};", e.name.to_uppercase()));
+        lines.push(format!("pub const {}:u16={index};", e.name.to_uppercase()));
     }
     lines.push("/// The gain every scene clip plays at (the source's 1.0 with the banks' mix headroom).".into());
     lines.push(format!("pub const GAIN:i16={GAIN};"));
@@ -4478,7 +4480,7 @@ fn rust(
             .into(),
     );
     lines.push(
-        "/// (event, 0, SPU address / 8, offset in the chunk / 16, bytes / 16, rate, pitch register), u16s little-endian."
+        "/// (event low byte, fight bit | event high bits << 1, SPU address / 8, offset in the chunk / 16, bytes / 16, rate, pitch register), u16s little-endian."
             .into(),
     );
     lines.push(format!(
@@ -4506,7 +4508,7 @@ fn rust(
     ));
     lines.push("/// Ordinary Breakables whose break clip is a scene-bank event: (scene * 128 + state, event), sorted.".into());
     lines.push(format!(
-        "pub static BREAK_SOUNDS:&[(u16,u8)]=&[{}];",
+        "pub static BREAK_SOUNDS:&[(u16,u16)]=&[{}];",
         owners
             .iter()
             .map(|(id, (_, event))| {
@@ -4536,7 +4538,7 @@ fn rust(
     lines.push("/// (guest scene id, event, ticks after the gate switch is struck, Q16 world point): what the gate a".into());
     lines.push("/// Switch Control opens plays on its way open, through the audio actor at the gate.".into());
     lines.push(format!(
-        "pub static SWITCH_SOUNDS:&[(u8,u8,u16,[i32;2])]=&[{}];",
+        "pub static SWITCH_SOUNDS:&[(u8,u16,u16,[i32;2])]=&[{}];",
         openings
             .iter()
             .map(|(scene, event, tick, at)| {
@@ -4568,7 +4570,7 @@ fn rust(
         );
     }
     lines.push(format!(
-        "pub static SPELL_ROWS:[(u8,u16,u16,u16,u16,u16);{}]=[{rows}];",
+        "pub static SPELL_ROWS:[(u16,u16,u16,u16,u16,u16);{}]=[{rows}];",
         SPELLS.len()
     ));
     lines.join("\n") + "\n"

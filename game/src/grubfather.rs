@@ -412,7 +412,7 @@ mod live {
             // `Beckon` waves, `Cheer?` cheers, `Gift Anim` plays one of two cheers; his belly loop plays from the
             // start of the scene (volume 0.75).
             if king.state != before {
-                let table: &[u8] = if king.state == BECKON {
+                let table: &[sfx::Sfx] = if king.state == BECKON {
                     &[sfx::GRUB_KING_WAVE]
                 } else if king.state == CHEER {
                     &[sfx::GRUB_KING_CHEER_01]
