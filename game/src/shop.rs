@@ -1099,9 +1099,15 @@ impl Screen {
     }
 }
 
-/// Rows of the shelf on screen at once: the chosen one in the middle, as the source's `selector` keeps it, and one on
-/// either side. An arrow stands where more follow.
-pub const VISIBLE: usize = 3;
+/// Rows of the shelf shown over and under the chosen one. `Item List Control` slides the list so the chosen item sits
+/// on the `selector` (list y 0.17 + item x 1.5 against the selector's 0.22, `yDistance` 1.5), and the window's masks
+/// cut the list at y 2.90 (`shop_mask_top`, 72 px at 38.5 px a unit, x1.539, centred at 4.34) and -4.88
+/// (`shop_mask_bottom`, 64 px at 38.27, x1.539, centred at -6.16): one row shows above the chosen one and three under it.
+pub const ROWS_ABOVE: usize = 1;
+pub const ROWS_BELOW: usize = 3;
+/// Rows of the shelf on screen at once, which is what the panel's glyph budget counts. An arrow stands where more
+/// follow.
+pub const VISIBLE: usize = ROWS_ABOVE + 1 + ROWS_BELOW;
 /// The shelf's way up, in ticks: `Shop Menu`'s `shop_control` fades the window up (0.15 s), then the list (0.1 s), and
 /// `Activate` waits 0.2 s more before a press counts.
 const UP_TICKS: u8 = 27;
@@ -1336,19 +1342,21 @@ mod presentation {
     /// The name near the top rail, as `Item name` is, and the description's nine lines under it.
     const NAME_Y: i16 = INNER_TOP + 15;
     const TEXT_Y: i16 = NAME_Y + 20;
-    /// The list column (left of the description) and its middle; the chosen row's line, level with the name as the
-    /// source's `selector` is with `Item name`, and the rows' pitch.
+    /// The list column (left of the description) and its middle; the chosen row's line and the rows' pitch. The source's
+    /// `selector` is not level with `Item name`: it sits 3.24 units under it (`Item name` centred at y 3.46, the
+    /// selector at 0.22), 2.16 of the list's 1.5 unit pitches, so the chosen row is two pitches under the name, level
+    /// with the description's first lines (`Item desc` tops at y 1.09).
     const LIST_LEFT: i16 = LEFT + 10;
     const LIST_RIGHT: i16 = TEXT_X - 8;
     const LIST_MID: i16 = (LIST_LEFT + LIST_RIGHT) / 2;
     const ROW_PITCH: i16 = 20;
     const ROW_Y: i16 = NAME_Y + 2 * ROW_PITCH;
-    /// Rows shown either side of the chosen one.
-    const ROWS_AROUND: i16 = 2;
+    const ABOVE: i16 = ROWS_ABOVE as i16;
+    const BELOW: i16 = ROWS_BELOW as i16;
     const _: () = assert!(
         TEXT_Y + 9 * PITCH < INNER_BOTTOM - 4
-            && ROW_Y - ROWS_AROUND * ROW_PITCH - 11 > INNER_TOP
-            && ROW_Y + (ROWS_AROUND + 1) * ROW_PITCH + (art::ARROW_H as i16) < INNER_BOTTOM
+            && ROW_Y - ABOVE * ROW_PITCH - 11 > INNER_TOP
+            && ROW_Y + (BELOW + 1) * ROW_PITCH + (art::ARROW_H as i16) < INNER_BOTTOM
     );
     /// `Activate confirm`: the item, its price, `SHOP_PURCHASE_CONFIRM` over Confirm and Cancel.
     #[inline(never)]
@@ -1393,17 +1401,17 @@ mod presentation {
             if step == 0 {
                 selected = Some(index);
             }
-            if step.abs() <= ROWS_AROUND {
+            if (-ABOVE..=BELOW).contains(&step) {
                 row(at, ROW_Y + step * ROW_PITCH, index, state.price(index, charms), step == 0);
             }
-            below |= step > ROWS_AROUND;
+            below |= step > BELOW;
         }
         if art::prepared() {
-            if cursor > ROWS_AROUND as usize {
-                art::arrow(at, 0, LIST_MID, ROW_Y - ROWS_AROUND * ROW_PITCH - 11);
+            if cursor > ROWS_ABOVE {
+                art::arrow(at, 0, LIST_MID, ROW_Y - ABOVE * ROW_PITCH - 11);
             }
             if below {
-                art::arrow(at, 1, LIST_MID, ROW_Y + (ROWS_AROUND + 1) * ROW_PITCH - 3);
+                art::arrow(at, 1, LIST_MID, ROW_Y + (BELOW + 1) * ROW_PITCH - 3);
             }
         }
         selected
