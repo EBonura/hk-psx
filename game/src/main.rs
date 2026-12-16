@@ -24,6 +24,7 @@ mod ability_fx;
 mod linked_art;
 mod unpack;
 mod nibble_code;
+mod row_code;
 mod ambience;
 mod animation_cache;
 mod audio;
