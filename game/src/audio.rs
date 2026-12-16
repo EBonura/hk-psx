@@ -580,9 +580,14 @@ fn hard_land() {
         HK_HARD_LAND_SFX = HK_HARD_LAND_SFX.saturating_add(1);
     }
 }
+// Only the gameplay thread writes the dedicated damage voice.
+static mut DAMAGE_DETUNED: bool = false;
 pub fn enemy_hit() {
     // A previous Health Scuttler can have detuned the dedicated damage voice.
-    Voice::new(VOICES[5]).set_pitch(Pitch::raw(pitch_of(SAMPLES[5].1)));
+    if unsafe { DAMAGE_DETUNED } {
+        Voice::new(VOICES[5]).set_pitch(Pitch::raw(pitch_of(SAMPLES[5].1)));
+        unsafe { DAMAGE_DETUNED = false };
+    }
     play(5);
 }
 
@@ -597,6 +602,7 @@ pub fn scuttler_hit() {
     world_play_between(0, low, high);
     let (low, high) = range(SAMPLES[5].1);
     Voice::new(VOICES[5]).set_pitch(Pitch::raw(random_pitch(low, high)));
+    unsafe { DAMAGE_DETUNED = true };
     play(5);
 }
 

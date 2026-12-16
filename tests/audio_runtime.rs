@@ -211,5 +211,26 @@ fn actual_audio_owns_only_reserved_voices_and_routes_source_events(){
     audio::great_door_hit();assert_eq!(take().last(),Some(&Event::On(1<<15,0)));
     audio::reset_movement();take();run();assert_eq!(take(),pair(17,0));
     descent(67);take();audio::movement_tick(false,true,false,true);assert_eq!(take(),hard_land(0));
+    // Both test clips are at 22,050 Hz. The Scuttler rolls a separate
+    // 0.9..1.1 pitch for each, including successive hits in one tick.
+    let mut swords=std::collections::BTreeSet::new();
+    let mut damage=std::collections::BTreeSet::new();
+    let mut different=0;
+    for _ in 0..256 {
+        audio::scuttler_hit();
+        let events=take();
+        let [Event::Off(32768),Event::Configure(15,0x60000,22050,0),
+            Event::Pitch(15,p),Event::On(32768,0),Event::Pitch(5,q),
+            Event::Off(32),Event::On(32,0)]=events.as_slice()
+            else {panic!("Scuttler layers: {events:?}");};
+        assert!((1843..=2253).contains(p) && (1843..=2253).contains(q));
+        swords.insert(*p);damage.insert(*q);
+        different+=usize::from(p!=q);
+    }
+    assert!(swords.len()>100 && damage.len()>100 && different>200);
+    audio::enemy_hit();
+    assert_eq!(take(),[Event::Pitch(5,2048),Event::Off(32),Event::On(32,0)]);
+    audio::enemy_hit();
+    assert_eq!(take(),pair(5,0));
     let t=TRACE.lock().unwrap();for v in physical.into_iter().chain([15]){assert_eq!(t.gains[v as usize],0);}
 }
