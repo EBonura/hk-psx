@@ -5,6 +5,10 @@
 
 const SECTOR: usize = 2048;
 const POOL: usize = 54;
+/// The pool bytes every room keeps free beside its cold code and the packs it
+/// places in the pool: the publisher's 4 KiB window fence (module_publish.rs
+/// `limit`, pool - 0x1000), checked here per room instead of as a flat sum.
+pub(crate) const RESERVE: usize = 4096;
 pub(crate) const SCENE: usize = 423936;
 const COVERAGE: usize = 45240;
 const SHADE: usize = 0;
@@ -43,7 +47,7 @@ impl Room {
             return None;
         }
         let free = [
-            POOL.checked_sub(self.cold_end.div_ceil(SECTOR))?,
+            POOL.checked_sub((self.cold_end + RESERVE).div_ceil(SECTOR))?,
             SCENE.checked_sub(self.scene_used)? / SECTOR,
             coverage.checked_sub(self.coverage_used)? / SECTOR,
         ];
@@ -87,6 +91,22 @@ impl Room {
             place(&blocks, &free, 0, [0; 3], row, &mut best);
         }
         best.map(|(_, _, row)| row)
+            .filter(|row| self.keeps_reserve(row))
+    }
+
+    /// The row's cold limit (row[9] sectors) leaves `RESERVE` bytes above the
+    /// room's cold code, and every pack the row puts in the pool sits at or
+    /// above that limit. Checked on the finished row, apart from the search.
+    pub fn keeps_reserve(&self, row: &[u8; 11]) -> bool {
+        let limit = usize::from(row[9]);
+        let mut sizes = self.sectors.map(usize::from);
+        sizes[DEATH] = sizes[DEATH].max(sizes[WAKE]);
+        limit <= POOL
+            && limit * SECTOR >= self.cold_end + RESERVE
+            && (0..9).all(|k| {
+                let at = usize::from(row[k]);
+                at >= 64 || (at >= limit && at + sizes[k] <= POOL)
+            })
     }
 }
 
@@ -275,7 +295,10 @@ mod tests {
     fn catalogue_zero_only_fits_after_sharing_references() {
         let row = "2149412608 351404 45240 2048 19 4 - 15 3 3 12 6 11 6 4 7 6260 2756 12900 8304 16436 6236 7316";
         let compact = plan(&format!("banks 1 45240\n{row}")).expect("compact bank");
-        assert_eq!(compact[0][10], 28);
+        // 28 scene sectors before the 4 KiB reserve was planned per room; keeping it moves
+        // packs out of the pool into the scene suffix.
+        assert_eq!(compact[0][10], 35);
+        assert!(usize::from(compact[0][9]) * SECTOR >= parse_room(row).unwrap().cold_end + RESERVE);
         assert!(plan(&format!("banks 2 45240\n{row}")).is_err());
         assert!(plan(&format!("banks 1 59724\n{row}")).is_err());
         let old = row.replace("351404 45240", "401080 59724");
@@ -306,14 +329,16 @@ mod tests {
         );
         assert_eq!(
             plan_line(&line),
-            Some([36, 33, 33, 64, 128, 36, 134, 29, 47, 29, 12])
+            // Before the per-room 4 KiB reserve: [36, 33, 33, 64, 128, 36, 134, 29, 47, 29, 12].
+            // Thorns leaves the reserve for the scene suffix.
+            Some([36, 33, 33, 64, 128, 36, 134, 76, 47, 33, 16])
         );
     }
 
     #[test]
     fn exact_fit_and_a_word_over() {
         let mut room = Room {
-            cold_end: 51 * SECTOR,
+            cold_end: 51 * SECTOR - RESERVE,
             scene_used: SCENE - 48 * SECTOR,
             coverage_used: COVERAGE - 13 * SECTOR,
             budgets: [3, 3],
@@ -323,5 +348,33 @@ mod tests {
         assert!(room.plan().is_some());
         room.cold_end += 4;
         assert!(room.plan().is_none());
+    }
+
+    #[test]
+    fn every_room_keeps_the_four_kib_reserve() {
+        // The same room one word into the reserve has no plan, and a row whose
+        // limit leaves less than 4 KiB above the cold code is refused.
+        let room = Room {
+            cold_end: 30 * SECTOR,
+            scene_used: SCENE - 48 * SECTOR,
+            coverage_used: COVERAGE - 13 * SECTOR,
+            budgets: [3, 3],
+            retired: Some(30),
+            sectors: [15, 3, 3, 12, 6, 11, 6, 4, 7],
+        };
+        let row = room.plan().expect("room with slack");
+        assert!(room.keeps_reserve(&row));
+        assert!(usize::from(row[9]) * SECTOR >= room.cold_end + RESERVE);
+        let mut tight = row;
+        tight[9] = (room.cold_end + RESERVE).div_ceil(SECTOR) as u8 - 1;
+        assert!(!room.keeps_reserve(&tight));
+        // A pool slot below the limit (into the reserve or the cold code).
+        let mut low = row;
+        if let Some(k) = (0..9).find(|&k| row[k] < 64) {
+            low[k] = row[9] - 1;
+            assert!(!room.keeps_reserve(&low));
+        }
+        // The boundary itself is `exact_fit_and_a_word_over`: the Death slot
+        // fills the pool to exactly the reserve, and one more word has no plan.
     }
 }

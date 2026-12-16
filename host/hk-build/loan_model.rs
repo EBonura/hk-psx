@@ -206,10 +206,37 @@ fn transition(i: usize, age: u32, mode: u32) -> Result<(), usize> {
             assert!(is_resident(m))
         }
     }
+    if !keeps_reserve(i, keep) {
+        return Err(RESERVE_BROKEN);
+    }
     Ok(())
+}
+/// The 4 KiB reserve (loan_layout.rs `RESERVE`, the publisher's pool - 0x1000): what scene `i` pins in the pool, its
+/// code, its art's reservation and the carried packs placed there, leaves 4096 pool bytes free.
+const RESERVE_BROKEN: usize = 99;
+fn keeps_reserve(i: usize, keep: Mods) -> bool {
+    let mut pinned = 0;
+    let mut art = false;
+    for m in 0..MODULE_COUNT {
+        if !keep.test(m) || !is_resident(m) || slots()[m].offset >= POOL_BYTES as u32 {
+            continue;
+        }
+        if m < CODE_MODULES {
+            pinned += SIZES[m] as usize;
+        } else if m < ART_SHADE {
+            art = true;
+        } else {
+            pinned += RES[m] as usize;
+        }
+    }
+    if art {
+        pinned += ART[i] as usize;
+    }
+    pinned + 4096 <= POOL_BYTES
 }
 fn main() {
     let mut fail = [0; 102];
+    const _: () = assert!(RESERVE_BROKEN < 100 && RESERVE_BROKEN >= MODULE_COUNT);
     let mut checked = 0;
     for i in 0..ROOM_COUNT {
         cancel_lease();
@@ -249,6 +276,7 @@ fn main() {
                 assert_eq!(fixed(i, m), Some(slots()[m].offset - 20));
             }
             assert!(keep.and_not(resident()).is_empty());
+            assert!(keeps_reserve(i, keep), "scene {i} mask {mask}: the 4 KiB reserve");
             checked += 1;
         }
     }
