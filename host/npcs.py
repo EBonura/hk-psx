@@ -904,6 +904,11 @@ def conversation_chain(source, scene, gid, defaults=None, limit=MAX_CONVERSATION
             raise LookupError(f'{name} speaks nothing on conversation {len(chain)}; '
                               f"the walk stops in {walk.get('undecided_in') or walk['settles_in']}")
         keys = [(entry.get('key'), entry.get('sheet')) for entry in entries]
+        settled = all(playerdata.get(write['field']) == write.get('value') for write in walk['writes'])
+        if chain and keys == spoken[-1] and settled:
+            # The conversation before this one wrote the state that repeats it (Quirrel's quirrelEggTemple 4).
+            chain[-1]['terminal'] = True
+            return chain
         if keys in spoken:
             raise LookupError(f'{name} returns to conversation {spoken.index(keys)} '
                               f'after {len(chain)}; a saturating cursor cannot express a cycle')
