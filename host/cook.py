@@ -477,7 +477,7 @@ def append_actor_art(s,sc,actors,atlas,frames,clips):
                 unique=list(dict.fromkeys(p[4] for p in pending))
                 cooked=dict(zip(unique,atlas.add_frames_shared([next(p[:3] for p in pending if p[4]==k) for k in unique])))
                 for _,_,_,box,sprite,frame in pending:
-                    frames.append({'texture':cooked[sprite],'box':box,'sprite':sprite,'event':frame})
+                    frames.append({'texture':cooked[sprite],'box':box,'sprite':sprite,'event':frame,'alpha':color['a']})
                 clip_cache[clip_key]=len(clips)
                 clips.append({'name':f'{s.sid(library_o)}/{name}','start':start,'count':len(clip['frames']),
                               'fps':clip['fps'],'wrap':guest_wrap(clip),'loopStart':clip.get('loopStart',0)})
@@ -506,7 +506,7 @@ def append_actor_art(s,sc,actors,atlas,frames,clips):
                         texture=atlas.add_tiled(image,(box[2]-box[0])*scale,(box[3]-box[1])*scale)
                         cache[key]=(texture,box)
                     texture,box=cache[key]
-                    frames.append({'texture':texture,'box':box,'sprite':f'{sid}:{index}','event':frame})
+                    frames.append({'texture':texture,'box':box,'sprite':f'{sid}:{index}','event':frame,'alpha':color['a']})
                 clip_cache[clip_key]=len(clips)
                 clips.append({'name':f'{s.sid(library_o)}/{name}','start':start,'count':len(clip['frames']),
                               'fps':clip['fps'],'wrap':guest_wrap(clip),'loopStart':clip.get('loopStart',0)})

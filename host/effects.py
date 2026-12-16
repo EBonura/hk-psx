@@ -511,9 +511,19 @@ class _ClipCooker:
                 if key in self.images or key in [k for k,_ in keys]:continue
                 image,box=tk_sprite(self.source,co.assets_file,self.collections[sid],frame['spriteId'],self.textures)
                 box=(box[0]*sx,box[1]*sy,box[2]*sx,box[3]*sy)
+                if self._drawn(sid,frame['spriteId'],box,key):continue
                 keys.append((key,box));items.append((image,(box[2]-box[0])*FOCAL/-CAM_Z,(box[3]-box[1])*FOCAL/-CAM_Z))
         if items:
             for (key,box),texture in zip(keys,self.atlas.add_frames_shared(items)):self.images[key]=(texture,box)
+    def _drawn(self,sid,sprite,box,key):
+        """Whether the region already draws this source sprite at this exact box (a live actor's own clip: the
+        Blocker's `Hit` shows the sprite its corpse's `Death Stun` holds): the frame reuses that texture, which is the
+        same source image at the same size, instead of cooking a copy."""
+        name=f'{sid}:{sprite}'
+        # Only a frame drawn at full alpha (a live actor's `_color` may fade its art; these clips are drawn unfaded).
+        found=next((f['texture'] for f in self.frames if f.get('sprite')==name and f.get('alpha')==1.0 and tuple(f['box'])==tuple(box)),None)
+        if found is None:return False
+        self.images[key]=(found,box);return True
     def clip(self,library_sid,library_o,clip,sx,sy,tiled=False):
         """`tiled` admits a frame wider or taller than one animation slot
         (Atlas.add_tiled); a frame inside one slot cooks the same either way."""
@@ -529,6 +539,7 @@ class _ClipCooker:
                 if image_key not in self.images:
                     image,box=tk_sprite(source,co.assets_file,self.collections[sid],frame['spriteId'],self.textures)
                     box=(box[0]*sx,box[1]*sy,box[2]*sx,box[3]*sy)
+                if image_key not in self.images and not self._drawn(sid,frame['spriteId'],box,image_key):
                     w,h=(box[2]-box[0])*FOCAL/-CAM_Z,(box[3]-box[1])*FOCAL/-CAM_Z
                     texture=self.atlas.add_tiled(image,w,h) if tiled else self.atlas.add(image,w,h,streamed=True)
                     self.images[image_key]=(texture,box)

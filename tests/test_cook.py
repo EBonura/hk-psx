@@ -266,3 +266,15 @@ class SharedPaletteTests(unittest.TestCase):
         self.assertEqual(atlas.grids[first], (2, 1))
         self.assertEqual(atlas.tile_owner[first + 1], first)
         self.assertEqual(second, first + 2)
+
+
+class CorpseReusesLiveSprite(unittest.TestCase):
+    def test_a_corpse_frame_takes_the_live_actors_texture_only_at_full_alpha_and_the_same_box(self):
+        import effects
+        frames = [{'texture': 7, 'box': (0, 0, 1, 2), 'sprite': 's:7', 'alpha': 1.0},
+                  {'texture': 9, 'box': (0, 0, 1, 2), 'sprite': 's:8', 'alpha': 0.5}]
+        cooker = effects._ClipCooker(None, None, frames, [])
+        self.assertTrue(cooker._drawn('s', 7, (0, 0, 1, 2), ('s', 7, 1., 1.)))
+        self.assertEqual(cooker.images[('s', 7, 1., 1.)], (7, (0, 0, 1, 2)))
+        self.assertFalse(cooker._drawn('s', 7, (0, 0, 1, 3), ('s', 7, 1., 1.5)), 'another size is another image')
+        self.assertFalse(cooker._drawn('s', 8, (0, 0, 1, 2), ('s', 8, 1., 1.)), 'a faded live frame is not the corpse')
