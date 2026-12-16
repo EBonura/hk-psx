@@ -5563,7 +5563,7 @@ mod tests {
             .unwrap();
         // Each clip at the block's address plus its offset (in 8-byte units) and its own length.
         assert!(text.contains(&format!(
-            "pub static SPELL_ROWS:[(u8,u16,u16,u16,u16,u16);5]=[({},512,0,2,3000,{}),({},516,0,2,3000,{}),({},520,0,2,5512,{}),({},524,0,2,3000,{}),({},528,0,2,3000,{}),];",
+            "pub static SPELL_ROWS:[(u16,u16,u16,u16,u16,u16);5]=[({},512,0,2,3000,{}),({},516,0,2,3000,{}),({},520,0,2,5512,{}),({},524,0,2,3000,{}),({},528,0,2,3000,{}),];",
             prepare,
             pitch_register(3000),
             prepare + 1,
@@ -5586,7 +5586,7 @@ mod tests {
         assert!(text.contains("pub static TERRAIN_BOX_SCENE:&[u8]=&[3,];"));
         assert!(text.contains("pub static TERRAIN_BOX_KIND:&[u8]=&[3,];"));
         let gate = EVENTS.iter().position(|e| e.name == "switch_gate_gate").unwrap();
-        assert!(text.contains(&format!("pub static SWITCH_SOUNDS:&[(u8,u8,u16,[i32;2])]=&[(8,{gate},45,[5,6]),];")));
+        assert!(text.contains(&format!("pub static SWITCH_SOUNDS:&[(u8,u16,u16,[i32;2])]=&[(8,{gate},45,[5,6]),];")));
     }
 
     #[test]
