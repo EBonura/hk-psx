@@ -205,8 +205,11 @@ pub const MENDER_STATE: Field = 154;
 pub const HUNTER_ROARED: Field = 155;
 /// `eggTempleVisited`: Room_temple's first visit, named by its script (data/scripts.rs).
 pub const EGG_TEMPLE_VISITED: Field = 156;
+/// `elderbugSpeechEggTemple`: Elderbug has spoken of the Black Egg once the temple was visited (his `Temple Visisted`),
+/// written by his cooked choice rows.
+pub const ELDERBUG_SPEECH_EGG_TEMPLE: Field = 157;
 
-pub const COUNT: usize = 157;
+pub const COUNT: usize = 158;
 pub const NAMES: [&str; COUNT] = [
     "falseKnightDefeated",
     "falseKnightFirstPlop",
@@ -365,6 +368,7 @@ pub const NAMES: [&str; COUNT] = [
     "menderState",
     "hunterRoared",
     "eggTempleVisited",
+    "elderbugSpeechEggTemple",
 ];
 /// A new game's value. Matches what the owners start on: `shop::State::new`'s
 /// five masks and `charms::State::new`'s three notches (checked where both are
@@ -659,7 +663,8 @@ const _: () = {
     assert!(same(NAMES[JIJI_DOOR_UNLOCKED], "jijiDoorUnlocked") && same(NAMES[HUNTER_ROARED], "hunterRoared"));
     assert!(same(NAMES[MENDER_STATE], "menderState") && MENDER_STATE + 1 == HUNTER_ROARED);
     assert!(HUNTER_ROARED + 1 == EGG_TEMPLE_VISITED);
-    assert!(same(NAMES[EGG_TEMPLE_VISITED], "eggTempleVisited") && EGG_TEMPLE_VISITED + 1 == COUNT);
+    assert!(same(NAMES[EGG_TEMPLE_VISITED], "eggTempleVisited") && EGG_TEMPLE_VISITED + 1 == ELDERBUG_SPEECH_EGG_TEMPLE);
+    assert!(same(NAMES[ELDERBUG_SPEECH_EGG_TEMPLE], "elderbugSpeechEggTemple") && ELDERBUG_SPEECH_EGG_TEMPLE + 1 == COUNT);
     assert!(same(NAMES[MINER_EARLY], "minerEarly"));
     assert!(same(NAMES[MAP_GREENPATH], "mapGreenpath"));
     assert!(same(NAMES[CORN_CROSSROADS_ENCOUNTERED], "corn_crossroadsEncountered"));
