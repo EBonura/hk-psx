@@ -164,6 +164,9 @@ impl Inputs {
         // replays them again retired (loan_model.rs modes()). The model asserts it checked exactly this many.
         let boss_rooms = code.iter().filter(|row| row.iter().any(|&m| m < 64 && retire >> m & 1 != 0)).count();
         let grant_states = 2 * 64 * 3 * (rooms + boss_rooms);
+        // In the log beside the model (stdout is the model): a room losing its retire flag, or one dropping out of
+        // the scene list, shows as a changed figure here.
+        eprintln!("warm model: {rooms} rooms, {boss_rooms} boss rooms, {grant_states} grant states expected");
         println!("#![allow(unused)]");
         println!("const MODULE_COUNT:usize={count};const ART_SHADE:usize={packs};const CODE_MODULES:usize={code_count};const ROOM_COUNT:usize={rooms};const GRANT_STATES:usize={grant_states};");
         println!("const POOL_BYTES:usize=54*2048;fn pool()->usize{{0x801d6f00}}");
