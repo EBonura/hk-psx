@@ -386,6 +386,7 @@ pub fn here() -> bool {
     crate::modules::loaded(crate::modules::BATTLE_GATES)
 }
 #[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 fn apply_here(state: &mut crate::world::State, region: usize, view: usize) {
     // The arena floor first: its draws are per-frame state, re-applied after
     // every visibility reset like the Geo rocks' and the cocoon's.

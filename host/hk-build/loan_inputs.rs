@@ -118,15 +118,44 @@ fn check_chunk_list(config: &Value, code: usize, first: usize) -> Result<()> {
     let names = list(&config["names"])?;
     let mut expected = PACKS.len();
     let mut roomless: BTreeSet<usize> = (0..code).collect();
-    for room in list(&config["rooms"])? {
+    // The exact (kind, room) set the rooms need: a count alone would pass one
+    // room's art chunk swapped for a second code chunk.
+    // Room k is scene `room_scenes[k]`, the index chunks carry.
+    let scenes = list(&config["room_scenes"])?;
+    let rooms = list(&config["rooms"])?;
+    if scenes.len() != rooms.len() {
+        return Err("room table length".into());
+    }
+    let mut wanted = BTreeSet::new();
+    for (scene, room) in scenes.iter().zip(rooms) {
+        let i = number(scene)?;
         let ids = list(room)?.iter().map(number).collect::<Result<Vec<_>>>()?;
-        expected += usize::from(ids.iter().any(|&m| m < code));
-        expected += usize::from(ids.iter().any(|&m| (code..first).contains(&m)));
+        if ids.iter().any(|&m| m < code) {
+            wanted.insert(("code", i));
+        }
+        if ids.iter().any(|&m| (code..first).contains(&m)) {
+            wanted.insert(("art", i));
+        }
         for m in &ids {
             roomless.remove(m);
         }
     }
+    expected += wanted.len();
     let chunks = list(&config["chunks"])?;
+    let mut found = BTreeSet::new();
+    for chunk in chunks {
+        if let Some(kind @ ("code" | "art")) = chunk["kind"].as_str() {
+            let room = number(&chunk["scene_index"])?;
+            if !found.insert((kind, room)) {
+                return Err(format!("room {room} has a second {kind} chunk").into());
+            }
+        }
+    }
+    if found != wanted {
+        let extra: Vec<_> = found.difference(&wanted).collect();
+        let missing: Vec<_> = wanted.difference(&found).collect();
+        return Err(format!("room chunks differ from the rooms: unexpected {extra:?}, missing {missing:?}").into());
+    }
     let mut alone = BTreeSet::new();
     for chunk in chunks {
         if matches!(chunk["kind"].as_str(), Some("data" | "boot")) {
@@ -468,7 +497,7 @@ mod tests {
         for i in 0..PACKS.len() {
             chunks.push(json!({"kind":"data","scene_index":null,"modules":[4 + i]}));
         }
-        json!({"names":names, "rooms":[[0,1,3],[1]], "chunks":chunks})
+        json!({"names":names, "rooms":[[0,1,3],[1]], "room_scenes":[0,1], "chunks":chunks})
     }
 
     #[test]
@@ -500,6 +529,21 @@ mod tests {
         let mut no_pack = config.clone();
         no_pack["chunks"].as_array_mut().unwrap().pop();
         assert!(check_chunk_list(&no_pack, 3, 4).is_err());
+        let mut swapped = config.clone();
+        swapped["chunks"][1] = json!({"kind":"code","scene_index":0,"modules":[0,1]});
+        assert!(check_chunk_list(&swapped, 3, 4).is_err(), "room 0's art chunk swapped for a second code chunk");
+        let mut moved = config.clone();
+        moved["chunks"][1] = json!({"kind":"art","scene_index":1,"modules":[3]});
+        assert!(check_chunk_list(&moved, 3, 4).is_err(), "room 0's art chunk carried by room 1");
+        let mut art_for_code = config.clone();
+        art_for_code["chunks"][2] = json!({"kind":"art","scene_index":1,"modules":[3]});
+        assert!(check_chunk_list(&art_for_code, 3, 4).is_err(), "room 1's code chunk swapped for an art chunk");
+        let mut reordered = config.clone();
+        reordered["rooms"] = json!([[1],[0,1,3]]);
+        reordered["room_scenes"] = json!([1,0]);
+        assert!(check_chunk_list(&reordered, 3, 4).is_ok(), "chunks follow room_scenes, not the room order");
+        reordered["room_scenes"] = json!([0,1]);
+        assert!(check_chunk_list(&reordered, 3, 4).is_err(), "room 0's art chunk on the wrong scene");
         let mut room_code_alone = config;
         room_code_alone["chunks"].as_array_mut().unwrap().push(json!({"kind":"data","scene_index":null,"modules":[1]}));
         assert!(check_chunk_list(&room_code_alone, 3, 4).is_err());

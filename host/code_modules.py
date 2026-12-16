@@ -301,7 +301,8 @@ MODULES['dev_reset'] = ('*6hk_psx5frame11debug_reset*', '*6hk_psx7persist5reset*
 # `close`, `open`, `reset` and `fighting` stay resident: enemies, the camera and a death change it from any room.
 MODULES['battle_gates'] = ('*6hk_psx12battle_gates10apply_here*', '*6hk_psx12battle_gates7sprites*',
                            '*6hk_psx15battle_gate_art12prepare_here*', '*6hk_psx15battle_gate_artNt*5Draws9draw_here*',
-                           '*6hk_psx15battle_gate_art4base*')
+                           '*6hk_psx15battle_gate_art4base*', '*6hk_psx12battle_gates9slot_rows*',
+                           '*6hk_psx15battle_gate_artNt*5Draws4push*')
 # The Elder Baldur's Rollers' draw (game/src/blocker_roller.rs); their state, tick and spawn stay resident. The Blockers'
 # rooms carry it (ROOM_MODULES).
 MODULES['blocker_roller'] = ('*6hk_psx14blocker_roller9draw_here*',)
@@ -313,7 +314,8 @@ MODULES['great_door'] = ('*6hk_psx10great_door10apply_here*', '*6hk_psx10great_d
 # resident: its phase match compiles to a jump table, which a module may not hold. The scenes that place a lift carry it.
 MODULES['lift'] = tuple(f'*6hk_psx4lift{len(f)}{f}*' for f in ('enter_scene_here', 'step_here', 'edges_here', 'apply_here',
                                                                  'hide_here', 'draw_here', 'publish', 'rows', 'y_of', 'overlap'))
-MODULES['drip'] = ('*6hk_psx4drip9tick_here*', '*6hk_psx4drip12prepare_here*', '*6hk_psx4dripNt*5Draws9draw_here*')
+MODULES['drip'] = ('*6hk_psx4drip9tick_here*', '*6hk_psx4drip12prepare_here*', '*6hk_psx4dripNt*5Draws9draw_here*',
+                   '*6hk_psx4drip9fall_drop*', '*6hk_psx4drip10clip_ticks*')
 # Room logic modules by the room that runs them: (data file, constant) holding
 # the room's scene id, or a list of them for a module more than one room runs.
 ROOM_MODULES = {'shop': [('shop.rs', r'Counter\{scene:(\d+),'), ('sly.rs', 'SLY_SCENE')], 'shaman': ('shaman.rs', 'SHAMAN_SCENE'),
