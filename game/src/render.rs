@@ -2968,6 +2968,8 @@ pub fn submit(
         // panel text, so the spell's message shows on black.
         crate::shaman::append(ot);
         crate::hud::append(ot, health, max_health, soul, max_soul, paused, blue_health);
+        // A Lifeblood heal's screen flash: over the world, under the HUD (inserted after it, so it runs first).
+        crate::lifeblood::append_flash(ot);
         // One pass of sixteen instructions a packet: the whole final list is a fraction of a
         // millisecond, so one input checkpoint replaces the one every 32 packets a slower link took.
         crate::input::checkpoint_scratch();
