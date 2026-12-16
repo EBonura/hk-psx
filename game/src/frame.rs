@@ -1695,6 +1695,20 @@ fn hazard_respawn(game: &mut Game, target: &mut Option<usize>) {
     *target = Some(game.safe.2);
 }
 
+/// `Grub Control`'s AudioPlayRandom tables (level39 FSM 4852), by `props::GRUB_CRY`, `GRUB_ALERT`,
+/// `GRUB_SAD` and `GRUB_LEAVE`: `Cry`, `Hero Close`, `Sad Sound` and `Leave`.
+static GRUB_SOUNDS: [&[scene_sfx::Sfx]; 4] = [
+    &[
+        scene_sfx::GRUB_SAD_IDLE_01,
+        scene_sfx::GRUB_SAD_IDLE_02,
+        scene_sfx::GRUB_SAD_IDLE_03,
+        scene_sfx::GRUB_SAD_IDLE_04,
+    ],
+    &[scene_sfx::GRUB_ALERT, scene_sfx::GRUB_IDLE_OR_LOOK_1, scene_sfx::GRUB_IDLE_OR_LOOK_2],
+    &[scene_sfx::GRUB_SAD_1, scene_sfx::GRUB_SAD_2, scene_sfx::GRUB_SAD_3],
+    &[scene_sfx::GRUB_FREE_1, scene_sfx::GRUB_FREE_2],
+];
+
 #[inline(never)]
 pub fn simulate(
     game: &mut Game,
@@ -2705,9 +2719,8 @@ pub fn simulate(
                 room.counts[5],
                 game.state.edge_reader(r, room),
             );
-            // `Grub Control`'s Leave: `grub_free`.
-            if touched.left.is_some() && scene_sfx::resident(scene_sfx::GRUB_FREE_1) {
-                scene_sfx::play(scene_sfx::GRUB_FREE_1);
+            if let Some((sound, at)) = touched.grub {
+                scene_sfx::play_held_at(GRUB_SOUNDS[sound as usize], at);
             }
             if touched.fell > 0 && scene_sfx::resident(scene_sfx::STALACTITE_BREAK) {
                 scene_sfx::play(scene_sfx::STALACTITE_BREAK);

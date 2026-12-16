@@ -200,10 +200,20 @@ struct GrubState {
     index: u16,
     phase: GrubPhase,
     ticks: u32,
+    /// Ticks to the next `Cry` (`Idle`'s WaitRandom), counted only while the Knight is away.
     cry: u16,
     close: bool,
+    /// The Knight walked away and `Sad Sound` is still to play.
+    sad: bool,
     facing: i8,
 }
+/// What a grub's `Grub Control` played this tick (`Tick::grub`), in `frame::GRUB_SOUNDS` order.
+pub const GRUB_CRY: u8 = 0;
+pub const GRUB_ALERT: u8 = 1;
+pub const GRUB_SAD: u8 = 2;
+pub const GRUB_LEAVE: u8 = 3;
+/// `Sad Wait` and `Idle Wait`: 0.5 s each after the Knight walks away.
+const GRUB_SAD_TICKS: u32 = 30;
 
 /// What a tick asks of the Knight: contact damage (1, never a hazard respawn)
 /// with its recoil direction.
@@ -215,8 +225,9 @@ pub struct Tick {
     /// A stalactite that embedded: its slot in the scene, its STALACTITES
     /// index and the point it hit.
     pub landed: Option<(u8, u16, [i32; 2])>,
-    /// A freed grub that began to leave: where it stands (`Leave` plays `grub_free`).
-    pub left: Option<[i32; 2]>,
+    /// A grub sound (GRUB_CRY, GRUB_ALERT, GRUB_SAD or GRUB_LEAVE) and where the grub stands: its
+    /// own AudioSource, the actor rolloff.
+    pub grub: Option<(u8, [i32; 2])>,
 }
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Strike {
@@ -479,6 +490,7 @@ impl World {
                 ticks: 0,
                 cry,
                 close: false,
+                sad: false,
                 facing: g.mirror,
             });
             n += 1;
@@ -673,7 +685,10 @@ impl World {
                 Fall::Embedded | Fall::Broken => {}
             }
         }
-        for g in self.grubs.iter_mut().flatten() {
+        for slot in 0..MAX_GRUBS {
+            let Some(mut g) = self.grubs[slot] else {
+                continue;
+            };
             let spec = GRUBS[g.index as usize];
             g.ticks += 1;
             match g.phase {
@@ -682,16 +697,35 @@ impl World {
                     if close != g.close {
                         g.close = close;
                         g.ticks = 0;
+                        g.sad = !close;
+                        if close {
+                            // Idle's ENTER: `Hero Close` plays grub_alert or a look.
+                            out.grub = Some((GRUB_ALERT, spec.grub));
+                        } else {
+                            // EXIT: Sad Wait, Sad Sound, Idle Wait, then Idle's WaitRandom anew.
+                            g.cry = 2 * GRUB_SAD_TICKS as u16 + self.cry_wait();
+                        }
                     }
                     if close {
                         // FaceObject: the grub's art faces left unmirrored.
                         g.facing = if centre[0] < spec.grub[0] { 1 } else { -1 };
+                    } else {
+                        if g.sad && g.ticks == GRUB_SAD_TICKS {
+                            g.sad = false;
+                            out.grub = Some((GRUB_SAD, spec.grub));
+                        }
+                        g.cry -= 1;
+                        if g.cry == 0 {
+                            // `Cry`: one of Grub_sad_idle_01 to 04, then Idle waits 3 to 6 s again.
+                            out.grub = Some((GRUB_CRY, spec.grub));
+                            g.cry = self.cry_wait();
+                        }
                     }
                 }
                 GrubPhase::Freed(left) => {
                     g.phase = if left == 0 {
                         g.ticks = 0;
-                        out.left = Some(spec.grub);
+                        out.grub = Some((GRUB_LEAVE, spec.grub));
                         GrubPhase::Leaving(0)
                     } else {
                         GrubPhase::Freed(left - 1)
@@ -706,6 +740,7 @@ impl World {
                 }
                 GrubPhase::Gone => {}
             }
+            self.grubs[slot] = Some(g);
         }
         out
     }
@@ -1367,6 +1402,37 @@ mod tests {
         let mut w = World::new();
         w.enter_scene(scene, |l| l == spec.local as usize);
         assert_eq!(w.grub_phase(0), GrubPhase::Gone);
+    }
+    #[test]
+    fn a_jarred_grub_cries_greets_and_sulks_as_grub_control_does() {
+        let scene = GRUBS[0].scene as usize;
+        let spec = GRUBS[0];
+        let mut w = World::new();
+        w.enter_scene(scene, |_| false);
+        let mut sounds = |w: &mut World, body: [i32; 4], ticks: u32| {
+            let mut heard = [0u32; 4];
+            let mut first = [u32::MAX; 4];
+            for t in 0..ticks {
+                if let Some((s, at)) = w.tick(body, [0, 0], 0, |_| [0; 4]).grub {
+                    assert_eq!(at, spec.grub);
+                    heard[s as usize] += 1;
+                    first[s as usize] = first[s as usize].min(t);
+                }
+            }
+            (heard, first)
+        };
+        // Away: Idle's WaitRandom 3 to 6 s between cries, and nothing else.
+        let (heard, first) = sounds(&mut w, FAR, 60 * 60);
+        assert!((10..=20).contains(&heard[GRUB_CRY as usize]), "{heard:?}");
+        assert!(u32::from(GRUB_CRY_TICKS[0]) <= first[GRUB_CRY as usize] + 1);
+        assert_eq!(heard[1..], [0, 0, 0]);
+        // Close: one alert, no cries while he stays.
+        let (heard, first) = sounds(&mut w, spec.close, 60 * 10);
+        assert_eq!((heard, first[GRUB_ALERT as usize]), ([0, 1, 0, 0], 0));
+        // Away again: the sad sound after 0.5 s, the next cry no sooner than 1 s plus the wait.
+        let (heard, first) = sounds(&mut w, FAR, 60 * 3);
+        assert_eq!((heard[GRUB_SAD as usize], first[GRUB_SAD as usize]), (1, GRUB_SAD_TICKS));
+        assert_eq!(heard[GRUB_CRY as usize], 0);
     }
     #[test]
     fn corners_turn_and_mirror_the_frame_box() {
