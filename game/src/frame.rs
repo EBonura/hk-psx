@@ -930,7 +930,7 @@ fn pause_tick(game: &mut Game, r: &world::Region, pad: ButtonState) {
 pub fn interact(
     game: &mut Game,
     r: &world::Region,
-    npcs: impl Iterator<Item = world::Npc>,
+    npcs: &[Option<(usize, world::Npc)>],
     pad: ButtonState,
     crossing: bool,
 ) -> bool {
@@ -975,6 +975,9 @@ pub fn interact(
         game.player.y + PARAMS.top,
     ];
     let npc_in_range = npcs
+        .iter()
+        .flatten()
+        .map(|(_, n)| n)
         .filter(|n| {
             n.bounds[0] <= body[2]
                 && n.bounds[2] >= body[0]

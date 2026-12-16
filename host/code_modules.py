@@ -207,7 +207,8 @@ MODULES = {
     # The Jiji Door and Jiji (game/src/jiji.rs): the conversation, its drawing and its text. Dirtmouth and his room carry it;
     # its entry points are guarded by `modules::loaded(JIJI)`.
     'jiji': ('*6hk_psx4jiji4live4tick*', '*6hk_psx4jiji4live7entered*', '*6hk_psx4jiji4live7prepare*',
-             '*6hk_psx4jiji4live10page_lines*', '*6hk_psx4jiji9JIJI_TEXT*', '*6hk_psx4jiji10JIJI_LINES*',
+             '*6hk_psx4jiji4live10page_lines*', '*6hk_psx4jiji4live9hide_slab*', '*6hk_psx4jiji4live9draw_slab*',
+             '*6hk_psx4jijiNt*5Convo6choose*', '*6hk_psx4jiji9JIJI_TEXT*', '*6hk_psx4jiji10JIJI_LINES*',
              '*6hk_psx4jiji10JIJI_PAGES*'),
     'crawler': _sim('crawler_fsm') + _actor('advance_crawler_fsm'),
     # The shared HKFSM03 runtime's action code (hk_sim::fsm3_*, one source file per PlayMaker action family). The

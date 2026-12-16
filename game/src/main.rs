@@ -1646,9 +1646,7 @@ fn main() {
                         continue;
                     }
                     let ui_consumed =
-                        frame::interact(
-                            &mut game, r, scene_npcs.iter().flatten().map(|(_, n)| *n), pad, target.is_some(),
-                        );
+                        frame::interact(&mut game, r, &scene_npcs, pad, target.is_some());
                     let menu = ui_consumed || frame::menu_reads_pad(&game);
                     let hero = if menu { pad } else { delayed };
                     let ready_crossing = spatial_target

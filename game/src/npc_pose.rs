@@ -77,17 +77,23 @@ fn start(pose: Pose) {
     unsafe { HK_NPC_TURN = ((HK_NPC_TURN >> 8) + 1) << 8 | u32::from(pose.slot) };
 }
 /// The NPC of this scene bound to `role`, with the slot it took.
+#[inline(never)]
+#[cfg_attr(target_arch = "mips", optimize(size))]
 fn bound(role: usize, source: Option<u32>) -> Option<(u32, u8)> {
-    POSES
-        .iter()
-        .find(|p| p.scene as usize == state().scene && source.is_none_or(|s| s == p.source) && p.slots[role] != NONE)
-        .map(|p| (p.source, p.slots[role]))
+    let scene = state().scene;
+    for p in &POSES {
+        if p.scene as usize == scene && source.is_none_or(|s| s == p.source) && p.slots[role] != NONE {
+            return Some((p.source, p.slots[role]));
+        }
+    }
+    None
 }
 /// The slot `role` took on NPC `source`.
 pub fn slot(source: u32, role: usize) -> Option<usize> {
     bound(role, Some(source)).map(|(_, slot)| usize::from(slot & !SETTLES))
 }
 /// Play `role` on NPC `source`; false when he has no clip for it.
+#[cfg_attr(target_arch = "mips", optimize(size))]
 pub fn play_role(source: u32, role: usize) -> bool {
     let found = bound(role, Some(source));
     if let Some((source, slot)) = found {
@@ -96,6 +102,7 @@ pub fn play_role(source: u32, role: usize) -> bool {
     found.is_some()
 }
 /// Play `role` on the scene's one NPC that has it (the keeper behind the counter).
+#[cfg_attr(target_arch = "mips", optimize(size))]
 pub fn play_in_scene(role: usize) {
     if let Some((source, slot)) = bound(role, None) {
         play(source, slot, false);
@@ -103,6 +110,8 @@ pub fn play_in_scene(role: usize) {
 }
 /// One simulation tick: the poses age, and the NPC whose talk just ended plays the end clip for the Knight's side
 /// (`Anim End`, `Check Direction 2`).
+#[inline(never)]
+#[cfg_attr(target_arch = "mips", optimize(size))]
 pub fn tick(speaking: Option<u32>, hero_x: i32) {
     let s = state();
     for pose in s.live.iter_mut().flatten() {
@@ -117,6 +126,7 @@ pub fn tick(speaking: Option<u32>, hero_x: i32) {
 }
 /// The slot and age NPC `source` stands on: his last pose, or `Idle` on the frame clock. `clip` reads a clip of his
 /// (its start frame, count, Q16 rate, and wrap word); None when the view was cooked without that slot.
+#[cfg_attr(target_arch = "mips", optimize(size))]
 pub fn standing(source: u32, clock: u32, clip: impl Fn(usize) -> Option<[u32; 4]>) -> (usize, u32) {
     let Some(pose) = state().live.iter().flatten().find(|p| p.source == source) else {
         return (0, clock);

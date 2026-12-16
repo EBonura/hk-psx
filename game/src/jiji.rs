@@ -618,8 +618,14 @@ mod live {
     fn draws(view: usize) -> &'static [u16] {
         DOOR_DRAWS.iter().find(|(slot, _)| *slot as usize == view).map_or(&[], |(_, draws)| draws)
     }
-    /// Hide the cooked slab of the drawn view once it has left its place.
+    /// Hide the cooked slab of the drawn view once it has left its place. Resident; the work is the module's.
     pub fn hide(view: usize) {
+        if crate::modules::loaded(crate::modules::JIJI) {
+            hide_slab(view);
+        }
+    }
+    #[inline(never)]
+    fn hide_slab(view: usize) {
         if convo().scene == DOOR_SCENE && convo().drop().is_some() {
             for &draw in draws(view) {
                 crate::render::set_visible(draw as usize, false);
@@ -628,6 +634,10 @@ mod live {
     }
     /// Draw it again where it is, in its own scenery pass. Once down it is gone (`Slam End` hides the sprite).
     pub fn draw(view: usize, camera: (i32, i32), front: bool) -> u32 {
+        if crate::modules::loaded(crate::modules::JIJI) { draw_slab(view, camera, front) } else { 0 }
+    }
+    #[inline(never)]
+    fn draw_slab(view: usize, camera: (i32, i32), front: bool) -> u32 {
         let c = convo();
         if c.scene != DOOR_SCENE || !matches!(c.step, Antic | Slam) {
             return 0;
