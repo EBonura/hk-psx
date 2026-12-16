@@ -380,7 +380,7 @@ pub fn reset() {
 pub fn load(save: &crate::save::Save, profile: usize) -> bool {
     let build = crate::save::Build {
         script_fields: &crate::script::FIELD_MAP,
-        script_fnv: crate::script::SCRIPT_FIELD_FNV,
+        script_prefix_fnv: &crate::script::SCRIPT_FIELD_PREFIX_FNV,
         false_knight_scene: crate::world::false_knight_scene(),
         starting_masks: crate::shop::STARTING_MASKS,
         soul_per_vessel: crate::shop::SOUL_PER_VESSEL,

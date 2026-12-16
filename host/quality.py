@@ -412,6 +412,18 @@ SCENE_TABLE = (
      'runtime_bounds': [-1, -5, 72, 111], 'camera_global_bounds': [0, 0, 70, 110]},
     {'scene_id': 86, 'scene_name': 'Room_Slug_Shrine', 'file': 'level36',
      'runtime_bounds': [-1, -5, 46, 26], 'camera_global_bounds': [0, 0, 45, 25]},
+    # The first-part rooms behind doors (12-15). Envelopes and cameras are tools/cook_scene_pack.py's `envelope`; the
+    # plain grid is 9, 9 and 4 views. Each room's left1 pairs with its door:
+    # - Room_Ouiji (Jiji) with Town's door_jiji, behind the `Jiji Door` a Simple Key opens (game/src/jiji.rs);
+    # - Room_temple (the Temple of the Black Egg, Quirrel's first meeting) with Crossroads_02's door1, open on a fresh
+    #   save; its own door1 (Room_Final_Boss_Atrium) is the sealed Black Egg's and drops as `target scene not admitted`;
+    # - Room_Mender_House with Crossroads_04's door_Mender_House, shut until the Mender Bug is dead (menderState).
+    {'scene_id': 87, 'scene_name': 'Room_Ouiji', 'file': 'level28',
+     'runtime_bounds': [-1, -5, 51, 41], 'camera_global_bounds': [0, 0, 50, 40]},
+    {'scene_id': 88, 'scene_name': 'Room_temple', 'file': 'level19',
+     'runtime_bounds': [-1, -5, 71, 36], 'camera_global_bounds': [0, 0, 70, 35]},
+    {'scene_id': 89, 'scene_name': 'Room_Mender_House', 'file': 'level11',
+     'runtime_bounds': [-1, -5, 36, 26], 'camera_global_bounds': [0, 0, 35, 25]},
 )
 SCENE_COUNT = len(SCENE_TABLE)
 SCENE_FILES = tuple(scene['file'] for scene in SCENE_TABLE)

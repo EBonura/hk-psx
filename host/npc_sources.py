@@ -34,8 +34,17 @@ from npcs import DEACTIVATORS, playerdata_defaults, _ancestors
 # so one payload word binds all of them.
 NPC_SLOTS = ('idle', 'talk left', 'talk right')
 # Two more for an NPC whose `Turn Range` turns him (host/scene_triggers.py `elderbug_ranges`): the clips its `In` and
-# `Out` play, after the three above. game/src/scene_triggers.rs `turn_pose` picks them.
+# `Out` play, after the three above. game/src/scene_triggers.rs plays them.
 TURN_SLOTS = ('turn left', 'turn right')
+# The clips an NPC's own FSMs play besides those, each at most once per NPC, in the order game/src/npc_pose.rs numbers
+# them (`Role`). EXTRA binds them; their slots follow the ones above and data/npc_poses.rs tells the guest where each is.
+#   talk left end, talk right end: `Anim End` / `Check Direction 2`, by the Knight's side (one clip for both elsewhere)
+#   shop start, shop end: the keeper's `Shop Anim` / `Extra Anim` while the shelf is up
+#   reach, reach end: Elderbug's `Call Range`
+#   enter, leave: an NPC who comes and goes (Jiji's `Approach` and `Retreat`, the Hunter's `Eyes Open`)
+#   cast start, cast, cast end, form: Jiji's summoning and the `Shade Form` that plays beside it
+ROLES = ('talk left end', 'talk right end', 'shop start', 'shop end', 'reach', 'reach end', 'enter', 'leave',
+         'cast start', 'cast', 'cast end', 'form')
 # (scene, object) -> the source clip each slot plays. Present on a fresh save
 # with the gates activation.py evaluates, standing in its own default clip, and
 # with a conversation chain npcs.py can decide end to end.
@@ -45,10 +54,8 @@ TURN_SLOTS = ('turn left', 'turn right')
 # `Talk` and turns by mirroring instead, which the port does not reproduce, so
 # both talk slots hold it and she keeps facing the way the scene placed her.
 #
-# Cornifer idles through his conversation. His view (Crossroads_33 chunk 410)
-# is 358 KB before any NPC art against the 384 KB staging budget, and his
-# three clips cook to 59,660 texel bytes (29 frames); `Idle` alone is 9 frames
-# and fits. His `Talk L` / `Talk R` (chosen by `Check Direction`) are not cooked.
+# Cornifer's `Check Direction` plays `Talk L` or `Talk R` by the Knight's side and `Check Direction 2` the same side's
+# end clip (EXTRA).
 #
 # Elderbug's `Turn Range` plays `Turn Left` as the Knight comes in and `Turn Right` as he leaves (TURN_SLOTS). Both are
 # LoopSection clips from frame 4, which loop his `Idle Left` and `Idle` frames, so they cost the four turning frames
@@ -56,10 +63,10 @@ TURN_SLOTS = ('turn left', 'turn right')
 ADMITTED = {
     ('Town', 'Elderbug'): ('Idle', 'Talk Left', 'Talk Right', 'Turn Left', 'Turn Right'),
     ('Crossroads_45', 'Miner'): ('Idle', 'Talk', 'Talk'),
-    ('Crossroads_33', 'Cornifer'): ('Idle', 'Idle', 'Idle'),
+    ('Crossroads_33', 'Cornifer'): ('Idle', 'Talk L', 'Talk R'),
     # Cornifer in Greenpath: the same object, art library, scale and FSM template as the Crossroads one (host/cornifer.py
     # checks the two conversations against one table), so the same binding.
-    ('Fungus1_06', 'Cornifer'): ('Idle', 'Idle', 'Idle'),
+    ('Fungus1_06', 'Cornifer'): ('Idle', 'Talk L', 'Talk R'),
     # Sly's Conversation Control starts Wake in Meet 2 and leaves its loop running.
     # The scripted pose uses slot 1 regardless of which side the Knight stands on.
     ('Room_ruinhouse', 'Sly Dazed'): ('Dazed', 'Wake', 'Wake'),
@@ -67,25 +74,57 @@ ADMITTED = {
     # then `To Shop`), the key, `Mapper` (slyConvoMapper) and `Generic` as choice rows. The shelf is the `Shop Region`
     # trigger's (game/src/shop.rs). His `Hero Look` `Talk` clip is not cooked: all three slots hold `Idle`.
     ('Room_shop', 'Sly Shop'): ('Idle', 'Idle', 'Idle'),
-    # Salubra behind her counter in Room_Charm_Shop. Her conversation (`Slug Anim` plays `Talk Start` or `Shop
-    # Start`, `Anim End` `Talk End` or `Shop End`) is game/src/salubra.rs, which does not play those clips, so all
-    # three slots hold `Idle`, her default clip; the four others (66 frames) are not cooked.
-    ('Room_Charm_Shop', 'Charm Slug'): ('Idle', 'Idle', 'Idle'),
+    # Salubra behind her counter in Room_Charm_Shop. Her conversation is game/src/salubra.rs: `Slug Anim` plays `Talk
+    # Start`, `Anim End` `Talk End`, and her `Extra Anim` `Shop Start` and `Shop End` about the shelf (EXTRA).
+    ('Room_Charm_Shop', 'Charm Slug'): ('Idle', 'Talk Start', 'Talk Start'),
     # The Hunter in Fungus1_08: only his eyes show in the dark, on the `Eyes` child (ART_CHILD). `Hunter Control`
     # plays `Eyes Open` once the Knight is in its `Appear Region` and `Eyes Idle` after; the port shows `Eyes Idle`
     # from the start. His conversation is game/src/hunter.rs (host/journal.py), so he is SCRIPTED.
     ('Fungus1_08', 'Hunter Eyes'): ('Eyes Idle', 'Eyes Idle', 'Eyes Idle'),
     # Iselda behind her counter in Room_mapper. Her conversation is a chain (`Meet`, which writes metIselda and ends in
-    # `To Shop`, then `Convo 1`, then `Repeat`): npc_dialogue.py cooks it, with the shelf `To Shop` opens. Her `NPC
-    # Anim` / `Anim End` clips (`Talk Convo Start`, `Talk Shop Start`, their ends) and her `Look Region`'s `Look Left`
-    # / `Look Right` are not cooked: all three slots hold `Idle`, her default clip.
-    ('Room_mapper', 'Iselda'): ('Idle', 'Idle', 'Idle'),
+    # `To Shop`, then `Convo 1`, then `Repeat`): npc_dialogue.py cooks it, with the shelf `To Shop` opens. `NPC Anim`
+    # plays `Talk Convo Start`, `Anim End` its end and `Shop Anim` the shelf's pair (EXTRA). Her `Look Region` is a turn
+    # range like Elderbug's: `In` plays `Look Right`, `Out` `Look Left` (host/scene_triggers.py).
+    ('Room_mapper', 'Iselda'): ('Idle', 'Talk Convo Start', 'Talk Convo Start', 'Look Right', 'Look Left'),
     # Quirrel on the Lake of Unn's shore in Room_Slug_Shrine. His art is two sprites (ART_PARTS): the head on the
     # object itself (`Shine Head Idle`, one frame) and the `Quirrel Bod` child (`Shine Bod`). `NPC Anim` plays `Shine
     # Head Talk Start` on the head and `Anim End` `Shine Head Talk End`; neither is cooked, so every slot holds the
     # idle. His chain (QUIRREL_GREENPATH_1/2/3, then REPEAT, counted on quirrelSlugShrine) is npc_dialogue.py's.
     ('Room_Slug_Shrine', 'Quirrel Slug Shrine'): ('Shine Head Idle', 'Shine Head Idle', 'Shine Head Idle'),
+    # Quirrel at the Black Egg (Room_temple): `Meet` then `Egg Temple 1` to `4`, counted on quirrelEggTemple.
+    ('Room_temple', 'Quirrel'): ('Idle', 'Talk', 'Talk'),
+    # Zote beside Dirtmouth's bench once the Vengefly King is dead (`Check Active` on zoteRescuedBuzzer, game/src/
+    # dialogue.rs `npc_gone`). His clips are named for the side he leans to: `Talk L` with the Knight on his right.
+    ('Town', 'Zote Town'): ('Idle', 'Talk R', 'Talk L'),
+    # Jiji in Room_Ouiji (game/src/jiji.rs) has no talk clip: his `Anim` FSM plays `TurnL` or `TurnR` by the Knight's
+    # side once the Knight has passed him.
+    ('Room_Ouiji', 'Jiji NPC'): ('Idle', 'Idle', 'Idle', 'TurnL', 'TurnR'),
 }
+# (scene, object) -> {role: source clip}, see ROLES. A `LoopSection` clip whose loop only plays `Idle`'s frames again
+# (an end clip that settles) is cooked as its opening frames alone: the guest goes back to `Idle` where the loop starts.
+_CORNIFER = {'talk left end': 'Talk L End', 'talk right end': 'Talk R End'}
+EXTRA = {
+    ('Town', 'Elderbug'): {'reach': 'Reach', 'reach end': 'Reach To Idle'},
+    ('Town', 'Zote Town'): {'talk left end': 'Look Left', 'talk right end': 'Look Right'},
+    ('Crossroads_45', 'Miner'): {'talk left end': 'Talk End', 'talk right end': 'Talk End'},
+    ('Crossroads_33', 'Cornifer'): _CORNIFER,
+    ('Fungus1_06', 'Cornifer'): _CORNIFER,
+    ('Room_shop', 'Sly Shop'): {'shop start': 'Turn L'},
+    ('Room_Charm_Shop', 'Charm Slug'): {'talk left end': 'Talk End', 'talk right end': 'Talk End',
+                                        'shop start': 'Shop Start', 'shop end': 'Shop End'},
+    ('Room_mapper', 'Iselda'): {'talk left end': 'Talk Convo End', 'talk right end': 'Talk Convo End',
+                                'shop start': 'Talk Shop Start', 'shop end': 'Talk Shop End'},
+    ('Room_temple', 'Quirrel'): {'talk left end': 'Talk End', 'talk right end': 'Talk End'},
+    ('Fungus1_08', 'Hunter Eyes'): {'enter': 'Eyes Open'},
+    ('Room_Ouiji', 'Jiji NPC'): {'enter': 'Approach', 'leave': 'Retreat', 'cast start': 'Summon Start',
+                                 'cast': 'Summon', 'cast end': 'Summon End', 'form': 'Shade Form'},
+}
+# NPCs whose animator does not start itself on the standing clip: their own FSM shows them and plays it.
+FSM_STARTED = {('Room_Ouiji', 'Jiji NPC')}
+# NPCs whose view has another NPC or no room for their art: (scene, object) -> a point in the neighbouring view whose
+# bank holds them. The guest draws an NPC from whichever view's room has his clips and answers UP for every NPC of the
+# scene, so only the bank he rides in changes. Zote shares Dirtmouth's middle view with Elderbug.
+HOME = {('Town', 'Zote Town'): (172.0, 11.0)}
 # NPCs whose art is a child's: (scene, object) -> the child that carries the tk2dSprite and its animator. The talk
 # trigger and the conversation stay the object's own. The child's animator does not start itself (the NPC's own
 # FSM plays its clips), so its default clip is not checked.
@@ -102,7 +141,7 @@ ART_PARTS = {('Room_Slug_Shrine', 'Quirrel Slug Shrine'): ('Quirrel Bod',)}
 # Salubra's first conversation ends by opening her shelf (`To Shop`) and her later ones choose on `charmsOwned`, which
 # is not a chain either: host/salubra.py and game/src/salubra.rs.
 SCRIPTED = {('Crossroads_33', 'Cornifer'), ('Fungus1_06', 'Cornifer'), ('Room_ruinhouse', 'Sly Dazed'),
-            ('Room_Charm_Shop', 'Charm Slug'), ('Fungus1_08', 'Hunter Eyes')}
+            ('Room_Charm_Shop', 'Charm Slug'), ('Fungus1_08', 'Hunter Eyes'), ('Room_Ouiji', 'Jiji NPC')}
 # NPCs that talk to no one: no npc_control, no talk trigger, no prompt. They stand in the view that holds them
 # playing the clips their own FSM chooses, so the binding is those clips in the order the guest's owner names
 # them as slots. The Grubfather (Crossroads_38 `Grub King`, FSM `King Control`): `Cry` by default and in `Alone`,
@@ -120,6 +159,8 @@ DRAWN = {
     # Dirtmouth's Stag faces the other way (localScale.x negative): a drawn NPC has no talk clip to choose by side, so
     # his frames are cooked mirrored (`append_npc_art`).
     ('Room_Town_Stag_Station', 'Stag'): ('Idle',),
+    # The Mender Bug on Crossroads_01's sign, one visit in fifty once the sign is broken (game/src/mender_bug.rs).
+    ('Crossroads_01', 'Mender Bug'): ('Idle', 'Startle', 'Fly', 'Death Air', 'Death Land'),
 }
 CONTROL_FSM = 'npc_control'
 CONVO_FSM = 'Conversation Control'
@@ -149,11 +190,11 @@ def _fsm(sc, gid, name):
     return None
 
 
-def _trigger(sc, gid):
-    """The npc_control range box, in world units."""
+def _trigger(sc, gid, shut=False):
+    """The npc_control range box, in world units. `shut`: his own FSM turns the collider on as he shows himself."""
     boxes = [tree for _cid, (typ, tree) in sc.objects.items()
              if typ == 'BoxCollider2D' and tree['m_GameObject']['m_PathID'] == gid
-             and tree['m_Enabled'] and tree['m_IsTrigger']]
+             and bool(tree['m_Enabled']) != shut and tree['m_IsTrigger']]
     if len(boxes) != 1:
         raise ValueError(f'{sc.gos[gid]["m_Name"]} has {len(boxes)} talk triggers')
     off = boxes[0]['m_Offset']
@@ -273,9 +314,14 @@ def npc_sources(scene_name, sc, activation):
         prompt = variables.get('Prompt Name')
         if not isinstance(prompt, str) or not prompt:
             raise ValueError(f'{go["m_Name"]} carries no npc_control Prompt Name')
-        trigger = _trigger(sc, gid)
-        if not (trigger[0] <= reach[2] and trigger[2] >= reach[0]
-                and trigger[1] <= reach[3] and trigger[3] >= reach[1]):
+        trigger = _trigger(sc, gid, (scene_name, go['m_Name']) in FSM_STARTED)
+        home = HOME.get((scene_name, go['m_Name']))
+        if home is not None:
+            held = bounds[0] <= home[0] < bounds[2] and bounds[1] <= home[1] < bounds[3]
+        else:
+            held = (trigger[0] <= reach[2] and trigger[2] >= reach[0]
+                    and trigger[1] <= reach[3] and trigger[3] >= reach[1])
+        if not held:
             continue
         art = _child(sc, gid, ART_CHILD[(scene_name, go['m_Name'])]) if (scene_name, go['m_Name']) in ART_CHILD else gid
         parts = [_child(sc, art, part) for part in ART_PARTS.get((scene_name, go['m_Name']), ())]
@@ -283,9 +329,14 @@ def npc_sources(scene_name, sc, activation):
         marker = sc.point(_child(sc, gid, 'Prompt Marker'))
         animator = _component(sc, art, 'tk2dSpriteAnimator')
         gates = _gates(sc, gid)
-        limitations = [f'{" / ".join(dict.fromkeys(binding))} only: the other clips, the '
+        bound = [*binding, *EXTRA.get((scene_name, go['m_Name']), {}).values()]
+        limitations = [f'{" / ".join(dict.fromkeys(bound))} only: the other clips, the '
                        'prompt marker art and the name plate '
                        'are not cooked']
+        extra = EXTRA.get((scene_name, go['m_Name']), {})
+        if set(extra) - set(ROLES):
+            raise ValueError(f'{go["m_Name"]} binds unknown roles {sorted(set(extra) - set(ROLES))}')
+        extra = {role: extra[role] for role in ROLES if role in extra}
         if binding[1] == binding[2] and (scene_name, go['m_Name']) != ('Room_ruinhouse', 'Sly Dazed'):
             limitations.append('one talk clip for both sides: the source mirrors the NPC '
                                'to face the hero and the port does not')
@@ -301,7 +352,9 @@ def npc_sources(scene_name, sc, activation):
             'prompt': prompt,
             'default_clip': binding[0],
             'plays_automatically': bool(animator['playAutomatically']),
-            'clips': list(binding), 'slots': list(NPC_SLOTS + TURN_SLOTS)[:len(binding)], 'gates': gates,
+            'fsm_started': (scene_name, go['m_Name']) in FSM_STARTED,
+            'clips': [*binding, *extra.values()],
+            'slots': [*(NPC_SLOTS + TURN_SLOTS)[:len(binding)], *extra], 'gates': gates,
             'limitations': limitations,
         })
     return result
@@ -343,6 +396,19 @@ def _compose(images):
         layer.paste(image, (round((box[0] - union[0]) * ppu_x), round((union[3] - box[3]) * ppu_y)))
         canvas = Image.alpha_composite(canvas, layer)
     return canvas, union
+
+
+# tk2dSpriteAnimationClip.WrapMode
+WRAP_LOOP, WRAP_LOOP_SECTION, WRAP_ONCE = 0, 1, 2
+
+
+def _settles(clip, standing):
+    """Whether a `LoopSection` clip's loop is the standing clip's own frames over again, at its rate."""
+    if clip['wrapMode'] != WRAP_LOOP_SECTION or not clip['loopStart'] or clip['fps'] != standing['fps']:
+        return False
+    def ids(frames):
+        return [(f['spriteCollection']['m_FileID'], f['spriteCollection']['m_PathID'], f['spriteId']) for f in frames]
+    return ids(clip['frames'][clip['loopStart']:]) == ids(standing['frames'])
 
 
 def append_npc_art(source, sc, npcs, atlas, frames, clips):
@@ -388,7 +454,8 @@ def append_npc_art(source, sc, npcs, atlas, frames, clips):
         # which is only what the scene shows if the animator starts it itself.
         default = library['clips'][animator['defaultClipId']]['name']
         own_art = gid == npc['game_object']
-        if own_art and (default != npc['default_clip'] or not animator['playAutomatically']):
+        if own_art and not npc.get('fsm_started') and (default != npc['default_clip']
+                                                       or not animator['playAutomatically']):
             raise ValueError(f'{npc["name"]} no longer idles on {npc["default_clip"]!r}')
         # The other sprites (ART_PARTS) each play their own default clip, which their animator starts itself.
         parts = []
@@ -404,11 +471,17 @@ def append_npc_art(source, sc, npcs, atlas, frames, clips):
         npc['visual_scale'] = [main['sx'], main['sy']]
         npc['library'] = source.sid(main['library_o'])
         cooked = {}
-        for name in npc['clips']:
+        standing = library_clip(main, npc['clips'][0])
+        npc['settles'] = []
+        for position, name in enumerate(npc['clips']):
+            clip = library_clip(main, name)
+            if npc['slots'][position] in ROLES and _settles(clip, standing):
+                npc['settles'].append(npc['slots'][position])
             if name in cooked:
                 clips.append(dict(cooked[name]))
                 continue
-            clip = library_clip(main, name)
+            if npc['slots'][position] in npc['settles']:
+                clip = dict(clip, frames=clip['frames'][:clip['loopStart']], wrapMode=WRAP_ONCE, loopStart=0)
             # Every sprite steps together: the composite has the longest clip's frames, at its rate, and a sprite with
             # one frame holds it. Any other mix would need the clips' common period, which no admitted NPC has.
             layers = [(main, clip)] + [(part, part['clip']) for part in parts]

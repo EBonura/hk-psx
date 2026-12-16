@@ -185,7 +185,11 @@ MODULES = {
     # points are guarded by `modules::loaded(SHOP)`.
     # Salubra's conversation (game/src/salubra.rs, the same shape as Sly's rescue) rides it too: Room_Charm_Shop carries
     # the module for its counter. Her entry points are guarded by `modules::loaded(SHOP)` the same way.
-    'shop': ('*6hk_psx4shop12presentation*', '*6hk_psx4shop4tick*', '*6hk_psx3sly4live4tick*',
+    # The window's art (game/src/shop_art.rs: hk-cook shop-art's tiles, icon cells and palettes) is drawn by it alone.
+    # Sly's and Iselda's conversations (data/npc_lines.rs `npc_shop`, host/npc_dialogue.py TEXT_MODULES) ride it too:
+    # their rooms carry it already, and the shared npc_rooms beside the window would overrun their pools.
+    'shop': ('*6hk_psx8dialogue8npc_shop*', '*6hk_psx8dialogue13npc_shop_here*', '*6hk_psx4shop12presentation*', '*6hk_psx8shop_art*', '*6hk_psx10linked_art10SHOP_CODED*',
+             '*6hk_psx10linked_art13SHOP_CODED_AT*', '*6hk_psx4shop4tick*', '*6hk_psx3sly4live4tick*',
              '*6hk_psx3sly4live7prepare*',
              '*6hk_psx3sly8SLY_TEXT*', '*6hk_psx3sly9SLY_LINES*', '*6hk_psx3sly9SLY_PAGES*',
              '*6hk_psx7salubra4live4tick*', '*6hk_psx7salubra4live7prepare*', '*6hk_psx7salubra12SALUBRA_TEXT*',
@@ -206,6 +210,12 @@ MODULES = {
     'toll': ('*6hk_psx4toll4live4tick*', '*6hk_psx4toll4live7prepare*', '*6hk_psx4stag4live4tick*',
              '*6hk_psx4stag4live7prepare*', '*6hk_psx4stag9STAG_TEXT*', '*6hk_psx4stag10STAG_LINES*',
              '*6hk_psx4stag10STAG_PAGES*'),
+    # The Jiji Door and Jiji (game/src/jiji.rs): the conversation, its drawing and its text. Dirtmouth and his room carry it;
+    # its entry points are guarded by `modules::loaded(JIJI)`.
+    'jiji': ('*6hk_psx4jiji4live4tick*', '*6hk_psx4jiji4live7entered*', '*6hk_psx4jiji4live7prepare*',
+             '*6hk_psx4jiji4live10page_lines*', '*6hk_psx4jiji4live9hide_slab*', '*6hk_psx4jiji4live9draw_slab*',
+             '*6hk_psx4jijiNt*5Convo6choose*', '*6hk_psx4jiji9JIJI_TEXT*', '*6hk_psx4jiji10JIJI_LINES*',
+             '*6hk_psx4jiji10JIJI_PAGES*'),
     'crawler': _sim('crawler_fsm') + _actor('advance_crawler_fsm'),
     # The shared HKFSM03 runtime's action code (hk_sim::fsm3_*, one source file per PlayMaker action family). The
     # kernel itself is resident: the simulation runs on the 1 KiB scratchpad stack, where the stack guard refuses
@@ -317,6 +327,14 @@ MODULES['lift'] = tuple(f'*6hk_psx4lift{len(f)}{f}*' for f in ('enter_scene_here
                                                                  'hide_here', 'draw_here', 'publish', 'rows', 'y_of', 'overlap'))
 MODULES['drip'] = ('*6hk_psx4drip9tick_here*', '*6hk_psx4drip12prepare_here*', '*6hk_psx4dripNt*5Draws9draw_here*',
                    '*6hk_psx4drip9fall_drop*', '*6hk_psx4drip10clip_ticks*')
+# The NPCs' conversations (data/npc_lines.rs, host/npc_dialogue.py TEXT_MODULES): text and tables as named statics in
+# a Rust module per room module, and the one function that hands the table out. Dirtmouth carries `npc_town`, every
+# other room with a cooked NPC `npc_rooms`; dialogue.rs reads them behind the loaded() guard.
+MODULES['npc_town'] = ('*6hk_psx8dialogue8npc_town*', '*6hk_psx8dialogue13npc_town_here*')
+MODULES['npc_rooms'] = ('*6hk_psx8dialogue9npc_rooms*', '*6hk_psx8dialogue14npc_rooms_here*',
+                        # The Hunter's tick and panel (game/src/hunter.rs), in his room, which carries the module too.
+                        '*6hk_psx6hunter4live9tick_here*', '*6hk_psx6hunter4live12prepare_here*', '*6hk_psx6hunter4live6appear*',
+                        '*6hk_psx6hunter*Convo4step*', '*6hk_psx6hunter6choice*')
 # Room logic modules by the room that runs them: (data file, constant) holding
 # the room's scene id, or a list of them for a module more than one room runs.
 ROOM_MODULES = {'shop': [('shop.rs', r'Counter\{scene:(\d+),'), ('sly.rs', 'SLY_SCENE')], 'shaman': ('shaman.rs', 'SHAMAN_SCENE'),
@@ -325,6 +343,7 @@ ROOM_MODULES = {'shop': [('shop.rs', r'Counter\{scene:(\d+),'), ('sly.rs', 'SLY_
                 'grubfather': ('grubfather.rs', 'GRUBFATHER_SCENE'),
                 # Every scene that places a Toll Machine: one `Machine { scene: N,` row each.
                 'toll': ('toll.rs', r'Machine \{ scene: (\d+),'),
+                'jiji': ('jiji.rs', r'pub const (?:DOOR|JIJI)_SCENE:usize=(\d+);'),
                 # The cocoon's scene is the `scene` field of its cooked `LIFE_SPEC`.
                 'lifeblood': ('lifeblood.rs', r'Spec\{\s*scene:(\d+)'),
                 # Every scene with a drip: the first field of each `DRIPS` row (host/props.py).
@@ -335,7 +354,10 @@ ROOM_MODULES = {'shop': [('shop.rs', r'Counter\{scene:(\d+),'), ('sly.rs', 'SLY_
                 # Knight's floor is in one of them (tests/test_code_modules.py checks every view the gate tables name).
                 'battle_gates': ('battle_gates.rs', r'\((\d+),0b[01]+\)'),
                 # Every Elder Baldur's scene: one `(scene,source)` row of `SOURCES` each (host/blocker_terrain.py).
-                'blocker_roller': ('blocker_terrain.rs', r'\((\d+),\d+\),')}
+                'blocker_roller': ('blocker_terrain.rs', r'\((\d+),\d+\),'),
+                # Every scene with a cooked NPC conversation, by the module its table is in (host/npc_dialogue.py).
+                'npc_town': ('npc_lines.rs', r'// npc_town scene (\d+)'),
+                'npc_rooms': [('npc_lines.rs', r'// npc_rooms scene (\d+)'), ('journal.rs', 'HUNTER_SCENE')]}
 if HORNET:
     ROOM_MODULES['hornet'] = ('hornet_art.rs', 'HORNET_ART_SCENE')
     ROOM_MODULES['hornet_art'] = ('hornet_art.rs', 'HORNET_ART_SCENE')

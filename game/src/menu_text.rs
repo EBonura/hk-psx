@@ -19,8 +19,23 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/menus_text.rs"));
 const _: () = assert!(INV_PAGE_GLYPHS <= crate::dialogue::CAP, "the Inventory pane outgrows the panel packets");
 
 /// The NPC title this scene's conversation raises (`Area Title`, `NPC Title` true): super, main and sub lines.
-pub fn npc_title(scene: usize) -> Option<&'static [&'static str; 3]> {
-    NPC_TITLES.iter().find(|(s, _)| usize::from(*s) == scene).map(|(_, t)| t)
+/// A row naming the speaker wins over the scene's row for anyone (object 0).
+#[inline(never)]
+#[cfg_attr(target_arch = "mips", optimize(size))]
+pub fn npc_title(scene: usize, speaker: Option<u32>) -> Option<&'static [&'static str; 3]> {
+    let mut any = None;
+    for (s, n, t) in NPC_TITLES {
+        if usize::from(*s) != scene {
+            continue;
+        }
+        if Some(*n) == speaker {
+            return Some(t);
+        }
+        if *n == 0 {
+            any = Some(t);
+        }
+    }
+    any
 }
 
 /// `Charm Tutorial Msg`'s wait before a press counts (`Tute`: 4.5 s, at the simulation's 60 ticks a second).

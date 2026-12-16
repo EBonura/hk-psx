@@ -402,7 +402,7 @@ pub static mut HK_NPC_TITLE: u32 = 0;
 pub fn npc_tick(scene: usize, talking: bool) {
     unsafe {
         if talking && NPC.is_none() {
-            NPC = crate::menu_text::npc_title(scene);
+            NPC = crate::menu_text::npc_title(scene, crate::dialogue::npc_speaking());
             NPC_AGE = 0;
             HK_NPC_TITLE = NPC.map_or(0, |_| scene as u32 + 1);
         } else if !talking && NPC.is_some() {

@@ -342,19 +342,24 @@ mod presentation {
             }
         }
     }
-    fn portrait(index: usize, x: i16, y: i16) {
-        let (_, w, h) = ENTRIES[index].portrait;
+    /// `palette` (32 bytes) in the borrowed row, as `id`'s: an entry, or above them another screen's own.
+    #[inline(never)]
+    pub(crate) fn borrow_clut(id: u8, palette: &[u8]) -> Clut {
         unsafe {
-            if CLUT_FOR != index as u8 {
+            if CLUT_FOR != id {
                 crate::render::wait_dma_idle();
-                upload_bytes(clut_rect(), &PORTRAIT_PALETTES[index * 32..index * 32 + 32]);
-                CLUT_FOR = index as u8;
+                upload_bytes(clut_rect(), palette);
+                CLUT_FOR = id;
             }
         }
+        let (x, y, _, _) = crate::charms::ICON_CLUT_RECT;
+        Clut::new(x, y)
+    }
+    fn portrait(index: usize, x: i16, y: i16) {
+        let (_, w, h) = ENTRIES[index].portrait;
+        let clut = borrow_clut(index as u8, &PORTRAIT_PALETTES[index * 32..index * 32 + 32]).uv_word() as u32;
         let key = KEY_BASE + index as u16;
         let (u, v) = crate::render::animation_uv(key);
-        let (cx, cy, _, _) = crate::charms::ICON_CLUT_RECT;
-        let clut = Clut::new(cx, cy).uv_word() as u32;
         crate::dialogue::raw_rect(
             x + (PORTRAIT_BOX - i16::from(w)) / 2,
             y + (PORTRAIT_BOX - i16::from(h)) / 2,
@@ -447,6 +452,8 @@ mod presentation {
     /// The right-hand column's width: host/journal.py TEXT_WIDTH.
     const TEXT_W: i16 = 188;
 }
+#[cfg(not(test))]
+pub(crate) use presentation::borrow_clut;
 #[cfg(not(test))]
 pub use presentation::{append_needed, coded, give_back_clut, panel, KEYS, KEY_BASE};
 

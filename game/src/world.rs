@@ -870,7 +870,13 @@ const NEED_FIELDS: [crate::player_data::Field; GATE_NEEDS.len()] = {
 /// to set, so testing it when the door is used answers the same.
 #[cfg(not(test))]
 fn need_met(need: u8) -> bool {
-    need == 0 || crate::player_data::store().flag(NEED_FIELDS[need as usize - 1])
+    if need == 0 {
+        return true;
+    }
+    let field = NEED_FIELDS[need as usize - 1];
+    // door_jiji answers once its slab is down (`Activate Door`), though the key sets the field as it turns.
+    crate::player_data::store().flag(field)
+        && !(field == crate::player_data::JIJI_DOOR_UNLOCKED && crate::jiji::door_moving())
 }
 /// Every gate need met now, bit n for need n + 1 (a sign a need hides: `read_state::ReadPoint::hidden_by`).
 pub fn needs_met() -> u8 {

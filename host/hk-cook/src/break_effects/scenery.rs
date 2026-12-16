@@ -62,7 +62,7 @@ fn scenery_root(name: &str) -> bool {
 }
 
 /// A texture-sheet animation restacked as one column, frame 0 at the bottom (the cook's cell 0).
-fn strip(source: &Source, e: &Emitter, grid: &(i64, i64, Vec<i64>)) -> Result<(String, Arc<Image>)> {
+pub(super) fn strip(source: &Source, e: &Emitter, grid: &(i64, i64, Vec<i64>)) -> Result<(String, Arc<Image>)> {
     let (tx, ty, frames) = grid;
     let key = format!("{}:sheet:{tx}x{ty}:{frames:?}", e.texture_id);
     let im = hk_unity::texture::texture_image(source, &e.texture, true)

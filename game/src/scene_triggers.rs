@@ -6,7 +6,7 @@
 //!   a PlayerData answer, and Town's waits out the area title and 3.5 s more.
 //! * `RespawnTrigger` boxes move the death respawn (`SetBenchRespawn`): type 0 wakes on the ground at
 //!   the marker, type 1 asleep on the bench there; a single-use one keeps its `Activated`.
-//! * Elderbug's `Turn Range` turns him to the Knight (`turn_pose`), calls out the first time
+//! * Elderbug's `Turn Range` turns him to the Knight (npc_pose.rs), calls out the first time
 //!   (`elderbugFirstCall`), and his `Call Range` sets
 //!   `elderbug` to 1 when the Knight walks on past him unmet, which his `Meeting Choice` reads.
 //!
@@ -68,6 +68,7 @@ const RESPAWN: u8 = 2;
 const TURN: u8 = 3;
 const CALL: u8 = 4;
 const CROSSING: u8 = 5;
+const LOOK: u8 = 6;
 /// Remind flags (`c` low byte); the title wait in ticks is `c >> 8`.
 const DWELL: i32 = 1;
 const PERSIST: i32 = 2;
@@ -111,16 +112,10 @@ struct State {
     crossing: Option<(u8, u8)>,
     previous_bits: u16,
     health: u16,
-    /// The clip slot a `Turn Range` last played on its NPC (`TURN_LEFT`, `TURN_RIGHT`, or 0 for `Idle`), `NO_TURN`
-    /// while it has played none this visit; ticks since, and whether it started at the clip's loop section.
-    turn: u8,
-    turn_age: u32,
-    turn_held: bool,
     /// The `Turn Range` NPC was speaking last tick.
     turn_spoke: bool,
     glows: [Glow; GLOWS],
 }
-const NO_TURN: u8 = u8::MAX;
 /// host/npc_sources.py `TURN_SLOTS`, after the idle and the two talk slots.
 const TURN_LEFT: u8 = 3;
 const TURN_RIGHT: u8 = 4;
@@ -135,9 +130,6 @@ static mut STATE: State = State {
     crossing: None,
     previous_bits: 0,
     health: 0,
-    turn: NO_TURN,
-    turn_age: 0,
-    turn_held: false,
     turn_spoke: false,
     glows: [GLOW_IDLE; GLOWS],
 };
@@ -150,10 +142,6 @@ pub static mut HK_RESPAWN_TRIGGERS: u32 = 0;
 pub static mut HK_ELDERBUG_CALLS: u32 = 0;
 #[no_mangle]
 pub static mut HK_CREDITS_TICK: u32 = 0;
-/// The clip slot a `Turn Range` last played on its NPC (3 `Turn Left`, 4 `Turn Right`, 0 `Idle`) in the low byte,
-/// and how many it has played in the bits above (walk-elderbug-turn).
-#[no_mangle]
-pub static mut HK_NPC_TURN: u32 = 0;
 /// The first member's (`Light`'s) gain of the last bench glow the scene ticked, in the low byte; the times the Knight
 /// came into a `Detect Range`, in the bits above (walk-bench-glow).
 #[no_mangle]
@@ -281,9 +269,6 @@ pub fn tick(i: &Inputs) -> Option<Respawn> {
             crossing: None,
             previous_bits: i.bits,
             health: i.health,
-            turn: NO_TURN,
-            turn_age: 0,
-            turn_held: false,
             turn_spoke: false,
             glows: [GLOW_IDLE; GLOWS],
         };
@@ -300,7 +285,6 @@ pub fn tick(i: &Inputs) -> Option<Respawn> {
     if i.paused {
         return None;
     }
-    s.turn_age = s.turn_age.saturating_add(1);
     let pressed = i.bits & !s.previous_bits;
     s.previous_bits = i.bits;
     if let Some(age) = s.credits {
@@ -434,10 +418,7 @@ pub fn tick(i: &Inputs) -> Option<Respawn> {
                 };
                 s.turn_spoke = speaking;
                 if let Some((slot, held)) = pose {
-                    unsafe { HK_NPC_TURN = ((HK_NPC_TURN >> 8) + 1) << 8 | u32::from(slot) };
-                    s.turn = slot;
-                    s.turn_age = 0;
-                    s.turn_held = held;
+                    crate::npc_pose::play(t.a as u32, slot, held);
                 }
                 // `First Call?`: once a save, unless he has been below already.
                 if entered
@@ -459,20 +440,25 @@ pub fn tick(i: &Inputs) -> Option<Respawn> {
                     unsafe { HK_ELDERBUG_CALLS += 1 };
                     if gate_holds(Gate::MetElderbug) {
                         s.inert |= bit;
+                    } else {
+                        crate::npc_pose::play_role(t.a as u32, crate::npc_pose::REACH);
+                    }
+                } else if left {
+                    // `Out`: met while he stood inside, the range is done.
+                    if gate_holds(Gate::MetElderbug) {
+                        s.inert |= bit;
+                    } else {
+                        crate::npc_pose::play_role(t.a as u32, crate::npc_pose::REACH_END);
                     }
                 }
             }
+            // Iselda's `Look Region`: `In` and `Out` play her two turn slots.
+            LOOK if entered => crate::npc_pose::play(t.a as u32, TURN_LEFT, false),
+            LOOK if left => crate::npc_pose::play(t.a as u32, TURN_RIGHT, false),
             _ => {}
         }
     }
     respawn
-}
-/// The clip slot, age and loop-section start of the pose a `Turn Range` left NPC `source_id` in this visit, or None
-/// while none has played (he stands in his default clip). A pause stops the age, as timeScale 0 does.
-pub fn turn_pose(source_id: u32) -> Option<(usize, u32, bool)> {
-    let s = state();
-    let owns = TRIGGERS.iter().any(|t| t.scene == s.scene && t.kind == TURN && t.a as u32 == source_id);
-    (owns && s.turn != NO_TURN).then_some((s.turn as usize, s.turn_age, s.turn_held))
 }
 /// Member `m`'s gain now: linear from where its ease started to its state's target.
 fn glow_gain(glow: &Glow, spec: &BenchGlow, m: usize) -> u8 {

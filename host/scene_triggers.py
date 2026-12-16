@@ -55,6 +55,7 @@ REMINDERS = {'REMINDER ATTACK': 1, 'REMINDER JUMP': 2, 'REMINDER INTERACT': 3, '
              'REMINDER LOOK DOWN': 5}
 KIND_REMIND, KIND_RESPAWN, KIND_TURN, KIND_CALL = 1, 2, 3, 4
 KIND_CROSSING = 5
+KIND_LOOK = 6
 # Remind flags.
 DWELL, PERSIST, HOLD_AFTER_TITLE = 1, 2, 4
 # Respawn flags.
@@ -205,11 +206,11 @@ def elderbug_ranges(sc, npc_gid):
         # The Turn Range row carries the NPC it turns (`a`, the object id world::Npc keys him by, so the guest draws
         # the pose on that NPC only) and his x (`b`), which Conversation Control's `Check Direction 2` measures the
         # Knight against as the talk ends.
-        a, b = (npc_gid, _q(sc.point(npc_gid)[0])) if kind == KIND_TURN else (0, 0)
+        a, b = npc_gid, _q(sc.point(npc_gid)[0]) if kind == KIND_TURN else 0
         rows.append({'kind': kind, 'bounds': _trigger_box(sc, gid), 'a': a, 'b': b, 'c': 0, 'gate': (GATE_NONE, 0),
                      'name': name, 'persistent': False})
     # As a talk ends `Check Direction 2` faces him to the Knight: `Face Right` plays `Idle`, `Face Left` plays `Turn Left`
-    # from frame 4, its loop section's start (game/src/scene_triggers.rs `turn_pose`).
+    # from frame 4, its loop section's start (game/src/scene_triggers.rs).
     states = {s['name']: s for s in npcs._fsms(sc, npc_gid)['Conversation Control'][1]['states']}
     face = {s: [(k, _plain(a.get('clipName', a.get('frame')))) for k, a in _actions(states[s])
                 if k in ('Tk2dPlayAnimation', 'Tk2dPlayFrame')] for s in ('Face Right', 'Face Left')}
@@ -217,6 +218,20 @@ def elderbug_ranges(sc, npc_gid):
                 'Face Left': [('Tk2dPlayAnimation', 'Turn Left'), ('Tk2dPlayFrame', 4)]}:
         raise ValueError(f'Elderbug faces the Knight with {face}')
     return rows
+
+
+def look_region(sc, npc_gid):
+    """Iselda's `Look Region`: a turn range with no voice, whose `In` and `Out` play her two turn slots."""
+    import npcs
+    from npc_sources import ADMITTED
+    gid, = [g for g in npcs._descendants(sc, npc_gid) if sc.gos[g]['m_Name'] == 'Look Region' and sc.active(g)]
+    states = {s['name']: s for s in npcs._fsms(sc, gid)['Control Look Anim'][1]['states']}
+    played = tuple(next(_plain(a['clipName']) for k, a in _actions(states[s]) if k == 'Tk2dPlayAnimation')
+                   for s in ('In', 'Out'))
+    if played != ADMITTED[('Room_mapper', 'Iselda')][3:]:
+        raise ValueError(f'Look Region plays {played}')
+    return {'kind': KIND_LOOK, 'bounds': _trigger_box(sc, gid), 'a': npc_gid, 'b': 0, 'c': 0, 'gate': (GATE_NONE, 0),
+            'name': 'Look Region', 'persistent': False}
 
 
 def bench_markers(sc, scene_id):
@@ -566,6 +581,9 @@ def survey(source, report):
                         and entry['scene_name'] == 'Town':
                     for row in elderbug_ranges(sc, gid):
                         found.append(dict(row, object=f'Elderbug/{row["name"]}', npc=gid))
+                elif typ == 'PlayMakerFSM' and tree['fsm']['name'] == 'Conversation Control' and name == 'Iselda' \
+                        and entry['scene_name'] == 'Room_mapper':
+                    found.append(dict(look_region(sc, gid), object='Iselda/Look Region', npc=gid))
             except (ValueError, KeyError) as error:
                 refused.append({'scene': entry['scene_name'], 'object': name, 'error': str(error)})
         # Append after existing persistent slots so older saves keep their identities.
@@ -632,8 +650,8 @@ def main():
     for want in ('REMINDER ATTACK', 'REMINDER JUMP', 'REMINDER INTERACT'):
         if not any(r.get('event') == want for r in rows):
             raise ValueError(f'no {want} trigger cooked: {refused}')
-    if sum(1 for r in rows if r['kind'] == KIND_RESPAWN) < 2 or sum(1 for r in rows if r['kind'] in (KIND_TURN, KIND_CALL)) != 2:
-        raise ValueError(f'Town respawn triggers or Elderbug ranges missing: {refused}')
+    if sum(1 for r in rows if r['kind'] == KIND_RESPAWN) < 2 or sum(1 for r in rows if r['kind'] in (KIND_TURN, KIND_CALL, KIND_LOOK)) != 3:
+        raise ValueError(f'Town respawn triggers or a turn range missing: {refused}')
     if any(r['local'] != 0xFF and r['local'] >= 1024 for r in rows):
         raise ValueError('persistent trigger local id past the store layout')
     if not glows or any(len(g['members']) != len(GLOW_MEMBERS) for g in glows):
@@ -645,8 +663,7 @@ def main():
         'limitations': [
             'Reminder boxes test the hero body against the trigger box only (Trigger2dEvent on any collider of the hero)',
             'Elderbug: the first-call and walked-past voices and their PlayerData play, and Turn Range turns him '
-            '(Turn Left / Turn Right, and Conversation Control\'s Face Left / Face Right as a talk ends); Call Range\'s '
-            'Reach and Reach To Idle clips are not cooked, so he does not reach out',
+            '(Turn Left / Turn Right, and Conversation Control\'s Face Left / Face Right as a talk ends)',
             'The interact reminders listen for an entry (Trigger2dEvent ENTER): a Knight already inside when Town\'s '
             'title wait ends gets no reminder until he leaves and comes back, as in the source',
             'Crossroads_ShamanTemple Death Respawn Trigger 1 is refused: its collider is off until shaman > 5 (Trigger Activate), which the first part never reaches',

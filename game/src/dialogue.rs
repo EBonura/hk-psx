@@ -31,7 +31,50 @@ const fn field(name: &str) -> u16 {
     assert!(field < crate::player_data::COUNT, "a cooked NPC choice names a field player_data lacks");
     field as u16
 }
+/// A line of a room module's cooked text (data/npc_lines.rs `T`): `len` bytes from `at`, ASCII the cook checked.
+const fn t(text: &'static [u8], at: usize, len: usize) -> &'static str {
+    let (_, rest) = text.split_at(at);
+    let (line, _) = rest.split_at(len);
+    // SAFETY: host/npc_dialogue.py writes printable ASCII only, and cuts lines on its own offsets.
+    unsafe { core::str::from_utf8_unchecked(line) }
+}
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/npc_lines.rs"));
+/// Each module's table, from inside the module (host/code_modules.py MODULES `npc_town`, `npc_rooms`). Only module
+/// code may hold a module's address (the publisher refuses a resident one), so the address goes through `black_box`:
+/// a function that returns a constant is otherwise folded into its caller, which would then hold it.
+#[inline(never)]
+fn npc_town_here() -> &'static [NpcLines] {
+    core::hint::black_box(&npc_town::LINES)
+}
+#[inline(never)]
+fn npc_rooms_here() -> &'static [NpcLines] {
+    core::hint::black_box(&npc_rooms::LINES)
+}
+#[inline(never)]
+fn npc_shop_here() -> &'static [NpcLines] {
+    core::hint::black_box(&npc_shop::LINES)
+}
+/// A shop window tile for the animation cache (shop_art::coded, in the shop module): the call stays here, in a resident
+/// function of its own, so the cache's upload path never inlines a call into the module.
+#[inline(never)]
+pub(crate) fn shop_tile(index: usize) -> Option<(&'static [u8], usize, u16, u16)> {
+    if crate::modules::loaded(crate::modules::SHOP) { crate::shop_art::coded(index) } else { None }
+}
+/// The talkable NPCs of the room the Knight is in: the table of the conversation module it carries, else the few
+/// resident ones (a room whose pool has no room for the shared module). Never inlined: a caller in another module
+/// (the shop's counter, `met_at_counter`) would otherwise call into these modules from its own.
+#[inline(never)]
+fn npc_lines() -> &'static [NpcLines] {
+    if crate::modules::here(crate::modules::NPC_TOWN) {
+        npc_town_here()
+    } else if crate::modules::here(crate::modules::NPC_ROOMS) {
+        npc_rooms_here()
+    } else if crate::modules::here(crate::modules::SHOP) {
+        npc_shop_here()
+    } else {
+        &npc_resident::LINES
+    }
+}
 /// What a choice row reads and writes outside the conversation state: the one PlayerData store,
 /// the spell levels and the areas the title cards have marked seen.
 struct World;
@@ -98,8 +141,21 @@ const fn longest_chain(lines: &[NpcLines]) -> usize {
 // A cursor is CURSOR_BITS wide and the word holds MAX_SLOTS of them, so a table
 // past either bound would wrap one NPC's progress into the next one's. The cook
 // refuses first; this is what stops a stale generated table from linking.
-const _: () = assert!(NPC_LINES.len() <= npc_state::MAX_SLOTS);
-const _: () = assert!(longest_chain(NPC_LINES) <= npc_state::MAX_CONVERSATIONS);
+const fn slots_fit(lines: &[NpcLines]) -> bool {
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].slot as usize >= npc_state::MAX_SLOTS {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+const _: () = assert!(slots_fit(&npc_town::LINES) && slots_fit(&npc_rooms::LINES) && slots_fit(&npc_resident::LINES) && slots_fit(&npc_shop::LINES));
+const _: () = assert!(longest_chain(&npc_town::LINES) <= npc_state::MAX_CONVERSATIONS);
+const _: () = assert!(longest_chain(&npc_rooms::LINES) <= npc_state::MAX_CONVERSATIONS);
+const _: () = assert!(longest_chain(&npc_resident::LINES) <= npc_state::MAX_CONVERSATIONS);
+const _: () = assert!(longest_chain(&npc_shop::LINES) <= npc_state::MAX_CONVERSATIONS);
 static mut STATE: State = State::new();
 #[no_mangle]
 pub static mut HK_READ_SOURCE: u32 = 0;
@@ -173,7 +229,7 @@ static mut SEEN_FRAME: u32 = 0;
 /// Vblanks the panel on screen has been up, saturating. A frame draws a new panel's first when the
 /// frame before it drew none. Counted in frames, not vblanks: a heavy room's frame takes five vblanks
 /// (Fungus1_08), and a vblank limit restarted every pause page there each frame, so its text never faded in.
-fn up_age(kind: u8) -> u8 {
+pub(crate) fn up_age(kind: u8) -> u8 {
     let now = psx_rt::interrupts::vblank_count();
     unsafe {
         if FRAME.wrapping_sub(SEEN_FRAME) > 1 || KIND != kind {
@@ -208,11 +264,11 @@ pub(crate) fn panel_age() -> u8 {
 }
 /// 0 to 128 over `len` vblanks from `start`.
 #[inline(never)]
-fn ramp(age: u8, start: u8, len: u8) -> u8 {
+pub(crate) fn ramp(age: u8, start: u8, len: u8) -> u8 {
     (u16::from(age.saturating_sub(start).min(len)) * 128 / u16::from(len)) as u8
 }
 /// `gain` under the current fade.
-fn faded(gain: u8) -> u8 {
+pub(crate) fn faded(gain: u8) -> u8 {
     (u16::from(gain) * u16::from(unsafe { FADE }) >> 7) as u8
 }
 pub fn upload() {
@@ -255,7 +311,7 @@ fn publish_cursors() {
 /// talking to her afterwards is her next conversation rather than the meeting again.
 #[cfg(not(test))]
 pub fn met_at_counter(scene: usize) {
-    for npc in NPC_LINES.iter().filter(|n| n.scene == scene) {
+    for npc in npc_lines().iter().filter(|n| n.scene == scene) {
         if npc.conversations.first().is_some_and(|c| c.shop) {
             unsafe {
                 if CURSORS.get(npc.slot) < 1 {
@@ -292,12 +348,13 @@ pub fn other_panel_open() -> bool {
     if crate::enemies::hero_locked() {
         return true;
     }
-    (unsafe { STATE.open() || CONVO.open() })
+    (unsafe { STATE.open() || CONVO.open() || (*(&raw const WALK)).is_some() })
         || card_modal()
         || crate::mapper::open()
         || crate::sly::open()
         || crate::salubra::open()
         || crate::hunter::open()
+        || crate::jiji::open()
         || crate::toll::open()
         || crate::stag::open()
         || crate::shaman::open()
@@ -305,12 +362,13 @@ pub fn other_panel_open() -> bool {
 // Out of line: called from a dozen sites a tick, inlined it was 2.9 KB of resident code (fit, 12-05).
 #[inline(never)]
 pub fn consumes_actions() -> bool {
-    (unsafe { STATE.consumes_actions() || CONVO.consumes_actions() })
+    (unsafe { STATE.consumes_actions() || CONVO.consumes_actions() || (*(&raw const WALK)).is_some() })
         || card_modal()
         || crate::mapper::consumes_actions()
         || crate::sly::consumes_actions()
         || crate::salubra::consumes_actions()
         || crate::hunter::consumes_actions()
+        || crate::jiji::consumes_actions()
         || crate::toll::consumes_actions()
         || crate::stag::consumes_actions()
         || crate::game_map::open()
@@ -324,6 +382,7 @@ pub fn cancel() {
         STATE.cancel();
         HK_READ_SOURCE = 0;
         CONVO.cancel();
+        WALK = None;
         HK_NPC_SOURCE = 0;
         HK_NPC_PAGE = 0;
     }
@@ -331,6 +390,7 @@ pub fn cancel() {
     crate::sly::cancel();
     crate::salubra::cancel();
     crate::hunter::cancel();
+    crate::jiji::cancel();
     crate::toll::cancel();
     crate::stag::cancel();
     crate::game_map::cancel();
@@ -343,6 +403,7 @@ pub fn reset() {
         HK_READ_SOURCE = 0;
         HK_READ_PAGE = 0;
         CONVO = Convo::new();
+        WALK = None;
         ZOTE = None;
         CURSORS = Cursors::new();
         HK_NPC_SOURCE = 0;
@@ -352,6 +413,7 @@ pub fn reset() {
     crate::sly::cancel();
     crate::salubra::cancel();
     crate::hunter::cancel();
+    crate::jiji::cancel();
     crate::toll::cancel();
     crate::stag::cancel();
     crate::game_map::cancel();
@@ -385,20 +447,22 @@ pub fn tick(
 /// The open conversation's tree runs `Hero Look`: the Knight looks up (1) or down (-1) at the speaker until
 /// `Box Down`; 0 when it does not.
 pub fn hero_look() -> i8 {
-    unsafe { CONVO.active.map_or(0, |i| NPC_LINES[i].look) }
+    unsafe { CONVO.active.and_then(|i| npc_lines().get(i)).map_or(0, |n| n.look) }
 }
 /// The NPC whose conversation is open, by its cooked source object id.
 pub fn npc_speaking() -> Option<u32> {
-    unsafe { CONVO.active.map(|i| NPC_LINES[i].source_id) }
+    unsafe { CONVO.active.and_then(|i| npc_lines().get(i)).map(|n| n.source_id) }
         .or_else(crate::mapper::speaking)
         .or_else(crate::sly::speaking)
         .or_else(crate::salubra::speaking)
         .or_else(crate::hunter::speaking)
+        .or_else(crate::jiji::speaking)
 }
 /// A speaker may keep working through the first exchange. Age the talk clip
 /// from its own start, independent of the room clock.
 pub fn talk_age(source: u32, clock: u32) -> Option<u32> {
-    if npc_speaking() != Some(source) {
+    // Jiji has no talk clip: he stands on the side he last turned to.
+    if npc_speaking() != Some(source) || source == crate::jiji::JIJI_SOURCE {
         return None;
     }
     unsafe { if CONVO.active.is_some() { CONVO.talk_age() } else { Some(clock) } }
@@ -408,6 +472,8 @@ pub fn talk_age(source: u32, clock: u32) -> Option<u32> {
 pub fn npc_title_visible() -> bool {
     match npc_speaking() {
         None => false,
+        // `Meet 2` raises Jiji's, after the first line.
+        Some(crate::jiji::JIJI_SOURCE) if crate::jiji::unnamed() => false,
         Some(ZOTE_SOURCE) => unsafe { matches!(ZOTE, None) || CONVO.entry != 0 || CONVO.page != 0 },
         Some(_) => true,
     }
@@ -459,24 +525,98 @@ pub fn npc_enter_scene(scene: usize) {
     unsafe {
         ZOTE = None;
         CONVO.approach = None;
+        WALK = None;
     }
+    crate::npc_pose::enter_scene(scene);
     crate::sly::enter_scene(scene);
     crate::mapper::enter_scene(scene);
     crate::stag::enter_scene(scene);
+    crate::hunter::enter_scene();
 }
 /// Whether a cooked NPC of this scene had left when it loaded: neither drawn
 /// nor talked to.
 pub fn npc_gone(scene: usize, source: u32) -> bool {
-    crate::sly::gone(scene, source) || crate::mapper::gone(scene, source)
+    // `DeactivateIfPlayerdataFalse`: Zote sits in Dirtmouth once the Vengefly King's fight left him alive.
+    let zote = scene == crate::jiji::DOOR_SCENE
+        && source == crate::npc_pose::ZOTE_TOWN
+        && !crate::player_data::store().flag(crate::player_data::ZOTE_RESCUED_BUZZER);
+    zote || crate::sly::gone(scene, source) || crate::mapper::gone(scene, source)
 }
 pub use npc_state::WALK_SPEED as NPC_WALK_SPEED;
 
+/// Where the Knight stands before a prompt outside the NPC tables answers (host/npc_dialogue.py `cook_approaches`): the object's
+/// x in 1/64 unit and its y, `Move To Offset` in 1/32, and the side (1 left, 2 right) or a counter (4, 8 facing right).
+struct Spot {
+    scene: u8,
+    y: u8,
+    x: u16,
+    offset: u8,
+    flags: u8,
+}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/approaches.rs"));
+/// The walk of such a prompt, and the pad bits of the last tick.
+static mut WALK: Option<npc_state::Approach> = None;
+static mut WALK_BITS: u16 = 0;
+/// Prompts answered by a walk, for routes.
+#[no_mangle]
+pub static mut HK_APPROACHES: u32 = 0;
+
+/// `Take Control`, `Check Proximity`: a fresh UP on a prompt whose object walks the Knight starts the walk, and the prompt's
+/// own module sees UP go down once he stands there. Returns the pad the modules read this tick. `counter` is whether the
+/// prompt up is a shop's.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+pub fn approach(scene: usize, player: &hk_sim::Player, eligible: bool, counter: bool, bits: u16) -> u16 {
+    let pressed = bits & !unsafe { WALK_BITS };
+    unsafe { WALK_BITS = bits };
+    if let Some(walk) = unsafe { &mut *(&raw mut WALK) } {
+        if eligible && !walk.finished(player.x) {
+            return 0;
+        }
+        unsafe { WALK = None };
+        return if eligible { npc_state::UP } else { 0 };
+    }
+    if !eligible || pressed & npc_state::UP == 0 || !(counter || module_prompting()) {
+        return bits;
+    }
+    let distance = |s: &Spot| {
+        ((i32::from(s.x) << 10) - player.x).abs().max(((i32::from(s.y) << 16) - player.y).abs())
+    };
+    let spot = APPROACHES
+        .iter()
+        .filter(|s| usize::from(s.scene) == scene && (s.flags & 4 != 0) == counter)
+        .min_by_key(|s| distance(s));
+    let Some(spot) = spot.filter(|s| distance(s) < 8 << 16) else {
+        return bits;
+    };
+    let x = i32::from(spot.x) << 10;
+    let walk = if counter {
+        npc_state::Approach::to_counter(player.x, player.facing, x, if spot.flags & 8 != 0 { 1 } else { -1 })
+    } else {
+        let side = [0, -1, 1, 0][usize::from(spot.flags & 3)];
+        npc_state::Approach::start(0, player.x, player.facing, x, i32::from(spot.offset) << 11, side)
+    };
+    if walk.is_none() {
+        return bits;
+    }
+    unsafe {
+        WALK = walk;
+        HK_APPROACHES += 1;
+    }
+    0
+}
+fn walking() -> Option<npc_state::Approach> {
+    unsafe { CONVO.approach.or(WALK) }
+}
 pub fn npc_motion() -> Option<(i32, i32)> {
-    unsafe { CONVO.approach.map(|walk| (walk.direction(), walk.facing())) }
+    walking().map(|walk| (walk.direction(), walk.facing())).or_else(crate::jiji::motion)
 }
 
 pub fn approach_pose() -> Option<(usize, u32)> {
-    let (turn, age) = unsafe { CONVO.approach? }.pose();
+    if let Some(age) = crate::jiji::walk_age() {
+        return crate::ability_art::ready(crate::ability_art::WALK).then_some((crate::ability_art::WALK, age));
+    }
+    let (turn, age) = walking()?.pose();
     let clip = if turn { crate::ability_art::TURN } else { crate::ability_art::WALK };
     crate::ability_art::ready(clip).then_some((clip, age))
 }
@@ -539,6 +679,7 @@ pub fn npc_tick(
     // The Hunter's conversation is resident (game/src/hunter.rs): the module space is full.
     crate::hunter::tick(
         scene,
+        body,
         in_range.is_some_and(crate::hunter::owns),
         eligible && unsafe { !STATE.open() && !CONVO.open() } && !crate::mapper::open() && !crate::sly::open()
             && !crate::salubra::open(),
@@ -546,6 +687,7 @@ pub fn npc_tick(
     );
     let in_range = in_range.filter(|&s| {
         !crate::mapper::owns(scene, s) && !crate::sly::owns(s) && !crate::salubra::owns(s) && !crate::hunter::owns(s)
+            && s != crate::jiji::JIJI_SOURCE
     });
     unsafe {
         let eligible = eligible
@@ -556,8 +698,9 @@ pub fn npc_tick(
             && !crate::hunter::open();
         let convo = &mut *(&raw mut CONVO);
         let in_range = if ZOTE.is_some_and(|z| z.touches(body)) { Some(ZOTE_SOURCE) } else { in_range };
+        let lines = npc_lines();
         let event = convo.step_at(
-            NPC_LINES,
+            lines,
             &mut *(&raw mut CURSORS),
             &mut World,
             scene,
@@ -567,8 +710,8 @@ pub fn npc_tick(
             body[0] + (body[2] - body[0]) / 2,
             facing,
             |id| {
-                let (origin, offset, side) = NPC_APPROACH[id];
-                let x = if NPC_LINES[id].source_id == ZOTE_SOURCE {
+                let (origin, offset, side) = lines[id].approach;
+                let x = if lines[id].source_id == ZOTE_SOURCE {
                     ZOTE.map_or(origin, |z| z.at[0])
                 } else {
                     origin
@@ -587,7 +730,7 @@ pub fn npc_tick(
             // `To Shop`: `DO SHOP OPEN` to the counter's `Shop Region` (game/src/shop.rs).
             crate::shop::request_shelf();
         }
-        HK_NPC_SOURCE = convo.active.map_or(0, |i| NPC_LINES[i].source_id);
+        HK_NPC_SOURCE = convo.active.and_then(|i| lines.get(i)).map_or(0, |n| n.source_id);
         HK_NPC_PAGE = convo.page as u32;
         HK_NPC_CONVERSATION = convo.active.map_or(0, |_| convo.entry as u32 + 1);
     }
@@ -649,7 +792,7 @@ pub(crate) const fn glyph_v(i: usize) -> usize {
     FONT_V0 + i / GLYPH_PER_ROW * GLYPH_ROW_PITCH
 }
 /// The Geo coin, a 12x12 cell of the font image's capitals rows, drawn 1:1 at (`x`, `y`).
-fn coin(x: i16, y: i16) {
+pub(crate) fn coin(x: i16, y: i16) {
     unsafe {
         assert!(USED < CAP);
         let p = &mut GLYPHS[USED];
@@ -929,8 +1072,8 @@ pub fn prepare(
             save_notice(save_ui);
         } else if let Some(id) = STATE.active {
             panel(POINTS[id].pages, STATE.page);
-        } else if let Some(id) = CONVO.active {
-            panel(NPC_LINES[id].conversations[CONVO.entry].pages, CONVO.page);
+        } else if let Some(npc) = CONVO.active.and_then(|id| npc_lines().get(id)) {
+            panel(npc.conversations[CONVO.entry].pages, CONVO.page);
         } else if crate::mapper::prepare(camera, geo) {
         } else if crate::modules::loaded(crate::modules::SHOP) && crate::sly::prepare(camera) {
         } else if crate::modules::loaded(crate::modules::SHOP) && crate::salubra::prepare(camera) {
@@ -938,16 +1081,17 @@ pub fn prepare(
         } else if crate::modules::loaded(crate::modules::TOLL) && crate::toll::prepare(camera, geo) {
         } else if crate::modules::loaded(crate::modules::TOLL) && crate::stag::prepare(camera) {
         } else if crate::modules::loaded(crate::modules::SHAMAN) && crate::shaman::prepare(camera) {
+        } else if crate::modules::loaded(crate::modules::JIJI) && crate::jiji::prepare(camera) {
         } else if closing() {
         } else if let Some(id) = STATE.prompt {
             prompt_marker(camera, POINTS[id].marker, POINTS[id].label);
-        } else if let Some(id) = CONVO.prompt {
-            let mut marker = NPC_LINES[id].marker;
-            if let Some(z) = ZOTE.filter(|_| NPC_LINES[id].source_id == ZOTE_SOURCE) {
+        } else if let Some(npc) = CONVO.prompt.and_then(|id| npc_lines().get(id)) {
+            let mut marker = npc.marker;
+            if let Some(z) = ZOTE.filter(|_| npc.source_id == ZOTE_SOURCE) {
                 marker[0] += z.at[0];
                 marker[1] += z.at[1];
             }
-            prompt_marker(camera, marker, NPC_LINES[id].label);
+            prompt_marker(camera, marker, npc.label);
         } else if let Some(p) = unsafe { BENCH_PROMPT } {
             // Bench Control's `In Range`: ShowPromptMarker `Rest` at the bench's own `Prompt Marker`.
             prompt_marker(camera, p, "Rest");
@@ -1039,6 +1183,7 @@ pub(crate) fn panel_up(save_ui: crate::save_ui::Ui) -> bool {
         || crate::sly::open()
         || crate::salubra::open()
         || crate::hunter::open()
+        || crate::jiji::open()
         || crate::toll::open()
         || crate::stag::open()
         || crate::shaman::open()
@@ -1221,8 +1366,14 @@ fn ornate_frame(rows: i16, under: Under, top: Option<i16>) -> i16 {
     const FADE_Y: i16 = 10;
     let dark = (96 * u16::from(opening) / 128) as u8;
     let (y0, y1) = (top - 6 - FADE_Y, bottom_y + bottom_h + 6 + FADE_Y);
-    let xs = [LEFT, LEFT + FADE_X, RIGHT - FADE_X, RIGHT];
-    let ys = [y0, y0 + FADE_Y, y1 - FADE_Y, y1];
+    soft_board([LEFT, LEFT + FADE_X, RIGHT - FADE_X, RIGHT], [y0, y0 + FADE_Y, y1 - FADE_Y, y1], dark);
+    unsafe { FADE = 128 };
+    first
+}
+/// A 3x3 grid of translucent quads that darkens what is behind it by `dark` inside and by nothing at its rim.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+pub(crate) fn soft_board(xs: [i16; 4], ys: [i16; 4], dark: u8) {
     let node = |i: usize, j: usize| if i % 3 == 0 || j % 3 == 0 { 0 } else { dark };
     for r in 0..3 {
         for c in 0..3 {
@@ -1236,11 +1387,11 @@ fn ornate_frame(rows: i16, under: Under, top: Option<i16>) -> i16 {
             }
         }
     }
-    unsafe {
-        BACKBOARD_COUNT = 9;
-        FADE = 128;
-    }
-    first
+    unsafe { BACKBOARD_COUNT = 9 };
+}
+/// The brightness everything the panel draws next is under, of 128 (`faded`).
+pub(crate) fn set_fade(level: u8) {
+    unsafe { FADE = level };
 }
 /// The ornate panel with one page of text: the page's lines centred, arrow or stop under them.
 fn ornate(lines: &[&str], more: bool) {
@@ -1362,7 +1513,7 @@ pub(crate) const CARD_LINE_Y: i16 = 106;
 fn row_glow(y: i16, height: i16) {
     glow(56, 264, y, height, ROW_GLOW);
 }
-fn glow(left: i16, right: i16, y: i16, height: i16, level: u8) {
+pub(crate) fn glow(left: i16, right: i16, y: i16, height: i16, level: u8) {
     let mid = (left + right) / 2;
     let (bright, dark) = ((level, level, level), (0, 0, 0));
     unsafe {
@@ -1447,18 +1598,23 @@ pub(crate) fn panel_text_gain(x: i16, y: i16, value: &str, gain: u8) {
 static mut PROMPT: ([i32; 2], &'static str, u32, u32) = ([0; 2], "", 0, 0);
 /// Vblanks a prompt takes to fade out (`FadeGroup` fadeOutTime 0.233).
 const PROMPT_OUT: u32 = 14;
+/// A prompt that `CONVO` does not answer is up.
+fn module_prompting() -> bool {
+    (unsafe { STATE.prompt.is_some() })
+        || crate::mapper::prompting()
+        || crate::sly::prompting()
+        || crate::salubra::prompting()
+        || crate::hunter::prompting()
+        || crate::jiji::prompting()
+        || crate::toll::prompting()
+        || crate::stag::prompting()
+}
 /// Whether this frame needs the prompt's art: one is up, or one has just gone.
 #[inline(never)]
 pub(crate) fn prompt_up() -> bool {
     unsafe {
-        STATE.prompt.is_some()
-            || CONVO.prompt.is_some()
-            || crate::mapper::prompting()
-            || crate::sly::prompting()
-            || crate::salubra::prompting()
-            || crate::hunter::prompting()
-            || crate::toll::prompting()
-            || crate::stag::prompting()
+        CONVO.prompt.is_some()
+            || module_prompting()
             || crate::pickups::prompt().is_some()
             || (*(&raw const BENCH_PROMPT)).is_some()
             || (!PROMPT.1.is_empty()

@@ -8,15 +8,16 @@
 //! `SHINY ITEM GET`. Once met, `CountJournalEntries` decides: notes at the total, COMPLETED; entries at the total,
 //! ALL ENTRIES; fewer than the first threshold, CONVO 1; the second, CONVO 2; else CONVO 3.
 //!
-//! The panel is the dialogue panel's: X pages on, O closes. The code and text are resident (the module space is
-//! full).
+//! The panel is the dialogue panel's: X pages on, O closes. The tick and the panel ride in the `npc_rooms` room module
+//! his room carries.
 //!
-//! Not reproduced: his roar the first time he appears (`Hunter Control` `Start Roar`, hunterRoared), his eyes
-//! opening (`Eyes Open`), the Spit's shake and sound, his voice, and `Completed`'s reward (hunterRewardOffered and
-//! the Hunter's Mark): the first part's entries cannot reach the total (146), so `Completed` speaks as All
-//! Entries would.
-use crate::journal::{counts, ENTRIES_TOTAL, HUNTER_CONVOS, HUNTER_LABEL, HUNTER_MARKER, HUNTER_SCENE, HUNTER_SOURCE, HUNTER_THRESHOLDS};
-use crate::player_data::{self as pd, HAS_JOURNAL, MET_HUNTER};
+//! His eyes open as the Knight enters the `Appear Region` (`Hunter Control`), and the first time he roars and holds the
+//! Knight for it (`Start Roar`, `End Effect`; hunterRoared). `Spit` shakes the eyes.
+//!
+//! Not reproduced: `Completed`'s reward (hunterRewardOffered and the Hunter's Mark): the first part's entries cannot
+//! reach the total (146), so `Completed` speaks as All Entries would.
+use crate::journal::{counts, ENTRIES_TOTAL, HUNTER_APPEAR, HUNTER_CONVOS, HUNTER_LABEL, HUNTER_MARKER, HUNTER_SCENE, HUNTER_SOURCE, HUNTER_THRESHOLDS};
+use crate::player_data::{self as pd, HAS_JOURNAL, HUNTER_ROARED, MET_HUNTER};
 
 const UP: u16 = 0x10;
 const DOWN: u16 = 0x40;
@@ -49,6 +50,7 @@ pub fn talkable(met: bool, has_journal: bool) -> bool {
 }
 
 pub struct Convo {
+    scene: usize,
     /// The conversation (`HUNTER_CONVOS` row) and the page up, or None.
     up: Option<(u8, u8)>,
     pub prompt: bool,
@@ -57,7 +59,7 @@ pub struct Convo {
 }
 impl Convo {
     pub const fn new() -> Self {
-        Self { up: None, prompt: false, previous: 0, release: false }
+        Self { scene: usize::MAX, up: None, prompt: false, previous: 0, release: false }
     }
     pub fn open(&self) -> bool {
         self.up.is_some()
@@ -117,6 +119,15 @@ impl Convo {
 mod live {
     use super::*;
     static mut CONVO: Convo = Convo::new();
+    /// Ticks since his eyes opened this visit, 0 before.
+    static mut SEEN: u16 = 0;
+    /// Ticks the roar still holds the Knight, and the Spit still shakes the eyes.
+    static mut ROAR: u8 = 0;
+    static mut SHAKE: u8 = 0;
+    /// `Start Roar` 2 s and `End Effect` 0.3 s; `Spit`'s iTweenShakePosition 0.6 s; `Eyes Open` 9 frames at 20 a second.
+    const ROAR_TICKS: u8 = 138;
+    const SHAKE_TICKS: u8 = 36;
+    const OPEN_TICKS: u16 = 27;
     /// Conversations opened, for routes.
     #[no_mangle]
     pub static mut HK_HUNTER_TALKS: u32 = 0;
@@ -127,10 +138,56 @@ mod live {
         unsafe { (*(&raw const CONVO)).prompt }
     }
     pub fn open() -> bool {
-        unsafe { (*(&raw const CONVO)).open() }
+        unsafe { ROAR != 0 || (*(&raw const CONVO)).open() }
     }
     pub fn consumes_actions() -> bool {
-        unsafe { (*(&raw const CONVO)).consumes_actions() }
+        unsafe { ROAR != 0 || (*(&raw const CONVO)).consumes_actions() }
+    }
+    pub fn enter_scene() {
+        unsafe { (SEEN, ROAR, SHAKE) = (0, 0, 0) };
+    }
+    /// Nothing shows in the dark until his eyes open.
+    pub fn hidden(source: u32) -> bool {
+        source == HUNTER_SOURCE && unsafe { (*(&raw const CONVO)).scene == HUNTER_SCENE && SEEN == 0 }
+    }
+    /// How far the Spit has his eyes off their place (Q16): 0.4 units, falling to nothing.
+    pub fn shake(source: u32) -> [i32; 2] {
+        let left = i32::from(unsafe { SHAKE });
+        if left == 0 || source != HUNTER_SOURCE {
+            return [0; 2];
+        }
+        let reach = 26214 * left / i32::from(SHAKE_TICKS);
+        [if left & 2 == 0 { reach } else { -reach }, if left & 4 == 0 { reach } else { -reach }]
+    }
+    /// `Hunter Control`, one tick. `body` is the hero body.
+    fn appear(scene: usize, body: [i32; 4]) {
+        use crate::{npc_pose as pose, scene_sfx as sfx};
+        unsafe {
+            ROAR = ROAR.saturating_sub(1);
+            SHAKE = SHAKE.saturating_sub(1);
+            if scene != HUNTER_SCENE {
+                return;
+            }
+            if SEEN == 0 {
+                let a = HUNTER_APPEAR;
+                if a[0] > body[2] || a[2] < body[0] || a[1] > body[3] || a[3] < body[1] {
+                    return;
+                }
+                pose::play_role(HUNTER_SOURCE, pose::ENTER);
+                if !pd::store().flag(HUNTER_ROARED) {
+                    pd::store().put(HUNTER_ROARED, true);
+                    ROAR = ROAR_TICKS;
+                    sfx::play(sfx::MAWLEK_SCREAM);
+                }
+            }
+            if ROAR > 18 && ROAR % 30 == 17 {
+                crate::camera::request(crate::camera::Shake::Small);
+            }
+            SEEN = SEEN.saturating_add(1);
+            if SEEN == OPEN_TICKS {
+                pose::play(HUNTER_SOURCE, 0, false);
+            }
+        }
     }
     pub fn cancel() {
         unsafe {
@@ -139,7 +196,7 @@ mod live {
         }
     }
     pub fn speaking() -> Option<u32> {
-        open().then_some(HUNTER_SOURCE)
+        unsafe { (*(&raw const CONVO)).open() }.then_some(HUNTER_SOURCE)
     }
     pub fn owns(source: u32) -> bool {
         source == HUNTER_SOURCE
@@ -148,10 +205,27 @@ mod live {
     pub fn spat() -> bool {
         pd::store().flag(MET_HUNTER) && unsafe { !(*(&raw const CONVO)).meeting() }
     }
-    /// One tick.
+    /// One tick. His room carries the `npc_rooms` module (host/code_modules.py), which holds the work; elsewhere only
+    /// the roar and the shake run down.
+    #[inline(always)]
+    pub fn tick(scene: usize, body: [i32; 4], in_range: bool, eligible: bool, bits: u16) {
+        if crate::modules::loaded(crate::modules::NPC_ROOMS) {
+            tick_here(scene, body, in_range, eligible, bits);
+        } else {
+            unsafe {
+                ROAR = ROAR.saturating_sub(1);
+                SHAKE = SHAKE.saturating_sub(1);
+            }
+        }
+    }
     #[inline(never)]
-    pub fn tick(scene: usize, in_range: bool, eligible: bool, bits: u16) {
+    #[cfg_attr(not(test), optimize(size))]
+    fn tick_here(scene: usize, body: [i32; 4], in_range: bool, eligible: bool, bits: u16) {
+        appear(scene, body);
+        let eligible = eligible && unsafe { ROAR == 0 };
         let convo = unsafe { &mut *(&raw mut CONVO) };
+        convo.scene = scene;
+        let meeting = convo.meeting();
         let store = pd::store();
         let mut met = store.flag(MET_HUNTER);
         let opened = convo.step(&mut met, store.flag(HAS_JOURNAL), counts(store), scene, in_range, eligible, bits);
@@ -160,13 +234,28 @@ mod live {
             HK_HUNTER_TALKS += u32::from(opened);
             HK_HUNTER_CONVO = convo.up.map_or(0, |(c, _)| u32::from(c) + 1);
         }
+        use crate::scene_sfx as sfx;
         if opened {
             crate::audio::ui_confirm();
+            let talk = convo.up.map_or(0, |(c, _)| usize::from(c));
+            const VOICES: [sfx::Sfx; 5] =
+                [sfx::HUNTER_TALK_01, sfx::HUNTER_TALK_03, sfx::HUNTER_TALK_04, sfx::HUNTER_TALK_01, sfx::HUNTER_TALK_02];
+            sfx::voice_one(VOICES[talk]);
+        }
+        if meeting && !convo.meeting() {
+            // `Spit`: the Journal comes out of the dark.
+            unsafe { SHAKE = SHAKE_TICKS };
+            sfx::play(sfx::MAWLEK_SPIT);
         }
     }
     /// Compose the panel or the prompt label. False when there is nothing of his to draw.
-    #[inline(never)]
+    #[inline(always)]
     pub fn prepare(camera: (i32, i32)) -> bool {
+        crate::modules::loaded(crate::modules::NPC_ROOMS) && prepare_here(camera)
+    }
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
+    fn prepare_here(camera: (i32, i32)) -> bool {
         let convo = unsafe { &*(&raw const CONVO) };
         if let Some((lines, more)) = convo.page() {
             crate::dialogue::panel_lines(lines, more);

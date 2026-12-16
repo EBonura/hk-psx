@@ -47,13 +47,12 @@ ADMITTED = ROOT / '.hkpsx/selected-regions.json'
 SHOP_TABLE = ROOT / 'data/shop.rs'
 CATALOG_REPORT = ROOT / '.hkpsx/shop-catalog.json'
 ITEM_CATALOG = ROOT / '.hkpsx/item-catalog.json'
-# The shop list reuses the charm panel's box, so it wraps against the same width
-# and the same cooked glyph advances the guest draws with.
-DESC_WIDTH = 264
-DESC_LINES = 6
-# A description that needs a seventh line at DESC_WIDTH (Iselda's Wayward Compass) wraps to the box's own inner width
-# instead: game/src/shop.rs draws the text from x 28 in a frame that runs to x 306.
-DESC_WIDE_WIDTH = 272
+# The description column of the shop window (game/src/shop.rs DESC_X, DESC_W): the source's `Item desc` is 51% of
+# the window's width, right of the list, and the window here is as wide as the screen allows, so the column is
+# 160 px of the panel font, nine lines at its own pitch between the item's name and the bottom border. Every
+# description of the three counters fits in nine at this width; one that does not is refused here, not cut.
+DESC_WIDTH = 160
+DESC_LINES = 9
 # `ShopItemStats::OnEnable` discounts while charm 10, Defender's Crest, is worn.
 DUNG_CHARM = 10
 
@@ -272,6 +271,25 @@ def shop_transaction(catalog, scene):
             'special_types': types}
 
 
+def item_sprite(source, obj, tree):
+    """The sprite on the stock prefab's `Item Sprite` child, as file:id."""
+    for c in tree['m_Component']:
+        transform = source.ref(obj.assets_file, c['component'])
+        if source.typename(transform) not in ('Transform', 'RectTransform'):
+            continue
+        for child in source.read(transform)['m_Children']:
+            owner = source.ref(transform.assets_file, child)
+            go = source.ref(owner.assets_file, source.read(owner)['m_GameObject'])
+            part = source.read(go)
+            if part['m_Name'] != 'Item Sprite':
+                continue
+            for p in part['m_Component']:
+                renderer = source.ref(go.assets_file, p['component'])
+                if source.typename(renderer) == 'SpriteRenderer':
+                    return source.sid(source.ref(renderer.assets_file, source.read(renderer)['m_Sprite']))
+    raise LookupError(f'{tree["m_Name"]} shows no Item Sprite')
+
+
 def shop_stock(catalog, scene, prices, special_types):
     """The stock lists of the one populated ShopMenuStock in a shop scene."""
     stocks = [(pid, tree) for pid, (kind, tree) in scene.objects.items()
@@ -286,6 +304,7 @@ def shop_stock(catalog, scene, prices, special_types):
             obj = catalog.source.ref(scene.file, ref)
             tree = catalog.source.read(obj)
             stats = None
+            sprite = item_sprite(catalog.source, obj, tree)
             for c in tree['m_Component']:
                 component = catalog.source.ref(obj.assets_file, c['component'])
                 if catalog.source.typename(component) == 'ShopItemStats':
@@ -300,6 +319,7 @@ def shop_stock(catalog, scene, prices, special_types):
                 raise ValueError(f'special type {stats["specialType"]} has no branch')
             items.append({
                 'object': tree['m_Name'],
+                'sprite': sprite,
                 'cost': prices[price_key],
                 'price_key': price_key,
                 'serialized_cost': stats['cost'],
@@ -923,12 +943,10 @@ def shop_rows(report, ui, advances):
                     raise ValueError(f'{name} has an undrawable title {title!r}')
                 pages = wrap_page(ui[item['description_key']], advances, DESC_WIDTH, DESC_LINES)
                 if len(pages) != 1:
-                    pages = wrap_page(ui[item['description_key']], advances, DESC_WIDE_WIDTH, DESC_LINES)
-                if len(pages) != 1:
                     raise ValueError(f'{name} needs {len(pages)} description panels')
                 local[name] = len(cooked)
                 cooked.append({
-                    'shop': shop_key, 'object': item['object'], 'name': title, 'lines': pages[0],
+                    'shop': shop_key, 'object': item['object'], 'sprite': item['sprite'], 'name': title, 'lines': pages[0],
                     'cost': item['cost'], 'discounted': _discounted(item['cost']),
                     'sets': sets, 'requires': requires, 'removed_by': removed_by,
                     'delivery': delivery, 'charms_required': item['charms_required'],

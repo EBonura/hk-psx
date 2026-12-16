@@ -355,7 +355,8 @@ pub fn cook_poem(body_bytes: &[u8]) -> Result<PoemFont> {
 
 /// The area and boss cards' main lines, which the card strip carries the glyphs of
 /// (host/title_cards.py asserts every cooked main line is drawable from them).
-pub const CARD_MAINS: [&str; 6] = ["Crossroads", "Dirtmouth", "Greenpath", "King's Pass", "Lake of Unn", "Mound"];
+pub const CARD_MAINS: [&str; 7] =
+    ["Black Egg", "Crossroads", "Dirtmouth", "Greenpath", "King's Pass", "Lake of Unn", "Mound"];
 /// Every line of a boss card (`Titles` sheet: `_SUPER`, `_MAIN`, `_SUB`). They are drawn in small
 /// capitals, as the original's boss title is: a capital of the source text is a full capital, a
 /// lowercase letter is the same capital at the small size.
@@ -407,39 +408,42 @@ pub struct Cards {
     pub used: usize,
 }
 
-struct Free {
-    x: usize,
-    y: usize,
-    w: usize,
-    h: usize,
-}
-/// Guillotine packer over the five 256 x 12 pages: the best fit by leftover area, split into the
-/// part right of the piece and the part under it. A piece never crosses a page.
+/// Skyline packer over the five 256 x 12 pages: each piece, tallest first, goes where it rests lowest
+/// on what is already placed, then where it leaves the fewest texels unused under it. A piece never
+/// crosses a page. (The guillotine packer it replaces refused the strip at 80 % full once
+/// Room_temple's "Black Egg" joined the area titles.)
 fn pack(sizes: &[(usize, usize)]) -> Result<Vec<(usize, usize)>> {
-    let mut free: Vec<Free> =
-        (0..CARD_PAGES).map(|p| Free { x: p * CARD_PAGE_W, y: 0, w: CARD_PAGE_W, h: CARD_ROWS }).collect();
+    let mut sky = vec![[0usize; CARD_PAGE_W]; CARD_PAGES];
     let mut order: Vec<usize> = (0..sizes.len()).collect();
     order.sort_by_key(|&i| std::cmp::Reverse((sizes[i].1, sizes[i].0)));
     let mut at = vec![(0, 0); sizes.len()];
     for i in order {
         let (w, h) = sizes[i];
-        let best = free
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| f.w >= w && f.h >= h)
-            .min_by_key(|(_, f)| (f.w * f.h - w * h, f.x))
-            .map(|(k, _)| k);
-        let Some(k) = best else {
-            return err(format!("the card strip is full: a {w}x{h} piece has no room"));
+        let mut best: Option<(usize, usize, usize, usize)> = None;
+        for (page, line) in sky.iter().enumerate() {
+            for x in 0..=CARD_PAGE_W.saturating_sub(w) {
+                let cols = &line[x..x + w];
+                let y = *cols.iter().max().unwrap_or(&0);
+                if y + h > CARD_ROWS {
+                    continue;
+                }
+                let waste: usize = cols.iter().map(|&c| y - c).sum();
+                if best.is_none_or(|b| (y, waste) < (b.0, b.1)) {
+                    best = Some((y, waste, page, x));
+                }
+            }
+        }
+        let Some((y, _, page, x)) = best else {
+            let need: usize = sizes.iter().map(|&(w, h)| w * h).sum();
+            return err(format!(
+                "the card strip is full: a {w}x{h} piece has no room ({need} of {} texels asked)",
+                CARD_PAGES * CARD_PAGE_W * CARD_ROWS
+            ));
         };
-        let f = free.swap_remove(k);
-        at[i] = (f.x, f.y);
-        if f.w > w {
-            free.push(Free { x: f.x + w, y: f.y, w: f.w - w, h: f.h });
+        for c in &mut sky[page][x..x + w] {
+            *c = y + h;
         }
-        if f.h > h {
-            free.push(Free { x: f.x, y: f.y + h, w, h: f.h - h });
-        }
+        at[i] = (page * CARD_PAGE_W + x, y);
     }
     Ok(at)
 }
@@ -501,21 +505,27 @@ pub fn cook_cards(body_bytes: &[u8], caps_bytes: &[u8]) -> Result<Cards> {
     if rasters.windows(2).any(|w| w[0].ch >= w[1].ch) {
         return err("the card glyphs are not sorted by key: the guest binary searches them");
     }
-    // Bands: equal heights, as few as the 12 row limit allows.
+    // Bands: as few as the 12 row limit allows, each full height but the last, so the short ones left
+    // over stack in what the full ones leave; each trimmed to its own ink columns.
     struct Piece {
         glyph: usize,
         top: usize,
         h: usize,
+        left: usize,
         w: usize,
     }
     let mut pieces = Vec::new();
     for (g, r) in rasters.iter().enumerate() {
         let height = r.rows.len();
-        let count = height.div_ceil(CARD_ROWS);
         let mut y = 0;
-        for k in 0..count {
-            let h = (height - y).div_ceil(count - k);
-            pieces.push(Piece { glyph: g, top: y, h, w: r.rows[0].len() });
+        while y < height {
+            let h = CARD_ROWS.min(height - y);
+            let band = &r.rows[y..y + h];
+            let ink = |x: usize| band.iter().any(|row| row[x] != 0);
+            let cols: Vec<usize> = (0..r.rows[0].len()).filter(|&x| ink(x)).collect();
+            if let (Some(&left), Some(&right)) = (cols.first(), cols.last()) {
+                pieces.push(Piece { glyph: g, top: y, h, left, w: right + 1 - left });
+            }
             y += h;
         }
     }
@@ -531,7 +541,7 @@ pub fn cook_cards(body_bytes: &[u8], caps_bytes: &[u8]) -> Result<Cards> {
         let r = &rasters[p.glyph];
         for row in 0..p.h {
             for col in 0..p.w {
-                image[(y + row) * width + x + col] = r.rows[p.top + row][col];
+                image[(y + row) * width + x + col] = r.rows[p.top + row][p.left + col];
             }
         }
         used += p.w * p.h;
@@ -540,7 +550,7 @@ pub fn cook_cards(body_bytes: &[u8], caps_bytes: &[u8]) -> Result<Cards> {
             v: y as u8,
             w: p.w as u8,
             h: p.h as u8,
-            dx: i8::try_from(r.dx).map_err(|_| "card glyph offset")?,
+            dx: i8::try_from(r.dx + p.left as i32).map_err(|_| "card glyph offset")?,
             dy: u8::try_from(r.top + p.top).map_err(|_| "card glyph row")?,
         });
     }
@@ -656,6 +666,29 @@ mod tests {
         // The image has to fit the 64 x 256 halfword page the unused CLUT banks sit on.
         assert!(IMAGE_ROWS <= 104);
         assert!(GLYPH_U0 + PER_ROW * CELL_W <= 256);
+    }
+
+    #[test]
+    fn the_card_packer_stacks_short_pieces_without_overlap_or_crossing_a_page() {
+        // Full bands with 5 row leftovers, and 6 row capitals: what the guillotine packer refused.
+        let mut sizes = vec![(30, 12); 20];
+        sizes.extend([(30, 5); 20]);
+        sizes.extend([(14, 7); 20]);
+        sizes.extend([(14, 6); 20]);
+        let at = pack(&sizes).unwrap();
+        let mut seen = vec![false; CARD_PAGES * CARD_PAGE_W * CARD_ROWS];
+        for (&(w, h), &(x, y)) in sizes.iter().zip(&at) {
+            assert_eq!(x / CARD_PAGE_W, (x + w - 1) / CARD_PAGE_W, "a piece crosses a page");
+            assert!(y + h <= CARD_ROWS);
+            for row in y..y + h {
+                for col in x..x + w {
+                    let i = row * CARD_PAGES * CARD_PAGE_W + col;
+                    assert!(!seen[i], "pieces overlap at {col},{row}");
+                    seen[i] = true;
+                }
+            }
+        }
+        assert!(pack(&[(CARD_PAGE_W, CARD_ROWS); CARD_PAGES + 1]).is_err());
     }
 
     #[test]

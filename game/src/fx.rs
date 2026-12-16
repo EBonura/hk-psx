@@ -42,6 +42,13 @@ pub const OPENING_FLOCK: usize = 0xD050;
 pub const GP1_GRASS: usize = 0xD051;
 pub const CROSSING_GRASS: usize = 0xD052;
 pub const CROSSING_DUST: usize = 0xD053;
+/// The Jiji Door and Jiji (jiji.rs), cooked in place: raised at no offset.
+pub const JIJI_DOOR_ANTIC: usize = 0xD054;
+pub const JIJI_DOOR_SLAM: usize = 0xD055;
+pub const JIJI_LAND: usize = 0xD056;
+pub const JIJI_FLOOR: usize = 0xD057;
+pub const JIJI_TRAIL: usize = 0xD058;
+pub const JIJI_WAVE: usize = 0xD059;
 /// `Block Hit v2`, the spark of a TinkEffect (frame.rs `tink_answer`) and of a blow an enemy refuses, cooked in the scenes that hold a
 /// either where their effect art has room: `TINK | turn`, turned 0, 90, 180 or 270 degrees
 /// (turn 0 to 3: a right, up, left or down slash), raised where the spark stands.

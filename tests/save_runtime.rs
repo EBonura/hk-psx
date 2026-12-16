@@ -304,13 +304,16 @@ fn fix(bytes: &mut Vec<u8>) {
 
 /// `SCRIPT_FIELD_NAMES` and `SCRIPT_FIELD_FNV` out of the cooked bank, which is
 /// generated (data/ is not committed), so it is read rather than repeated.
-fn cooked_bank() -> (Vec<String>, u32) {
+fn cooked_bank() -> (Vec<String>, Vec<u32>) {
     let root = std::path::Path::new(file!()).parent().unwrap().parent().unwrap().to_path_buf();
     let text = std::fs::read_to_string(root.join("data/scripts.rs"))
         .expect("data/scripts.rs: cook the scripts before running this harness");
-    let fnv = text.split("SCRIPT_FIELD_FNV:u32=").nth(1).unwrap().split(';').next().unwrap().parse().unwrap();
+    let prefix: Vec<u32> = text.split("SCRIPT_FIELD_PREFIX_FNV:").nth(1).unwrap().split("=[").nth(1).unwrap()
+        .split(']').next().unwrap().split(',').map(|n| n.parse().unwrap()).collect();
+    let fnv: u32 = text.split("SCRIPT_FIELD_FNV:u32=").nth(1).unwrap().split(';').next().unwrap().parse().unwrap();
+    assert_eq!(prefix.last(), Some(&fnv), "the whole list is the last prefix");
     let names = text.split("SCRIPT_FIELD_NAMES:&[&str]=&[").nth(1).unwrap().split(']').next().unwrap();
-    (names.split(',').map(|n| n.trim_matches('"').to_string()).collect(), fnv)
+    (names.split(',').map(|n| n.trim_matches('"').to_string()).collect(), prefix)
 }
 fn shop_flag_names() -> Vec<String> {
     let root = std::path::Path::new(file!()).parent().unwrap().parent().unwrap().to_path_buf();
@@ -329,17 +332,18 @@ fn area_ids() -> Vec<u8> {
         .split("=[").nth(1).unwrap().split(']').next().unwrap();
     ids.split(',').map(|n| n.parse().unwrap()).collect()
 }
-struct Bank { fields: Vec<usize>, names: Vec<String>, fnv: u32, area_ids: Vec<u8> }
+struct Bank { fields: Vec<usize>, names: Vec<String>, fnv: u32, prefix: Vec<u32>, area_ids: Vec<u8> }
 fn bank() -> Bank {
-    let (names, fnv) = cooked_bank();
+    let (names, prefix) = cooked_bank();
+    let fnv = *prefix.last().unwrap();
     let fields = names.iter().map(|n| player_data::find(n)).collect::<Vec<_>>();
     assert!(fields.iter().all(|&f| f < COUNT), "a cooked script field has no player_data row: {names:?}");
-    Bank { fields, names, fnv, area_ids: area_ids() }
+    Bank { fields, names, fnv, prefix, area_ids: area_ids() }
 }
 fn build(bank: &Bank) -> Build<'_> {
     Build {
         script_fields: &bank.fields,
-        script_fnv: bank.fnv,
+        script_prefix_fnv: &bank.prefix,
         false_knight_scene: Some(FALSE_KNIGHT_SCENE),
         starting_masks: STARTING_MASKS,
         soul_per_vessel: SOUL_PER_VESSEL,
@@ -701,8 +705,13 @@ struct Booted {
 }
 fn old_boot(bytes: &[u8], bank: &Bank) -> Option<Booted> {
     let (s, items) = old::Save::decode(bytes)?;
-    let taken = s.script_field_fnv == bank.fnv;
+    // The HKS5 guest that wrote the record ran the bank's first `named` fields (the bank only grows at its end).
+    let named = bank.prefix.iter().position(|&f| f == s.script_field_fnv).map_or(0, |n| n + 1);
+    let taken = named != 0;
     let mut reserve = if taken { s.script_fields } else { [0; SCRIPT_FIELD_SLOTS] };
+    for slot in &mut reserve[named.min(bank.fields.len())..bank.fields.len()] {
+        *slot = 0;
+    }
     let mut player = s.player_bools;
     let mut store = persist::Store::new();
     for item in old::Save::items(items) {

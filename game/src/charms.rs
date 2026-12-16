@@ -791,13 +791,15 @@ mod presentation {
         let (u, v) = crate::render::animation_uv(key);
         let u = u + (k % ICONS_PER_SHEET_ROW) as u8 * ICON_PX as u8;
         let v = v + (k / ICONS_PER_SHEET_ROW) as u8 * ICON_PX as u8;
+        let clut = Clut::new(ICON_CLUT_RECT.0, ICON_CLUT_RECT.1 + ICON_PALETTE[index] as u16);
+        icon_quad(key, (u, v), clut, (x, y), size, gain);
+    }
+    /// A 16 texel icon at (`u`, `v`) of the page animation key `key` sits in, drawn `size` square under the text.
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
+    pub(crate) fn icon_quad(key: u16, (u, v): (u8, u8), clut: Clut, (x, y): (i16, i16), size: i16, gain: u8) {
         let right = (u16::from(u) + ICON_PX - 1) as u8;
         let bottom = (u16::from(v) + ICON_PX - 1) as u8;
-        let clut = Clut::new(
-            ICON_CLUT_RECT.0,
-            ICON_CLUT_RECT.1 + ICON_PALETTE[index] as u16,
-        )
-        .uv_word();
         let (x1, y1) = (x + size, y + size);
         unsafe {
             assert!(ICON_COUNT < MAX_ICONS);
@@ -805,7 +807,7 @@ mod presentation {
                 [(x, y), (x1, y), (x, y1), (x1, y1)],
                 [(u, v), (right, v), (u, bottom), (right, bottom)],
                 TextureMaterial::blended(
-                    clut,
+                    clut.uv_word(),
                     crate::render::animation_tpage_word(key),
                     (gain, gain, gain),
                     BlendMode::Average,
@@ -971,6 +973,8 @@ mod presentation {
     const ORB_X: i16 = 100;
     const ORB_Y: i16 = 52;
 }
+#[cfg(not(test))]
+pub(crate) use presentation::icon_quad;
 #[cfg(not(test))]
 pub use presentation::{append_icons, append_needed, panel, texels, upload, KEYS, KEY_BASE};
 
