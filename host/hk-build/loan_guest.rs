@@ -160,6 +160,28 @@ mod tests {
         assert!(runtime_matches(&exe, 0x800107f5, &[3; 11]).is_err());
     }
 
+    /// The exercise of 16 December on the relink ELF's own table: King's Pass (row 0) and Tutorial_01 (row 1)
+    /// as planned, then the Shade moved a sector into the room's code, and single descriptor bytes changed.
+    #[test]
+    fn a_runtime_table_one_byte_off_the_plan_is_refused() {
+        let plan: [u8; 22] = [36, 33, 33, 64, 128, 36, 134, 29, 47, 29, 12, 36, 33, 33, 64, 76, 36, 82, 88, 47, 33, 28];
+        let mut exe = vec![0; 2048 + 4096];
+        exe[..8].copy_from_slice(b"PS-X EXE");
+        exe[24..28].copy_from_slice(&0x80010000u32.to_le_bytes());
+        exe[28..32].copy_from_slice(&4096u32.to_le_bytes());
+        exe[2048 + 0x271..2048 + 0x271 + plan.len()].copy_from_slice(&plan);
+        assert!(runtime_matches(&exe, 0x80010271, &plan).is_ok());
+        // Tutorial_01's Shade slot 36 to 30, into the sectors its own code holds.
+        let mut moved = plan;
+        moved[11] = 30;
+        assert!(runtime_matches(&exe, 0x80010271, &moved).is_err());
+        for at in 0..plan.len() {
+            let mut bad = exe.clone();
+            bad[2048 + 0x271 + at] ^= 1;
+            assert!(runtime_matches(&bad, 0x80010271, &plan).is_err(), "byte {at}");
+        }
+    }
+
     #[test]
     fn the_link_and_the_transport_agree_on_the_code_modules() {
         let names = ["a", "b", "c", "art"];
