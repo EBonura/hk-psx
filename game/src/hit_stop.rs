@@ -12,6 +12,8 @@
 const TICKS: [u8; 6] = [24, 4, 0, 18, 18, 18];
 /// `EnemyDeathEffects`' kill stop.
 pub const KILL: i32 = 1;
+/// `nail_clash_tink`'s stop when the nail meets a blade.
+pub const PARRY: i32 = 3;
 
 static mut LEFT: u8 = 0;
 /// Stops asked for and ticks the world stood still, for the walks' checks.

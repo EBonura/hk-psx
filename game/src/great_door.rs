@@ -420,8 +420,22 @@ fn binding(region: usize) -> Option<&'static Binding> {
         .ok()
         .map(|i| &REGIONS[i].1)
 }
+/// The door's exclusions and its draw are the `great_door` room module (host/code_modules.py), carried
+/// by Tutorial_01, the one scene with door views; the door's state (`World`: hits, opened, the entry
+/// walk) stays resident, as it outlives the scene and rides the save.
+#[inline(always)]
+fn here() -> bool {
+    crate::modules::loaded(crate::modules::GREAT_DOOR)
+}
+#[inline(always)]
 pub fn apply(world: &World, state: &mut crate::world::State, region: usize) {
-    if world.opened() {
+    if world.opened() && here() {
+        apply_here(state, region)
+    }
+}
+#[inline(never)]
+fn apply_here(state: &mut crate::world::State, region: usize) {
+    {
         if let Some(binding) = binding(region) {
             state.append_script_edges(binding.edges);
         }
@@ -429,7 +443,16 @@ pub fn apply(world: &World, state: &mut crate::world::State, region: usize) {
 }
 /// One door pose, drawn as the rectangle of animation slots it was cooked into,
 /// each tile covering its own share of the pose's world box.
+#[inline(always)]
 pub fn draw(room: &Room, frame: usize, camera: (i32, i32), dx: i32) -> u32 {
+    if here() {
+        draw_here(room, frame, camera, dx)
+    } else {
+        0
+    }
+}
+#[inline(never)]
+fn draw_here(room: &Room, frame: usize, camera: (i32, i32), dx: i32) -> u32 {
     let (_, cols, rows) = room.frame_grid(frame);
     for tile in 0..cols * rows {
         let (texture, b) = room.frame_tile(frame, tile);

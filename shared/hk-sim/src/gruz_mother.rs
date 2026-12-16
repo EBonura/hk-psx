@@ -212,7 +212,7 @@ pub enum Action {
     /// CameraShake `RumblingMed` (corpse `Steam`) or `RumblingSmall` (`Gurg 3`).
     Rumble(bool),
     /// A wall or slam impact: the dust, the slam effect and the rocks.
-    Impact,
+    Impact(Side),
     /// The death: the corpse replaces the body, and its `Init` sets the
     /// arena's `Activated`.
     Died,
@@ -603,7 +603,7 @@ impl GruzMother {
                 self.enter(Phase::SlamHit);
                 self.velocity = [0; 2];
                 out.push(Action::Sound(Sound::WallHit));
-                out.push(Action::Impact);
+                out.push(Action::Impact(side));
                 out.push(Action::Shake(Shake::Average));
                 let clip = if side == Side::Down {
                     Clip::SlamDown
@@ -717,7 +717,7 @@ impl GruzMother {
                     self.enter(Phase::ChargeRecover);
                     out.push(Action::Loop(Loop::Off));
                     out.push(Action::Sound(Sound::WallHit));
-                    out.push(Action::Impact);
+                    out.push(Action::Impact(side));
                     out.push(Action::Shake(Shake::Average));
                     self.play(Clip::ChargeRecover, &mut out);
                 }

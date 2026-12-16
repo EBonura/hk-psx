@@ -149,6 +149,13 @@ fn tick_followers(actor: &Actor, k: &mut King, count: usize, edge: &impl Fn(usiz
     } else if core::mem::take(&mut k.buzzing) {
         crate::scene_sfx::loop_stop(crate::scene_sfx::BIG_BUZZER_FLYING_LOOP);
     }
+    // `Intro Roar` and `Roar Left`/`Right`: the wave and the blood leave his mouth.
+    if matches!(k.controller.phase(), Phase::IntroRoar | Phase::SummonRoar) {
+        use crate::hit_fx::Gush;
+        let facing = k.controller.facing();
+        let mouth = [actor.x + facing * 97_649, actor.y - 105_513];
+        crate::hit_fx::roar(mouth, Some(if facing > 0 { Gush::KingRight } else { Gush::KingLeft }));
+    }
     if k.rumble && k.controller.timer() % 30 == 1 {
         crate::camera::request(crate::camera::Shake::Small);
     }

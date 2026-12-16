@@ -72,17 +72,18 @@ impl Inputs {
         capacity: usize,
     ) -> Result<()> {
         let rooms = plan.len();
-        if rooms != 87
-            || self.sizes.len() != 53
-            || capacity != 45240
-            || list(&config["chunks"])?.len() != 123
-        {
+        // The module and room counts come from the transport (host/code_modules.py numbers code modules first, then
+        // room art, then the nine carried packs); the generated model's arrays are sized from them.
+        let count = self.sizes.len();
+        let code_count = number(&config["code_count"])?;
+        let packs = super::pack_start(config, code_count)?;
+        if rooms != 87 || count > 64 || capacity != 45240 {
             return Err("unsupported warm model layout".into());
         }
         let mut code = vec![Vec::new(); rooms];
         let mut art = code.clone();
-        let mut indices = [255usize; 53];
-        let mut reserve = [0; 53];
+        let mut indices = vec![255usize; count];
+        let mut reserve = vec![0; count];
         for (index, chunk) in list(&config["chunks"])?.iter().enumerate() {
             let ids = list(&chunk["modules"])?
                 .iter()
@@ -95,7 +96,7 @@ impl Inputs {
                     row.sort_by_key(|&m| std::cmp::Reverse(self.sizes[m]));
                 }
                 Some("art") => art[number(&chunk["scene_index"])?] = ids,
-                Some("data") if ids[0] >= 44 => indices[ids[0]] = index,
+                Some("data") if ids[0] >= packs => indices[ids[0]] = index,
                 _ => {}
             }
         }
@@ -128,9 +129,9 @@ impl Inputs {
             .split_once("static mut OPEN_SCENE:")
             .ok_or("missing guest loan functions")?;
         println!("#![allow(unused)]");
-        println!("const MODULE_COUNT:usize=53;const ART_SHADE:usize=44;const CODE_MODULES:usize=37;const ROOM_COUNT:usize=87;");
+        println!("const MODULE_COUNT:usize={count};const ART_SHADE:usize={packs};const CODE_MODULES:usize={code_count};const ROOM_COUNT:usize=87;");
         println!("const POOL_BYTES:usize=54*2048;fn pool()->usize{{0x801d6f00}}");
-        println!("const MODULE_CHUNK:[usize;53]={indices:?};const SIZES:[u32;53]={:?};const RES:[u32;53]={reserve:?};",self.sizes);
+        println!("const MODULE_CHUNK:[usize;{count}]={indices:?};const SIZES:[u32;{count}]={:?};const RES:[u32;{count}]={reserve:?};",self.sizes);
         println!("const BASE:[usize;2]={addresses:?};const END:[[usize;2];87]={:?};const CHUNKS:&[(usize,usize,usize)]=&{:?};",self.ends,self.chunks);
         println!(
             "const ART:[u32;87]={:?};const HK_ROOM_LOANS:[[u8;11];87]={plan:?};",

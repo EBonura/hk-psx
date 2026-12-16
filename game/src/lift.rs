@@ -34,6 +34,12 @@ pub static mut HK_LIFT_RIDES: u32 = 0;
 static mut LIVE: [Option<(u8, Lift)>; MAX] = [None; MAX];
 static mut CARRIED: bool = false;
 
+/// The lifts' code is the `lift` room module (host/code_modules.py), carried by the scenes that place one. The state
+/// above stays resident; elsewhere there is no lift, so the guards below do nothing but forget the last scene's.
+#[inline(always)]
+fn here() -> bool {
+    crate::modules::loaded(crate::modules::LIFT)
+}
 fn live() -> &'static mut [Option<(u8, Lift)>; MAX] {
     unsafe { &mut *(&raw mut LIVE) }
 }
@@ -56,7 +62,16 @@ fn publish() {
     }
 }
 /// A scene has loaded with the Knight at `hero_y`: its lifts take their floors.
+#[inline(always)]
 pub fn enter_scene(scene: usize, hero_y: i32) {
+    if here() {
+        enter_scene_here(scene, hero_y)
+    } else {
+        *live() = [None; MAX];
+    }
+}
+#[inline(never)]
+fn enter_scene_here(scene: usize, hero_y: i32) {
     let mut n = 0;
     *live() = [None; MAX];
     for (i, (spec, _)) in LIFTS.iter().enumerate() {
@@ -71,7 +86,14 @@ pub fn enter_scene(scene: usize, hero_y: i32) {
     publish();
 }
 /// One tick, before the Knight's step: each lift's FSM against his body (`p`'s box about him), and the carry.
+#[inline(always)]
 pub fn step(player: &mut hk_sim::Player, p: hk_sim::Params) {
+    if here() {
+        step_here(player, p)
+    }
+}
+#[inline(never)]
+fn step_here(player: &mut hk_sim::Player, p: hk_sim::Params) {
     let body = [player.x - p.half_width, player.y + p.bottom, player.x + p.half_width, player.y + p.top];
     for slot in live().iter_mut() {
         let Some((index, lift)) = slot else {
@@ -102,7 +124,16 @@ pub fn step(player: &mut hk_sim::Player, p: hk_sim::Params) {
     publish();
 }
 /// The moving boxes as terrain edges, for the Knight's solver; returns how many.
+#[inline(always)]
 pub fn edges(out: &mut [[i32; 4]; EDGES]) -> usize {
+    if here() {
+        edges_here(out)
+    } else {
+        0
+    }
+}
+#[inline(never)]
+fn edges_here(out: &mut [[i32; 4]; EDGES]) -> usize {
     let mut n = 0;
     for (index, lift) in live().iter().flatten() {
         out[n..n + EDGES_PER_LIFT].copy_from_slice(&lift.edges(&LIFTS[*index as usize].0));
@@ -119,7 +150,14 @@ fn y_of(index: u8) -> Option<i32> {
     live().iter().flatten().find(|(i, _)| *i == index).map(|(_, lift)| lift.y)
 }
 /// Drop the cooked collider edges of this view's lifts from its terrain: the moving box stands for them.
+#[inline(always)]
 pub fn apply(state: &mut crate::world::State, region: usize) {
+    if here() {
+        apply_here(state, region)
+    }
+}
+#[inline(never)]
+fn apply_here(state: &mut crate::world::State, region: usize) {
     for &(_, index, _, edges) in rows(region) {
         if y_of(index).is_some() {
             state.append_script_edges(edges);
@@ -127,7 +165,14 @@ pub fn apply(state: &mut crate::world::State, region: usize) {
     }
 }
 /// Hide the cooked draws of the drawn view's lifts, after its visibility reset.
+#[inline(always)]
 pub fn hide(view: usize) {
+    if here() {
+        hide_here(view)
+    }
+}
+#[inline(never)]
+fn hide_here(view: usize) {
     for &(_, index, draws, _) in rows(view) {
         if y_of(index).is_some() {
             for &draw in draws {
@@ -137,7 +182,16 @@ pub fn hide(view: usize) {
     }
 }
 /// Draw them again at each lift's height, in the scenery pass their draws belong to.
+#[inline(always)]
 pub fn draw(view: usize, camera: (i32, i32), front: bool) -> u32 {
+    if here() {
+        draw_here(view, camera, front)
+    } else {
+        0
+    }
+}
+#[inline(never)]
+fn draw_here(view: usize, camera: (i32, i32), front: bool) -> u32 {
     let mut n = 0;
     for &(_, index, draws, _) in rows(view) {
         let Some(y) = y_of(index) else {

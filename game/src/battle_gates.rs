@@ -370,7 +370,23 @@ pub fn reset() {
 /// (its cooked draws): they differ while a camera lock or the follow lag keeps
 /// the camera in a neighbour, and a draw index is only meaningful in its own
 /// view's draw list.
+///
+/// The exclusions and the gate art are the `battle_gates` room module, carried by every room with
+/// a gate or the False Knight's floor; the gate state above (which stand, the poses, the floor)
+/// stays resident, so a room left, re-entered, a death or a reload finds it where the save left it.
+#[inline(always)]
 pub fn apply(state: &mut crate::world::State, region: usize, view: usize) {
+    if here() {
+        apply_here(state, region, view)
+    }
+}
+/// Whether the room's gate code is resident.
+#[inline(always)]
+pub fn here() -> bool {
+    crate::modules::loaded(crate::modules::BATTLE_GATES)
+}
+#[inline(never)]
+fn apply_here(state: &mut crate::world::State, region: usize, view: usize) {
     // The arena floor first: its draws are per-frame state, re-applied after
     // every visibility reset like the Geo rocks' and the cocoon's.
     let floor = unsafe { FLOOR };

@@ -311,15 +311,6 @@ mod fk_art {
         )
     }
 }
-/// Particle bursts are drawn by the guest; the simulation only names them.
-mod fx {
-    pub const GP1_GRASS: usize = 0xD051;
-    pub fn raise(_scene: usize, _owner: usize, _at: [i32; 2]) {}
-}
-/// The cooked Hornet crossing path (data/scene_triggers.rs); no fixture scene has one.
-mod scene_triggers {
-    pub static CROSSING_PATH: [[i16; 2]; 0] = [];
-}
 mod world {
     #[derive(Clone, Copy)]
     pub struct Region {
@@ -610,7 +601,66 @@ mod audio {
 }
 /// An infected enemy's hit effects (game/src/hit_fx.rs): drawn only.
 mod hit_fx {
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum Death {
+        Infected,
+        Small,
+        Large,
+    }
+    pub fn blow(_cardinal: u8) {}
     pub fn infected(_at: [i32; 2], _direction: i32) {}
+    pub fn died(_at: [i32; 2], _death: Death) {}
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum Gush {
+        ArmourDeath,
+        MawlekRoar,
+        KingRight,
+        KingLeft,
+    }
+    pub fn gush(_at: [i32; 2], _what: Gush) {}
+    pub fn roar(_at: [i32; 2], _blood: Option<Gush>) {}
+    pub fn smash(_at: [i32; 2], _hatcher: bool) {}
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum MoteKind {
+        Blade,
+        Rock,
+        Dust,
+        Cloud,
+    }
+    #[allow(dead_code)]
+    pub struct Grains {
+        pub kind: MoteKind,
+        pub count: u8,
+        pub life: (u8, u8),
+        pub speed: (u8, u8),
+        pub size: (u8, u8),
+        pub angle: (i16, i16),
+        pub at: (i8, i8),
+        pub half: u8,
+        pub fall: i8,
+        pub drag: u8,
+    }
+    thread_local! {
+        /// What the enemies threw and kept going: kind, count and whether it was a stream.
+        pub static THROWN: core::cell::RefCell<Vec<(MoteKind, u8, bool)>> = const { core::cell::RefCell::new(Vec::new()) };
+    }
+    pub fn throw(g: &Grains, _at: [i32; 2], _facing: i32, _quarter: i32) {
+        THROWN.with_borrow_mut(|t| t.push((g.kind, g.count, false)));
+    }
+    pub fn stream(g: &Grains, _at: [i32; 2], _facing: i32, _quarter: i32) {
+        THROWN.with_borrow_mut(|t| t.push((g.kind, g.count, true)));
+    }
+}
+/// The scene emitters (game/src/fx.rs) and the Hornet crossing's cooked path (game/src/scene_triggers.rs): drawn only.
+mod fx {
+    pub const GP1_GRASS: usize = 0;
+    pub const TINK: usize = 0x70;
+    pub const SLAM: usize = 0x74;
+    pub const STUN: usize = 0x4A;
+    pub fn raise(_scene: usize, _owner: usize, _at: [i32; 2]) {}
+}
+mod scene_triggers {
+    pub const CROSSING_PATH: &[[i16; 2]] = &[];
 }
 /// Glowing Womb's target list: no hatchlings in these fixtures.
 mod womb {
@@ -735,6 +785,24 @@ mod scene_sfx {
     pub const PLANT_TURRET_EMERGE: u8 = 85;
     pub const PLANT_TURRET_SPIT: u8 = 86;
     pub const ACID_WALKER_WALK_LOOP: u8 = 87;
+    pub const MOSSMAN_SHAKER_EXPLODE_PREPARE: u8 = 215;
+    pub const ZOMBIE_FUNGUS_A_EXPLODE: u8 = 216;
+    pub const MOSSMAN_ROLL_ATTACK: u8 = 217;
+    pub const GRASS_HOPPER_JUMP: u8 = 218;
+    pub const SWORD_1: u8 = 219;
+    pub const SWORD_5: u8 = 220;
+    pub const MOSS_KNIGHT_SWORD: u8 = 221;
+    pub const MOSS_KNIGHT_RUSTLE: u8 = 222;
+    pub const MOSS_KNIGHT_SPIT: u8 = 223;
+    pub const MOSS_KNIGHT_ATTACK_01: u8 = 224;
+    pub const MOSS_KNIGHT_ATTACK_04: u8 = 225;
+    pub const MOSS_KNIGHT_ATTACK_02: u8 = 226;
+    pub const MOSS_KNIGHT_ATTACK_03: u8 = 227;
+    pub const MOSS_KNIGHT_JUMP: u8 = 228;
+    pub const MOSS_KNIGHT_LAND: u8 = 229;
+    pub const MOSS_KNIGHT_ATTACK_05: u8 = 230;
+    pub const MOSS_KNIGHT_ATTACK_06: u8 = 231;
+    pub const MIMIC_SPIDER_LAND: u8 = 232;
     pub fn resident(_event: u8) -> bool {
         false
     }
@@ -1578,6 +1646,75 @@ fn lethal_hit_replaces_live_actor_with_persistent_nondamaging_source_corpse() {
     w.reset_scene(0);
     w.sync_region(&r);
     assert_eq!(w.actor_state(0, 12546).unwrap().2, 5);
+}
+
+/// `HealthManager.TakeDamage` does not ask what landed: a fireball's kill leaves the corpse and the particles a slash's
+/// does, its hit throws a survivor back along its flight, and only the nail fills the SOUL.
+#[test]
+fn a_fireball_throws_back_what_it_hurts_and_leaves_the_corpse_of_what_it_kills() {
+    const WITH_CORPSE: ActorSpec = ActorSpec {
+        health: EnemyParams {
+            health: 25,
+            ..SPEC.health
+        },
+        corpse: Some(&CorpseSpec {
+            air_clip: 0,
+            land_clip: 0,
+            bounds: SPEC.bounds,
+            spawn_offset: [0, 0],
+            bounce_factor: 0,
+            fling_speed: 15 * ONE,
+            gravity: 48 * ONE,
+            breaker: false,
+            smash_bounces: 0,
+            remove_after_land: 0,
+            hold_ticks: 0,
+        }),
+        ..SPEC
+    };
+    let bytes = room();
+    let room = hk_format::Room::parse(&bytes).unwrap();
+    let r = world::Region {
+        actors: &[(PLACEMENT, &WITH_CORPSE)],
+        ..region()
+    };
+    let mut w = enemies::EnemyWorld::new();
+    let mut p = Player::spawn(0, ONE);
+    let mut v = Vitals::new(VITAL_PARAMS);
+    let mut step = |w: &mut enemies::EnemyWorld, ball: bool| {
+        let mut attacks = slash(&Nail::new(), [&[[0; 2]; 3]; 4], &p, cheats::Settings::new());
+        if ball {
+            let everywhere = [-50 * ONE, -50 * ONE, 50 * ONE, 50 * ONE];
+            attacks.push(HeroHit::spell_box(hk_sim::hero_attack::Source::Fireball, everywhere, 15, -1));
+        }
+        w.tick(
+            &r,
+            &room,
+            &mut world::State,
+            &mut p,
+            &mut v,
+            &attacks,
+            &mut NailResponse::new(),
+            cheats::Settings::new(),
+            [0, 2 * ONE, -2496922],
+            |_| {},
+            |_, _, _, _| None,
+        )
+    };
+    let e = step(&mut w, true);
+    assert_eq!((e.hits, e.kills), (1, 0));
+    let before = w.actor_state(0, 12546).unwrap().0;
+    step(&mut w, false);
+    let after = w.actor_state(0, 12546).unwrap().0;
+    assert!(after < before, "thrown to the left, {before} to {after}");
+    for _ in 0..60 {
+        step(&mut w, false);
+    }
+    let e = step(&mut w, true);
+    assert_eq!((e.hits, e.kills), (1, 1));
+    assert_eq!(world::DEATHS.with(|v| v.borrow().len()), 1);
+    assert_eq!(w.prepare_draws(&r, &room, (0, 2 * ONE)).draw(), 1, "the corpse shows");
+    assert_eq!(v.soul, 0);
 }
 
 /// Source Egg Sac (level81:4050): hp 20, no Rigidbody2D, no DamageHero and no

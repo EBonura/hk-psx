@@ -325,7 +325,7 @@ def recognize(sc, actor):
         raise ValueError('unsupported Hatcher alert range')
     library_object = _check_clips(source, sc, actor, CLIPS, 'Hatcher')
     reserved = family_budget(sc)
-    return {'kind': 'Hatcher', 'guest_enabled': True, 'body_bounds_local': body, 'no_corpse': True,
+    return {'kind': 'Hatcher', 'guest_enabled': True, 'body_bounds_local': body,
             'start_alert': bool(variables.get('startAlert')), 'cage_reserved': reserved,
             'library_source': source.sid(library_object),
             # Neither FaceDirection nor FaceObject plays a clip on this
@@ -337,8 +337,6 @@ def recognize(sc, actor):
                 'The cage is shared by every Hatcher in the scene, as the source shares it.',
                 'GetRandomChild picks uniformly; the guest releases the first parked member.',
                 'Gravity-free dynamic body on the bounded terrain solver; 50 Hz fixed steps from a 60 Hz accumulator.',
-                'The corpse is Corpse Hatcher v2, a CorpseHatcher rather than the plain Corpse the cook'
-                ' recognizes, so the body is removed on death and the Burst clip is not presented.',
                 'FSMActivator.activateStaggered, PersistentBoolItem, the SetZ depth, the'
                 ' flyer_receive_direction_msg push, the global-pool flings, the audio pitch ramp and'
                 ' every one shot are not presented.']}

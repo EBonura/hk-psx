@@ -120,11 +120,13 @@ def _menu(*fns):
 
 
 MODULES = {
-    'false_knight': _sim('false_knight') + _actor('apply_false_knight', 'advance_false_knight', 'strike_false_knight'),
+    # Each boss's own landing, slam and roar effects (game/src/enemies/impacts.rs) ride its module: only its apply calls them.
+    'false_knight': _sim('false_knight') + _actor('apply_false_knight', 'advance_false_knight', 'strike_false_knight')
+                    + ('*7enemies7impacts12false_knight*',),
     # Keep the synchronous FnMut adapter closure resident; only the actual
     # advance method belongs to cold code, so its callback pointer cannot escape.
     'mawlek': _sim('mawlek') + _actor('apply_mawlek', 'strike_mawlek') +
-              ('_RNv*Actor14advance_mawlek*', '_RINv*Actor14advance_mawlek*'),
+              ('_RNv*Actor14advance_mawlek*', '_RINv*Actor14advance_mawlek*', '*7enemies7impacts6mawlek*'),
     'husks': _sim('husk_guard', 'zombie_shield') + _actor('advance_husk_guard', 'advance_zombie_shield', 'shield_senses'),
     'vengefly': _sim('vengefly') + _actor('advance_vengefly', 'vengefly_senses'),
     'gruzzer': _sim('gruzzer') + _actor('advance_gruzzer'),
@@ -137,7 +139,7 @@ MODULES = {
     # bank's tables): Fungus1_20_v02 carries it for the King alone, and the resident set has no code id to
     # spare for a module of its own (31 of 31). Its summons are Vengeflies, the `vengefly` module's.
     'gruz_mother': _sim('gruz_mother', 'vengefly_king') + _actor('apply_gruz', 'advance_gruz', 'advance_gruz_dead',
-                                                'strike_gruz') + ('*7enemies13vengefly_king*',),
+                                                'strike_gruz') + ('*7enemies13vengefly_king*', '*7enemies7impacts4gruz*'),
     # The Mosquito's module also holds the Acid Flyer (one room, 1.6 KB): the resident mask has 32 bits.
     'mosquito': _sim('mosquito', 'acid_flyer', 'acid_flyer_fsm', 'mosquito_fsm') + _actor('advance_mosquito', 'advance_acid_flyer')
                 + ('*7enemies20acid_flyer_tree_tick*', '*7enemies19acid_flyer_tree_new*', '*7enemies18mosquito_tree_tick*',
@@ -292,6 +294,26 @@ if HORNET:
 # when the row is confirmed (ON_DEMAND), run once, then evicted: no room carries it, and it costs no resident bytes. It also
 # holds the one reset only it calls (game/src/persist.rs `reset`).
 MODULES['dev_reset'] = ('*6hk_psx5frame11debug_reset*', '*6hk_psx7persist5reset*')
+# Water drips (game/src/drip.rs): the clock's tick, the visible drops' pick and their draw. The clock itself, the
+# cooked tables and the guards stay resident; the scenes that place a drip carry it (ROOM_MODULES).
+# The arena gates' room work (game/src/battle_gates.rs, battle_gate_art.rs): the exclusions of open gates and of the False
+# Knight's floor, the pick of the gate sprites and their draw. The gate state (CLOSED, the poses, the floor), `arena_entry`,
+# `close`, `open`, `reset` and `fighting` stay resident: enemies, the camera and a death change it from any room.
+MODULES['battle_gates'] = ('*6hk_psx12battle_gates10apply_here*', '*6hk_psx12battle_gates7sprites*',
+                           '*6hk_psx15battle_gate_art12prepare_here*', '*6hk_psx15battle_gate_artNt*5Draws9draw_here*',
+                           '*6hk_psx15battle_gate_art4base*')
+# The Elder Baldur's Rollers' draw (game/src/blocker_roller.rs); their state, tick and spawn stay resident. The Blockers'
+# rooms carry it (ROOM_MODULES).
+MODULES['blocker_roller'] = ('*6hk_psx14blocker_roller9draw_here*',)
+# King's Pass's Great Door (game/src/great_door.rs): its opened exclusions and its draw, Tutorial_01's alone (every view in
+# data/great_door.rs `REGIONS` is that scene's). The door's state and the entry walks it starts stay resident.
+GREAT_DOOR_SCENE = 0
+MODULES['great_door'] = ('*6hk_psx10great_door10apply_here*', '*6hk_psx10great_door9draw_here*')
+# The lifts (game/src/lift.rs): each guarded entry's body, and what only they call. `hk_sim::lift::Lift::step` stays
+# resident: its phase match compiles to a jump table, which a module may not hold. The scenes that place a lift carry it.
+MODULES['lift'] = tuple(f'*6hk_psx4lift{len(f)}{f}*' for f in ('enter_scene_here', 'step_here', 'edges_here', 'apply_here',
+                                                                 'hide_here', 'draw_here', 'publish', 'rows', 'y_of', 'overlap'))
+MODULES['drip'] = ('*6hk_psx4drip9tick_here*', '*6hk_psx4drip12prepare_here*', '*6hk_psx4dripNt*5Draws9draw_here*')
 # Room logic modules by the room that runs them: (data file, constant) holding
 # the room's scene id, or a list of them for a module more than one room runs.
 ROOM_MODULES = {'shop': [('shop.rs', r'Counter\{scene:(\d+),'), ('sly.rs', 'SLY_SCENE')], 'shaman': ('shaman.rs', 'SHAMAN_SCENE'),
@@ -301,7 +323,16 @@ ROOM_MODULES = {'shop': [('shop.rs', r'Counter\{scene:(\d+),'), ('sly.rs', 'SLY_
                 # Every scene that places a Toll Machine: one `Machine { scene: N,` row each.
                 'toll': ('toll.rs', r'Machine \{ scene: (\d+),'),
                 # The cocoon's scene is the `scene` field of its cooked `LIFE_SPEC`.
-                'lifeblood': ('lifeblood.rs', r'Spec\{\s*scene:(\d+)')}
+                'lifeblood': ('lifeblood.rs', r'Spec\{\s*scene:(\d+)'),
+                # Every scene with a drip: the first field of each `DRIPS` row (host/props.py).
+                'drip': ('drips.rs', r'\((\d+),-?\d+,-?\d+,\d+,-?\d+\)'),
+                # Every scene with a lift: one `Spec { scene: N,` row each (host/lift.py).
+                'lift': ('lift.rs', r'Spec \{ scene: (\d+),'),
+                # Every scene with a gate: one `(scene,mask)` row of `SCENE_GATES` each (host/battle_gates.py). The False
+                # Knight's floor is in one of them (tests/test_code_modules.py checks every view the gate tables name).
+                'battle_gates': ('battle_gates.rs', r'\((\d+),0b[01]+\)'),
+                # Every Elder Baldur's scene: one `(scene,source)` row of `SOURCES` each (host/blocker_terrain.py).
+                'blocker_roller': ('blocker_terrain.rs', r'\((\d+),\d+\),')}
 if HORNET:
     ROOM_MODULES['hornet'] = ('hornet_art.rs', 'HORNET_ART_SCENE')
     ROOM_MODULES['hornet_art'] = ('hornet_art.rs', 'HORNET_ART_SCENE')
@@ -431,6 +462,9 @@ def room_scenes():
                 raise ValueError(f'{file} has no scene for the {name} module')
             for m in found:
                 out.setdefault(int(m[1]), set()).add(name)
+    # The Great Door stands in Tutorial_01 (scene 0, as game/src/great_door.rs has it); its cooked data names only the
+    # scene it leads to (tests/test_code_modules.py checks every door view is scene 0's).
+    out.setdefault(GREAT_DOOR_SCENE, set()).add('great_door')
     return out
 
 

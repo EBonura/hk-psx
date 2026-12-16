@@ -23,6 +23,7 @@ static mut TILE_PREPARED:Prepared=Prepared{invalidations:0};
 fn certified(draw:usize)->bool{draw%3!=0}
 fn tile_eligibility_changed(draw:usize){unsafe{if certified(draw){TILE_ELIGIBILITY_DIRTY=true;TILE_GENERATION=TILE_GENERATION.wrapping_add(1);TILE_PREPARED.invalidate();}}}
 fn vignette_recolor(_draw:usize){}
+fn feeding()->bool{false}
 #[path="../game/src/draw_visibility.rs"]mod live;
 struct Original {visible:[bool;MAX_DRAWS],gain:[u8;MAX_DRAWS],opacity:[u8;MAX_DRAWS],dirty:bool,generation:u32,invalidations:u32}
 impl Original {
