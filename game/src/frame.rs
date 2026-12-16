@@ -937,6 +937,7 @@ fn pause_tick(game: &mut Game, r: &world::Region, pad: ButtonState) {
 }
 
 #[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn interact(
     game: &mut Game,
     r: &world::Region,
