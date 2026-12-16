@@ -204,6 +204,11 @@ MODULES = {
     'toll': ('*6hk_psx4toll4live4tick*', '*6hk_psx4toll4live7prepare*', '*6hk_psx4stag4live4tick*',
              '*6hk_psx4stag4live7prepare*', '*6hk_psx4stag9STAG_TEXT*', '*6hk_psx4stag10STAG_LINES*',
              '*6hk_psx4stag10STAG_PAGES*'),
+    # The Jiji Door and Jiji (game/src/jiji.rs): the conversation, its drawing and its text. Dirtmouth and his room carry it;
+    # its entry points are guarded by `modules::loaded(JIJI)`.
+    'jiji': ('*6hk_psx4jiji4live4tick*', '*6hk_psx4jiji4live7entered*', '*6hk_psx4jiji4live7prepare*',
+             '*6hk_psx4jiji4live10page_lines*', '*6hk_psx4jiji9JIJI_TEXT*', '*6hk_psx4jiji10JIJI_LINES*',
+             '*6hk_psx4jiji10JIJI_PAGES*'),
     'crawler': _sim('crawler_fsm') + _actor('advance_crawler_fsm'),
     # The shared HKFSM03 runtime's action code (hk_sim::fsm3_*, one source file per PlayMaker action family). The
     # kernel itself is resident: the simulation runs on the 1 KiB scratchpad stack, where the stack guard refuses
@@ -300,6 +305,7 @@ ROOM_MODULES = {'shop': [('shop.rs', r'Counter\{scene:(\d+),'), ('sly.rs', 'SLY_
                 'grubfather': ('grubfather.rs', 'GRUBFATHER_SCENE'),
                 # Every scene that places a Toll Machine: one `Machine { scene: N,` row each.
                 'toll': ('toll.rs', r'Machine \{ scene: (\d+),'),
+                'jiji': ('jiji.rs', r'pub const (?:DOOR|JIJI)_SCENE:usize=(\d+);'),
                 # The cocoon's scene is the `scene` field of its cooked `LIFE_SPEC`.
                 'lifeblood': ('lifeblood.rs', r'Spec\{\s*scene:(\d+)')}
 if HORNET:

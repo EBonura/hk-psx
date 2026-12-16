@@ -292,12 +292,13 @@ pub fn other_panel_open() -> bool {
     if crate::enemies::hero_locked() {
         return true;
     }
-    (unsafe { STATE.open() || CONVO.open() })
+    (unsafe { STATE.open() || CONVO.open() || (*(&raw const WALK)).is_some() })
         || card_modal()
         || crate::mapper::open()
         || crate::sly::open()
         || crate::salubra::open()
         || crate::hunter::open()
+        || crate::jiji::open()
         || crate::toll::open()
         || crate::stag::open()
         || crate::shaman::open()
@@ -305,12 +306,13 @@ pub fn other_panel_open() -> bool {
 // Out of line: called from a dozen sites a tick, inlined it was 2.9 KB of resident code (fit, 12-05).
 #[inline(never)]
 pub fn consumes_actions() -> bool {
-    (unsafe { STATE.consumes_actions() || CONVO.consumes_actions() })
+    (unsafe { STATE.consumes_actions() || CONVO.consumes_actions() || (*(&raw const WALK)).is_some() })
         || card_modal()
         || crate::mapper::consumes_actions()
         || crate::sly::consumes_actions()
         || crate::salubra::consumes_actions()
         || crate::hunter::consumes_actions()
+        || crate::jiji::consumes_actions()
         || crate::toll::consumes_actions()
         || crate::stag::consumes_actions()
         || crate::game_map::open()
@@ -324,6 +326,7 @@ pub fn cancel() {
         STATE.cancel();
         HK_READ_SOURCE = 0;
         CONVO.cancel();
+        WALK = None;
         HK_NPC_SOURCE = 0;
         HK_NPC_PAGE = 0;
     }
@@ -331,6 +334,7 @@ pub fn cancel() {
     crate::sly::cancel();
     crate::salubra::cancel();
     crate::hunter::cancel();
+    crate::jiji::cancel();
     crate::toll::cancel();
     crate::stag::cancel();
     crate::game_map::cancel();
@@ -343,6 +347,7 @@ pub fn reset() {
         HK_READ_SOURCE = 0;
         HK_READ_PAGE = 0;
         CONVO = Convo::new();
+        WALK = None;
         ZOTE = None;
         CURSORS = Cursors::new();
         HK_NPC_SOURCE = 0;
@@ -352,6 +357,7 @@ pub fn reset() {
     crate::sly::cancel();
     crate::salubra::cancel();
     crate::hunter::cancel();
+    crate::jiji::cancel();
     crate::toll::cancel();
     crate::stag::cancel();
     crate::game_map::cancel();
@@ -394,11 +400,13 @@ pub fn npc_speaking() -> Option<u32> {
         .or_else(crate::sly::speaking)
         .or_else(crate::salubra::speaking)
         .or_else(crate::hunter::speaking)
+        .or_else(crate::jiji::speaking)
 }
 /// A speaker may keep working through the first exchange. Age the talk clip
 /// from its own start, independent of the room clock.
 pub fn talk_age(source: u32, clock: u32) -> Option<u32> {
-    if npc_speaking() != Some(source) {
+    // Jiji has no talk clip: he stands on the side he last turned to.
+    if npc_speaking() != Some(source) || source == crate::jiji::JIJI_SOURCE {
         return None;
     }
     unsafe { if CONVO.active.is_some() { CONVO.talk_age() } else { Some(clock) } }
@@ -408,6 +416,8 @@ pub fn talk_age(source: u32, clock: u32) -> Option<u32> {
 pub fn npc_title_visible() -> bool {
     match npc_speaking() {
         None => false,
+        // `Meet 2` raises Jiji's, after the first line.
+        Some(crate::jiji::JIJI_SOURCE) if crate::jiji::unnamed() => false,
         Some(ZOTE_SOURCE) => unsafe { matches!(ZOTE, None) || CONVO.entry != 0 || CONVO.page != 0 },
         Some(_) => true,
     }
@@ -459,24 +469,98 @@ pub fn npc_enter_scene(scene: usize) {
     unsafe {
         ZOTE = None;
         CONVO.approach = None;
+        WALK = None;
     }
+    crate::npc_pose::enter_scene(scene);
     crate::sly::enter_scene(scene);
     crate::mapper::enter_scene(scene);
     crate::stag::enter_scene(scene);
+    crate::hunter::enter_scene();
 }
 /// Whether a cooked NPC of this scene had left when it loaded: neither drawn
 /// nor talked to.
 pub fn npc_gone(scene: usize, source: u32) -> bool {
-    crate::sly::gone(scene, source) || crate::mapper::gone(scene, source)
+    // `DeactivateIfPlayerdataFalse`: Zote sits in Dirtmouth once the Vengefly King's fight left him alive.
+    let zote = scene == crate::jiji::DOOR_SCENE
+        && source == crate::npc_pose::ZOTE_TOWN
+        && !crate::player_data::store().flag(crate::player_data::ZOTE_RESCUED_BUZZER);
+    zote || crate::sly::gone(scene, source) || crate::mapper::gone(scene, source)
 }
 pub use npc_state::WALK_SPEED as NPC_WALK_SPEED;
 
+/// Where the Knight stands before a prompt outside NPC_LINES answers (host/npc_dialogue.py `cook_approaches`): the object's
+/// x in 1/64 unit and its y, `Move To Offset` in 1/32, and the side (1 left, 2 right) or a counter (4, 8 facing right).
+struct Spot {
+    scene: u8,
+    y: u8,
+    x: u16,
+    offset: u8,
+    flags: u8,
+}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/approaches.rs"));
+/// The walk of such a prompt, and the pad bits of the last tick.
+static mut WALK: Option<npc_state::Approach> = None;
+static mut WALK_BITS: u16 = 0;
+/// Prompts answered by a walk, for routes.
+#[no_mangle]
+pub static mut HK_APPROACHES: u32 = 0;
+
+/// `Take Control`, `Check Proximity`: a fresh UP on a prompt whose object walks the Knight starts the walk, and the prompt's
+/// own module sees UP go down once he stands there. Returns the pad the modules read this tick. `counter` is whether the
+/// prompt up is a shop's.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
+pub fn approach(scene: usize, player: &hk_sim::Player, eligible: bool, counter: bool, bits: u16) -> u16 {
+    let pressed = bits & !unsafe { WALK_BITS };
+    unsafe { WALK_BITS = bits };
+    if let Some(walk) = unsafe { &mut *(&raw mut WALK) } {
+        if eligible && !walk.finished(player.x) {
+            return 0;
+        }
+        unsafe { WALK = None };
+        return if eligible { npc_state::UP } else { 0 };
+    }
+    if !eligible || pressed & npc_state::UP == 0 || !(counter || module_prompting()) {
+        return bits;
+    }
+    let distance = |s: &Spot| {
+        ((i32::from(s.x) << 10) - player.x).abs().max(((i32::from(s.y) << 16) - player.y).abs())
+    };
+    let spot = APPROACHES
+        .iter()
+        .filter(|s| usize::from(s.scene) == scene && (s.flags & 4 != 0) == counter)
+        .min_by_key(|s| distance(s));
+    let Some(spot) = spot.filter(|s| distance(s) < 8 << 16) else {
+        return bits;
+    };
+    let x = i32::from(spot.x) << 10;
+    let walk = if counter {
+        npc_state::Approach::to_counter(player.x, player.facing, x, if spot.flags & 8 != 0 { 1 } else { -1 })
+    } else {
+        let side = [0, -1, 1, 0][usize::from(spot.flags & 3)];
+        npc_state::Approach::start(0, player.x, player.facing, x, i32::from(spot.offset) << 11, side)
+    };
+    if walk.is_none() {
+        return bits;
+    }
+    unsafe {
+        WALK = walk;
+        HK_APPROACHES += 1;
+    }
+    0
+}
+fn walking() -> Option<npc_state::Approach> {
+    unsafe { CONVO.approach.or(WALK) }
+}
 pub fn npc_motion() -> Option<(i32, i32)> {
-    unsafe { CONVO.approach.map(|walk| (walk.direction(), walk.facing())) }
+    walking().map(|walk| (walk.direction(), walk.facing())).or_else(crate::jiji::motion)
 }
 
 pub fn approach_pose() -> Option<(usize, u32)> {
-    let (turn, age) = unsafe { CONVO.approach? }.pose();
+    if let Some(age) = crate::jiji::walk_age() {
+        return crate::ability_art::ready(crate::ability_art::WALK).then_some((crate::ability_art::WALK, age));
+    }
+    let (turn, age) = walking()?.pose();
     let clip = if turn { crate::ability_art::TURN } else { crate::ability_art::WALK };
     crate::ability_art::ready(clip).then_some((clip, age))
 }
@@ -539,6 +623,7 @@ pub fn npc_tick(
     // The Hunter's conversation is resident (game/src/hunter.rs): the module space is full.
     crate::hunter::tick(
         scene,
+        body,
         in_range.is_some_and(crate::hunter::owns),
         eligible && unsafe { !STATE.open() && !CONVO.open() } && !crate::mapper::open() && !crate::sly::open()
             && !crate::salubra::open(),
@@ -546,6 +631,7 @@ pub fn npc_tick(
     );
     let in_range = in_range.filter(|&s| {
         !crate::mapper::owns(scene, s) && !crate::sly::owns(s) && !crate::salubra::owns(s) && !crate::hunter::owns(s)
+            && s != crate::jiji::JIJI_SOURCE
     });
     unsafe {
         let eligible = eligible
@@ -938,6 +1024,7 @@ pub fn prepare(
         } else if crate::modules::loaded(crate::modules::TOLL) && crate::toll::prepare(camera, geo) {
         } else if crate::modules::loaded(crate::modules::TOLL) && crate::stag::prepare(camera) {
         } else if crate::modules::loaded(crate::modules::SHAMAN) && crate::shaman::prepare(camera) {
+        } else if crate::modules::loaded(crate::modules::JIJI) && crate::jiji::prepare(camera) {
         } else if closing() {
         } else if let Some(id) = STATE.prompt {
             prompt_marker(camera, POINTS[id].marker, POINTS[id].label);
@@ -1039,6 +1126,7 @@ pub(crate) fn panel_up(save_ui: crate::save_ui::Ui) -> bool {
         || crate::sly::open()
         || crate::salubra::open()
         || crate::hunter::open()
+        || crate::jiji::open()
         || crate::toll::open()
         || crate::stag::open()
         || crate::shaman::open()
@@ -1447,18 +1535,23 @@ pub(crate) fn panel_text_gain(x: i16, y: i16, value: &str, gain: u8) {
 static mut PROMPT: ([i32; 2], &'static str, u32, u32) = ([0; 2], "", 0, 0);
 /// Vblanks a prompt takes to fade out (`FadeGroup` fadeOutTime 0.233).
 const PROMPT_OUT: u32 = 14;
+/// A prompt that `CONVO` does not answer is up.
+fn module_prompting() -> bool {
+    (unsafe { STATE.prompt.is_some() })
+        || crate::mapper::prompting()
+        || crate::sly::prompting()
+        || crate::salubra::prompting()
+        || crate::hunter::prompting()
+        || crate::jiji::prompting()
+        || crate::toll::prompting()
+        || crate::stag::prompting()
+}
 /// Whether this frame needs the prompt's art: one is up, or one has just gone.
 #[inline(never)]
 pub(crate) fn prompt_up() -> bool {
     unsafe {
-        STATE.prompt.is_some()
-            || CONVO.prompt.is_some()
-            || crate::mapper::prompting()
-            || crate::sly::prompting()
-            || crate::salubra::prompting()
-            || crate::hunter::prompting()
-            || crate::toll::prompting()
-            || crate::stag::prompting()
+        CONVO.prompt.is_some()
+            || module_prompting()
             || crate::pickups::prompt().is_some()
             || (*(&raw const BENCH_PROMPT)).is_some()
             || (!PROMPT.1.is_empty()

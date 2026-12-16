@@ -78,13 +78,15 @@ ITEMS = [
     ('GEO', 'GEO', 'geo', 0, 0, None, None, True),
 ]
 PANES = ('PANE_INVENTORY', 'PANE_CHARMS', 'PANE_JOURNAL', 'PANE_MAP')
-# Scene name -> the `Area Event` its NPC's conversation raises (MS-14).
+# Scene name, or (scene name, NPC object) for one of two NPCs in a scene -> the `Area Event` its conversation raises
+# (MS-14).
 NPC_TITLES = {
     'Fungus1_20_v02': 'ZOTE',  # sharedassets148.assets:195 Buzzer 1 B and Buzzer 2
     'Town': 'ELDERBUG', 'Room_shop': 'SLY', 'Room_ruinhouse': 'SLY', 'Room_mapper': 'ISELDA',
     'Room_Charm_Shop': 'CHARM_SLUG', 'Crossroads_ShamanTemple': 'SHAMAN', 'Fungus1_08': 'HUNTER',
     'Crossroads_47': 'STAG', 'Fungus1_16_alt': 'STAG', 'Room_Town_Stag_Station': 'STAG',
     'Crossroads_33': 'CORNIFER', 'Fungus1_06': 'CORNIFER', 'Crossroads_45': 'MINER', 'Room_Slug_Shrine': 'QUIRREL',
+    'Room_temple': 'QUIRREL', 'Room_Ouiji': 'JIJI', ('Town', 301): 'ZOTE',  # level7:301 Zote Town
 }
 # The shops' sold-out conversations, in shop::COUNTERS order (Sly, Iselda, Salubra); Sly's second follows gaveSlykey.
 NOSTOCK = [('Sly', 'SLY_NOSTOCK_1'), ('Iselda', 'ISELDA_NOSTOCK'), ('Charm Slug', 'CHARMSLUG_NOSTOCK'),
@@ -160,13 +162,14 @@ def cook():
     regions = json.loads((ROOT / 'data/regions.json').read_text())
     scene_ids = {s['scene_name']: s['scene_id'] for s in regions['scenes']}
     npc_titles = []
-    for scene, key in sorted(NPC_TITLES.items(), key=lambda kv: scene_ids.get(kv[0], 9999)):
+    named = [((name, 0) if isinstance(name, str) else name, key) for name, key in NPC_TITLES.items()]
+    for (scene, gid), key in sorted(named, key=lambda row: (scene_ids.get(row[0][0], 9999), row[0][1])):
         if scene not in scene_ids:
             continue
         lines_ = [titles.get(f'{key}{part}') for part in ('_SUPER', '_MAIN', '_SUB')]
         if lines_[1] is None:
             raise ValueError(f'the Titles sheet has no {key}_MAIN for {scene}\'s NPC title')
-        npc_titles.append((scene_ids[scene], [_ascii(t or '') for t in lines_], key))
+        npc_titles.append((scene_ids[scene], gid, [_ascii(t or '') for t in lines_], key))
     nostock = [convo(s, k) for s, k in NOSTOCK]
     intros = [convo(s, k) for s, k in INTROS]
     notch_ne = [wrap(ui[f'SHOP_DESC_NOTCH_{n}_NE'], 264) for n in (1, 2, 3, 4)]
@@ -196,9 +199,9 @@ def cook():
                f'({q(n)},{lines_rs(d)})' for n, d in vessel) + '];',
            '/// `Charm Tutorial Msg`: the title, the subtitle\'s lines, a gap, the reminder\'s lines.',
            f'pub static CHARM_TUTE:[&str;{len(tute)}]=[' + ','.join(q(t) for t in tute) + '];',
-           '/// (scene id, [super, main, sub]): the NPC title its conversation raises.',
-           'pub static NPC_TITLES:&[(u16,[&str;3])]=&[' + ','.join(
-               f'({s},[{",".join(q(t) for t in lines_)}])' for s, lines_, _k in npc_titles) + '];',
+           '/// (scene id, NPC object or 0 for any, [super, main, sub]): the NPC title its conversation raises.',
+           'pub static NPC_TITLES:&[(u16,u32,[&str;3])]=&[' + ','.join(
+               f'({s},{gid},[{",".join(q(t) for t in lines_)}])' for s, gid, lines_, _k in npc_titles) + '];',
            '/// Sold out: Sly, Iselda, Salubra, then Sly once the key is given.',
            'pub static NOSTOCK:[&[&[&str]];4]=[' + ','.join(pages_rs(p) for p in nostock) + '];',
            '/// The counters\' introductions: Sly in Room_shop, Iselda in Room_mapper.',
@@ -210,7 +213,7 @@ def cook():
            f'pub const OPTION_LABELS:[&str;{len(options)}]=[' + ','.join(q(o) for o in options) + '];']
     OUTPUT.write_text('\n'.join(out) + '\n')
     dump(REPORT, {'items': [{k: v for k, v in i.items() if k != 'desc'} | {'desc_lines': len(i['desc'])} for i in items],
-                  'npc_titles': [{'scene': s, 'key': k, 'lines': lines_} for s, lines_, k in npc_titles],
+                  'npc_titles': [{'scene': s, 'source': gid, 'key': k, 'lines': lines_} for s, gid, lines_, k in npc_titles],
                   'page_glyphs': page_glyphs, 'output_sha256': hashlib.sha256(OUTPUT.read_bytes()).hexdigest(),
                   'limitations': [
                       'The inventory pane is text: the item icons and the source\'s grid are not drawn',

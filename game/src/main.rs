@@ -44,6 +44,8 @@ mod input;
 mod input_queue;
 mod input_sampler;
 mod music;
+mod jiji;
+mod npc_pose;
 mod persist;
 mod player_data;
 mod presentation;
@@ -1472,6 +1474,7 @@ fn main() {
         lifeblood::apply(game.life, &mut game.state, game.region_id, game.view);
         props::apply(game.view);
         lift::hide(game.view);
+        jiji::hide(game.view);
         pickups::apply(game.view);
         great_door::apply(&game.door, &mut game.state, game.region_id);
         battle_gates::apply(&mut game.state, game.region_id, game.view);
@@ -1508,6 +1511,7 @@ fn main() {
         // `Lift Control`'s `Pause` waits for the Knight to be placed; `Init` then reads his y.
         if scene_ticks_scene_changed {
             lift::enter_scene(r.scene, game.player.y);
+            jiji::enter_scene(r.scene, &game.shade);
         }
         game.props.enter_scene(r.scene, |local| {
             persist::get(persist::Kind::Grub, r.scene, local).is_some()
@@ -1642,7 +1646,9 @@ fn main() {
                         continue;
                     }
                     let ui_consumed =
-                        frame::interact(&mut game, r, region_npc, pad, target.is_some());
+                        frame::interact(
+                            &mut game, r, scene_npcs.iter().flatten().map(|(_, n)| *n), pad, target.is_some(),
+                        );
                     let menu = ui_consumed || frame::menu_reads_pad(&game);
                     let hero = if menu { pad } else { delayed };
                     let ready_crossing = spatial_target

@@ -158,7 +158,9 @@ class HeroAlignmentTests(unittest.TestCase):
         prefab, zote = zote_conversation(source, 65)
         expected = {'level7:1001': (2, 'either'), 'level73:177': (2, 'left'),
                     'level12:8': (1, 'right'), 'level36:92': (1.5, 'left'),
-                    'level17:13': (1.5, 'either'), zote['source']: (2, 'either')}
+                    'level17:13': (1.5, 'either'), zote['source']: (2, 'either'),
+                    # Quirrel at the Black Egg and Zote sitting in Dirtmouth (their npc_control `Move To Offset`).
+                    'level19:593': (2, 'either'), 'level7:301': (1.5, 'either')}
         self.assertCountEqual(SLOTS, expected)
         for key in SLOTS:
             with self.subTest(npc=key):

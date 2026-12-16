@@ -589,7 +589,13 @@ pub fn tick(
     // Iselda's shelf: `Shop Anim`'s `Shop Start` and `shop_control`'s `Iselda` speak as it opens. Only
     // Room_mapper's bank holds the clips, so Sly's counter stays as quiet as before.
     #[cfg(not(test))]
+    if event.closed {
+        // SHOP STOP: `Talk Shop End`, `Shop End`.
+        crate::npc_pose::play_in_scene(crate::npc_pose::SHOP_END);
+    }
+    #[cfg(not(test))]
     if event.opened {
+        crate::npc_pose::play_in_scene(crate::npc_pose::SHOP_START);
         crate::scene_sfx::voice(&[crate::scene_sfx::ISELDA_SHOP_OPEN]);
         crate::scene_sfx::voice(&[crate::scene_sfx::ISELDA_SHOP_TALK_02]);
         // Salubra's `Extra Anim` answers the `Shop Region`'s SHOP START with `Salubra_Shop_Greet`; only

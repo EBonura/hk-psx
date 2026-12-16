@@ -140,41 +140,59 @@ pub struct Event {
 // npc_control, sharedassets6.assets:1071. Position and speed are Q16.
 pub const WALK_SPEED: i32 = 6 << 16;
 const MOVE_TIMEOUT: u8 = 3 * 60;
+const SHOP_TOLERANCE: i32 = 1 << 15;
 const TURN_TICKS: u8 = 6; // Knight Turn, two frames at 20 Hz.
 
 #[derive(Clone, Copy)]
 pub struct Approach {
     id: usize,
     target: i32,
+    /// The way he walks, and the way he faces once there.
     side: i8,
+    face: i8,
     remaining: u8,
     turn: u8,
 }
 
 impl Approach {
-    fn start(id: usize, x: i32, facing: i32, origin: i32, offset: i32, forced: i8) -> Option<Self> {
+    pub fn start(id: usize, x: i32, facing: i32, origin: i32, offset: i32, forced: i8) -> Option<Self> {
         // Check Proximity tests wrong-side overrides first, then the right interval before the left.
         let side = if forced != 0 && x != origin { forced } else if x < origin { -1 } else { 1 };
         let target = origin + i32::from(side) * offset;
-        let mut step = Self { id, target, side, remaining: MOVE_TIMEOUT, turn: TURN_TICKS };
-        if step.arrived(x) {
-            if facing == -i32::from(side) {
+        Self { id, target, side, face: -side, remaining: MOVE_TIMEOUT, turn: TURN_TICKS }.begin(x, facing)
+    }
+
+    /// `Shop Region`'s `Check Proximity`: to `target` from either side, unless he is within `SHOP_TOLERANCE` of it.
+    pub fn to_counter(x: i32, facing: i32, target: i32, face: i8) -> Option<Self> {
+        let near = (x - target).abs() <= SHOP_TOLERANCE;
+        let side = if x > target { -1 } else { 1 };
+        let target = if near { x } else { target };
+        Self { id: 0, target, side, face, remaining: MOVE_TIMEOUT, turn: TURN_TICKS }.begin(x, facing)
+    }
+
+    fn begin(mut self, x: i32, facing: i32) -> Option<Self> {
+        if self.arrived(x) {
+            if facing == i32::from(self.face) {
                 return None;
             }
-            step.remaining = 0;
+            self.remaining = 0;
         }
-        Some(step)
+        Some(self)
     }
 
     fn arrived(&self, x: i32) -> bool {
         if self.side > 0 { x >= self.target } else { x <= self.target }
     }
 
-    fn finished(&mut self, x: i32) -> bool {
+    pub fn finished(&mut self, x: i32) -> bool {
         if self.remaining != 0 {
             self.remaining -= 1;
             if self.arrived(x) {
                 self.remaining = 0;
+            }
+            // Already facing the counter: nothing to turn.
+            if self.remaining == 0 && self.face == self.side {
+                self.turn = 0;
             }
         } else {
             self.turn -= 1;
@@ -195,7 +213,7 @@ impl Approach {
     }
 
     pub fn facing(self) -> i32 {
-        if self.remaining == 0 { -i32::from(self.side) } else { i32::from(self.side) }
+        i32::from(if self.remaining == 0 { self.face } else { self.side })
     }
 }
 

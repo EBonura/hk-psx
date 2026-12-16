@@ -304,6 +304,7 @@ pub(super) fn apply_view(game: &mut Game, view: &world::Region, drawn: bool) {
     lifeblood::apply(game.life, &mut game.state, game.region_id, game.view);
     props::apply(game.view);
     lift::hide(game.view);
+    crate::jiji::hide(game.view);
     crate::scene_triggers::apply_glows(game.view);
     pickups::apply(game.view);
     decor::apply(game.view, game.scene_ticks, drawn);
@@ -330,8 +331,12 @@ pub fn render(
 ) -> u32 {
     // A station's Stag is drawn only while he stands there: the bell can bring him mid-visit, after the region's
     // NPC was read (game/src/stag.rs).
-    let npc = npc.filter(|n| !crate::stag::gone(r.scene, n.source_id));
-    let other_npc = other_npc.filter(|(n, _)| !crate::stag::gone(r.scene, n.source_id));
+    // Jiji is out of sight until the Knight comes near, and while the Shade he raised lives (game/src/jiji.rs).
+    let here = |n: &world::Npc| !crate::stag::gone(r.scene, n.source_id) 
+        && !crate::jiji::hidden(n.source_id)
+        && !crate::hunter::hidden(n.source_id);
+    let npc = npc.filter(here);
+    let other_npc = other_npc.filter(|(n, _)| here(n));
     apply_view(game, view, true);
     // Build and start kicking the back pass now, before the actors, the
     // working set and its uploads below, so the GPU starts drawing while the
@@ -378,14 +383,17 @@ pub fn render(
         Some(i) => ability_art::KEY_BASE + i as u16,
         None => u32_at(room.frame(body_frame), 0) as u16,
     };
-    // An adjacent view keeps scripted poses but cannot start a conversation.
     let view_npc_frame = other_npc
         .filter(|(v, _)| npc.is_none_or(|n| n.source_id != v.source_id))
         .map(|(v, vroom)| {
-            let (slot, age) = npc_pose(r.scene, vroom, &v, sim_clock, None);
+            let (slot, age) = npc_pose(r.scene, vroom, &v, sim_clock, game.player.x);
             (v.position, clip_frame(vroom, v.clip_base as usize + slot, age), vroom)
         });
-    let early = view_npc_frame.is_none_or(|(_, f, vroom)| render::early_back_frame(vroom, f))
+    // The `Shade Form` sprite rides in Jiji's own bank.
+    let form_frame = npc.map(|n| (n, room)).into_iter().chain(other_npc).find_map(|(n, nroom)| {
+        crate::jiji::form(n.source_id).map(|(slot, age)| (clip_frame(nroom, n.clip_base as usize + slot, age), nroom))
+    });
+    let early = form_frame.is_none() && view_npc_frame.is_none_or(|(_, f, vroom)| render::early_back_frame(vroom, f))
         && game.view == game.region_id
         && render::early_back(room)
         && animation_cache::resident(knight_key)
@@ -411,6 +419,7 @@ pub fn render(
             prims += unsafe { spstack::sim(|| render::scenery(camera, false)) };
             prims += game.state.draw_secrets(view, camera, false);
             prims += lift::draw(game.view, camera, false);
+            prims += crate::jiji::draw(game.view, camera, false);
         }
         unsafe {
             render::HK_EARLY_BACK_FRAMES = render::HK_EARLY_BACK_FRAMES.wrapping_add(1);
@@ -428,7 +437,7 @@ pub fn render(
         .map(|_| ability_art::frame_index(ability_art::BALL, game.cast.ball.life as u32));
     // The view's NPC, whose clips ride in this view's own room bank.
     let npc_frame = npc.map(|npc| {
-        let (slot, age) = npc_pose(r.scene, room, &npc, sim_clock, Some(game.player.x));
+        let (slot, age) = npc_pose(r.scene, room, &npc, sim_clock, game.player.x);
         let talks = npc.source_id != grubfather::GRUBFATHER_SOURCE;
         let frame = clip_frame(room, npc.clip_base as usize + slot, age);
         // Myla's pickaxe: the strike frame of her Idle clip (scene_sfx::myla_strike).
@@ -436,7 +445,8 @@ pub fn render(
             let first = room.clip(npc.clip_base as usize)[0] as usize;
             crate::scene_sfx::myla_strike(camera, npc.position, frame - first);
         }
-        (npc.position, frame)
+        let shake = crate::hunter::shake(npc.source_id);
+        ([npc.position[0] + shake[0], npc.position[1] + shake[1]], frame)
     });
     // One key per slot the cache can be asked for in a frame. A tiled
     // actor or NPC contributes one key per tile, so twelve no longer
@@ -485,6 +495,9 @@ pub fn render(
     }
     if let Some((_, f, vroom)) = view_npc_frame {
         render::append_frame_keys(vroom, f, &mut needed, &mut needed_len);
+    }
+    if let Some((f, nroom)) = form_frame {
+        render::append_frame_keys(nroom, f, &mut needed, &mut needed_len);
     }
     // Arena gates, before anything that may yield its slots: a gate that drops
     // out of a frame would be pop-in (HK_GATE_ART_DROPPED).
@@ -578,6 +591,7 @@ pub fn render(
             prims += unsafe { spstack::sim(|| render::scenery(camera, false)) };
             prims += game.state.draw_secrets(view, camera, false);
             prims += lift::draw(game.view, camera, false);
+            prims += crate::jiji::draw(game.view, camera, false);
         }
     }
     // Behind everything else drawn over the scenery: the homes sit far back in the room.
@@ -603,6 +617,9 @@ pub fn render(
     // Behind the Knight: the NPC sits a hair further from the camera.
     if let Some((position, f)) = npc_frame {
         prims += draw_at(room, f, position, camera);
+    }
+    if let Some((f, nroom)) = form_frame {
+        prims += draw_at(nroom, f, crate::jiji::FORM_AT, camera);
     }
     if let Some((position, f, vroom)) = view_npc_frame {
         prims += draw_at(vroom, f, position, camera);
@@ -713,6 +730,7 @@ pub fn render(
         prims += unsafe { spstack::sim(|| render::scenery(camera, true)) };
         prims += game.state.draw_secrets(view, camera, true);
         prims += lift::draw(game.view, camera, true);
+        prims += crate::jiji::draw(game.view, camera, true);
     }
     // The spell's blast and impact cross the floor in the original: over the front scenery.
     if fx {
@@ -912,7 +930,7 @@ fn pause_tick(game: &mut Game, r: &world::Region, pad: ButtonState) {
 pub fn interact(
     game: &mut Game,
     r: &world::Region,
-    npc: Option<world::Npc>,
+    npcs: impl Iterator<Item = world::Npc>,
     pad: ButtonState,
     crossing: bool,
 ) -> bool {
@@ -938,23 +956,33 @@ pub fn interact(
         game.player.grounded,
     );
     let can_inspect = can_inspect && !game_map::open();
+    // `Check Proximity`: a prompt's object walks the Knight to his place first, and its module sees UP once he is there.
+    let presses = pad;
+    let pad = ButtonState::from_bits(dialogue::approach(
+        r.scene,
+        &game.player,
+        can_inspect,
+        game.shop_screen.prompt,
+        pad.bits(),
+    ));
     dialogue::tick(r.scene, &game.player, PARAMS, can_inspect, pad.bits());
-    // npc_control's own range trigger, cooked into the view's
-    // bank: the hero body inside it is what UP answers.
+    // npc_control's own range trigger, cooked into the bank of the view that
+    // holds the NPC's art: the hero body inside it is what UP answers.
     let body = [
         game.player.x - PARAMS.half_width,
         game.player.y + PARAMS.bottom,
         game.player.x + PARAMS.half_width,
         game.player.y + PARAMS.top,
     ];
-    let npc_in_range = npc
+    let npc_in_range = npcs
         .filter(|n| {
             n.bounds[0] <= body[2]
                 && n.bounds[2] >= body[0]
                 && n.bounds[1] <= body[3]
                 && n.bounds[3] >= body[1]
         })
-        .map(|n| n.source_id);
+        .map(|n| n.source_id)
+        .next();
     // Cornifer's map is paid for here, like Sly's stock below.
     let paid = dialogue::npc_tick(
         r.scene,
@@ -998,6 +1026,15 @@ pub fn interact(
     } else {
         toll::idle(pad.bits());
     }
+    // The Jiji Door and Jiji (game/src/jiji.rs), in the two rooms that carry their module.
+    if crate::modules::loaded(crate::modules::JIJI) {
+        let eligible = can_inspect && (crate::jiji::open() || !dialogue::open());
+        if !game.paused {
+            crate::jiji::tick(r.scene, body, &mut game.player, eligible, pad.bits(), &mut game.shade);
+        }
+    } else {
+        crate::jiji::idle(pad.bits());
+    }
     // The stag stations ride the same module (game/src/stag.rs): the bell, the Stag, his menu.
     if crate::modules::loaded(crate::modules::TOLL) {
         let eligible = can_inspect && (crate::stag::open() || !dialogue::open());
@@ -1033,7 +1070,7 @@ pub fn interact(
     // Shiny items answer UP the way the shop and NPCs do; heart and vessel
     // pieces are taken on touch. Each is saved as it is taken.
     let inspect =
-        can_inspect && !dialogue::open() && !game.shop_screen.open && pad.is_held(button::UP);
+        can_inspect && !dialogue::open() && !game.shop_screen.open && presses.is_held(button::UP);
     game.pickups.hornet_defeated = persist::player(persist::HORNET_1_DEFEATED) && !crate::enemies::cloak_waiting();
     game.pickups.hunter_met = crate::hunter::spat();
     game.pickups.collect(
@@ -1066,6 +1103,9 @@ pub fn interact(
     // The scenes' own trigger boxes (scene_triggers.rs): the control reminders, the respawn triggers,
     // Elderbug's ranges and the opening credits.
     let hero = hero_params::get(game.settings.cheats);
+    if !game.paused {
+        crate::npc_pose::tick(dialogue::npc_speaking(), game.player.x);
+    }
     if let Some(moved) = crate::scene_triggers::tick(&crate::scene_triggers::Inputs {
         scene: r.scene,
         body,
@@ -1265,9 +1305,9 @@ pub fn debug_reset(game: &mut Game, target: &mut Option<usize>) {
 /// wake at (the last bench, or the new-game spawn before one), as the source's
 /// `SaveGame` keeps `respawnScene` and `respawnMarker`. `here` is the scene the
 /// Knight is in, whose broken walls the SceneData list takes.
-/// Scripted poses continue in adjacent views. Only the current view can
-/// offer conversation, with the Knight's side selecting Talk Left or Right.
-fn npc_pose(scene: usize, room: &Room, npc: &world::Npc, clock: u32, hero_x: Option<i32>) -> (usize, u32) {
+/// The clip slot and age of an NPC in this view or a neighbouring one. While he talks the Knight's side selects Talk
+/// Left or Right.
+fn npc_pose(scene: usize, room: &Room, npc: &world::Npc, clock: u32, hero_x: i32) -> (usize, u32) {
     if npc.source_id == grubfather::GRUBFATHER_SOURCE {
         let (slot, age) = grubfather::pose();
         return (slot as usize, age);
@@ -1275,31 +1315,19 @@ fn npc_pose(scene: usize, room: &Room, npc: &world::Npc, clock: u32, hero_x: Opt
     if scene == crate::sly::SLY_SCENE && crate::sly::owns(npc.source_id) {
         return crate::sly::pose(clock);
     }
-    if let Some(x) = hero_x {
-        if let Some(age) = dialogue::talk_age(npc.source_id, clock) {
-            return (if x >= npc.position[0] { 2 } else { 1 }, age);
-        }
+    if let Some(age) = dialogue::talk_age(npc.source_id, clock) {
+        return (if hero_x >= npc.position[0] { 2 } else { 1 }, age);
     }
     standing_pose(room, npc, clock)
 }
 
-/// A talking NPC's slot and age outside its conversation: the clip its `Turn Range` last played
-/// (scene_triggers.rs `turn_pose`), or `Idle` on the frame clock. A pose held from the clip's loop
-/// section ages from where that section's first frame starts. A view cooked before its NPC bank
-/// carried the turn clips has none past the talk slots, and he idles there.
+/// A talking NPC's slot and age outside its conversation: the clip his FSMs last played (npc_pose.rs), or `Idle` on
+/// the frame clock.
 fn standing_pose(room: &Room, npc: &world::Npc, sim_clock: u32) -> (usize, u32) {
-    match crate::scene_triggers::turn_pose(npc.source_id) {
-        Some((slot, age, held)) if (npc.clip_base as usize + slot) < room.counts[4] => {
-            let skip = if held {
-                let c = room.clip(npc.clip_base as usize + slot);
-                ((c[3] >> 16) * 60 * 65536).div_ceil(c[2])
-            } else {
-                0
-            };
-            (slot, age + skip)
-        }
-        _ => (0, sim_clock),
-    }
+    crate::npc_pose::standing(npc.source_id, sim_clock, |slot| {
+        let clip = npc.clip_base as usize + slot;
+        (clip < room.counts[4]).then(|| room.clip(clip))
+    })
 }
 fn quit_record(game: &Game, here: usize) -> save::Save {
     let (seat, facing, slot) = game

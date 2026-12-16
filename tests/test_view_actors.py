@@ -63,10 +63,17 @@ class ViewActorTests(unittest.TestCase):
         params = (ROOT / 'data/params.rs').read_text().split('};', 1)[0]
         half, bottom, top = (int(re.search(r'\b' + k + r':\s*(-?\d+)', params)[1]) / 65536
                              for k in ('half_width', 'bottom', 'top'))
+        # An NPC whose view is taken (host/npc_sources.py HOME) rides in the one view holding his home point instead;
+        # the guest answers UP for every NPC of the scene (main.rs `scene_npcs`).
+        import sys
+        sys.path.insert(0, str(ROOT / 'host'))
+        from npc_sources import HOME
         seen = defaultdict(list)
+        names = {}
         for g in self.regions:
             for n in g.get('npcs', []):
                 seen[n['source']].append((g['chunk_id'], n))
+                names[n['source']] = (g['scene_name'], n['name'])
         self.assertTrue(seen)
         for source, copies in seen.items():
             with self.subTest(npc=source):
@@ -82,7 +89,10 @@ class ViewActorTests(unittest.TestCase):
                     if g['scene_id'] != n['scene_id']:
                         continue
                     a = g['activation_bounds']
-                    if n.get('drawn_only'):
+                    home = HOME.get(names[source])
+                    if home is not None:
+                        ok = a[0] <= home[0] < a[2] and a[1] <= home[1] < a[3]
+                    elif n.get('drawn_only'):
                         ok = a[0] <= b[0] <= a[2] and a[1] <= b[1] <= a[3]
                     else:
                         ok = (b[0] <= a[2] + half and b[2] >= a[0] - half
@@ -90,7 +100,7 @@ class ViewActorTests(unittest.TestCase):
                     if ok:
                         reach.append(g['chunk_id'])
                 self.assertEqual(sorted(chunk for chunk, _ in copies), reach)
-                if n.get('drawn_only'):
+                if n.get('drawn_only') or names[source] in HOME:
                     self.assertEqual(len(copies), 1)
 
     def test_a_view_holds_at_most_one_npc(self):

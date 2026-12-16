@@ -187,8 +187,26 @@ pub const PORT_RESPAWN_ON_GROUND: Field = 145;
 /// `slyConvoMapper`: Sly in Room_shop has told of the map shop (his `Conversation Control` `Mapper`), written by his
 /// cooked choice rows (host/npc_dialogue.py), which name it.
 pub const SLY_CONVO_MAPPER: Field = 146;
+/// Jiji (game/src/jiji.rs): `jijiDoorUnlocked` (Dirtmouth's `Jiji Door` took its Simple Key; the door needs it and
+/// Elderbug speaks of it once, `elderbugSpeechJiji`), `jijiMet` and `jijiShadeOffered` (his `Conversation Control`).
+pub const JIJI_DOOR_UNLOCKED: Field = 147;
+pub const JIJI_MET: Field = 148;
+pub const JIJI_SHADE_OFFERED: Field = 149;
+pub const ELDERBUG_SPEECH_JIJI: Field = 150;
+/// Quirrel at the Black Egg: `metQuirrel`, and `quirrelEggTemple` counted up by his cooked choice rows
+/// (host/npc_dialogue.py `FIELD_COUNTED`), which name both.
+pub const MET_QUIRREL: Field = 151;
+pub const QUIRREL_EGG_TEMPLE: Field = 152;
+/// The Mender Bug (game/src/mender_bug.rs): `menderSignBroken` and `menderState` (2 once he is dead, which opens
+/// Crossroads_04's door_Mender_House).
+pub const MENDER_SIGN_BROKEN: Field = 153;
+pub const MENDER_STATE: Field = 154;
+/// `hunterRoared`: the Hunter has roared at the Knight, the first time his eyes opened (game/src/hunter.rs).
+pub const HUNTER_ROARED: Field = 155;
+/// `eggTempleVisited`: Room_temple's first visit, named by its script (data/scripts.rs).
+pub const EGG_TEMPLE_VISITED: Field = 156;
 
-pub const COUNT: usize = 147;
+pub const COUNT: usize = 157;
 pub const NAMES: [&str; COUNT] = [
     "falseKnightDefeated",
     "falseKnightFirstPlop",
@@ -337,6 +355,16 @@ pub const NAMES: [&str; COUNT] = [
     "promptFocus",
     "port.respawnOnGround",
     "slyConvoMapper",
+    "jijiDoorUnlocked",
+    "jijiMet",
+    "jijiShadeOffered",
+    "elderbugSpeechJiji",
+    "metQuirrel",
+    "quirrelEggTemple",
+    "menderSignBroken",
+    "menderState",
+    "hunterRoared",
+    "eggTempleVisited",
 ];
 /// A new game's value. Matches what the owners start on: `shop::State::new`'s
 /// five masks and `charms::State::new`'s three notches (checked where both are
@@ -627,7 +655,11 @@ const _: () = {
     assert!(same(NAMES[ELDERBUG], "elderbug") && same(NAMES[ELDERBUG_FIRST_CALL], "elderbugFirstCall"));
     assert!(same(NAMES[OPENING_CREDITS_PLAYED], "openingCreditsPlayed") && same(NAMES[PROMPT_FOCUS], "promptFocus"));
     assert!(same(NAMES[PORT_RESPAWN_ON_GROUND], "port.respawnOnGround") && PORT_RESPAWN_ON_GROUND + 1 == SLY_CONVO_MAPPER);
-    assert!(same(NAMES[SLY_CONVO_MAPPER], "slyConvoMapper") && SLY_CONVO_MAPPER + 1 == COUNT);
+    assert!(same(NAMES[SLY_CONVO_MAPPER], "slyConvoMapper") && SLY_CONVO_MAPPER + 1 == JIJI_DOOR_UNLOCKED);
+    assert!(same(NAMES[JIJI_DOOR_UNLOCKED], "jijiDoorUnlocked") && same(NAMES[HUNTER_ROARED], "hunterRoared"));
+    assert!(same(NAMES[MENDER_STATE], "menderState") && MENDER_STATE + 1 == HUNTER_ROARED);
+    assert!(HUNTER_ROARED + 1 == EGG_TEMPLE_VISITED);
+    assert!(same(NAMES[EGG_TEMPLE_VISITED], "eggTempleVisited") && EGG_TEMPLE_VISITED + 1 == COUNT);
     assert!(same(NAMES[MINER_EARLY], "minerEarly"));
     assert!(same(NAMES[MAP_GREENPATH], "mapGreenpath"));
     assert!(same(NAMES[CORN_CROSSROADS_ENCOUNTERED], "corn_crossroadsEncountered"));

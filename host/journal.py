@@ -282,6 +282,17 @@ def port_names(regions, entries):
     return names, {n: sorted(placed[n]) for n in names}
 
 
+def appear_region(source):
+    """`Hunter Control`'s `Appear Region`, the one box of that name in the Hunter's scene."""
+    from npc_sources import _trigger
+    from scene import Scene
+    sc = Scene(source, 'level137')
+    found = [gid for gid, go in sc.gos.items() if go['m_Name'] == 'Appear Region']
+    if len(found) != 1:
+        raise ValueError(f'{len(found)} Appear Regions in Fungus1_08')
+    return _trigger(sc, found[0])
+
+
 def cook():
     from source import Source
     from scene import Scene
@@ -392,6 +403,8 @@ def cook():
            f'pub const HORNET:u8={hornet};',
            f'pub const HUNTER_SCENE:usize={scene["scene_id"]};',
            f'pub const HUNTER_SOURCE:u32={npc["game_object"]};',
+           f'/// The `Appear Region` his eyes open in.',
+           'pub const HUNTER_APPEAR:[i32;4]=[%s];' % ','.join(str(round(v * 65536)) for v in appear_region(source)),
            f'pub const HUNTER_LABEL:&str={q(npc["prompt"])};',
            'pub const HUNTER_MARKER:[i32;2]=[%d,%d];' % (round(npc['marker'][0] * 65536), round(npc['marker'][1] * 65536)),
            '/// `Meet`, `Convo 1`, `Convo 2`, `Convo 3`, `All Entries`, in that order.',

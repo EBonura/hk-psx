@@ -428,6 +428,38 @@ def door_destination(sc, gid):
 # and Station Door; host/world.py SWITCH_FIELDS, game/src/world.rs `hit_object`).
 RUNTIME_GATES={('Town','door_sly'):'slyRescued',('Town','door_mapper'):'openedMapperShop',
                ('Town','door_station'):'openedTownBuilding'}
+# Doors another object of their scene shuts by turning their collider off until a field is set: (scene, door) -> (the
+# object, its FSM, the field). The cook checks that the FSM tests that field and turns a collider on; the guest then
+# takes the door only while the field is set, as above.
+# Dirtmouth's door_jiji: the `Jiji Door` over it takes a Simple Key (game/src/jiji.rs).
+# Crossroads_04's door_Mender_House: `Mender Door` `Opened?` wants menderState 2, the Mender Bug's death
+# (game/src/mender_bug.rs), and deactivates the door until then; the port only ever stores that 2.
+SHUT_GATES={('Town','door_jiji'):('Jiji Door','Conversation Control','jijiDoorUnlocked'),
+            ('Crossroads_04','door_Mender_House'):('Mender Door','Check State','menderState')}
+
+
+def shut_gate(sc, info, gid):
+    """The field a door needs when another object of its scene shuts it (SHUT_GATES), or None."""
+    entry=SHUT_GATES.get((info['scene_name'],sc.gos[gid]['m_Name']))
+    if entry is None:
+        return None
+    from npcs import _fsms,_enabled,_word
+    from focus import action_fields
+    owner,name,field=entry
+    owners=[a for a in sc.ancestor_gos(gid) if sc.gos[a]['m_Name']==owner]
+    if len(owners)!=1:
+        raise ValueError(f'{info["scene_name"]}: {owner} no longer holds {sc.gos[gid]["m_Name"]}')
+    fsm=_fsms(sc,owners[0])[name][1]
+    read=set();moves=False
+    for state in fsm['states']:
+        for index,kind in _enabled(state):
+            fields=action_fields(state['actionData'],index)
+            if kind in ('PlayerDataBoolTest','GetPlayerDataInt'):
+                read.add(_word(fields.get('boolName') or fields.get('intName')))
+            moves|=kind in ('SetCollider','ActivateGameObject')
+    if field not in read or not moves:
+        raise ValueError(f'{info["scene_name"]}: {owner} no longer opens {sc.gos[gid]["m_Name"]} on {field}: {sorted(read)}')
+    return field
 
 
 def runtime_gate(sc, info, gid):
@@ -507,6 +539,8 @@ def scene_metadata(sc, info):
             needs=runtime_gate(sc,info,gid) if typ=='TransitionPoint' else None
             if needs is None:
                 continue
+        elif typ=='TransitionPoint':
+            needs=shut_gate(sc,info,gid)
         row={'source':f'{info["file"]}:{sid}','name':sc.gos[gid]['m_Name'],
              'position':sc.point(gid),'enabled':bool(tree['m_Enabled'])}
         if needs:
@@ -1052,8 +1086,9 @@ def postpack_npc_bank(report, source, scenes):
               f'{", ".join(n["name"] for n in npcs)}, {len(atlas.entries)} images, '
               f'{len(atlas.stream)} texel bytes, {row["textures"]} textures',flush=True)
     if placed:
-        from npc_dialogue import cook as cook_npc_lines
+        from npc_dialogue import cook as cook_npc_lines, cook_report
         cook_npc_lines(source,scenes,placed)
+        cook_report(source,report)
     report['total_pack_bytes']=sum(row['bytes'] for row in report['regions'])
     report['npc_bank_policy']='At most one NPC per view, cooked into each view the Knight can reach its talk trigger from (a drawn-only NPC into the view it stands in), present under the same fresh-save gate answer as the rest of the world; its conversation chain links through data/npc_lines.rs'
     return placed
