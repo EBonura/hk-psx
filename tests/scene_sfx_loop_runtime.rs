@@ -70,6 +70,13 @@ mod input {
     pub fn checkpoint() {}
     pub fn poll_only() {}
 }
+// The boss flags a fight's victims wait on (scene_sfx.rs `fight_prepare`): no boss is beaten here.
+mod persist {
+    pub const FALSE_KNIGHT_DEFEATED: u32 = 0;
+    pub fn player(_: u32) -> bool {
+        false
+    }
+}
 mod camera {
     pub static mut HK_CAMERA_X: i32 = 0;
     pub static mut HK_CAMERA_Y: i32 = 0;
@@ -117,8 +124,12 @@ fn chunk_with_loops() -> (usize, Vec<u8>) {
 /// Myla's hum is offered every frame in her scene; out of earshot it offers nothing.
 const MYLA_FAR: Option<[i32; 2]> = Some([1000 << 16, 1000 << 16]);
 
+/// The scene banks are one set of statics: the tests take turns.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn a_source_stops_only_its_own_loop() {
+    let _turn = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let (scene, bytes) = chunk_with_loops();
     upload(scene, &bytes);
     for &event in &LOOPS {
@@ -151,4 +162,66 @@ fn a_source_stops_only_its_own_loop() {
         frame_loops((0, 0), MYLA_FAR);
         assert_eq!(take(), [Event::Off(voice)], "a frame with no offer ends loop {event}");
     }
+}
+
+/// Serve the fight's reads from the cooked chunk until its state leaves `from`; the chunk starts at LBA 1000.
+fn serve_fight(chunk: &[u8], from: u32) {
+    let mut stage = vec![0u32; 8 * 512];
+    for _ in 0..64 {
+        if unsafe { HK_SCENE_SFX_FIGHT[0] } != from {
+            return;
+        }
+        assert!(fight_wanted(), "state {from} wants no read");
+        let (sectors, lba) = fight_piece(stage.as_mut_ptr(), 8);
+        let at = (lba as usize - 1000) * 2048;
+        let bytes = unsafe { core::slice::from_raw_parts_mut(stage.as_mut_ptr().cast::<u8>(), sectors * 2048) };
+        bytes.fill(0);
+        let end = (at + sectors * 2048).min(chunk.len());
+        bytes[..end - at].copy_from_slice(&chunk[at..end]);
+        fight_done(true);
+    }
+    panic!("the fight's read never finished");
+}
+
+/// Keys a play of `event` turns on now.
+fn keys(event: Sfx) -> usize {
+    take();
+    play(event);
+    take().iter().filter(|e| matches!(e, Event::On(_))).count()
+}
+
+#[test]
+fn a_fight_holds_its_victims_clips_only_while_the_boss_lives() {
+    let _turn = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(&(scene, _, _, _, _)) = FIGHT_RESTORE.first() else { return };
+    let path = format!("{}/../data/scene-sfx/scene_{scene}.adpcm", env!("CARGO_MANIFEST_DIR"));
+    let chunk = std::fs::read(path).expect("the cooked bank of the fight's scene");
+    let victim = FIGHT_VICTIMS.iter().find(|v| v.0 == scene).unwrap().1;
+    set_chunk_lba(1000);
+    // Uploaded with the boss alive: the victims leave at once and the fight rows are read in before any fight.
+    upload(scene as usize, &chunk);
+    assert_eq!(unsafe { HK_SCENE_SFX_FIGHT[0] }, 1, "the fight rows are read at the upload");
+    assert_eq!(keys(victim), 0, "a victim plays while its bytes are the fight's");
+    serve_fight(&chunk, 1);
+    assert_eq!(unsafe { HK_SCENE_SFX_FIGHT[0] }, 2, "the fight rows joined the bank");
+    // The fight's own start reads nothing again.
+    fight_begin();
+    assert_eq!(unsafe { HK_SCENE_SFX_FIGHT[0] }, 2);
+    // The boss dies: the victims are read back, then play.
+    fight_end();
+    assert_eq!(unsafe { HK_SCENE_SFX_FIGHT[0] }, 3, "the victims are read back");
+    assert_eq!(keys(victim), 0, "a victim plays before its bytes are back");
+    fight_end();
+    assert_eq!(unsafe { HK_SCENE_SFX_FIGHT[0] }, 3, "a second end leaves the read back alone");
+    serve_fight(&chunk, 3);
+    assert_eq!(unsafe { HK_SCENE_SFX_FIGHT[0] }, 0);
+    assert_eq!(unsafe { HK_SCENE_SFX_VICTIMS_BACK }, 1);
+    assert_eq!(keys(victim), 1, "the victim plays again");
+    // A new bank mid-read (a death's reload, the menu, any exit) drops the read back with the old bank.
+    upload(scene as usize, &chunk);
+    serve_fight(&chunk, 1);
+    fight_end();
+    invalidate();
+    assert_eq!(unsafe { HK_SCENE_SFX_FIGHT[0] }, 0);
+    assert!(!fight_wanted());
 }

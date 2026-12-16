@@ -104,6 +104,59 @@ const FIGHT_ROWS: [&str; 13] = [
     "false_knight_attack_4",
     "false_knight_attack_5",
 ];
+/// Clips a fight may take the bytes of for its own rows while the boss lives (`fight_victims`): (scene, the pickups'
+/// gate flag in host/pickups.py, the victim events). The guest drops the victims' rows when the room's bank is
+/// uploaded with the boss alive, reads the fight rows over them, and reads the victims back once the boss dies
+/// (game/src/scene_sfx.rs `fight_prepare`, `fight_end`). Crossroads_10's City Crest is the room's only shiny and
+/// shows only after the False Knight, so its pickup clip holds the six head-hit cries until then.
+const FIGHT_VICTIMS: [(&str, &str, &[&str]); 1] = [("Crossroads_10", "after_false_knight", &["shiny_item_pickup"])];
+/// The guest's PlayerData flag behind each pickup gate `FIGHT_VICTIMS` names.
+fn victim_flag(gate: &str) -> Result<&'static str> {
+    match gate {
+        "after_false_knight" => Ok("crate::persist::FALSE_KNIGHT_DEFEATED"),
+        _ => err(&format!("no guest flag for the pickup gate {gate}")),
+    }
+}
+/// The proof that a `FIGHT_VICTIMS` clip cannot be asked for while the boss lives, so the fight may hold its bytes:
+/// every row of the event plays only from a shiny (`place` exactly ["shinies"]: game/src/main.rs plays
+/// `SHINY_ITEM_PICKUP` only when a pickup that is not a touch pickup is collected), and every such pickup the scene
+/// holds (host/pickups.py, chests' items included) waits for the gate flag (game/src/pickups.rs shows none before
+/// it). Anything else refuses the cook. (scene id, guest flag, victim events).
+fn fight_victims(root: &Path, scenes: &[J]) -> Result<BTreeMap<i64, (&'static str, Vec<&'static str>)>> {
+    let placed = read_json(&root.join(".hkpsx/pickups.json"))?;
+    let mut out = BTreeMap::new();
+    for (scene, gate, events) in FIGHT_VICTIMS {
+        let id = scenes
+            .iter()
+            .find(|s| s["scene_name"].as_str() == Some(scene))
+            .and_then(|s| s["scene_id"].as_i64())
+            .ok_or_else(|| format!("no scene {scene} for its fight victims"))?;
+        prove_victims(&placed[scene], scene, gate, events)?;
+        out.insert(id, (victim_flag(gate)?, events.to_vec()));
+    }
+    Ok(out)
+}
+fn prove_victims(pickups: &J, scene: &str, gate: &str, events: &[&str]) -> Result<()> {
+    for event in events {
+        let rows: Vec<&Event> = EVENTS.iter().filter(|e| e.name == *event).collect();
+        if rows.is_empty() || rows.iter().any(|e| e.place != ["shinies"]) {
+            return err(&format!("{scene}: {event} plays from somewhere other than a shiny, which the proof does not cover"));
+        }
+    }
+    let shinies: Vec<&J> = pickups["pickups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| !p["touch"].as_bool().unwrap_or(false))
+        .collect();
+    if shinies.is_empty() {
+        return err(&format!("{scene} holds no shiny: its fight victims are not needed"));
+    }
+    if let Some(p) = shinies.iter().find(|p| p[gate].as_bool() != Some(true)) {
+        return err(&format!("{scene}: the shiny {} shows without {gate}, so its pickup clip can play in the fight", p["name"]));
+    }
+    Ok(())
+}
 /// The encoder never resamples: the PCM goes in and out at one nominal rate.
 const NOMINAL_RATE: u32 = 22050;
 const LIMITATIONS: [&str; 3] = [
@@ -4280,6 +4333,8 @@ struct Bank {
     fitted: Option<(Vec<(String, i64)>, Moved)>,
     /// SPELL_CARRIED and SPELL_CLOBBERED.
     spells: u8,
+    /// The guest flag that ends the boss's life and the `FIGHT_VICTIMS` events a fight row took the bytes of.
+    victims: Option<(&'static str, Vec<&'static str>)>,
 }
 
 fn set_rate(rates: &mut Vec<(String, i64)>, name: &str, rate: i64) {
@@ -4297,6 +4352,15 @@ fn assemble(
     needs: &BTreeMap<i64, Vec<Event>>,
     ambience: &J,
     clips: &mut dyn Audio,
+) -> Result<BTreeMap<i64, Bank>> {
+    assemble_with(needs, ambience, clips, &BTreeMap::new())
+}
+/// `assemble`, with the proven fight victims (`fight_victims`) a scene's refused fight rows may take the bytes of.
+fn assemble_with(
+    needs: &BTreeMap<i64, Vec<Event>>,
+    ambience: &J,
+    clips: &mut dyn Audio,
+    victims: &BTreeMap<i64, (&'static str, Vec<&'static str>)>,
 ) -> Result<BTreeMap<i64, Bank>> {
     let mut banks = BTreeMap::new();
     for (&scene, events) in needs {
@@ -4480,6 +4544,49 @@ fn assemble(
             }
             refused = kept;
         }
+        // A fight row still refused goes over the proven victims' clips (`fight_victims`), at its own rate only: the
+        // victims cannot be asked for while the boss lives, and the guest reads them back when it dies.
+        let mut took = Vec::new();
+        if let Some((_, names)) = victims.get(&scene) {
+            if refused.iter().any(|e| FIGHT_ROWS.contains(&e.name)) {
+                let mut spans = Vec::new();
+                for (e, a) in &placed {
+                    if names.contains(&e.name) {
+                        spans.push((*a, a + size_at(clips, &rates, e)?, e.name));
+                    }
+                }
+                spans.sort();
+                let mut gaps: Vec<(i64, i64)> = spans.iter().map(|&(lo, hi, _)| (lo, hi)).collect();
+                let fight_taken: Vec<(i64, i64)> = {
+                    let mut t = Vec::new();
+                    for (e, a) in &fights {
+                        t.push((*a, a + size_at(clips, &rates, e)?));
+                    }
+                    t
+                };
+                gaps = subtract(&gaps, &fight_taken);
+                let mut kept = Vec::new();
+                for e in refused.drain(..) {
+                    let size = if FIGHT_ROWS.contains(&e.name) { clips.size(&e, e.rate)? as i64 } else { i64::MAX };
+                    match gaps.iter().position(|(lo, hi)| hi - lo >= size) {
+                        Some(n) => {
+                            set_rate(&mut rates, e.name, e.rate);
+                            let at = gaps[n].0;
+                            for &(lo, hi, name) in &spans {
+                                if lo < at + size && at < hi && !took.contains(&name) {
+                                    took.push(name);
+                                }
+                            }
+                            fights.push((e.clone(), at));
+                            gaps[n].0 += size;
+                        }
+                        None => kept.push(e),
+                    }
+                }
+                refused = kept;
+            }
+        }
+        let victims_taken = victims.get(&scene).filter(|_| !took.is_empty()).map(|(flag, _)| (*flag, took));
         let (mut chunk, mut entries) = (Vec::new(), Vec::new());
         placed.sort_by_key(|(e, _)| e.priority);
         fights.sort_by_key(|(e, _)| e.priority);
@@ -4515,6 +4622,7 @@ fn assemble(
                 free_after: left.iter().map(|(lo, hi)| hi - lo).sum(),
                 fitted,
                 spells: 0,
+                victims: victims_taken,
             },
         );
     }
@@ -4633,6 +4741,26 @@ fn rust(
             })
             .collect::<String>()
     ));
+    // The clips a fight holds the bytes of while its boss lives (FIGHT_VICTIMS): per scene, the flag that ends the
+    // boss's life, the chunk bytes the guest reads back (from the first victim's clip to the end of the last), and
+    // their FNV-1a; then each victim event.
+    let mut restore = String::new();
+    let mut taken = String::new();
+    for (scene, b) in banks {
+        let Some((flag, names)) = &b.victims else { continue };
+        let rows: Vec<&Entry> = b.entries.iter().filter(|e| names.contains(&e.event) && !e.fight).collect();
+        let lo = rows.iter().map(|e| e.offset).min().unwrap();
+        let hi = rows.iter().map(|e| e.offset + e.bytes).max().unwrap();
+        restore.push_str(&format!("({scene},{flag},{lo},{hi},{}),", fnv(&b.chunk[lo..hi])));
+        for e in rows {
+            let index = EVENTS.iter().position(|x| x.name == e.event).unwrap();
+            taken.push_str(&format!("({scene},{index}),"));
+        }
+    }
+    lines.push("/// Clips a fight holds the bytes of while its boss lives: (scene, the flag that ends it, chunk bytes to read back, FNV-1a).".into());
+    lines.push(format!("pub static FIGHT_RESTORE:&[(u8,u32,u32,u32,u32)]=&[{restore}];"));
+    lines.push("/// The victim events of FIGHT_RESTORE: (scene, event).".into());
+    lines.push(format!("pub static FIGHT_VICTIMS:&[(u8,u16)]=&[{taken}];"));
     lines.push("/// Ordinary Breakables whose break clip is a scene-bank event: (scene * 128 + state, event), sorted.".into());
     lines.push(format!(
         "pub static BREAK_SOUNDS:&[(u16,u16)]=&[{}];",
@@ -5116,7 +5244,8 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
     let scanned = scan(source, &scenes, &report, &gate_switch_scenes(&report)?)?;
     let needs = scene_needs(root, &report, &gates, &scenes, &scanned)?;
     let mut clips = Clips::new(root, source)?;
-    let mut banks = assemble(&needs, &ambience, &mut clips)?;
+    let victims = fight_victims(root, &scenes)?;
+    let mut banks = assemble_with(&needs, &ambience, &mut clips, &victims)?;
     let (spells, plan) = place_spells(&mut banks, &ambience, &report, &mut clips)?;
     frame_rows(&mut banks);
     let out = root.join("data/scene-sfx");
@@ -5215,6 +5344,9 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
             ("free_after".into(), Json::Int(b.free_after)),
             ("spells".into(), Json::Int(i64::from(b.spells))),
         ];
+        if let Some((_, names)) = &b.victims {
+            fields.push(("fight_victims".into(), Json::List(names.iter().map(|n| Json::Str(n.to_string())).collect())));
+        }
         if let Some((rates, moved)) = &b.fitted {
             fields.push((
                 "fitted".into(),
@@ -5513,6 +5645,52 @@ mod tests {
     }
 
     #[test]
+    fn a_fight_row_takes_a_proven_victims_bytes_at_its_own_rate_only() {
+        let sizes = [("big", 300), ("shiny_item_pickup", 160), ("false_knight_head_hit_1", 96), ("false_knight_head_hit_2", 96)];
+        let n = needs(
+            1,
+            vec![
+                rated("big", 8000, 0),
+                rated("shiny_item_pickup", 8000, 1),
+                rated("false_knight_head_hit_1", 5512, 220),
+                rated("false_knight_head_hit_2", 5512, 221),
+            ],
+        );
+        // No victims: both cries are refused, as today.
+        let plain = assemble(&n, &ambience(500), &mut Fixed(sizes.into_iter().collect())).unwrap();
+        assert_eq!(plain[&1].refused.len(), 2);
+        assert!(plain[&1].victims.is_none());
+        let victims: BTreeMap<i64, (&'static str, Vec<&'static str>)> =
+            [(1, ("F", vec!["shiny_item_pickup"]))].into_iter().collect();
+        let banks = assemble_with(&n, &ambience(500), &mut Fixed(sizes.into_iter().collect()), &victims).unwrap();
+        let bank = &banks[&1];
+        let shiny = bank.entries.iter().find(|e| e.event == "shiny_item_pickup").unwrap();
+        let cry = bank.entries.iter().find(|e| e.event == "false_knight_head_hit_1").unwrap();
+        assert!(cry.fight && !shiny.fight, "the victim stays an ordinary row; the cry is a fight row");
+        assert_eq!(cry.spu_address, shiny.spu_address, "the cry sits over the victim's clip");
+        assert_eq!(bank.refused.iter().map(|r| r.0).collect::<Vec<_>>(), ["false_knight_head_hit_2"]);
+        assert_eq!(bank.victims, Some(("F", vec!["shiny_item_pickup"])));
+        // A victim no cry used is not swapped.
+        let one = needs(1, vec![rated("big", 8000, 0), rated("shiny_item_pickup", 8000, 1)]);
+        let banks = assemble_with(&one, &ambience(500), &mut Fixed(sizes.into_iter().collect()), &victims).unwrap();
+        assert!(banks[&1].victims.is_none());
+    }
+
+    #[test]
+    fn a_victim_needs_every_shiny_behind_the_gate() {
+        let gated = serde_json::json!({"pickups": [{"name": "City Crest", "touch": false, "after_false_knight": true},
+            {"name": "piece", "touch": true, "after_false_knight": false}]});
+        assert!(prove_victims(&gated, "s", "after_false_knight", &["shiny_item_pickup"]).is_ok());
+        let open = serde_json::json!({"pickups": [{"name": "City Crest", "touch": false, "after_false_knight": true},
+            {"name": "Charm", "touch": false, "after_false_knight": false}]});
+        assert!(prove_victims(&open, "s", "after_false_knight", &["shiny_item_pickup"]).is_err(), "a shiny before the gate");
+        let none = serde_json::json!({"pickups": []});
+        assert!(prove_victims(&none, "s", "after_false_knight", &["shiny_item_pickup"]).is_err());
+        assert!(prove_victims(&gated, "s", "after_false_knight", &["chest_open"]).is_err(), "a chest's clip is not covered");
+        assert!(victim_flag("after_hornet").is_err());
+    }
+
+    #[test]
     fn a_scene_without_sounds_still_owns_a_chunk() {
         let banks = assemble(
             &needs(1, Vec::new()),
@@ -5658,6 +5836,7 @@ mod tests {
             refused: Vec::new(),
             free_before: 0,
             free_after: 0,
+            victims: None,
             fitted: None,
             spells: SPELL_CARRIED,
         };

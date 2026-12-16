@@ -118,6 +118,17 @@ static mut FIGHT_ROWS: [Packed; MAX_FIGHT_ROWS] = [(0, 0, 0, 0, 0, 0); MAX_FIGHT
 const FIGHT_IDLE: u8 = 0;
 const FIGHT_READING: u8 = 1;
 const FIGHT_READY: u8 = 2;
+/// The boss is dead: the victims' clips (`FIGHT_RESTORE`) are read back over the fight rows' bytes.
+const FIGHT_RESTORING: u8 = 3;
+/// Clips the fight holds the bytes of while its boss lives (host/hk-cook/src/scene_sfx.rs `FIGHT_VICTIMS`): the cook
+/// proved nothing asks for them until then, so their rows leave the bank when it is uploaded with the boss alive
+/// (`fight_prepare`), the fight rows are read over them at once, well before the fight can start, and they are
+/// read back from the disc when it dies (`fight_end`). A new bank (leaving by any exit, a death's reload, the menu)
+/// replaces them anyway (`invalidate`).
+const MAX_VICTIMS: usize = 4;
+static mut VICTIM_ROWS: [Packed; MAX_VICTIMS] = [(0, 0, 0, 0, 0, 0); MAX_VICTIMS];
+/// Victim rows out of the bank (0 when none are).
+static mut VICTIMS_OUT: u8 = 0;
 struct Fight {
     state: u8,
     rows: u8,
@@ -143,12 +154,24 @@ static mut FIGHT: Fight = Fight {
 /// The fight rows' clips: [state, pieces read, times they joined the bank, loops keyed on them].
 #[no_mangle]
 pub static mut HK_SCENE_SFX_FIGHT: [u32; 4] = [0; 4];
+/// Times a fight's victims (`FIGHT_RESTORE`) were read back whole after its boss died.
+#[no_mangle]
+pub static mut HK_SCENE_SFX_VICTIMS_BACK: u32 = 0;
 fn fight_rows() -> &'static [Packed] {
     // SAFETY: written by `read_rows` only, on the main thread.
     unsafe { &*core::ptr::slice_from_raw_parts(core::ptr::addr_of!(FIGHT_ROWS).cast::<Packed>(), FIGHT.rows as usize) }
 }
-/// The chunk bytes the fight rows' clips span (they follow one another).
+/// The resident scene's victims, if it has any: (index of its FIGHT_RESTORE row).
+fn restore_row() -> Option<&'static (u8, u32, u32, u32, u32)> {
+    let scene = unsafe { CURRENT };
+    FIGHT_RESTORE.iter().find(|r| r.0 as usize == scene)
+}
+/// The chunk bytes the read in flight spans: the victims' clips while they are read back, else the fight rows'
+/// clips (they follow one another).
 fn fight_span() -> (u32, u32) {
+    if unsafe { FIGHT.state } == FIGHT_RESTORING {
+        return restore_row().map_or((0, 0), |r| (r.2, r.3));
+    }
     let rows = fight_rows();
     let (_, _, lo, _, _, _) = unpack(&rows[0]);
     let (_, _, at, n, _, _) = unpack(&rows[rows.len() - 1]);
@@ -165,7 +188,33 @@ pub fn set_chunk_lba(lba: u32) {
         FIGHT.lba = lba;
     }
 }
-/// The fight began: the resident bank's fight rows take their bytes back from the stems.
+/// The bank was uploaded: a room whose fight holds victims' bytes (`FIGHT_RESTORE`) takes them now if its boss
+/// lives, so the fight rows are in before the fight can start and nothing waits for them.
+fn fight_prepare() {
+    let Some(&(scene, flag, _, _, _)) = restore_row() else { return };
+    if crate::persist::player(flag) {
+        return;
+    }
+    // The victims leave the bank: the cook proved nothing asks for them while the boss lives.
+    let mut out = 0;
+    let mut kept = 0;
+    unsafe {
+        for i in 0..ROW_COUNT {
+            let row = ROWS[i];
+            if out < MAX_VICTIMS && FIGHT_VICTIMS.iter().any(|v| v.0 == scene && v.1 == row.0) {
+                VICTIM_ROWS[out] = row;
+                out += 1;
+            } else {
+                ROWS[kept] = row;
+                kept += 1;
+            }
+        }
+        ROW_COUNT = kept;
+        VICTIMS_OUT = out as u8;
+    }
+    fight_begin();
+}
+/// The fight began: the resident bank's fight rows take their bytes back from the stems (or the victims').
 pub fn fight_begin() {
     let f = unsafe { &mut *(&raw mut FIGHT) };
     if f.state != FIGHT_IDLE || f.rows == 0 || f.lba == 0 || unsafe { CURRENT } == NONE {
@@ -182,9 +231,13 @@ pub fn fight_begin() {
         HK_SCENE_SFX_FIGHT[0] = FIGHT_READING as u32;
     }
 }
-/// The fight is over (or the rows' bytes are about to be written): the rows leave the bank.
+/// The fight is over (or the rows' bytes are about to be written): the rows leave the bank, and victims whose
+/// bytes they held are read back.
 pub fn fight_end() {
     let f = unsafe { &mut *(&raw mut FIGHT) };
+    if f.state == FIGHT_RESTORING {
+        return;
+    }
     if f.state == FIGHT_READY {
         for row in fight_rows() {
             loop_stop(row.0);
@@ -194,14 +247,22 @@ pub fn fight_end() {
         }
     }
     f.state = FIGHT_IDLE;
+    if unsafe { VICTIMS_OUT } != 0 {
+        if let Some(&(_, _, lo, _, _)) = restore_row() {
+            f.state = FIGHT_RESTORING;
+            f.at = lo & !2047;
+            f.reading = 0;
+            f.hash = psx_pack::Fnv32::new();
+        }
+    }
     unsafe {
-        HK_SCENE_SFX_FIGHT[0] = FIGHT_IDLE as u32;
+        HK_SCENE_SFX_FIGHT[0] = f.state as u32;
     }
 }
 /// The fight wants its next piece read (`fight_piece`).
 pub fn fight_wanted() -> bool {
     let f = unsafe { &*(&raw const FIGHT) };
-    f.state == FIGHT_READING && f.reading == 0
+    (f.state == FIGHT_READING || f.state == FIGHT_RESTORING) && f.reading == 0
 }
 /// The next piece goes to `stage` (`room` free sectors there): its sectors and LBA.
 pub fn fight_piece(stage: *mut u32, room: usize) -> (usize, u32) {
@@ -216,7 +277,8 @@ pub fn fight_piece(stage: *mut u32, room: usize) -> (usize, u32) {
 pub fn fight_done(ok: bool) {
     let f = unsafe { &mut *(&raw mut FIGHT) };
     let sectors = core::mem::replace(&mut f.reading, 0);
-    if !ok || sectors == 0 || f.state != FIGHT_READING {
+    let restoring = f.state == FIGHT_RESTORING;
+    if !ok || sectors == 0 || !(f.state == FIGHT_READING || restoring) {
         return;
     }
     let (lo, hi) = fight_span();
@@ -227,7 +289,13 @@ pub fn fight_done(ok: bool) {
     if h0 < h1 {
         f.hash.update_bulk(&data[(h0 - a) as usize..(h1 - a) as usize]);
     }
-    for (event, address, offset, len, _, _) in fight_rows().iter().map(unpack) {
+    let rows: &[Packed] = if restoring {
+        // SAFETY: written by `fight_prepare` only, on the main thread.
+        unsafe { &*core::ptr::slice_from_raw_parts(core::ptr::addr_of!(VICTIM_ROWS).cast::<Packed>(), VICTIMS_OUT as usize) }
+    } else {
+        fight_rows()
+    };
+    for (event, address, offset, len, _, _) in rows.iter().map(unpack) {
         let (c0, c1) = (offset.max(a), (offset + len).min(b));
         if c0 >= c1 {
             continue;
@@ -255,9 +323,26 @@ pub fn fight_done(ok: bool) {
         return;
     }
     let hash = core::mem::replace(&mut f.hash, psx_pack::Fnv32::new()).finish();
-    if hash != f.fnv {
+    if hash != if restoring { restore_row().map_or(0, |r| r.4) } else { f.fnv } {
         // Read it all again.
         f.at = lo & !2047;
+        return;
+    }
+    if restoring {
+        // The victims are whole again: back into the bank.
+        unsafe {
+            let n = VICTIMS_OUT as usize;
+            for i in 0..n {
+                ROWS[ROW_COUNT + i] = VICTIM_ROWS[i];
+            }
+            ROW_COUNT += n;
+            VICTIMS_OUT = 0;
+            HK_SCENE_SFX_VICTIMS_BACK = HK_SCENE_SFX_VICTIMS_BACK.saturating_add(1);
+        }
+        f.state = FIGHT_IDLE;
+        unsafe {
+            HK_SCENE_SFX_FIGHT[0] = FIGHT_IDLE as u32;
+        }
         return;
     }
     f.state = FIGHT_READY;
@@ -288,6 +373,8 @@ pub fn invalidate() {
         ROW_COUNT = 0;
         FIGHT.state = FIGHT_IDLE;
         FIGHT.rows = 0;
+        VICTIMS_OUT = 0;
+        HK_SCENE_SFX_FIGHT[0] = FIGHT_IDLE as u32;
         SWITCH_CLOCK = SWITCH_IDLE;
         LOOPING = None;
         HK_SCENE_SFX_SCENE = 0;
@@ -301,6 +388,19 @@ pub fn overwritten(lo: u32, hi: u32) {
     spell_overwritten(lo, hi);
     if fight_overlaps(lo, hi) {
         fight_end();
+    }
+    // Victims being read back over bytes someone else now owns: they stay out until the next bank.
+    if unsafe { FIGHT.state } == FIGHT_RESTORING
+        && unsafe { &*core::ptr::slice_from_raw_parts(core::ptr::addr_of!(VICTIM_ROWS).cast::<Packed>(), VICTIMS_OUT as usize) }
+            .iter()
+            .map(unpack)
+            .any(|(_, a, _, n, _, _)| a < hi && lo < a + n)
+    {
+        unsafe {
+            FIGHT.state = FIGHT_IDLE;
+            VICTIMS_OUT = 0;
+            HK_SCENE_SFX_FIGHT[0] = FIGHT_IDLE as u32;
+        }
     }
     let current = unsafe { CURRENT };
     if current != NONE
@@ -370,6 +470,7 @@ pub fn upload(scene: usize, bytes: &[u8]) {
     unsafe {
         CURRENT = scene;
     }
+    fight_prepare();
     audio::set_surface_footsteps(footsteps());
     unsafe {
         HK_SCENE_SFX_SCENE = scene as u32 + 1;
