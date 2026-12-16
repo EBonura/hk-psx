@@ -180,7 +180,8 @@ pub fn restore_second() {
     if unsafe { READY_2 } {
         return;
     }
-    use crate::linked_art::{coded_tile, upload_rows as upload, MAP_2_CODED, MAP_2_CODED_AT};
+    use crate::linked_art::{coded_tile, upload_coded, MAP_2_CODE, MAP_2_CODED, MAP_2_CODED_AT};
+    let upload = |rect, src, len| upload_coded(rect, MAP_2_CODE, src, len);
     let (Some(page), Some(palette)) =
         (coded_tile(&MAP_2_CODED, &MAP_2_CODED_AT, 0), coded_tile(&MAP_2_CODED, &MAP_2_CODED_AT, 1))
     else {

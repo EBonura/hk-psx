@@ -35,7 +35,7 @@ pub fn append_needed(counter: usize, needed: &mut [u16], len: &mut usize) {
 pub fn prepared() -> bool {
     unsafe { PREPARED }
 }
-/// One tile, row coded (row_code.rs, game/build.rs `code_linked_art`), for the animation cache's `upload_rows`.
+/// One tile, row coded (row_code.rs, game/build.rs `code_linked_art`), for the animation cache's `upload_coded` with `SHOP_CODE`.
 #[inline(never)]
 pub fn coded(index: usize) -> Option<(&'static [u8], usize, u16, u16)> {
     let &(w, h, _) = SHOP_TILES.get(index)?;

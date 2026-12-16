@@ -22,6 +22,7 @@ const NEW_GAME_ENTRY: (i32, i32, usize) = (34 * 65536 + 32768, 92 * 65536, 78);
 mod ability_art;
 mod ability_fx;
 mod linked_art;
+mod linked_code;
 mod unpack;
 mod nibble_code;
 mod row_code;

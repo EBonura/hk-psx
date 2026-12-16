@@ -75,13 +75,23 @@ pub fn prepare(room: &Room, ids: &[u16]) -> Stats {
                     }
                     let (src, len, width, height) =
                         crate::dialogue::shop_tile((key - crate::shop_art::KEY_BASE) as usize)?;
-                    return Some(crate::linked_art::upload_rows(dest(slot, width, height), src, len));
+                    return Some(crate::linked_art::upload_coded(
+                        dest(slot, width, height),
+                        crate::linked_art::SHOP_CODE,
+                        src,
+                        len,
+                    ));
                 }
                 if key >= crate::dialogue_art::KEY_BASE {
                     // The text panel's ornaments, above the props: linked RAM.
                     let (src, len, width, height) =
                         crate::dialogue_art::coded((key - crate::dialogue_art::KEY_BASE) as usize)?;
-                    return Some(crate::linked_art::upload_rows(dest(slot, width, height), src, len));
+                    return Some(crate::linked_art::upload_coded(
+                        dest(slot, width, height),
+                        crate::linked_art::DIALOGUE_CODE,
+                        src,
+                        len,
+                    ));
                 }
                 if key >= crate::props::KEY_BASE {
                     // Goams, stalactites and grub jars, above the board's
@@ -98,7 +108,13 @@ pub fn prepare(room: &Room, ids: &[u16]) -> Stats {
                     // The journal page's chosen portrait, between the board's icons and the props: linked RAM.
                     let (src, width, height) =
                         crate::journal::coded((key - crate::journal::KEY_BASE) as usize)?;
-                    return Some(crate::linked_art::upload_nibbles(dest(slot, width, height), src));
+                    let len = usize::from(width).div_ceil(4) * 2 * usize::from(height);
+                    return Some(crate::linked_art::upload_coded(
+                        dest(slot, width, height),
+                        crate::linked_art::PORTRAIT_CODE,
+                        src,
+                        len,
+                    ));
                 }
                 if key >= crate::charms::KEY_BASE {
                     let (bytes, width, height) =

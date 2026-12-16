@@ -318,7 +318,7 @@ mod presentation {
         let len = texel_bytes(index)?;
         let src = coded(index)?;
         if index < ABILITY_FRAMES.len() {
-            return Some(crate::linked_art::upload_rows(rect, src, len));
+            return Some(crate::linked_art::upload_coded(rect, crate::linked_art::ABILITY_CODE, src, len));
         }
         Some(crate::linked_art::upload(rect, src, len))
     }
