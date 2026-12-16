@@ -171,6 +171,16 @@ pub enum NailDirection {
     Down,
 }
 impl StalactiteState {
+    /// The tip and the Embedded child both turn with the parent's local axis.
+    fn axis_offset(&self, dy: i32) -> [i32; 2] {
+        match self.batted {
+            Some(sign) if sign != 0 => {
+                let y = mulq(dy, 46341);
+                [-i32::from(sign) * y, y]
+            }
+            _ => [0, dy],
+        }
+    }
     /// The `corners` turn it is drawn with: none, or an eighth either way.
     fn turn(&self) -> u8 {
         match self.batted {
@@ -401,13 +411,16 @@ fn rock_draw(c: &crate::geo::Coin) -> (usize, [i32; 2], u8, i32) {
         scale,
     )
 }
-fn polygon_hits_box(polygon: &[[i32; 2]], b: [i32; 4]) -> bool {
+fn polygon_box(polygon: &[[i32; 2]]) -> [i32; 4] {
     let (mut lo, mut hi) = ([i32::MAX; 2], [i32::MIN; 2]);
     for p in polygon {
         lo = [lo[0].min(p[0]), lo[1].min(p[1])];
         hi = [hi[0].max(p[0]), hi[1].max(p[1])];
     }
-    overlap([lo[0], lo[1], hi[0], hi[1]], b)
+    [lo[0], lo[1], hi[0], hi[1]]
+}
+fn polygon_hits_box(polygon: &[[i32; 2]], b: [i32; 4]) -> bool {
+    overlap(polygon_box(polygon), b)
 }
 
 impl World {
@@ -727,7 +740,8 @@ impl World {
                     if s.batted.is_none() {
                         s.vy -= STALACTITE_GRAVITY / 60;
                     }
-                    let tip = |x: i32, y: i32| [x, y + spec.hurt[1]];
+                    let [dx, dy] = s.axis_offset(spec.hurt[1]);
+                    let tip = |x: i32, y: i32| [x + dx, y + dy];
                     let before = (s.x, s.y);
                     s.x += s.vx / 60;
                     s.y += s.vy / 60;
@@ -774,7 +788,11 @@ impl World {
             // A fallen one is the embedded version, a `Breakable`: any nail hit
             // breaks it, whatever the direction (`Breakable.Hit`).
             if s.phase == Fall::Embedded {
-                let hit = offset(spec.embedded_hit, [s.x, s.y]);
+                let hit = if s.turn() == 0 {
+                    offset(spec.embedded_hit, [s.x, s.y])
+                } else {
+                    polygon_box(&corners(spec.embedded_hit, [s.x, s.y], s.turn(), ONE))
+                };
                 if spec.embedded != NONE && polygon_hits_box(polygon, hit) {
                     s.phase = Fall::Broken;
                     out.broken += 1;
@@ -859,12 +877,10 @@ impl World {
             match s.phase {
                 Fall::Broken => {}
                 Fall::Embedded if spec.embedded == NONE => {}
-                Fall::Embedded => f(
-                    spec.embedded as usize,
-                    [s.x, s.y + spec.embedded_dy],
-                    s.turn(),
-                    hk_sim::ONE,
-                ),
+                Fall::Embedded => {
+                    let [dx, dy] = s.axis_offset(spec.embedded_dy);
+                    f(spec.embedded as usize, [s.x + dx, s.y + dy], s.turn(), hk_sim::ONE);
+                }
                 _ => f(spec.frame as usize, [s.x, s.y], s.turn(), hk_sim::ONE),
             }
         }
@@ -1233,6 +1249,34 @@ mod tests {
         assert!(left == GOAM_CLEAR || left <= u32::from(GOAM_DOWN_TICKS));
     }
     #[test]
+    fn diagonal_stalactites_keep_the_embedded_child_on_the_turned_axis() {
+        let Some(&spec) = STALACTITES.first() else { return };
+        for direction in [-1, 1] {
+            let mut world = World::new();
+            world.enter_scene(spec.scene as usize, |_| false);
+            let s = world.stalactites[0].as_mut().unwrap();
+            s.phase = Fall::Embedded;
+            s.batted = Some(direction);
+            let (x, y) = (s.x, s.y);
+            let mut found = None;
+            world.visible(|frame, origin, turn, _| {
+                if frame == spec.embedded as usize && turn != 0 {
+                    found = Some(origin);
+                }
+            });
+            let at = found.expect("the embedded child should be drawn");
+            // The authored local (0,-0.3) rotates about its parent's origin.
+            assert!((at[0] - x - i32::from(direction) * 13902).abs() <= 1);
+            assert!((at[1] - y + 13902).abs() <= 1);
+            // A nail hit on the rotated child below the pivot is outside the
+            // old upright box on either side. It must still reach the breakable.
+            let point = [x + i32::from(direction) * ONE / 2, y - ONE / 2];
+            let points = [point, [point[0] + 100, point[1]], [point[0], point[1] + 100]];
+            assert_eq!(world.strike(&points, FAR, NailDirection::Up, |_| {}).broken, 1);
+        }
+    }
+
+    #[test]
     fn a_stalactite_hangs_harmless_then_falls_hurts_and_embeds() {
         let Some(scene) = scene_of(STALACTITES, |s| s.scene) else {
             return;
@@ -1331,15 +1375,24 @@ mod tests {
             // A Knight standing in its path is never hurt by it now.
             let mut hurt = false;
             let mut ticks = 0;
+            let mut landing = None;
             while w.fall(0) == Fall::Falling && ticks < 600 {
                 let s = w.stalactites[0].unwrap();
                 let path = offset(spec.hurt, [s.x, s.y]);
-                hurt |= w.tick(path, [path[0], path[1]], 1, edge).hurt.is_some();
+                let step = w.tick(path, [path[0], path[1]], 1, edge);
+                hurt |= step.hurt.is_some();
+                landing = step.landed;
                 ticks += 1;
             }
             assert!(!hurt, "a struck stalactite does not hurt");
             assert_eq!(w.fall(0), Fall::Embedded);
             let s = w.stalactites[0].unwrap();
+            let (_, _, point) = landing.expect("terrain contact");
+            let tip = if sign == 0 { spec.hurt[1] } else {
+                (spec.hurt[1] as f64 * std::f64::consts::FRAC_1_SQRT_2).round() as i32
+            };
+            assert!((point[0] - s.x + sign * tip).abs() <= 1);
+            assert!((point[1] - s.y - tip).abs() <= 1);
             // Straight lines at hitVelocity, 45 degrees below the horizontal
             // for a side slash: as far across as down.
             let (dx, dy) = (s.x - spec.position[0], spec.position[1] - s.y);
