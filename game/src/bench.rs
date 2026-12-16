@@ -13,8 +13,13 @@ use crate::{
 const REST_BURST_TICK: u16 = 30;
 /// Rest Burst, Pause 0.1 s, Save Game: input is listened to from here.
 const RESTING_TICK: u16 = 36;
-const GET_OFF_CLIP_TICKS: u16 = 25; // five frames at 12 fps
-const GET_OFF_TICKS: u16 = GET_OFF_CLIP_TICKS + 15 + 6 + 30; // move 0.25 s, Idle 0.1 s, regain 0.5 s
+/// `Get Off` plays its clip (five frames at 12 fps, 25 ticks) beside a 0.25 s `Wait`, and the first FINISHED leaves
+/// the state, so the wait ends it; `Idle Pause` then plays `Idle` for 0.1 s and `Regain Control` gives control back.
+const GET_OFF_CLIP_TICKS: u16 = 15;
+const GET_OFF_TICKS: u16 = GET_OFF_CLIP_TICKS + 6;
+/// `Regain Control`'s 0.5 s `Wait` before `Reactivate` returns the bench to `Idle`: the Knight moves freely, but the
+/// bench takes no new rest until it ends.
+const REACTIVATE_TICKS: u16 = 30;
 const SEAT_SLIDE_TICKS: u16 = 12; // iTween 0.2 s
 /// `Init Resting` after a death: `Sit Fall Asleep` for 1.2 s (73 frames from the state's entry to `Startle` on the
 /// original, which plays `Wake To Sit`).
@@ -46,6 +51,8 @@ enum Phase {
     Prone,
     Sitting(u16),
     GettingOff(u16),
+    /// Control is back; the bench waits out `Regain Control` before it can be sat on again.
+    Reactivating(u16),
 }
 pub struct State {
     phase: Phase,
@@ -109,7 +116,7 @@ impl State {
         }
     }
     pub fn locks_control(&self) -> bool {
-        self.phase != Phase::Idle
+        !matches!(self.phase, Phase::Idle | Phase::Reactivating(_))
     }
     pub fn seated(&self) -> bool {
         matches!(self.phase, Phase::Sitting(_))
@@ -136,7 +143,8 @@ impl State {
             | Phase::RespawnedGround
             | Phase::Lying(_)
             | Phase::Rising(_)
-            | Phase::Prone => None,
+            | Phase::Prone
+            | Phase::Reactivating(_) => None,
             Phase::Sitting(t) => Some(if t < 18 {
                 (self.clip_base as usize, t as u32)
             } else {
@@ -183,7 +191,8 @@ impl State {
         }
     }
     /// One tick. `up_pressed` is the UP edge, `leave` any jump/attack/direction
-    /// press; the hero body is the Knight's collision box.
+    /// press and `turn` the side a LEFT (-1) or RIGHT (+1) press asks for, 0 for
+    /// neither; the hero body is the Knight's collision box.
     pub fn tick(
         &mut self,
         region: &Region,
@@ -193,10 +202,11 @@ impl State {
         can_control: bool,
         up_pressed: bool,
         leave: bool,
+        turn: i32,
     ) -> Events {
         let mut events = Events::default();
         unsafe {
-            HK_BENCH_HOLDS = u8::from(self.phase != Phase::Idle);
+            HK_BENCH_HOLDS = u8::from(self.locks_control());
         }
         match self.phase {
             Phase::Idle => {
@@ -329,6 +339,11 @@ impl State {
                     }
                 }
                 if t >= RESTING_TICK && leave {
+                    // `Get Left` / `Get Right` set `Face Hero Right`, and `Facing?` turns the Knight that way before
+                    // `Get Off`; `Get Up` (jump, attack, up, down) keeps the way he faces.
+                    if turn != 0 {
+                        player.facing = turn;
+                    }
                     self.phase = Phase::GettingOff(0);
                 } else {
                     self.phase = Phase::Sitting(t.saturating_add(1));
@@ -337,9 +352,17 @@ impl State {
             Phase::GettingOff(t) => {
                 player.vy = 0;
                 self.phase = if t + 1 >= GET_OFF_TICKS {
-                    Phase::Idle
+                    Phase::Reactivating(0)
                 } else {
                     Phase::GettingOff(t + 1)
+                };
+            }
+            Phase::Reactivating(t) => {
+                unsafe { crate::dialogue::BENCH_PROMPT = None };
+                self.phase = if t + 1 >= REACTIVATE_TICKS {
+                    Phase::Idle
+                } else {
+                    Phase::Reactivating(t + 1)
                 };
             }
         }

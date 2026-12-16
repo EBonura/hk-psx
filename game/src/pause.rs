@@ -223,6 +223,11 @@ impl State {
     pub fn pane_open(&self) -> bool {
         self.inventory.open || self.charms.open || self.journal.open || self.map.open
     }
+    /// The inventory the inventory button opened is up: `Inventory Control`'s `Open` sets `disablePause`, so Start
+    /// does nothing until it closes.
+    pub fn button_inventory_open(&self) -> bool {
+        self.from_button && self.pane_open()
+    }
     /// The pane that is up, if one is.
     pub fn pane(&self) -> Option<u8> {
         if self.inventory.open {
@@ -275,15 +280,14 @@ impl State {
         }
         self.open_pane(pane);
     }
-    /// The inventory button: the inventory on the pane `currentInvPane` remembers, or the Charms pane while
-    /// resting at a bench with a charm (the `Inventory` FSM's `Check Bench`), or the Inventory pane.
-    pub fn enter_inventory(&mut self, bits: u16, at_bench: bool) {
+    /// The inventory button: the inventory on the pane `currentInvPane` remembers, or the Inventory pane. A bench
+    /// changes nothing: `Inventory Control`'s `Check Current Pane` holds a `hasCharm atBench -> CHARMS` test, but it
+    /// is disabled in the source (resources.assets 23965).
+    pub fn enter_inventory(&mut self, bits: u16) {
         self.enter(bits);
         self.row = index_of(Row::Charms);
         self.from_button = true;
-        let pane = if at_bench && pane_owned(PANE_CHARMS) {
-            PANE_CHARMS
-        } else if pane_owned(remembered()) {
+        let pane = if pane_owned(remembered()) {
             remembered()
         } else {
             PANE_INVENTORY
@@ -612,8 +616,8 @@ mod tests {
         let mut s = crate::menu::Settings::new();
         unsafe { TEST_OWNED = 0b0101 };
         remember(PANE_INVENTORY);
-        // Off a bench with charms: the remembered pane.
-        p.enter_inventory(0, false);
+        // The remembered pane.
+        p.enter_inventory(0);
         assert_eq!(p.pane(), Some(PANE_INVENTORY));
         // R1 skips the unowned Charms pane.
         p.step(1 << 11, &mut s);
@@ -628,14 +632,12 @@ mod tests {
         // Circle closes the inventory the button opened, and resumes.
         assert!(tap(&mut p, &mut s, CIRCLE));
         assert_eq!(p.pane(), None);
-        // At a bench with a charm: the Charms pane.
+        // With every pane owned (a charm, so at a bench too): still the remembered pane, Journal.
         unsafe { TEST_OWNED = 0b1111 };
-        p.enter_inventory(0, true);
-        assert_eq!(p.pane(), Some(PANE_CHARMS));
-        p.enter_inventory(0, false);
-        assert_eq!(p.pane(), Some(PANE_CHARMS));
+        p.enter_inventory(0);
+        assert_eq!(p.pane(), Some(PANE_JOURNAL));
         unsafe { TEST_OWNED = 0b0001 };
-        p.enter_inventory(0, false);
+        p.enter_inventory(0);
         assert_eq!(p.pane(), Some(PANE_INVENTORY));
         unsafe { TEST_OWNED = 0b1111 };
     }

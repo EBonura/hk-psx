@@ -1134,7 +1134,13 @@ pub fn interact(
     let start = pad.is_held(button::START);
     let mut ui_consumed = game.paused;
     // While the quit's record is written nothing opens or closes a screen.
-    if start && !game.start_held && !dialogue::open() && !game.shop_screen.open && !game.quitting {
+    if start
+        && !game.start_held
+        && !dialogue::open()
+        && !game.shop_screen.open
+        && !game.quitting
+        && !(game.paused && game.pause_menu.button_inventory_open())
+    {
         game.paused = !game.paused;
         ui_consumed = true;
         if game.paused {
@@ -1146,12 +1152,26 @@ pub fn interact(
     // The inventory button (Select) opens the inventory on its remembered pane (pause.rs
     // `enter_inventory`), and closes whatever pause screen is up.
     let inventory = pad.is_held(input::bind::INVENTORY);
-    if inventory && !game.inventory_held && !dialogue::open() && !game.shop_screen.open && !game.quitting {
+    // `HeroController::CanOpenInventory` (IL): refused while dead or in a hazard respawn, recoiling, frozen,
+    // transitioning or dashing, or while something else holds the Knight, unless he sits at a bench; closing always
+    // works. (Asleep, waking or getting off, the bench holds control and he is not seated.)
+    let can_open = game.vitals.can_control()
+        && !game.vitals.needs_death_respawn()
+        && game.player.dash_left == 0
+        && !game.door.pending()
+        && (!game.bench.locks_control() || game.bench.seated());
+    if inventory
+        && !game.inventory_held
+        && (game.paused || can_open)
+        && !dialogue::open()
+        && !game.shop_screen.open
+        && !game.quitting
+    {
         game.paused = !game.paused;
         ui_consumed = true;
         if game.paused {
             crate::inventory::set_wallet(game.geo.wallet());
-            game.pause_menu.enter_inventory(pad.bits(), game.bench.at_bench());
+            game.pause_menu.enter_inventory(pad.bits());
         } else {
             game.player.was_jump = pad.is_held(button::CROSS);
         }
@@ -1991,6 +2011,7 @@ pub fn simulate(
                 .iter()
                 .any(|&b| pressed(b));
             let grounded = game.player.grounded;
+            let turn = i32::from(pressed(button::RIGHT)) - i32::from(pressed(button::LEFT));
             game.bench.tick(
                 r,
                 hero_body,
@@ -1999,6 +2020,7 @@ pub fn simulate(
                 free,
                 !asking && pressed(button::UP),
                 leave,
+                turn,
             )
         };
         if bench_events.sat {

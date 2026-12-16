@@ -1,0 +1,122 @@
+//! Native run of the bench (`game/src/bench.rs`) against one stub bench: sitting, the rest, and getting off as the
+//! source's `Bench Control` does it (Town RestBench, level7). The world, the prompt and the ability art are stubs.
+#![allow(dead_code)]
+pub mod world {
+    pub struct Region {
+        pub scene: usize,
+    }
+    #[derive(Clone, Copy)]
+    pub struct Bench {
+        pub bounds: [i32; 4],
+        pub seat: [i32; 2],
+        pub clip_base: u16,
+    }
+    pub fn benches(_: &Region) -> impl Iterator<Item = Bench> {
+        [Bench { bounds: [0, 0, 100, 100], seat: [50, 50], clip_base: 7 }].into_iter()
+    }
+}
+pub mod dialogue {
+    pub(crate) static mut BENCH_PROMPT: Option<[i32; 2]> = None;
+}
+pub mod scene_triggers {
+    pub fn bench_marker(_: usize, seat: [i32; 2]) -> [i32; 2] {
+        seat
+    }
+}
+pub mod ability_art {
+    pub const SIT_FALL_ASLEEP: usize = 35;
+    pub const WAKE_TO_SIT: usize = 36;
+    pub const WAKE_GROUND_LIE: usize = 37;
+    pub const WAKE_GROUND_RISE: usize = 38;
+    pub fn ready(_: usize) -> bool {
+        true
+    }
+    pub fn clip_ticks(_: usize) -> u32 {
+        10
+    }
+}
+#[path = "../game/src/bench.rs"]
+pub mod bench;
+
+use bench::State;
+
+const BODY: [i32; 4] = [40, 40, 60, 60];
+
+fn step(bench: &mut State, player: &mut hk_sim::Player, up: bool, leave: bool, turn: i32) -> bench::Events {
+    let region = world::Region { scene: 0 };
+    let free = !bench.locks_control();
+    bench.tick(&region, BODY, player, true, free, up, leave, turn)
+}
+
+/// Sat, rested and listening: the tick count after which a press gets him off.
+fn seated(bench: &mut State, player: &mut hk_sim::Player) {
+    assert!(step(bench, player, true, false, 0).sat);
+    for _ in 0..80 {
+        step(bench, player, false, false, 0);
+    }
+    assert!(bench.seated());
+}
+
+#[test]
+fn getting_off_gives_control_back_after_the_wait_and_idle_pause() {
+    let mut player = hk_sim::Player::spawn(45, 50);
+    let mut bench = State::new();
+    seated(&mut bench, &mut player);
+    // The press: `Get Off` ends on its 0.25 s `Wait` (15 ticks, before the clip's 25), `Idle Pause` holds 0.1 s
+    // (6 ticks), then `Regain Control`.
+    step(&mut bench, &mut player, false, true, 0);
+    let mut locked = 0;
+    while bench.locks_control() {
+        step(&mut bench, &mut player, false, false, 0);
+        locked += 1;
+        assert!(locked < 200);
+    }
+    assert_eq!(locked, 21);
+    assert!(!bench.at_bench());
+}
+
+#[test]
+fn the_get_off_clip_gives_way_to_idle_when_the_wait_ends() {
+    let mut player = hk_sim::Player::spawn(45, 50);
+    let mut bench = State::new();
+    seated(&mut bench, &mut player);
+    step(&mut bench, &mut player, false, true, 0);
+    let mut clips = Vec::new();
+    while bench.locks_control() {
+        clips.push(bench.animation().map(|(c, _)| c));
+        step(&mut bench, &mut player, false, false, 0);
+    }
+    assert_eq!(clips.iter().filter(|c| **c == Some(9)).count(), 15, "Get Off (clip base + 2) for 0.25 s");
+    assert_eq!(clips.iter().filter(|c| **c == Some(0)).count(), 6, "Idle for 0.1 s");
+}
+
+#[test]
+fn left_or_right_turns_the_knight_before_he_gets_off_and_up_keeps_his_facing() {
+    for (turn, start, end) in [(-1, 1, -1), (1, -1, 1), (0, -1, -1), (0, 1, 1)] {
+        let mut player = hk_sim::Player::spawn(45, 50);
+        player.facing = start;
+        let mut bench = State::new();
+        seated(&mut bench, &mut player);
+        step(&mut bench, &mut player, false, true, turn);
+        assert_eq!(player.facing, end, "turn {turn} from {start}");
+    }
+}
+
+#[test]
+fn the_bench_takes_no_new_rest_until_regain_controls_half_second_ends() {
+    let mut player = hk_sim::Player::spawn(45, 50);
+    let mut bench = State::new();
+    seated(&mut bench, &mut player);
+    step(&mut bench, &mut player, false, true, 0);
+    while bench.locks_control() {
+        step(&mut bench, &mut player, false, false, 0);
+    }
+    // Free to move, but UP on the bench does nothing for 0.5 s (30 ticks)...
+    for _ in 0..29 {
+        assert!(!step(&mut bench, &mut player, true, false, 0).sat);
+        assert!(!bench.locks_control());
+    }
+    // ...and sits him again once `Reactivate` has run.
+    step(&mut bench, &mut player, false, false, 0);
+    assert!(step(&mut bench, &mut player, true, false, 0).sat);
+}
