@@ -179,7 +179,11 @@ fn defer_arena_art(required: bool, placement: impl FnOnce() -> Option<u8>) -> bo
     // all assigned placements before code or art can use the room.
     !required || !placement().is_some_and(|slot| slot >> 6 != 3)
 }
+// Out of line: it reads HK_ROOM_LOANS, which the loan probe's reserve pass links as a placeholder. Inlined into a
+// room module (jiji::live::entered reaches it through World::enter_scene), the table's contents changed that
+// module's size between the reserve and relink passes, and the probe refuses inputs that move.
 #[cfg(all(feature = "hornet", not(test)))]
+#[inline(never)]
 fn waits_for_hornet(scene: usize, required: bool) -> bool {
     scene == crate::enemies::hornet::HORNET_ART_SCENE
         && !crate::persist::player(crate::persist::HORNET_1_DEFEATED)
