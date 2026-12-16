@@ -122,7 +122,7 @@ pub(super) fn publish(python: &OsStr, work: &Path, banks: &OsStr, report: &OsStr
     }
     // The proof's hashes, not its presence: the patched EXE (receipt aside), runtime.exe, history and chunks,
     // and the ELF this link wrote.
-    super::loan_binding::check(&out, &fs::read(out.join("hk-psx-patched.exe"))?)?;
+    super::loan_binding::check(&out, &fs::read(out.join("hk-psx-patched.exe"))?, &std::env::current_dir()?)?;
     let (elf, _) = publication(&out, &target)?;
     let proof: serde_json::Value = serde_json::from_slice(&fs::read(out.join("loan-proof.json"))?)?;
     if proof["elf_sha256"] != digest(&fs::read(&elf)?) {

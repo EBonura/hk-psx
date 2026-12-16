@@ -746,6 +746,21 @@ Missing or ambiguous symbols and truncated loads fail. The supported pool
 starts at 0x801d6f00. This check complements the warm handoff test. It
 does not authorize a publisher override or certify the disc.
 
+### Publication of room loan guests (2026-12-16)
+
+Every current HK guest links `HK_ROOM_LOANS` (game/src/modules.rs includes the table unconditionally; a first link
+carries the placeholder table), so in practice the room loan proof is now the deciding pool check for all of them.
+For such a guest `hk-module-publish` still computes and prints both flat sums (the owned-ability guarantee and the
+whole room plus carried package), then publishes only if `loan_proof` passes on the exact image it writes: the
+descriptor proof against the ELF and that image, the per-room plan (4 KiB reserve, owned packs placed, 64 KiB
+windows by the cold first-fit replay) and the warm history, which replays the guest's own `fx_fit`, `carry`,
+`wanted` and lease functions on the image's `HK_FX_FIT` and `HK_FX_PACK_SECTORS`. The flat refusals remain only for
+a guest without the table. The room-alone limit, window packing, resident-to-module edges and pool sizes apply to
+every guest. `loan-proof.json` binds the image (receipt area zeroed), the ELF copy `hk-psx.elf`, the history, the
+chunks, `modules.json` (`room_loans`), `transport-config.json` and the scene data (packed-scenes.json,
+scene-certificates.json and every bank they name); the disc builder refuses a loan guest unless all of them match,
+and refuses when modules.json or the link map cannot say whether the guest links the table.
+
 ### Rebuild the loan diagnostic from a clean guest target
 
 Use a dedicated checkout of the diagnostic branch. Start with the SDK
