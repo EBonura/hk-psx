@@ -21,8 +21,8 @@
 use crate::audio::{self, Claim, Weight};
 use psx_fx::NrLcg;
 use psx_spu::{self as spu, SpuAddr};
-/// A scene sound event (the cooked catalogue's index, `EVENTS` of them): wider than a byte, the catalogue passed 256.
-pub type Sfx = u16;
+// `Sfx`: one file, so tests/npc_state_runtime.rs compiles npc_state.rs against the real type.
+include!("scene_sfx_event.rs");
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/scene_sfx.rs"));
 // The pool's first voice is the one ambience leaves for the room sounds, and no pool voice is
 // one ambience or the music keys.
