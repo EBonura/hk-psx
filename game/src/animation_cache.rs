@@ -75,7 +75,7 @@ pub fn prepare(room: &Room, ids: &[u16]) -> Stats {
                     }
                     let (src, len, width, height) =
                         crate::dialogue::shop_tile((key - crate::shop_art::KEY_BASE) as usize)?;
-                    return Some(crate::linked_art::upload(dest(slot, width, height), src, len));
+                    return Some(crate::linked_art::upload_rows(dest(slot, width, height), src, len));
                 }
                 if key >= crate::dialogue_art::KEY_BASE {
                     // The text panel's ornaments, above the props: linked RAM.
