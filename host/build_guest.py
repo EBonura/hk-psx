@@ -259,11 +259,11 @@ def build(telemetry=False, candidate=False, residency="scene_gate", run_prepass=
     to optimise with. work: put the map, hazard report, EXE and disc in this
     directory instead of the canonical ones."""
     # No 64-bit integer or float type in guest source: the source half of the symbol gate.
+    if residency!="scene_gate":raise ValueError('Guest coverage residency requires scene_gate')
     run(['sh',ROOT/'tools/check-no64.sh'])
     if profile is None and not elf_only:
         from shared_publish import tool_source
         tool_source()  # Fail before any guest compilation when the publisher is unavailable.
-    if residency!="scene_gate":raise ValueError('Guest coverage residency requires scene_gate')
     if elf_only and (work is None or profile is not None):
         raise ValueError('ELF-only measurement requires --work and canonical production flags without --profile')
     spaced=[str(p) for p in (ROOT,work or '',profile or '') if re.search(r'\s',str(p))]
