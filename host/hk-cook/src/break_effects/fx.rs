@@ -2717,6 +2717,51 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires the supplied Unity installation"]
+    fn blue_glob_once_clips_require_distinct_projected_cells() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let source = Source::from_doctor(&root).unwrap();
+        let file = "sharedassets6.assets";
+        let read = |id| source.read(&prefab_obj(&source, file, id).unwrap()).unwrap();
+        let animator = read(1144);
+        assert_eq!(i(&animator, "defaultClipId").unwrap(), 11);
+        assert_eq!(i(get(&animator, "library").unwrap(), "m_PathID").unwrap(), 1092);
+        let library = read(1092);
+        let clips = get(&library, "clips").unwrap().list().unwrap();
+        let mut ids = Vec::new();
+        for (index, name, ticks, expected) in [
+            (11, "Glob Fall", 3, &[95, 99, 96, 98, 94, 97, 100][..]),
+            (12, "Glob Land", 5, &[101, 102, 103, 104, 105, 108, 107, 106][..]),
+        ] {
+            let clip = &clips[index];
+            assert_eq!(get(clip, "name").unwrap().str().as_deref(), Some(name));
+            assert_eq!(i(clip, "wrapMode").unwrap(), 2); // tk2dSpriteAnimationClip.Once
+            assert_eq!(f(clip, "fps").unwrap() * ticks as f64, 60.);
+            let frames: Vec<usize> = get(clip, "frames").unwrap().list().unwrap().iter()
+                .map(|frame| i(frame, "spriteId").unwrap() as usize).collect();
+            assert_eq!(frames, expected);
+            ids.extend(frames);
+        }
+        // Isolated bank only. Prove how many distinct planes survive the real
+        // Lanczos cut, palette quantization and plane deduplication.
+        let measure = |poses: &[usize]| {
+            let sprites = tk2d_ids(&source, file, 1135, poses).unwrap();
+            let (image, side) = sheet(&sprites).unwrap();
+            let mut s = burst_style(&blue_glob([0.6, 1.6]), side, -60., poses.len() as i64, "fx:blue_glob").unwrap();
+            keep_glob_detail(&mut s);
+            let textures = [(s.texture.clone(), Arc::new(image))];
+            let bank = art_bank_split(&[s], &textures, 1, true).unwrap();
+            let planes = bank.uploads.iter().filter(|u| u[3..] == [7, 25]).count();
+            assert_eq!(planes, poses.len());
+            assert_eq!(bank.art.len(), 3 * poses.len());
+            (bank.blob.len(), bank.art.len())
+        };
+        let old = measure(&[95, 101]);
+        let full = measure(&ids);
+        assert_eq!((full.0 - old.0, full.1 - old.1), (4550, 39));
+    }
+
+    #[test]
     fn a_circle_burst_is_a_style_the_guest_loads() {
         let s = burst_style(&burst(), 0.5, -60.0, 2, "fx:test").unwrap();
         assert_eq!(s.samples.len(), 33);
