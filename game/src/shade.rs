@@ -447,14 +447,19 @@ impl World {
         events
     }
     /// A nail strike. Returns whether it connected.
+    #[cfg(test)]
     pub fn strike(&mut self, polygon: &[[i32; 2]], damage: u16) -> bool {
+        self.strike_by(&|body| hk_sim::polygon_hits_box(polygon, body), damage)
+    }
+    /// `strike` by any hero attack's own overlap test (`HeroHit::hits`: a spell is a box).
+    pub fn strike_by(&mut self, reaches: &dyn Fn([i32; 4]) -> bool, damage: u16) -> bool {
         let Some(live) = self.live.as_mut() else {
             return false;
         };
         if !live.control.vulnerable() || live.hit_cooldown != 0 {
             return false;
         }
-        if !hk_sim::polygon_hits_box(polygon, Self::body(live.position)) {
+        if !reaches(Self::body(live.position)) {
             return false;
         }
         live.hit_cooldown = HIT_COOLDOWN;
@@ -818,6 +823,21 @@ mod tests {
         assert_eq!(w.art_scene(Some(arena), false), None);
         w.enter_scene(arena, Spells::default(), |_| false);
         assert_eq!(w.position(), None);
+    }
+    #[test]
+    fn vengeful_spirit_wounds_and_kills_the_shade_once_per_cooldown() {
+        let mut w = World::new();
+        w.record_death(7, [0, 0], 10, 5);
+        w.enter_scene(7, Spells::default(), |_| false);
+        // A spell is box shaped (no polygon), so only `HeroHit::hits` can test it.
+        let ball = hk_sim::HeroHit::spell_box(hk_sim::hero_attack::Source::Fireball, [-ONE, -ONE, ONE, ONE], 15, 1);
+        assert!(ball.points().is_empty());
+        assert!(!w.strike(ball.points(), ball.damage), "the polygon test alone misses a box");
+        let far = hk_sim::HeroHit::spell_box(hk_sim::hero_attack::Source::Fireball, [20 * ONE, 0, 22 * ONE, ONE], 15, 1);
+        assert!(!w.strike_by(&|b| far.hits(b), far.damage));
+        assert!(w.strike_by(&|b| ball.hits(b), ball.damage));
+        assert!(!w.strike_by(&|b| ball.hits(b), ball.damage), "the hit cooldown holds the same ball off");
+        assert_eq!(w.tick([0; 2], [0; 4], 0, |_| unreachable!()).returned_geo, 5);
     }
     #[test]
     fn empty_pool_releases_the_limiter_before_leaving_the_scene() {
