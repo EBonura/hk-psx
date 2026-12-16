@@ -209,6 +209,8 @@ impl State {
     }
     /// `PlayerData::CalculateNotchesUsed`: the cost of everything equipped.
     /// Derived rather than stored so a save can never disagree with itself.
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     pub fn filled(&self) -> u8 {
         (1..=CHARM_COUNT)
             .filter(|&n| self.equipped(n))
@@ -243,6 +245,8 @@ impl State {
         None
     }
     /// One `UI CONFIRM` on a charm: equip it, or unequip it if it is worn.
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     pub fn toggle(&mut self, charm: usize) -> Result<bool, Refusal> {
         if let Some(refusal) = self.refuse(charm) {
             return Err(refusal);
@@ -375,6 +379,8 @@ pub fn record() -> (psx_math::Mask64, psx_math::Mask64, u8, bool) {
 static mut GRANTED: psx_math::Mask64 = psx_math::Mask64::EMPTY;
 /// The cheat grant, kept out of the equipped set: it only marks charms found,
 /// so equipping still runs the same notch board a real pickup would.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn grant_all(on: bool) {
     let s = state();
     if on {
@@ -608,11 +614,15 @@ pub struct Screen {
 }
 /// The worn row's items, as `BuildEquippedCharms.BuildCharmList` lists them: each worn charm (here in the board's
 /// own order), then the `Next Dot` while a notch is free. `uiItems` is its length.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn worn_items(s: &State) -> u8 {
     let worn = (1..=CHARM_COUNT).filter(|&n| s.equipped(n)).count();
     (worn + usize::from(s.filled() < s.notches)) as u8
 }
 /// The charm at `Current Item Number` `item` (from 1), or None on the `Next Dot`.
+#[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn worn_at(s: &State, item: u8) -> Option<usize> {
     (1..=CHARM_COUNT).filter(|&n| s.equipped(n)).nth(usize::from(item) - 1)
 }
