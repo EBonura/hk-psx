@@ -896,6 +896,11 @@
   ],
   [
     "hk_psx::frame::apply_view",
+    "great_door",
+    "hk_psx::great_door::apply_here"
+  ],
+  [
+    "hk_psx::frame::apply_view",
     "lifeblood",
     "hk_psx::lifeblood::presentation::apply"
   ],
@@ -976,6 +981,11 @@
   ],
   [
     "hk_psx::frame::render",
+    "blocker_roller",
+    "hk_psx::blocker_roller::draw_here"
+  ],
+  [
+    "hk_psx::frame::render",
     "debris",
     "hk_psx::world::fragment_frame"
   ],
@@ -993,6 +1003,11 @@
     "hk_psx::frame::render",
     "drip",
     "hk_psx::drip::prepare_here"
+  ],
+  [
+    "hk_psx::frame::render",
+    "great_door",
+    "hk_psx::great_door::draw_here"
   ],
   [
     "hk_psx::frame::render",
@@ -1093,6 +1108,11 @@
     "hk_psx::frame::simulate",
     "drip",
     "hk_psx::drip::tick_here"
+  ],
+  [
+    "hk_psx::frame::simulate",
+    "great_door",
+    "hk_psx::great_door::apply_here"
   ],
   [
     "hk_psx::frame::simulate",
@@ -1298,6 +1318,11 @@
     "main",
     "battle_gates",
     "hk_psx::battle_gates::apply_here"
+  ],
+  [
+    "main",
+    "great_door",
+    "hk_psx::great_door::apply_here"
   ],
   [
     "main",

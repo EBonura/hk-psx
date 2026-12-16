@@ -250,9 +250,19 @@ fn frame() -> Option<(usize, [i32; 2], i32)> {
         r.facing,
     ))
 }
-/// Draw it from the map page, mirrored when it faces right (the art faces left).
-#[inline(never)]
+/// Draw it from the map page, mirrored when it faces right (the art faces left). The draw is the
+/// `blocker_roller` room module (host/code_modules.py), carried by the Elder Baldurs' rooms: a Roller
+/// exists only where one spits it, and its state, tick and spawn stay resident.
+#[inline(always)]
 pub fn draw(camera: (i32, i32)) -> u32 {
+    if crate::modules::loaded(crate::modules::BLOCKER_ROLLER) {
+        draw_here(camera)
+    } else {
+        0
+    }
+}
+#[inline(never)]
+fn draw_here(camera: (i32, i32)) -> u32 {
     use crate::game_map::{MAP_CLUT_XY, MAP_PAGE_XY};
     use psx_gpu::{
         material::{BlendMode, TextureMaterial},

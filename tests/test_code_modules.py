@@ -107,12 +107,30 @@ class RoomModuleCoverageTest(unittest.TestCase):
         resident = {'battle_gates': ('arena_entry', 'leave_scene', 'close', 'open', 'reset', 'fighting', 'tick',
                                      'set_poses', 'floor_crack', 'floor_break', 'armour_tinger', 'scene_mask'),
                     'lift': ('enter_scene', 'step', 'edges', 'apply', 'hide', 'draw'),
-                    'drip': ('tick', 'prepare')}
-        prefix = {'battle_gates': '12battle_gates', 'lift': '4lift', 'drip': '4drip'}
+                    'drip': ('tick', 'prepare'),
+                    'blocker_roller': ('tick', 'spawn', 'reset', 'can_spawn', 'draw'),
+                    'great_door': ('apply', 'draw', 'probe')}
+        prefix = {'battle_gates': '12battle_gates', 'lift': '4lift', 'drip': '4drip', 'blocker_roller': '14blocker_roller',
+                  'great_door': '10great_door'}
         for module, functions in resident.items():
             for f in functions:
                 name = f'_RNvNtCs0_6hk_psx{prefix[module]}{len(f)}{f}'
                 self.assertFalse(any(fnmatchcase(name, p) for p in cm.MODULES[module]), (module, f))
+
+    def region_scenes(self):
+        data = Path(cm.__file__).resolve().parents[1] / 'data'
+        return [int(v) for v in re.search(r'REGION_SCENES: &\[u8\] = &\[(.*?)\];',
+                                          (data / 'regions.rs').read_text(), flags=re.S)[1].split(',')]
+
+    def test_great_door_views_and_roller_rooms(self):
+        data = Path(cm.__file__).resolve().parents[1] / 'data'
+        door = re.search(r'REGIONS:&\[\(u16,Binding\)\]=&\[(.*?)\];', (data / 'great_door.rs').read_text(), flags=re.S)[1]
+        views = {int(v) for v in re.findall(r'\((\d+),Binding', door)}
+        self.assertTrue(views)
+        self.assertEqual({self.region_scenes()[v] for v in views}, {cm.GREAT_DOOR_SCENE})
+        rooms = cm.room_scenes()
+        self.assertIn('great_door', rooms[cm.GREAT_DOOR_SCENE])
+        self.assertEqual({s for s, m in rooms.items() if 'blocker_roller' in m}, {19, 44, 79})
 
     def test_battle_gate_views_are_in_rooms_that_carry_the_module(self):
         data = Path(cm.__file__).resolve().parents[1] / 'data'

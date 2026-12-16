@@ -300,6 +300,13 @@ MODULES['dev_reset'] = ('*6hk_psx5frame11debug_reset*', '*6hk_psx7persist5reset*
 MODULES['battle_gates'] = ('*6hk_psx12battle_gates10apply_here*', '*6hk_psx12battle_gates7sprites*',
                            '*6hk_psx15battle_gate_art12prepare_here*', '*6hk_psx15battle_gate_artNt*5Draws9draw_here*',
                            '*6hk_psx15battle_gate_art4base*')
+# The Elder Baldur's Rollers' draw (game/src/blocker_roller.rs); their state, tick and spawn stay resident. The Blockers'
+# rooms carry it (ROOM_MODULES).
+MODULES['blocker_roller'] = ('*6hk_psx14blocker_roller9draw_here*',)
+# King's Pass's Great Door (game/src/great_door.rs): its opened exclusions and its draw, Tutorial_01's alone (every view in
+# data/great_door.rs `REGIONS` is that scene's). The door's state and the entry walks it starts stay resident.
+GREAT_DOOR_SCENE = 0
+MODULES['great_door'] = ('*6hk_psx10great_door10apply_here*', '*6hk_psx10great_door9draw_here*')
 # The lifts (game/src/lift.rs): each guarded entry's body, and what only they call. `hk_sim::lift::Lift::step` stays
 # resident: its phase match compiles to a jump table, which a module may not hold. The scenes that place a lift carry it.
 MODULES['lift'] = tuple(f'*6hk_psx4lift{len(f)}{f}*' for f in ('enter_scene_here', 'step_here', 'edges_here', 'apply_here',
@@ -321,7 +328,9 @@ ROOM_MODULES = {'shop': [('shop.rs', r'Counter\{scene:(\d+),'), ('sly.rs', 'SLY_
                 'lift': ('lift.rs', r'Spec \{ scene: (\d+),'),
                 # Every scene with a gate: one `(scene,mask)` row of `SCENE_GATES` each (host/battle_gates.py). The False
                 # Knight's floor is in one of them (tests/test_code_modules.py checks every view the gate tables name).
-                'battle_gates': ('battle_gates.rs', r'\((\d+),0b[01]+\)')}
+                'battle_gates': ('battle_gates.rs', r'\((\d+),0b[01]+\)'),
+                # Every Elder Baldur's scene: one `(scene,source)` row of `SOURCES` each (host/blocker_terrain.py).
+                'blocker_roller': ('blocker_terrain.rs', r'\((\d+),\d+\),')}
 if HORNET:
     ROOM_MODULES['hornet'] = ('hornet_art.rs', 'HORNET_ART_SCENE')
     ROOM_MODULES['hornet_art'] = ('hornet_art.rs', 'HORNET_ART_SCENE')
@@ -451,6 +460,9 @@ def room_scenes():
                 raise ValueError(f'{file} has no scene for the {name} module')
             for m in found:
                 out.setdefault(int(m[1]), set()).add(name)
+    # The Great Door stands in Tutorial_01 (scene 0, as game/src/great_door.rs has it); its cooked data names only the
+    # scene it leads to (tests/test_code_modules.py checks every door view is scene 0's).
+    out.setdefault(GREAT_DOOR_SCENE, set()).add('great_door')
     return out
 
 
