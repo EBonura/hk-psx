@@ -11,9 +11,8 @@
 //!
 //! A Geo reward flings its Geo as single coins through the coin pool, each a
 //! weighted draw of 1, 5 or 25 that falls back to the smaller coin when what is
-//! left cannot pay it (`Remaining?`). An item reward is handed over at once
-//! with its message (pickups' grant): the source flings the item out of
-//! `Loose Rewards` to be picked up, and those items have no art in this room.
+//! left cannot pay it (`Remaining?`). Reward 5 activates a separate Heart Piece
+//! in Loose Rewards, collected on touch. Later shinies still grant directly.
 //!
 //! He is drawn as a talk-less NPC of his view (host/npc_sources.py `DRAWN`):
 //! his room bank holds `Cry`, `Idle`, `Beckon`, `Cheer` and `Gift`, and `pose`
@@ -432,7 +431,9 @@ mod live {
                     let counts = coins(value, (n as u32).wrapping_mul(0x9e37_79b9));
                     geo.spawn_chest(GRUBFATHER_SCENE, 0x4000_0000 | n as u32, [REWARD_X, y], fling, counts);
                 }
-                // The heart piece is taken on touch in the source, the shinies on a kneel: their sounds.
+                // Reward 5 issues the loose Heart Piece. Its own persistent
+                // activation and grant belong to the pickup, not King Control.
+                Reward::Item(Grant::MaskShard, _) if n == 5 => {}
                 Reward::Item(grant, name) => crate::grant_item(grant, name, grant == Grant::MaskShard),
             }
             crate::persist::publish();

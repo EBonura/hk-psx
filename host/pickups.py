@@ -275,10 +275,26 @@ def collect(sc, ui):
                             'hide': []})
             continue
         found = [n for n in PIECE_FSMS if n in fsms]
-        if not found or not sc.active(gid):
+        # Crossroads_38: Reward 5 activates a separate PersistentBoolItem.
+        # The original sprite and contact volume are present but inactive on load.
+        if not found:
+            continue
+        grub_piece = sc.sid(gid) == 'level68:381'
+        if not grub_piece and not sc.active(gid):
             continue
         fsm = fsms[found[0]]
         _states(fsm, PIECE_TRANSITIONS, found[0])
+        if grub_piece:
+            if found[0] != 'Heart Container Control' or sc.active(gid):
+                raise ValueError('Grubfather Heart Piece activation changed')
+            states = {s['name']: s for s in fsm['states']}
+            cloud, = _actions(states['Appear Cloud'], 'iTweenScaleTo')
+            trail, = _actions(states['Trail'], 'iTweenMoveTo')
+            pause, = _actions(states['Appear Pause'], 'Wait')
+            get, = _actions(states['Get'], 'Wait')
+            if (cloud['delay']['value'], cloud['time']['value'], trail['speed']['value'],
+                    round(60 * pause['time']['value']), round(60 * get['time']['value'])) != (1, 1.5, 12, 30, 36):
+                raise ValueError('Grubfather Heart Piece timing changed')
         number = _variables(fsm).get('Sprite')
         kids = _kids(sc, gid)
         sprite = kids.get(f'Sprite {number}') if isinstance(number, int) else kids.get('Sprite')
@@ -290,6 +306,8 @@ def collect(sc, ui):
         _, circle = _one(records, 'CircleCollider2D')
         centre = sc.point(gid, circle['m_Offset']['x'], circle['m_Offset']['y'])
         r = circle['m_Radius'] * abs(sc.world(sc.go_transform[gid])[0][0])
+        if grub_piece and (not circle['m_IsTrigger'] or r != 0.5):
+            raise ValueError('Grubfather Heart Piece trigger changed')
         pickups.append({'source': sc.sid(gid), 'position': sc.point(sprite)[:2], 'z': sc.point(sprite)[2], 'touch': True,
                         'reach': [centre[0] - r, centre[1] - r, centre[0] + r, centre[1] + r],
                         'grant': (PIECE_FSMS[found[0]], 0), 'chest': None, 'after_false_knight': False, 'name': '',
@@ -673,14 +691,15 @@ def rust(metadata):
             kind, value = p['grant']
             chest = NO_CHEST if p['chest'] is None else p['chest']
             lines.append(f'Pickup{{scene:{scene_id},local:{len(record["chests"]) + i},position:{b4(p["position"])},'
-                         f'reach:{b4(p["reach"])},touch:{str(p["touch"]).lower()},grant:{GRANTS[kind].format(value)},'
+                         f'grub_piece:{str(p["source"] == "level68:381").lower()},reach:{b4(p["reach"])},touch:{str(p["touch"]).lower()},grant:{GRANTS[kind].format(value)},'
                          f'chest:{chest},after_false_knight:{str(p["after_false_knight"]).lower()},'
                          f'after_arena:{str(p.get("after_arena", False)).lower()},'
                          f'after_hornet:{str(p.get("after_hornet", False)).lower()},'
                          f'after_hunter:{str(p.get("after_hunter", False)).lower()},'
                          f'first:{p["frames"][0]},count:{len(p["frames"])},fps:{round(p["fps"] * 256)},scale:{p["scale"]},'
                          f'fling:{"Some(" + b4(p["fling_from"]) + ")" if p.get("fling_from") else "None"},'
-                         f'name:{json.dumps(p["name"])},released_by:{p.get("released_by", 0)}}},')
+                         f'name:{json.dumps(p["name"])},'
+                         f'released_by:{p.get("released_by", 0)}}},')
     # Runs of consecutive views whose rooms put the pickup frames at the same
     # index: most of a scene's views share one.
     runs = []
@@ -713,8 +732,23 @@ def rust(metadata):
     return '\n'.join(lines) + '\n'
 
 
+def check_grub_piece(metadata):
+    # Never issue Reward 5 without the actual pickup present in every view.
+    views = [r for r in metadata['regions'] if r['scene_name'] == 'Crossroads_38']
+    if not views:
+        raise ValueError('missing Grubfather room')
+    for view in views:
+        record = view.get('pickups') or {}
+        pieces = [p for p in record.get('pickups', ()) if p['source'] == 'level68:381']
+        if (len(pieces) != 1 or record['chests'] or record['pickups'][0] is not pieces[0]
+                or not pieces[0]['touch'] or pieces[0]['grant'][0] != 'mask_shard'
+                or not pieces[0]['frames'] or pieces[0]['chest'] is not None):
+            raise ValueError('missing Grubfather Heart Piece in a view')
+
+
 def main():
     metadata = json.loads((ROOT / 'data/regions.json').read_text())
+    check_grub_piece(metadata)
     text = rust(metadata)
     (ROOT / 'data/pickups.rs').write_text(text)
     report = {r['scene_name']: {k: r['pickups'][k] for k in ('chests', 'pickups', 'refused', 'level')}

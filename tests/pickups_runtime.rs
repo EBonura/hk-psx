@@ -350,3 +350,72 @@ fn cloak_grant_follows_big_get_flash_and_hero_up_waits_for_the_panel() {
     w.collect(spec.reach, true, true, true, |_| unreachable!());
     assert!(!w.kneeling());
 }
+
+#[test]
+fn grubfather_issues_the_fifth_piece_before_the_separate_touch() {
+    use pickups::{Grant, World, PICKUPS};
+    let Some(piece) = PICKUPS.iter().find(|p| p.grub_piece) else {
+        // The tiny, uncooked fixture in test_pickups.py has no Grubfather room.
+        return;
+    };
+    assert_eq!((piece.scene, piece.local, piece.grant), (30, 0, Grant::MaskShard));
+    let body = |x, y| [x - 16384, y - 91136, x + 16384, y - 7168];
+    let x = (piece.reach[0] + piece.reach[2]) / 2;
+    let y = (piece.reach[1] + piece.reach[3]) / 2;
+    let far = body(40 * 65536, 222208);
+    let floor = body(x, 222208);
+    let touch = body(x, y + 32768);
+    let corner = body(x + 16384 + 30000, y + 91136 + 30000);
+    let mut world = World::new();
+    let visible = |w: &World| {
+        let mut count = 0;
+        w.visible(|_, point, _| {
+            assert_eq!(point, piece.position);
+            count += 1;
+        });
+        count
+    };
+    world.enter_scene(30, &|_| false);
+    for _ in 0..500 {
+        world.collect_pad(touch, true, true, false, true, true, |_| panic!("ordinary pickup"));
+        assert!(world.grub_piece_tick(false, false, touch).is_none());
+    }
+    assert_eq!(visible(&world), 0);
+    for _ in 0..243 {
+        assert!(world.grub_piece_tick(true, false, far).is_none());
+    }
+    assert_eq!(visible(&world), 0);
+    assert!(world.grub_piece_tick(true, false, far).is_none());
+    assert_eq!(visible(&world), 1);
+    for _ in 0..30 {
+        assert!(world.grub_piece_tick(true, false, touch).is_none());
+        assert!(!world.kneeling());
+    }
+    world.enter_scene(4, &|_| false);
+    world.enter_scene(30, &|_| false);
+    for _ in 0..300 {
+        assert!(world.grub_piece_tick(true, false, far).is_none());
+    }
+    for (b, blocked) in [(floor, false), (corner, false), (touch, true), (touch, false), (far, false)] {
+        assert!(world.grub_piece_tick(true, blocked, b).is_none());
+        assert!(!world.kneeling());
+        assert_eq!(visible(&world), 1);
+    }
+    assert!(world.grub_piece_tick(true, false, touch).is_none());
+    assert!(world.kneeling());
+    assert_eq!(visible(&world), 0);
+    for _ in 0..35 {
+        assert!(world.grub_piece_tick(true, false, touch).is_none());
+        assert!(world.kneeling());
+    }
+    let got = world.grub_piece_tick(true, false, touch).unwrap();
+    assert_eq!(got.grant, Grant::MaskShard);
+    assert!(!world.kneeling());
+    assert!(world.grub_piece_tick(true, false, touch).is_none());
+    world.enter_scene(4, &|_| false);
+    world.enter_scene(30, &|local| local == usize::from(got.local));
+    for _ in 0..350 {
+        assert!(world.grub_piece_tick(true, false, touch).is_none());
+        assert_eq!(visible(&world), 0);
+    }
+}

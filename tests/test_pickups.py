@@ -35,6 +35,16 @@ class TableTests(unittest.TestCase):
         self.assertIn('pub static HIDE:&[(u16,&[u16])]=&[(1,&[3])];', text)
         self.assertIn('name:"City Crest",released_by:0}', text)
 
+    def test_every_grubfather_view_keeps_the_separate_heart_piece(self):
+        piece = dict(source='level68:381', frames=[0], grant=['mask_shard', 0], touch=True, chest=None)
+        row = dict(scene_name='Crossroads_38', pickups=dict(pickups=[piece], chests=[]))
+        pickups.check_grub_piece(dict(regions=[row, row]))
+        for invalid in ([], [dict(piece, frames=[])], [dict(piece, source='level68:104')],
+                        [dict(piece, touch=False)], [piece, piece]):
+            bad = dict(row, pickups=dict(chests=[], pickups=invalid))
+            with self.subTest(pickups=invalid), self.assertRaisesRegex(ValueError, 'missing Grubfather Heart Piece'):
+                pickups.check_grub_piece(dict(regions=[row, bad]))
+
     def test_the_egg_sac_frees_the_rancid_egg(self):
         path = ROOT / 'data/pickups.rs'
         if not path.is_file() or 'released_by' not in path.read_text():

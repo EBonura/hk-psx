@@ -505,12 +505,21 @@ def cook():
             rewards[number] = ('geo', geo['geo'], at[1])
         elif f['name'] in ('grub_rewards_heartpiece', 'grub_rewards_shinyitem'):
             item = _variables(f).get('Piece Name') or _variables(f).get('Item Name')
+            if number == 5:
+                import math
+                piece = _kids(sc, loose[0])[item]
+                # Gift's cloud and trail originate at the reward, not the King.
+                if (item != 'Heart Piece' or sc.sid(piece) != 'level68:381'
+                        or math.ceil(math.dist(sc.point(kid), sc.point(piece)) * 60 / 12) != 93):
+                    raise ValueError('Grubfather Reward 5 changed')
             rewards[number] = ('item',) + _item_grant(sc, item, loose[0])
         else:
             raise ValueError(f'{name} runs {f["name"]}')
     if sorted(rewards) != list(range(1, king['final'] + 1)):
         raise ValueError(f'rewards {sorted(rewards)} do not run 1 to {king["final"]}')
 
+    if rewards[5] != ('item', ('mask_shard', 0), ''):
+        raise ValueError('Grubfather Reward 5 is not the Heart Piece')
     def rust_reward(r):
         if r[0] == 'geo':
             return f'Reward::Geo({r[1]},{q16(r[2])})'
@@ -548,7 +557,8 @@ def cook():
                   'sha256': hashlib.sha256(OUTPUT.read_bytes()).hexdigest(),
                   'not_reproduced': ['his voice (the dream dialogue)',
                                      'Fat (fatGrubKing has no producer in the port)', 'StoryRecord_visited',
-                                     'the items are handed over at once rather than flung out of Loose Rewards',
+                                     'the shinies are handed over at once rather than flung out of Loose Rewards',
+                                     'the Heart Piece cloud and trail effects',
                                      'the dream dialogue',
                                      'the grub homes\' idle and wave sounds',
                                      'the grub homes past the admitted grub jars (they can never show)',

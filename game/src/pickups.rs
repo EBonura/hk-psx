@@ -68,6 +68,8 @@ impl Grant {
 }
 #[derive(Clone, Copy)]
 pub struct Pickup {
+    /// Loose Rewards / Heart Piece in Crossroads_38. Issued and taken separately.
+    pub grub_piece: bool,
     pub scene: u16,
     /// Local id in the scene's save space: the chests first, then these.
     pub local: u8,
@@ -188,6 +190,8 @@ pub struct World {
     pub hornet_defeated: bool,
     /// `metHunter`, set the same way.
     pub hunter_met: bool,
+    grub_get: u8,
+    grub_inside: bool,
 }
 fn overlap(a: [i32; 4], b: [i32; 4]) -> bool {
     a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
@@ -211,6 +215,8 @@ impl World {
             approach: None,
             hornet_defeated: false,
             hunter_met: false,
+            grub_get: 0,
+            grub_inside: false,
         }
     }
     /// A scene entered: chests shut and pickups waiting, except what the save
@@ -340,6 +346,54 @@ impl World {
         self.inspect_held = held;
         pressed != 0
     }
+    /// level68:381 Heart Container Control. Count from activation, not scene entry.
+    /// A taken piece stays gone. Leaving before collection reactivates it via
+    /// Reward 5's persistent Activated state (grubRewards >= 5).
+    pub fn grub_piece_tick(&mut self, issued: bool, blocked: bool, body: [i32; 4]) -> Option<&'static Pickup> {
+        if !issued {
+            return None;
+        }
+        let p = self.pickups.iter_mut().flatten().find(|p| PICKUPS[p.index as usize].grub_piece)?;
+        let spec = &PICKUPS[p.index as usize];
+        if self.grub_get != 0 {
+            self.grub_get -= 1;
+            if self.grub_get == 0 {
+                unsafe { HK_PICKUPS_TAKEN = HK_PICKUPS_TAKEN.wrapping_add(1); }
+                return Some(spec);
+            }
+            return None;
+        }
+        if p.phase == Held::Taken {
+            return None;
+        }
+        // Pause, Appear Cloud (1 s + 1.5 s), Trail (12 units/s), Appear
+        // and Appear Pause. The sprite is visible for the last half second.
+        const APPEAR: u32 = 1 + 60 + 90 + 93;
+        p.ticks = p.ticks.saturating_add(1);
+        if p.ticks >= APPEAR {
+            p.phase = Held::Ready;
+        }
+        if p.ticks < APPEAR + 1 + 30 {
+            return None;
+        }
+        // The source uses a radius 0.5 CircleCollider2D, not its square bounds.
+        // Reject outside the bounds before squaring in Q16 to keep the sum in u32.
+        let inside = overlap(spec.reach, body) && {
+            let x = (spec.reach[0] + spec.reach[2]) / 2;
+            let y = (spec.reach[1] + spec.reach[3]) / 2;
+            let dx = x.abs_diff(x.clamp(body[0], body[2]));
+            let dy = y.abs_diff(y.clamp(body[1], body[3]));
+            dx * dx + dy * dy <= 32768 * 32768
+        };
+        if inside && !self.grub_inside && !blocked {
+            // Get relinquishes control and hides the sprite. UI actually
+            // increments heartPieces after Wait(0.6).
+            p.phase = Held::Taken;
+            self.grub_get = 36;
+        }
+        self.grub_inside = inside;
+        None
+    }
     /// One tick of pickups. Pass both directions even while inspection is blocked.
     #[inline(never)]
     #[cfg_attr(not(test), optimize(size))]
@@ -363,6 +417,9 @@ impl World {
             .filter_map(|(i, p)| p.as_mut().map(|p| (i, p)))
         {
             let spec = &PICKUPS[p.index as usize];
+            if spec.grub_piece {
+                continue;
+            }
             if spec.chest != NO_CHEST {
                 if p.phase == Held::Waiting {
                     continue;
@@ -485,7 +542,7 @@ impl World {
     }
     /// Whether the pickup owns the Knight, including the scripted approach.
     pub fn kneeling(&self) -> bool {
-        self.kneel.is_some()
+        self.kneel.is_some() || self.grub_get != 0
     }
     #[cfg(test)]
     pub fn inspecting_cloak(&self) -> bool {

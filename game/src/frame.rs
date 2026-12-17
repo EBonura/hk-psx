@@ -1137,6 +1137,14 @@ pub fn interact(
     } else {
         game.pickups.hornet_defeated = persist::player(persist::HORNET_1_DEFEATED) && !crate::enemies::cloak_waiting();
         game.pickups.hunter_met = crate::hunter::spat();
+        if r.scene == grubfather::GRUBFATHER_SCENE {
+            let issued = persist::int(crate::player_data::GRUB_REWARDS) >= 5;
+            let blocked = !game.vitals.can_control()
+                || matches!(game.player.super_dash, hk_sim::SuperDash::Travelling(_));
+            if let Some(piece) = game.pickups.grub_piece_tick(issued, blocked, body) {
+                take_pickup(r.scene, piece);
+            }
+        }
         game.pickups.collect_pad(
             body,
             can_inspect && !dialogue::open() && !game.shop_screen.open,
