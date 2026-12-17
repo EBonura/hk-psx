@@ -158,6 +158,8 @@ struct StalactiteState {
     vy: i32,
     /// Struck by the nail: `heroDamage` is gone and it never hurts again.
     struck: bool,
+    /// A blocked HandleTriggerEnter cannot retry until the Knight exits.
+    inside_alert: bool,
     /// Batted: no gravity, and drawn turned by this many eighths of a turn
     /// (+1 counterclockwise, -1 clockwise; `body.rotation`).
     batted: Option<i8>,
@@ -484,6 +486,7 @@ impl World {
                 vx: 0,
                 vy: 0,
                 struck: false,
+                inside_alert: false,
                 batted: None,
             });
             n += 1;
@@ -725,9 +728,12 @@ impl World {
             let spec = STALACTITES[s.index as usize];
             match s.phase {
                 Fall::Hanging => {
-                    if overlap(spec.trigger, body)
-                        && !segment_hits_terrain(spec.position, centre, count, &edge)
-                    {
+                    // StalactiteControl subscribes to OnTriggerEntered, never
+                    // OnTriggerStayed. Moving out from cover is not a new entry.
+                    let inside = overlap(spec.trigger, body);
+                    let entered = inside && !s.inside_alert;
+                    s.inside_alert = inside;
+                    if entered && !segment_hits_terrain(spec.position, centre, count, &edge) {
                         s.y -= START_FALL_OFFSET;
                         s.phase = Fall::Triggered(STALACTITE_DELAY_TICKS);
                         out.fell += 1;
@@ -1257,6 +1263,36 @@ mod tests {
         assert!(right <= u32::from(GOAM_DOWN_TICKS));
         assert!(left == GOAM_CLEAR || left <= u32::from(GOAM_DOWN_TICKS));
     }
+    #[test]
+    fn a_blocked_stalactite_rechecks_sight_only_on_a_fresh_entry() {
+        let Some(&spec) = STALACTITES.first() else { return };
+        let mut w = World::new();
+        w.enter_scene(spec.scene as usize, |_| false);
+        let [x, top] = spec.position;
+        let y = spec.trigger[1] + 2 * ONE;
+        let shelf = (top + y) / 2;
+        let edge = |_| [x - ONE, shelf, x + ONE / 8, shelf];
+        let body = |x| [x - ONE / 4, y - ONE, x + ONE / 4, y];
+        let clear = x + 3 * ONE / 4;
+        assert!(overlap(spec.trigger, body(x)) && overlap(spec.trigger, body(clear)));
+        assert!(segment_hits_terrain(spec.position, [x, y], 1, &edge));
+        assert!(!segment_hits_terrain(spec.position, [clear, y], 1, &edge));
+        w.tick(body(x), [x, y], 1, edge);
+        w.tick(body(clear), [clear, y], 1, edge);
+        assert_eq!(w.fall(0), Fall::Hanging, "OnTriggerStayed is not a second entry");
+        w.tick(FAR, [0, 0], 1, edge);
+        w.tick(body(clear), [clear, y], 1, edge);
+        assert_eq!(w.fall(0), Fall::Triggered(STALACTITE_DELAY_TICKS));
+
+        // The alert trigger gates proximity only. A nail still strikes the spike.
+        w.enter_scene(usize::MAX, |_| false);
+        w.enter_scene(spec.scene as usize, |_| false);
+        w.tick(body(x), [x, y], 1, edge);
+        let b = offset(spec.hurt, spec.position);
+        let poly = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]]];
+        assert_eq!(w.strike(&poly, FAR, NailDirection::Down, |_| {}).batted, 1);
+    }
+
     #[test]
     fn fall_moves_down_before_the_wait_and_only_another_fall_can_repeat_it() {
         let Some(&spec) = STALACTITES.first() else { return };
