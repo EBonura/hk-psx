@@ -8,6 +8,7 @@ use hk_sim::*;
 // anyway, so the contract is stubbed here; tests/charms_runtime.rs exercises
 // the real one.
 mod charms {
+    pub const NAIL_PIVOTS: [[i32; 2]; 4] = [[-655, -26870], [5243, -28574], [0, 45220], [10486, -104202]];
     pub fn grant_all(_: bool) {}
     pub fn on_damage(_: &mut hk_sim::Vitals, _: hk_sim::VitalParams) {}
     pub fn damage_taken(damage: u16) -> u16 {
@@ -31,9 +32,10 @@ mod hero_params {
     /// No charms here: the nail's `magnitudeMult` is 1.
     pub struct Params {
         pub nail_magnitude: i32,
+        pub slash_scale: i32,
     }
     pub fn get(_cheats: crate::cheats::Settings) -> &'static Params {
-        &Params { nail_magnitude: hk_sim::ONE }
+        &Params { nail_magnitude: hk_sim::ONE, slash_scale: hk_sim::ONE }
     }
     // No reserve vessels here: SoulGain into the vessel alone.
     pub fn soul_gain(v: &mut hk_sim::Vitals, cheats: crate::cheats::Settings) {
@@ -398,15 +400,7 @@ mod world {
             false
         }
     }
-    pub fn polygons_overlap(a: &[[i32; 2]], b: &[[i32; 2]]) -> bool {
-        let bounds = [
-            b.iter().map(|p| p[0]).min().unwrap(),
-            b.iter().map(|p| p[1]).min().unwrap(),
-            b.iter().map(|p| p[0]).max().unwrap(),
-            b.iter().map(|p| p[1]).max().unwrap(),
-        ];
-        hk_sim::polygon_hits_box(a, bounds)
-    }
+    include!("../../../game/src/world_polygons.rs");
     impl State {
         pub fn fill_edges_in_view(
             &self,

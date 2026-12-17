@@ -65,6 +65,8 @@ pub(super) struct Knight {
     inside: bool,
     /// A Wake Box strike this tick, answered on the next advance.
     struck: bool,
+    /// The active blade's Spike Hit Effect is waiting for NailParryRecover.
+    parried: bool,
     arena: u8,
     timer: u16,
 }
@@ -110,6 +112,7 @@ pub(super) fn seat(scene: usize, initial_direction: i32, flags: u8, seed: u32) -
         reported: false,
         inside: false,
         struck: false,
+        parried: false,
         arena: ARENA_NONE,
         timer: 0,
     };
@@ -211,6 +214,9 @@ fn advance_knight(
             voice(k.controller.phase(), pos);
         }
     }
+    // Each trigger stays active for less than the FSM's six-tick pause.
+    // Slash2 has its own trigger and can be parried independently.
+    k.parried &= k.controller.hitbox() != 0;
     grow_grass(k, pos);
     if k.controller.take_shake() {
         crate::camera::request(crate::camera::Shake::Kill);
@@ -374,6 +380,99 @@ mod wake_tests {
     use super::*;
     use hk_sim::{hero_attack::Source, Cast, FireballParams, HeroAttacks, HeroHit, Player, ONE};
 
+    // Main damage polygons from data/params.rs. Tink is a child of each nail.
+    const POLYS: [&[[i32; 2]]; 4] = [
+        &[[-134010, 53067], [-201635, 9815], [-214901, -45742], [-176280, -74695], [-8494, -96083], [170, 77543]],
+        &[[-95027, 62842], [-191630, 24618], [-212760, -35961], [-169699, -78717], [-25009, -93190], [-14810, 73048]],
+        &[[-35461, 177569], [35539, 179486], [81530, 107043], [86556, -36474], [-96875, -34235], [-80812, 102004]],
+        &[[104733, -53318], [92992, -177737], [53804, -240240], [-22486, -242287], [-68375, -165546], [-91410, -50758]],
+    ];
+
+    #[test]
+    fn parry_uses_tink_shape_not_damage_or_bounding_box() {
+        use hk_sim::hero_attack::Class;
+        for side in [-1, 1] {
+            let mut blade = MK_SLASH_HITBOX;
+            for p in &mut blade {
+                p[0] *= -side;
+            }
+            let check = |kind: usize, x: i32, y: i32, scale: i32| {
+                let player = Player::spawn(side * x, y);
+                let mut hit = HeroHit::placed(
+                    Source::Nail, Class::Slash, POLYS[kind], crate::charms::NAIL_PIVOTS[kind],
+                    scale, [player.x, player.y], -side,
+                );
+                hit.kind = kind as u16;
+                (crate::world::polygons_overlap(&blade, hit.points()), blade_clash(&blade, &hit, &player, scale))
+            };
+            for kind in [0, 1] {
+                assert_eq!(check(kind, 5 * ONE, 5 * ONE / 2, ONE), (false, true));
+                assert_eq!(check(kind, 19 * ONE / 2, 0, ONE), (false, false));
+                assert_eq!(check(kind, 19 * ONE / 2, 0, 5 * ONE / 4), (true, true));
+            }
+            assert_eq!(check(1, 15 * ONE / 2, -3 * ONE / 2, ONE), (true, false));
+            assert_eq!(check(2, 19 * ONE / 4, -7 * ONE / 2, ONE), (true, true));
+            assert_eq!(check(3, 19 * ONE / 4, 7 * ONE / 2, ONE), (true, true));
+        }
+    }
+
+    #[test]
+    fn parry_blades_before_they_hurt_without_awarding_a_body_hit() {
+        use hk_sim::{Nail, NailResponse, Vitals};
+        const SPEC: ActorSpec = ActorSpec {
+            controller: ActorController::MossKnight { flags: 0, alert: [-6 * ONE, -ONE, 6 * ONE, ONE] },
+            ..crate::SPEC
+        };
+        const ACTORS: [(hk_sim::ActorPlacement, &ActorSpec); 1] = [(crate::PLACEMENT, &SPEC)];
+        let r = crate::world::Region { scene: 61, actors: &ACTORS, ..crate::region() };
+        let bytes = crate::room();
+        let room = hk_format::Room::parse(&bytes).unwrap();
+        for side in [-1, 1] {
+            for (armed, kind) in [(false, 0), (true, 0), (true, 1), (true, 2), (true, 3)] {
+                let mut w = super::super::EnemyWorld::new();
+                w.sync_region(&r);
+                let mut seen = 0;
+                let mut last = 0;
+                for _ in 0..900 {
+                    // A fresh damage receiver at sword reach on each tick isolates the blade's
+                    // own retrigger suppression from the hero's 15-tick contact immunity.
+                    let a = w.actors.iter().flatten().next().unwrap();
+                    let mut p = Player::spawn(a.x + side * 19 * ONE / 4, a.y);
+                    p.facing = -side;
+                    let mut v = Vitals::new(crate::VITAL_PARAMS);
+                    let mut response = NailResponse::new();
+                    let mut n = Nail::new();
+                    n.active = armed;
+                    n.age = 2;
+                    n.kind = kind;
+                    let settings = crate::cheats::Settings::new();
+                    let attacks = crate::slash(&n, POLYS, &p, settings);
+                    let events = w.tick(&r, &room, &mut crate::world::State, &mut p, &mut v,
+                        &attacks, &mut response, settings, [0, 0, -2496922], |_| {}, |_, _, _, _| None);
+                    let a = w.actors.iter().flatten().next().unwrap();
+                    let blade = a.moss_knight().unwrap().controller.hitbox();
+                    assert_eq!((events.hits, v.soul, a.health.hp), (0, 0, 8));
+                    if blade != 0 && last != blade {
+                        seen |= blade;
+                        assert_eq!(p.quake_invuln, if armed { 15 } else { 0 });
+                        match (armed, kind) {
+                            (true, 0 | 1) => assert_eq!((response.recoil_left, response.recoil_direction), (11, side)),
+                            (true, 2) => assert_eq!(p.vy, crate::NAIL_RESPONSE_PARAMS.down_speed),
+                            (true, 3) => assert_eq!(response.bounce_left, 15),
+                            _ => assert_eq!(response, NailResponse::new()),
+                        }
+                        assert_eq!(v.health, crate::VITAL_PARAMS.max_health - u16::from(!armed));
+                    } else {
+                        assert_eq!(p.quake_invuln, 0);
+                    }
+                    last = blade;
+                    if seen == 3 && blade == 0 { break; }
+                }
+                assert_eq!(seen, 3, "check both active blades");
+            }
+        }
+    }
+
     // Vanilla Spirit parameters. Fly the actual projectile up to the first Wake Box contact.
     fn fire_at(scene: usize, k: &mut Knight, dx: i32) {
         let p = FireballParams {
@@ -482,20 +581,57 @@ mod wake_tests {
     }
 }
 
-/// `Slash Hitbox` / `Slash2 Hitbox` against the hero's body while the FSM has one switched on.
+/// NailSlash.Awake's layer-16 Clash Tink child. Only the vertical triggers
+/// coincide with the damage polygon. The lateral triggers inherit the same
+/// pivot, scale and facing as Slash / AltSlash (resources.assets children
+/// 6555 and 6494, Q16). Like HeroHit, a wall attack uses mirrored Slash.
+fn blade_clash(blade: &[[i32; 2]], hit: &hk_sim::HeroHit, player: &hk_sim::Player, scale: i32) -> bool {
+    const SIDE_TINK: [[[i32; 2]; 6]; 2] = [
+        [[-134010, 53067], [-201635, 9815], [-214901, -45742], [-184019, -79381], [-17050, -111949], [21478, 82638]],
+        [[-83043, 67297], [-184750, 24618], [-211877, -33413], [-166791, -83707], [-27076, -110685], [14369, 64592]],
+    ];
+    let kind = hit.kind as usize;
+    if kind >= 2 {
+        return crate::world::polygons_overlap(blade, hit.points());
+    }
+    let pivot = crate::charms::NAIL_PIVOTS[kind];
+    let mut tink = SIDE_TINK[kind];
+    for p in &mut tink {
+        let [x, y] = hk_sim::hero_attack::scaled(*p, pivot, scale);
+        *p = [player.x - hit.facing * x, player.y + y];
+    }
+    crate::world::polygons_overlap(blade, &tink)
+}
+
+/// Both blades carry independent DamageHero and Spike Hit Effect triggers
+/// (resources.assets:20550 on all ten children in level149 and level159).
+/// Resolve the latter first so the former sees parry immunity this tick.
 #[inline(never)]
-pub(super) fn slash_hits(actor: &Actor, k: &Knight, body: [i32; 4]) -> bool {
+pub(super) fn slash_contact(
+    actor: &mut Actor,
+    body: [i32; 4],
+    slash: Option<&hk_sim::HeroHit>,
+    player: &mut hk_sim::Player,
+    scale: i32,
+) -> (bool, bool) {
+    let Runtime::MossKnight(k) = &mut actor.runtime else { return (false, false) };
     let polygon: &[[i32; 2]] = match k.controller.hitbox() {
         1 => &MK_SLASH_HITBOX,
         2 => &MK_SLASH2_HITBOX,
-        _ => return false,
+        _ => return (false, false),
     };
     let facing = k.controller.facing();
     let mut points = [[0i32; 2]; 8];
     for (p, q) in points.iter_mut().zip(polygon.iter()) {
         *p = [actor.x - q[0] * facing, actor.y + q[1]];
     }
-    hk_sim::polygon_hits_box(&points[..polygon.len()], body)
+    let blade = &points[..polygon.len()];
+    let parry = !k.parried && slash.is_some_and(|hit| blade_clash(blade, hit, player, scale));
+    if parry {
+        k.parried = true;
+        crate::nail_parry(player);
+    }
+    (hk_sim::polygon_hits_box(blade, body), parry)
 }
 
 /// The body, and the slash effect child over it while one plays.

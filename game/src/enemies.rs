@@ -10082,8 +10082,16 @@ impl EnemyWorld {
                 }
             }
             // The Moss Knight's `Slash Hitbox` / `Slash2 Hitbox` (DamageHero 1) while switched on.
-            if actor.moss_knight().is_some_and(|k| moss_knight::slash_hits(actor, k, body)) {
-                damage = 1;
+            if actor.moss_knight().is_some_and(|k| k.controller.hitbox() != 0) {
+                let (hurt, parry) = moss_knight::slash_contact(
+                    actor, body, slash, player, crate::hero_params::get(cheats).slash_scale,
+                );
+                if parry && !slashed {
+                    nail_answer(vitals, response, attacks, player);
+                }
+                if hurt {
+                    damage = 1;
+                }
             }
             // The Husk Warrior's sword: the nail meets it (`nail_clash_tink`) before it can hurt.
             let at = [actor.x, actor.y];
