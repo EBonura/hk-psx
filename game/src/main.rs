@@ -1690,7 +1690,7 @@ fn main() {
                             &room,
                             cache,
                             meta_region,
-                            hero,
+                            (hero, pad),
                             &mut target,
                             &mut spatial_target,
                         );

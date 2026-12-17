@@ -1725,7 +1725,7 @@ pub fn simulate(
     room: &Room,
     cache: &disc::Cache,
     meta_region: usize,
-    pad: ButtonState,
+    (pad, current): (ButtonState, ButtonState),
     target: &mut Option<usize>,
     spatial_target: &mut bool,
 ) {
@@ -2151,7 +2151,9 @@ pub fn simulate(
         } else if locked {
             map_dir
         } else {
-            axis
+            game.player.movement_axis(
+                PARAMS, axis, current.is_held(button::RIGHT), current.is_held(button::LEFT),
+            )
         };
         let was_grounded = game.player.grounded;
         let hard_locked = game.player.hard_landing();

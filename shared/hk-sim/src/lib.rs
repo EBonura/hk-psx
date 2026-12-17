@@ -350,6 +350,21 @@ impl Player {
     pub fn tick(&mut self, p: Params, dir: i32, jump: bool, room: &Room) {
         self.step(p, dir, jump, room.counts[5], |i| room.edge(i));
     }
+    /// Select the axis for this movement tick. Normal movement reads the
+    /// delayed FixedUpdate direction. HeroDash reads inputActions directly.
+    #[inline]
+    pub fn movement_axis(&self, p: Params, delayed: i32, right: bool, left: bool) -> i32 {
+        if self.dash_started(p) {
+            // HeroDash tests right before left. No direction keeps the
+            // existing facing. A wall slide's FlipSprite wins inside step.
+            if right { 1 } else { -i32::from(left) }
+        } else {
+            delayed
+        }
+    }
+    fn dash_started(&self, p: Params) -> bool {
+        self.dash_left == p.dash_ticks && p.dash_ticks != 0
+    }
     /// `CanDash` plus the source's `DASH_QUEUE_STEPS` buffer. Call once per
     /// tick before `step`; a caller that never calls it never dashes.
     pub fn dash_input(&mut self, p: Params, pressed: bool) {
@@ -495,7 +510,7 @@ impl Player {
         // HeroDash: a dash taken off a wall slide turns away from the wall
         // (FlipSprite); otherwise it faces whichever direction is held. The
         // dash_input that started it ran this tick, before this step.
-        let dash_started = self.dash_left == p.dash_ticks && p.dash_ticks != 0;
+        let dash_started = self.dash_started(p);
         if dash_started && self.wall_sliding {
             self.face_away_from_wall();
         } else if dir != 0 && (dash_started || self.can_turn()) {
@@ -993,6 +1008,32 @@ mod dash_tests {
         p.has_dash = true;
         p.grounded = true;
         p
+    }
+    #[test]
+    fn cloak_dash_reads_the_current_stick_only_when_launching() {
+        for (facing, delayed, right, left, want) in [
+            (-1, 0, true, false, 1),
+            (1, 1, false, true, -1),
+            (-1, 1, false, false, -1),
+            (-1, -1, true, true, 1),
+        ] {
+            let mut p = hero();
+            p.facing = facing;
+            assert_eq!(p.movement_axis(P, delayed, right, left), delayed);
+            p.dash_input(P, true);
+            let dir = p.movement_axis(P, delayed, right, left);
+            p.step(P, dir, false, 0, flat());
+            assert_eq!(p.facing, want);
+            for _ in 1..P.dash_ticks {
+                let opposite = p.movement_axis(P, -want, want < 0, want > 0);
+                p.step(P, opposite, false, 0, flat());
+            }
+            assert_eq!(p.x, want * (P.dash_speed / 60) * i32::from(P.dash_ticks));
+        }
+        let mut p = hero();
+        p.has_dash = false;
+        p.dash_input(P, true);
+        assert_eq!(p.movement_axis(P, -1, true, false), -1);
     }
     #[test]
     fn without_the_cloak_the_button_does_nothing() {
