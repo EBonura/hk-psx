@@ -114,6 +114,45 @@ DEFAULTS = {'metFixture': False, 'historyFixture': False}
 @unittest.skipUnless((Path(__file__).resolve().parents[1] / '.hkpsx/doctor.json').is_file(),
                      'needs the installed game')
 class HeroAlignmentTests(unittest.TestCase):
+    def test_rescued_zote_has_separate_look_range_and_listen_pauses(self):
+        from npc_dialogue import _enabled, action_parameters
+        from npc_sources import _child, _trigger
+        from source import Source
+        from vengefly_king import zote_conversation
+
+        def action(fsm, state, name):
+            step = next(s for s in fsm['states'] if s['name'] == state)
+            i, = [i for i, n in _enabled(step) if n == name]
+            return dict(action_parameters(step['actionData'], i))
+
+        source = Source()
+        scene, zote = zote_conversation(source, 65)
+        self.assertEqual(zote['bounds'], [-125700, -87022, 125700, -71241])
+        look = _child(scene, _child(scene, zote['game_object'], 'Ranges'), 'Look Range')
+        self.assertEqual([round(v * 65536) for v in _trigger(scene, look)],
+                         [-266863, -104071, 266863, 364969])
+        detect = scene.objects[200][1]
+        self.assertEqual(detect['m_GameObject']['m_PathID'], look)
+        for direction in ('Left', 'Right', 'Out'):
+            clip = action(detect['fsm'], direction, 'Tk2dPlayAnimation')['clipName']['value']
+            self.assertEqual(clip, 'Idle' if direction == 'Out' else 'Look ' + direction)
+            if direction != 'Out':
+                self.assertTrue(action(detect['fsm'], direction, 'CheckTargetDirection')['everyFrame'])
+
+        control = scene.objects[188][1]
+        self.assertEqual(control['m_GameObject']['m_PathID'], zote['game_object'])
+        ref = source.ref(scene.file, control['fsmTemplate'])
+        self.assertEqual(source.sid(ref), 'sharedassets6.assets:1071')
+        template = source.read(ref)['fsm']
+        self.assertEqual(template['startState'], 'Start Pause')
+        self.assertEqual(action(template, 'Start Pause', 'NextFrameEvent')['sendEvent'], 'FINISHED')
+        self.assertEqual(action(template, 'Init', 'Wait')['time']['value'], 1.0)
+        self.assertEqual(action(template, 'Pause', 'Wait')['time']['value'], 0.5)
+        for state, active in [('Take Control', False), ('Convo End', True)]:
+            toggle = action(template, state, 'ActivateGameObject')
+            self.assertEqual(toggle['gameObject']['gameObject']['name'], 'Ranges Folder')
+            self.assertEqual(toggle['activate']['value'], active)
+
     def test_shared_npc_control_listens_for_both_directions_on_press(self):
         from npc_dialogue import _enabled, action_parameters
         from source import Source

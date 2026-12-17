@@ -486,38 +486,14 @@ pub fn npc_title_visible() -> bool {
 // Zote's prefab is spawned by the King's death sequence at the actual landing position.
 // Only his conversation cursor survives leaving the scene. The trigger and Prompt Marker
 // are local to the prefab, unlike the world coordinates of every placed NPC.
-use hk_sim::vengefly_king::Clip as ZoteClip;
-#[derive(Clone, Copy)]
-struct Zote {
-    at: [i32; 2],
-    pose: Option<(ZoteClip, u32)>,
-}
+use hk_sim::vengefly_king::{Clip as ZoteClip, RescuedZote as Zote};
 static mut ZOTE: Option<Zote> = None;
 
 pub fn seat_zote(at: Option<[i32; 2]>) {
-    unsafe { ZOTE = at.map(|at| Zote { at, pose: None }) }
+    unsafe { ZOTE = at.map(Zote::new) }
 }
 pub fn zote_pose() -> Option<(ZoteClip, u32)> {
-    unsafe { ZOTE.and_then(|z| z.pose) }
-}
-
-impl Zote {
-    fn touches(self, body: [i32; 4]) -> bool {
-        let [x, y] = self.at;
-        let [l, b, r, t] = ZOTE_TRIGGER;
-        x + l <= body[2] && x + r >= body[0] && y + b <= body[3] && y + t >= body[1]
-    }
-    fn animate(&mut self, body: [i32; 4], event: &npc_state::Event) {
-        // Conversation Control: RIGHT plays Talk L on entry, Look Right on exit.
-        let right = body[0] + (body[2] - body[0]) / 2 >= self.at[0];
-        if event.opened {
-            self.pose = Some((if right { ZoteClip::ZoteTalkL } else { ZoteClip::ZoteTalkR }, 0));
-        } else if event.closed {
-            self.pose = Some((if right { ZoteClip::ZoteLookRight } else { ZoteClip::ZoteLookLeft }, 0));
-        } else if let Some((_, age)) = &mut self.pose {
-            *age = age.wrapping_add(1);
-        }
-    }
+    unsafe { ZOTE.map(|z| z.pose) }
 }
 
 /// A scene has loaded: the NPCs that read PlayerData once as their scene
@@ -701,7 +677,7 @@ pub fn npc_tick(
             && !crate::salubra::open()
             && !crate::hunter::open();
         let convo = &mut *(&raw mut CONVO);
-        let in_range = if ZOTE.is_some_and(|z| z.touches(body)) { Some(ZOTE_SOURCE) } else { in_range };
+        let in_range = if ZOTE.is_some_and(|z| z.touches(body, ZOTE_TRIGGER)) { Some(ZOTE_SOURCE) } else { in_range };
         let lines = npc_lines();
         let event = convo.step_at(
             lines,
@@ -724,7 +700,7 @@ pub fn npc_tick(
             },
         );
         if let Some(zote) = &mut *(&raw mut ZOTE) {
-            zote.animate(body, &event);
+            zote.animate(body, convo.open(), event.opened, event.closed);
         }
         HK_NPC_OPENED += u32::from(event.opened);
         if !event.voice.is_empty() {

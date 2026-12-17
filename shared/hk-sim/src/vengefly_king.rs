@@ -92,6 +92,51 @@ pub fn rescued_pose(age: u16) -> (Clip, u32) {
     }
 }
 
+/// Zote Buzzer Convo is relative to the actual landing position.
+#[derive(Clone, Copy)]
+pub struct RescuedZote {
+    pub at: [i32; 2],
+    pub pose: (Clip, u32),
+    pause: u8,
+}
+impl RescuedZote {
+    pub fn new(at: [i32; 2]) -> Self {
+        // npc_control: Start Pause (next frame), then Init waits one second.
+        Self { at, pose: (Clip::ZoteIdle, 0), pause: 61 }
+    }
+
+    pub fn touches(&self, body: [i32; 4], trigger: [i32; 4]) -> bool {
+        self.pause == 0 && self.overlaps(body, trigger)
+    }
+
+    fn overlaps(&self, body: [i32; 4], trigger: [i32; 4]) -> bool {
+        let [x, y] = self.at;
+        let [l, b, r, t] = trigger;
+        x + l <= body[2] && x + r >= body[0] && y + b <= body[3] && y + t >= body[1]
+    }
+    pub fn animate(&mut self, body: [i32; 4], controlled: bool, opened: bool, closed: bool) {
+        // sharedassets148.assets:200, Detect Hero on Look Range. Take Control
+        // deactivates Ranges while approaching and speaking, not during Pause.
+        const LOOK: [i32; 4] = [-266863, -104071, 266863, 364969];
+        self.pause = self.pause.saturating_sub(1);
+        self.pose.1 = self.pose.1.wrapping_add(1);
+        // Conversation Control: RIGHT plays Talk L on entry, Look Right on exit.
+        let right = body[0] + (body[2] - body[0]) / 2 >= self.at[0];
+        let look = if right { Clip::ZoteLookRight } else { Clip::ZoteLookLeft };
+        if opened {
+            self.pose = (if right { Clip::ZoteTalkL } else { Clip::ZoteTalkR }, 0);
+        } else if closed {
+            self.pause = 30; // Regain Control -> Pause, 0.5 s before listening again.
+            self.pose = (look, 0);
+        } else if !controlled {
+            let clip = if self.overlaps(body, LOOK) { look } else { Clip::ZoteIdle };
+            if self.pose.0 != clip {
+                self.pose = (clip, 0);
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Hanging,
@@ -535,6 +580,57 @@ mod tests {
     fn senses(position: [i32; 2], hero: [i32; 2], in_range: bool) -> Senses {
         Senses { position, hero, in_range, markers: MARKERS }
     }
+    const LISTEN: [i32; 4] = [-125700, -87022, 125700, -71241];
+    const LAND: [i32; 2] = [48 * ONE, 14 * ONE];
+    fn knight(dx: i32) -> [i32; 4] {
+        let [x, y] = LAND;
+        [x + dx - ONE / 4, y - 2 * ONE, x + dx + ONE / 4, y]
+    }
+
+    #[test]
+    fn rescued_zote_looks_beyond_listen_range_and_returns_to_idle() {
+        let mut z = RescuedZote::new(LAND);
+        let left = knight(-266863 - ONE / 4);
+        let right = knight(3 * ONE);
+        assert!(!z.touches(left, LISTEN));
+        for (hero, expected) in [
+            (left, (Clip::ZoteLookLeft, 0)),
+            (left, (Clip::ZoteLookLeft, 1)),
+            (right, (Clip::ZoteLookRight, 0)),
+            (knight(266864 + ONE / 4), (Clip::ZoteIdle, 0)),
+            (left, (Clip::ZoteLookLeft, 0)),
+        ] {
+            z.animate(hero, false, false, false);
+            assert_eq!(z.pose, expected);
+        }
+        z.animate(right, true, false, false); // Take Control disables Ranges during approach.
+        assert_eq!(z.pose, (Clip::ZoteLookLeft, 1));
+        z.animate(right, true, true, false);
+        z.animate(left, true, false, false);
+        assert_eq!(z.pose, (Clip::ZoteTalkL, 1));
+        z.animate(left, false, false, true);
+        assert_eq!(z.pose, (Clip::ZoteLookLeft, 0));
+        z.animate(right, false, false, false);
+        assert_eq!(z.pose, (Clip::ZoteLookRight, 0));
+    }
+
+    #[test]
+    fn rescued_zote_listen_pauses_on_spawn_and_after_conversation() {
+        let mut z = RescuedZote::new(LAND);
+        let body = knight(-ONE);
+        for ticks in [61, 30] {
+            for _ in 0..ticks {
+                assert!(!z.touches(body, LISTEN));
+                z.animate(body, false, false, false);
+            }
+            assert!(z.touches(body, LISTEN));
+            assert!(!z.touches(knight(3 * ONE), LISTEN));
+            z.animate(body, true, true, false);
+            assert_eq!(z.pose, (Clip::ZoteTalkR, 0));
+            z.animate(body, false, false, true);
+        }
+    }
+
     #[test]
     fn rescue_waits_for_stand_completion_before_the_conversation() {
         assert_eq!(rescued_pose(479), (Clip::ZoteLand, 30));
