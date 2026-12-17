@@ -14,11 +14,11 @@
 //! The pickup is the source's sequence cut to what the port can show: the
 //! orb goes, the Knight is held while the camera rumbles for the 5 s the
 //! cutscene takes, the screen goes black, and on black the Knight is moved to
-//! where he wakes with 100 SOUL, the spell and the respawn there, the game is
-//! saved, and the Fireball's get-item message waits for a press. Then a 3 s
+//! where he wakes with 100 SOUL. Two seconds later the spell and the two
+//! respawn points are set in memory. The get-item message waits for a press. Then a 3 s
 //! fade back and he is his own again at the first direction, jump or attack.
-//! Not shown: the cutscene knight and its orbs, the flash, the Knight lying
-//! prostrate and rising (he stands), the Shaman's talk animation (he idles).
+//! Not shown: the cutscene knight and its orbs, the flash and the Shaman's
+//! talk animation (he idles).
 use crate::persist;
 pub use crate::shade::Clip;
 /// One frame in the map page: its texels, palette (index into
@@ -131,6 +131,7 @@ pub struct Event {
     pub shake: bool,
     pub big_shake: bool,
     pub wake: bool,
+    pub set_respawns: bool,
     pub risen: bool,
     /// `Open gate` sent the Bone Gate its OPEN this tick.
     pub open_gate: bool,
@@ -350,13 +351,11 @@ impl Shaman {
                 });
             }
             Some(Phase::Black(t)) => {
-                if t == 0 {
-                    // Black and Set Respawns: the caller moves the Knight, fills
-                    // SOUL, sets the respawn and saves; the spell is here.
-                    pd.set_fireball(1);
-                    event.wake = true;
-                }
+                // Black grants SOUL immediately. Set Respawns follows its two-second wait.
+                event.wake = t == 0;
                 self.phase = Some(if t + 1 >= BLACK_TICKS {
+                    pd.set_fireball(1);
+                    event.set_respawns = true;
                     Phase::Message
                 } else {
                     Phase::Black(t + 1)
@@ -519,7 +518,7 @@ mod live {
             HK_BONE_GATE_OPEN = u32::from(BONE_GATE_ID != usize::MAX && world.broken(BONE_GATE_ID));
             HK_SHAMAN_STATE = u32::from(state(&Store));
             HK_SHAMAN_TALKS += u32::from(event.opened);
-            HK_SPELL_EARNED += u32::from(event.wake);
+            HK_SPELL_EARNED += u32::from(event.set_respawns);
             HK_SHAMAN_PHASE = match me().phase {
                 None => 0,
                 Some(Phase::Talk(..)) => 1,
@@ -724,6 +723,7 @@ mod tests {
             shake: e.shake || f.shake,
             big_shake: e.big_shake || f.big_shake,
             wake: e.wake || f.wake,
+            set_respawns: e.set_respawns || f.set_respawns,
             risen: e.risen || f.risen,
             open_gate: e.open_gate || f.open_gate,
         }
@@ -799,11 +799,16 @@ mod tests {
         let e = s.step(&mut pd, SHAMAN_SCENE, at(ORB_TRIGGER), true, 0);
         assert!(e.shake);
         assert!(!s.orb());
-        let mut woke = false;
-        for _ in 0..ABSORB_TICKS + BLACK_TICKS + 2 {
-            woke |= s.step(&mut pd, SHAMAN_SCENE, near, true, 0).wake;
+        for _ in 0..ABSORB_TICKS {
+            assert!(!s.step(&mut pd, SHAMAN_SCENE, near, true, 0).wake);
         }
-        assert!(woke);
+        for tick in 0..BLACK_TICKS {
+            let event = s.step(&mut pd, SHAMAN_SCENE, near, true, CROSS);
+            assert_eq!(event.wake, tick == 0);
+            assert_eq!(event.set_respawns, tick + 1 == BLACK_TICKS);
+            assert_eq!(pd.fireball(), u8::from(tick + 1 == BLACK_TICKS), "black tick {tick}");
+        }
+        assert_eq!(s.step(&mut pd, SHAMAN_SCENE, near, true, 0), Event::default());
         assert_eq!(pd.fireball(), 1);
         assert_eq!(s.phase, Some(Phase::Message));
         assert_eq!(s.shade(), 255);
@@ -826,6 +831,26 @@ mod tests {
         }
         run(&mut s, &mut pd, trapped, UP);
         assert_eq!(s.phase, Some(Phase::Talk(Talk::Trapped2, 0)));
+    }
+    #[test]
+    fn reentry_restores_only_an_unearned_spell() {
+        let orb = at(ORB_TRIGGER);
+        for earned in [false, true] {
+            let (mut s, mut pd) = (Shaman::new(), Pd(2, 0));
+            assert!(s.step(&mut pd, SHAMAN_SCENE, orb, true, 0).shake);
+            for _ in 0..ABSORB_TICKS + BLACK_TICKS - 1 {
+                assert!(!s.step(&mut pd, SHAMAN_SCENE, orb, false, 0).set_respawns);
+            }
+            s.cancel(); // Damage cancellation cannot dismiss a pickup in progress.
+            assert_eq!(s.phase, Some(Phase::Black(BLACK_TICKS - 1)));
+            if earned {
+                assert!(s.step(&mut pd, SHAMAN_SCENE, orb, false, 0).set_respawns);
+            }
+            s.idle(SHAMAN_SCENE + 1, 0);
+            s.step(&mut pd, SHAMAN_SCENE, [0; 4], true, 0);
+            assert_eq!(s.orb(), !earned);
+            assert_eq!(s.step(&mut pd, SHAMAN_SCENE, orb, true, 0).shake, !earned);
+        }
     }
     #[test]
     fn leaving_after_the_summon_brings_the_orb_back_and_summoned_2() {

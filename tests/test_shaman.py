@@ -6,6 +6,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ShamanTests(unittest.TestCase):
+    @unittest.skipUnless(Path(os.environ.get('HKD', ''), 'hollow_knight_Data').is_dir(), 'needs HKD')
+    def test_spell_checkpoints(self):
+        import sys
+        sys.path.insert(0, str(ROOT / 'host'))
+        import shaman
+        source = shaman.Source(Path(os.environ['HKD'], 'hollow_knight_Data'))
+        level = shaman.Catalog(source).files[shaman.SCENE]
+        sc = shaman.Scene(source, level)
+        owner = shaman._child(sc, shaman._gid(sc, 'Knight Get Fireball'), 'Knight Cutscene Animator')
+        fall = shaman._fsm(sc, owner, 'Check Fall')
+        death, hazard = shaman._spell_checkpoints(sc, level, fall)
+        self.assertEqual(death, (47.37788009643555, 8.400625, -1))
+        self.assertEqual(hazard, (47.439998626708984, 8.579999923706055, 1))
+
     @unittest.skipUnless((ROOT / 'data/shaman.rs').is_file(), 'needs host/shaman.py output')
     def test_shaman_sequence(self):
         with tempfile.TemporaryDirectory(prefix='hk-shaman-test-') as temp:

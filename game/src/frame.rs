@@ -1024,6 +1024,16 @@ pub fn interact(
         if event.wake {
             game.wake = true;
         }
+        if event.set_respawns {
+            // Check Fall uses a ground death marker and an independent hazard point.
+            let (at, facing, slot) = shaman::SPELL_DEATH;
+            game.respawn = Some((r.scene, at, facing, slot));
+            crate::player_data::store().put(crate::player_data::PORT_RESPAWN_ON_GROUND, true);
+            let ([x, y], facing, slot) = shaman::SPELL_HAZARD;
+            game.safe = (x, y, slot);
+            game.safe_facing = facing;
+            game.safe_on_landing = false;
+        }
         if event.risen {
             game.bench.rise();
         }
@@ -1395,12 +1405,10 @@ fn save_record(
         version: 6,
     }
 }
-/// `Check Fall`'s `Black` and `Set Respawns`: the Knight lies at the wake point
-/// facing right with `AddMPCharge(100)`, the respawn is set there and the game
-/// stays in memory. The spell itself was set by shaman.rs. Saving requires the
-/// player's explicit bench Save confirmation.
-fn wake(game: &mut Game, scene: usize, cache: &disc::Cache) {
-    let (x, y) = (shaman::WAKE_AT[0], shaman::WAKE_AT[1] + ONE / 4);
+/// `Check Fall`'s `Black`: face right on the ground with `AddMPCharge(100)`.
+/// `Set Respawns` follows later in interact. A card write still requires a manual save.
+fn wake(game: &mut Game) {
+    let [x, y] = shaman::WAKE_AT;
     audio::reset_movement();
     game.player = Player::spawn(x, y);
     game.player.facing = 1;
@@ -1413,12 +1421,6 @@ fn wake(game: &mut Game, scene: usize, cache: &disc::Cache) {
     game.vitals.add_soul(hero.vitals, hero.reserve, shaman::WAKE_SOUL);
     // He lies where he wakes until he gets up (the source's prostrate Knight).
     game.bench.prone();
-    if let Some(id) = cache.locate(scene, x, y) {
-        game.respawn = Some((scene, [x, y], 1, id));
-        crate::player_data::store().put(crate::player_data::PORT_RESPAWN_ON_GROUND, false);
-        game.safe = (x, y, id);
-        game.safe_facing = 1;
-    }
 }
 /// What the camera reads off the Knight: position, body box (the trigger
 /// collider), facing and the cState flags CameraTarget tests.
@@ -1770,7 +1772,7 @@ pub fn simulate(
     game.gate_cooldown = game.gate_cooldown.saturating_sub(1);
     game.scene_ticks = game.scene_ticks.saturating_add(1);
     if core::mem::take(&mut game.wake) {
-        wake(game, r.scene, cache);
+        wake(game);
     }
     game.state.tick();
     game.state.tick_debris(r, room);

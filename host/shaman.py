@@ -20,8 +20,9 @@ What the source does, read out of the scene and asserted below:
 * The orb (`Vengeful Spirit` FSM) waits for the hero in its trigger, then hides
   the hero and plays `Knight Get Fireball`: 3 s of rumble, 2 s more, a flash
   and a fall (`Get Fireball`), then `Check Fall`: black, the hero lying
-  `Prostrate` at (46, 8.2) facing right, `AddMPCharge(100)`, the respawn set
-  there, `hasSpell` and `fireballLevel` 1, the game saved, the get-item message
+  `Prostrate` on the ground under (46, 8.2) facing right, `AddMPCharge(100)`,
+  a 2 s wait, distinct death and hazard points, `hasSpell` and `fireballLevel` 1,
+  the game saved (the port requires manual confirmation), the get-item message
   for the Fireball (PROMPT_FIREBALL, BUTTON_DESC_TAP + GET_FIREBALL_1,
   GET_FIREBALL_2), a 3 s fade back, and control returns on a direction, jump or
   attack (`Prostrate Rise`) with `shaman` 2.
@@ -157,6 +158,36 @@ def _plain(v):
     return v['value'] if isinstance(v, dict) and 'value' in v else v
 
 
+def _spell_checkpoints(sc, level, get_fall):
+    """Death uses the named RespawnMarker. Hazard recovery takes a vector and facing directly."""
+    from world import entry_ground_y
+    fall = {s['name']: s for s in get_fall['states']}
+    if [_plain(a['time']) for a in _action(fall['Black'], 'Wait')] != [2.0]:
+        raise ValueError('Check Fall black delay changed')
+    calls = _action(fall['Set Respawns'], 'CallMethodProper')
+    def args(method, types):
+        call, = [a for a in calls if _plain(a['methodName']) == method]
+        values = [v for key, v in call.items() if key.isdigit()]
+        if [v['type'] for v in values] != types:
+            raise ValueError(f'{method} argument types changed')
+        return values
+    name, scene, kind, _ = args('SetBenchRespawn', [4, 4, 1, 2])
+    if scene['stringValue'] != SCENE or kind['intValue'] != 0:
+        raise ValueError('expected ground respawn in Shaman Temple')
+    gid = _gid(sc, name['stringValue'])
+    marker, = [obj for tp, obj in sc.objects.values()
+               if tp == 'RespawnMarker' and obj['m_GameObject']['m_PathID'] == gid]
+    x, y = sc.point(gid)[:2]
+    ground = entry_ground_y(level, x, y)
+    if ground is None:
+        raise ValueError('missing Shaman death marker ground')
+    # HeroController.Respawn consults the marker itself even though SetBenchRespawn also stored a facing.
+    death = (x, ground, 1 if marker['respawnFacingRight'] else -1)
+    vector, facing = args('SetHazardRespawn', [6, 2])
+    point = vector['vector4Value']
+    return death, (point['x'], point['y'], 1 if facing['boolValue'] else -1)
+
+
 def _check_killed(sc, killed):
     """`Shaman Killed Blocker`'s talk and gate, as game/src/shaman.rs plays them. Returns the `Open gate` wait (s)."""
     fsm = _fsm(sc, killed, 'Conversation Control')
@@ -289,7 +320,14 @@ def cook():
     meeting, trapped, orb = _gid(sc, MEETING), _gid(sc, TRAPPED), _gid(sc, ORB)
     getter = _gid(sc, 'Knight Get Fireball')
     fall_owner = _child(sc, getter, 'Knight Cutscene Animator')
-    wake, soul = _check(sc, meeting, trapped, _fsm(sc, fall_owner, 'Check Fall'))
+    fall = _fsm(sc, fall_owner, 'Check Fall')
+    wake, soul = _check(sc, meeting, trapped, fall)
+    from world import entry_ground_y, locate_region
+    level = catalog.files[SCENE]
+    ground = entry_ground_y(level, *wake)
+    if ground is None:
+        raise ValueError('missing Shaman wake ground')
+    death, hazard = _spell_checkpoints(sc, level, fall)
     killed = _gid(sc, KILLED)
     gate_wait = _check_killed(sc, killed)
     _check_corpse(source, sc)
@@ -317,6 +355,12 @@ def cook():
     def rect(r):
         return '[' + ','.join(str(q16(v)) for v in r) + ']'
 
+    def checkpoint(name, point):
+        slot = locate_region(regions['regions'], scene['scene_id'], point[:2])
+        if slot is None:
+            raise ValueError(f'{name} outside cooked Shaman regions')
+        return f'pub const {name}:([i32;2],i32,usize)=({rect(point[:2])},{point[2]},{slot});'
+
     def rs_pages(name):
         return '&[' + ','.join('&[' + ','.join(_quote(line) for line in page) + ']' for page in pages[name]) + ']'
 
@@ -331,7 +375,9 @@ def cook():
              f'pub const TRAPPED_MARKER:[i32;2]={point(_child(sc, trapped, "Prompt Marker"))};',
              f'pub const ORB_AT:[i32;2]={point(orb)};',
              f'pub const ORB_TRIGGER:[i32;4]={rect(_box(sc, orb))};',
-             f'pub const WAKE_AT:[i32;2]=[{q16(wake[0])},{q16(wake[1])}];',
+             f'pub const WAKE_AT:[i32;2]=[{q16(wake[0])},{q16(ground)}];',
+             checkpoint('SPELL_DEATH', death),
+             checkpoint('SPELL_HAZARD', hazard),
              f'pub const WAKE_SOUL:u16={soul};',
              f'pub const MEETING_LABEL:&str={_quote(labels[MEETING])};',
              f'pub const TRAPPED_LABEL:&str={_quote(labels[TRAPPED])};',
@@ -353,6 +399,7 @@ def cook():
               'pub const SPELL_NOTE:&[&str]=&[' + ','.join(_quote(t.strip()) for t in fire_2) + '];']
     OUTPUT_RS.write_text('\n'.join(lines) + '\n')
     dump(REPORT, {'format': 'HKSHAMAN03', 'scene_id': scene['scene_id'], 'wake': wake, 'soul': soul,
+                  'wake_ground': ground, 'death': death, 'hazard': hazard,
                   'bone_gate': {'id': gate_id, 'wait_ticks': gate_ticks, 'sender_wait_ticks': round(gate_wait * 60)},
                   'art': 'packed into the quick map page by host/game_map.py (data/shaman_art.rs)',
                   'pages': {k: len(v) for k, v in pages.items()},
