@@ -2629,8 +2629,7 @@ pub fn simulate(
             audio::great_door_hit();
             // The source's `Hit` state: a nail impact where the nail met the
             // door, `EnemyKillShake` (`AverageShake` when the hit changed its
-            // pose), and the sound. Its debris and dust are particle prefabs
-            // the cook does not carry.
+            // pose), and the sound. The effect owners below supply the debris and dust.
             let (x, y) = (great_door::BOUNDS[0], game.player.y + hk_sim::ONE / 2);
             let quarter = hk_sim::ONE / 4;
             game.state.hit_impact(
@@ -2644,9 +2643,9 @@ pub fn simulate(
             } else {
                 camera::Shake::Kill
             });
-            // `Hit`: Door_dust over the door, Dust Hit Med and three to five chips at the nail,
-            // and ten to twelve over the door's height; `Break 1` and `Break 2` add the rubble
-            // falling from the lintel and twelve more.
+            // `Hit`: Door_dust over the door and chips at the nail and door.
+            // Contact dust depends on the scene bank. Both damage stages still use extra
+            // chips in place of Break 1's faster burst and Break 2's two rigid door pieces.
             // Hits 4, 8 and 13 add `breakable_wall_death` to the hit's own sound.
             if (door_hit.staged || door_hit.opened) && scene_sfx::resident(scene_sfx::BREAKABLE_WALL_DEATH) {
                 scene_sfx::play(scene_sfx::BREAKABLE_WALL_DEATH);

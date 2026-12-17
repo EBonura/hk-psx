@@ -28,10 +28,10 @@ the break-effect particle pool (`game/src/particles.rs`, `break_effects.rs`) and
 | Owner | What | Source ids |
 |---|---|---|
 | 0xD001 HIT_DUST | `Dust Hit Med` at the nail (half the puffs) | sharedassets6:500 |
-| 0xD010 DOOR_DUST | Great Door `Door_dust`, every hit (half the puffs) | sharedassets6:486 |
+| 0xD010 DOOR_DUST | Great Door `Door_dust` on every hit, five soft puffs using the Hit action's offset and the source box, gravity and 42-tick lifetime | sharedassets6:486, system 901 |
 | 0xD011 DOOR_RUBBLE | `Rubble Fall Short`, door stages 4 and 8 | sharedassets6:465 |
-| 0xD012 DOOR_CHIPS | `Particle Rock Small Transient` x11 over the door | resources:5223 |
-| 0xD013 HIT_CHIPS | `Particle Rock Small` x4 at the nail (door, Geo rocks) | resources:4328 |
+| 0xD012 DOOR_CHIPS | Six `Particle Rock Small Transient` chips over the door, repeated at stages 4 and 8 | resources:5223 |
+| 0xD013 HIT_CHIPS | Three `Particle Rock Small` chips at the nail (door, Geo rocks) | resources:4328 |
 | 0xD020 COCOON | `Spatter Blue` x50 and `Blue Glob` x9 | resources:5399, sharedassets6:495 |
 | 0xD021, 0xD022 | the cocoon's cap, knocked right or left | scene cap sprite |
 | 0xD023 SCUTTLER_BLOOD | a struck Scuttler's blood x15 | resources:5399 sprites |

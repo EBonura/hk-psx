@@ -2271,6 +2271,61 @@ fn push_nail_strike(
     Ok(())
 }
 
+/// The first CreateObject in Hit uses Self. Later effects target the damager instead.
+fn door_dust(source: &Source, sc: &Scene, door: i64) -> Result<([f64; 3], Glow)> {
+    use crate::common::{fsm, state, states};
+    let machine = fsm(&component_records(sc, door), "Great Door")?;
+    let hit = state(&states(machine, &[], "Great Door")?, "Hit")?;
+    let data = get(hit, "actionData")?;
+    let slots = action_slots(data, 0)?;
+    if !list_at(data, "actionEnabled", 0)?.truthy()
+        || !list_at(data, "actionNames", 0)?.str().unwrap_or_default().ends_with(".CreateObject")
+        || !["spawnPoint", "position", "rotation"].iter().all(|k| slot(&slots, k).is_some())
+    {
+        return err("unsupported Great Door Hit action");
+    }
+    let target = slot(&slots, "gameObject").ok_or("missing Great Door dust target")?;
+    let reference = list_at(data, "fsmGameObjectParams", int_at(data, "paramDataPos", target)? as usize)?;
+    let prefab = sc.deref(get(reference, "value")?).map_err(|e| e.to_string())?;
+    let (origin, rotation) = spawn_transform(sc, door, machine, data, &slots)?;
+    // The symmetric box is projected onto XY. The one degree tilt is subpixel at game scale.
+    if truthy(reference, "useVariable")? || prefab.sid() != "sharedassets6.assets:486"
+        || rotation != [1.0, 0.0, -180.0]
+    {
+        return err("unsupported Great Door dust prefab or rotation");
+    }
+    let system = prefab_obj(source, "sharedassets6.assets", 901)?;
+    let ps = source.read(&system).map_err(|e| e.to_string())?;
+    let initial = get(&ps, "InitialModule")?;
+    let shape = get(&ps, "ShapeModule")?;
+    let extent = get(shape, "m_Scale")?;
+    let gravity = values(get(initial, "gravityModifier")?, 0.0)?;
+    if i(get(&ps, "m_GameObject")?, "m_PathID")? != prefab.path_id()
+        || !truthy(shape, "enabled")? || i(shape, "type")? != 5
+        || !is_zero(values(get(initial, "startSpeed")?, 0.0)?)
+        || truthy(get(&ps, "VelocityModule")?, "enabled")?
+        || truthy(get(&ps, "ForceModule")?, "enabled")?
+        || i(initial, "gravitySource")? != 0 || gravity[0] != gravity[1]
+    {
+        return err("unsupported Great Door dust motion");
+    }
+    // Keep the five enlarged soft cells in the existing bank, with the prefab's motion and bounds.
+    Ok((origin, Glow {
+        count: 5,
+        life: values(get(initial, "startLifetime")?, 0.0)?.map(|s| py_round(s * 60.0)),
+        gravity_scale: gravity[0],
+        spread: [f(extent, "x")? * 0.5, f(extent, "y")? * 0.5],
+        front: origin[2] < 0.0,
+        size: [2.8, 4.2],
+        cell: 0.6,
+        grow: 1.3,
+        alpha: 0.32,
+        hold: 0.2,
+        tint: [160.0, 145.0, 135.0],
+        ..Glow::new("disc")
+    }))
+}
+
 fn collect_door(
     source: &Source,
     sc: &Scene,
@@ -2282,7 +2337,7 @@ fn collect_door(
     let door = kid(&kids(sc, gate)?, "Door").ok_or("no Door under the gate")?;
     let at = sc.point(door, 0.0, 0.0, 0.0).map_err(|e| e.to_string())?;
     // The original's `Door_dust` and `Rubble Fall Short` are clouds of dust sprites; the sprite
-    // art went to the screen as flat grey patches, so they are soft glows of the cook's own: rising
+    // art went to the screen as flat grey patches, so they are soft glows of the cook's own:
     // clouds over the door on every hit (below), and dust falling from the lintel on the stage hits.
     push_glow(
         c,
@@ -2334,7 +2389,7 @@ fn collect_door(
         "rocks",
         "Particle Rock Small Transient, 10..12 at the door",
     )?;
-    // Every hit sends a pale light up the door's face, and a few soft clouds of dust rise from it.
+    // Every hit sends a pale light up the door's face.
     push_glow(
         c,
         scene_id,
@@ -2355,28 +2410,8 @@ fn collect_door(
         [at[0] - 0.6, at[1] - 4.0, at[2] - 0.2],
         "Great Door light pulse",
     )?;
-    push_glow(
-        c,
-        scene_id,
-        FX_DOOR_DUST,
-        &Glow {
-            count: 5,
-            life: [36, 52],
-            velocity: [0.0, 2.2],
-            spread: [0.9, 3.5],
-            size: [2.8, 4.2],
-            cell: 0.6,
-            grow: 1.3,
-            alpha: 0.32,
-            hold: 0.2,
-            tint: [160.0, 145.0, 135.0],
-            ..Glow::new("disc")
-        },
-        gravity,
-        at,
-        "Door dust, rising clouds",
-    )?;
-    Ok(())
+    let (origin, dust) = door_dust(source, sc, door)?;
+    push_glow(c, scene_id, FX_DOOR_DUST, &dust, gravity, origin, "Door dust")
 }
 
 fn blue_glob_scale(source: &Source) -> Result<[f64; 2]> {
@@ -2687,6 +2722,33 @@ mod tests {
             fade_from: 0.8,
             zoom: 1.0,
         }
+    }
+
+    #[test]
+    #[ignore = "requires the supplied Unity installation"]
+    fn great_door_dust_follows_the_hit_action_and_source_gravity() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let source = Source::from_doctor(&root).unwrap();
+        let sc = Scene::new(&source, "level6").unwrap();
+        let gravity = scene_gravity(&source).unwrap();
+        let mut c = Collected {
+            styles: vec![], emitters: vec![], textures: vec![],
+            synthetic: vec![], records: vec![], ignored: vec![],
+        };
+        collect_door(&source, &sc, 0, gravity, &mut c).unwrap();
+        let emitter = |owner| c.emitters.iter().find(|e| e.owner == owner).unwrap();
+        let dust = emitter(FX_DOOR_DUST);
+        let s = &c.styles[dust.style];
+        assert_eq!(dust.origin, [12450529, 4483973, -25559]);
+        assert_eq!(s.additive & 2, 2);
+        assert_eq!(s.life, [42; 2]);
+        assert_eq!(s.velocity, [[0; 2]; 3]);
+        assert_eq!(s.force[1], [q(gravity * 0.2).unwrap(); 2]);
+        assert_eq!(s.shape_scale[..2], [181060, 728883]);
+        assert_eq!(s.count, 5);
+        assert_eq!(emitter(FX_DOOR_CHIPS).origin, [12483297, 4483973, 39977]);
+        assert_eq!(emitter(FX_DOOR_RUBBLE).origin, [185 * 65536, 75 * 65536, 6554]);
+        assert_eq!((c.styles.len(), c.emitters.len()), (4, 4));
     }
 
     #[test]
