@@ -1,0 +1,46 @@
+name retail-debt
+title Quit while owing a Shade, reload, reclaim the debt, quit again and validate the new card
+max_ticks 16000
+sync poll
+card town-shade.mcd
+include ../title-continue.walk
+check owed HK_SHADE_PRESENT == 1 ; HK_GEO_WALLET == 6 ; HK_SHADE_GEO_POOL == 99 ; HK_SHADE_HP == 10 ; HK_CHEATS == 0
+hold start until HK_PAUSED == 1 timeout 60
+press up rest 10
+press cross rest 45
+check confirm HK_SAVE_UI == 0 ; HK_SAVE_WRITES == 0 ; HK_PAUSED == 1
+hold cross until HK_SAVE_UI == 3 timeout 60
+wait until HK_GAME_MODE == 0 timeout 900
+reboot
+include ../title-continue.walk
+check debt-loaded HK_SAVE_LOADED == 1 ; HK_SHADE_PRESENT == 1 ; HK_GEO_WALLET == 6 ; HK_SHADE_GEO_POOL == 99 ; HK_SHADE_HP == 10
+press cross
+wait 60
+# Same close-and-strike loop as walk-shade-spell.walk. The Shade has no cast on this card.
+loop fight until expr u32(HK_SHADE_KILLS) >= 1 || u32(HK_DEATHS) != 0 max 120 timeout 6000
+hold left until expr i32(HK_PLAYER_X) <= i32(HK_SHADE_X) + 163840 || u32(HK_SHADE_PRESENT) == 0 timeout 600
+hold right until expr i32(HK_PLAYER_X) >= i32(HK_SHADE_X) - 163840 || u32(HK_SHADE_PRESENT) == 0 timeout 600
+if expr i32(HK_SHADE_X) < i32(HK_PLAYER_X)
+press left for 2
+end
+if expr i32(HK_SHADE_X) >= i32(HK_PLAYER_X)
+press right for 2
+end
+press square for 3 rest 20
+end
+check killed HK_SHADE_KILLS == 1 ; HK_SHADE_PRESENT == 0 ; HK_SHADE_BALLS == 0 ; HK_DEATHS == 0
+# HealthManager.TakeDamage skips SoulGain for enemyType 3 (the Hollow Shade).
+check recovered HK_GEO_WALLET == 105 ; HK_SHADE_GEO_POOL == 0 ; HK_SOUL == 0 ; HK_SAVE_WRITES == 0 ; HK_CHEATS == 0
+hold start until HK_PAUSED == 1 timeout 60
+press up rest 10
+press cross rest 45
+check confirm-paid HK_SAVE_UI == 0 ; HK_SAVE_WRITES == 0 ; HK_PAUSED == 1
+hold cross until HK_SAVE_UI == 3 timeout 60
+wait until HK_GAME_MODE == 0 timeout 900
+reboot
+include ../title-continue.walk
+check paid-loaded HK_SAVE_LOADED == 1 ; HK_SHADE_PRESENT == 0 ; HK_GEO_WALLET == 105 ; HK_SHADE_GEO_POOL == 0 ; HK_CHEATS == 0
+press cross
+hold left for 60
+wait 120
+check no-duplicate HK_SHADE_PRESENT == 0 ; HK_GEO_WALLET == 105 ; HK_DEATHS == 0 ; HK_SAVE_WRITES == 0 ; HK_SHADE_DRAWN == 0
