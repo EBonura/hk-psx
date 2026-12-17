@@ -71,6 +71,31 @@ class MarkerTests(unittest.TestCase):
         self.assertEqual(ast.literal_eval(bounds[1]),
                          [f(coords) for f in (min, max) for coords in zip(*expected)])
 
+    def test_slash_effect_follows_the_body_until_cooldown(self):
+        import shade
+        resources = self.source.file('resources.assets')
+        fsm = self.source.read(resources.objects[shade.SHADE_FSM])['fsm']
+        gid, transform = shade._child(self.source, resources, shade.SHADE, 'Slash')
+        self.assertAlmostEqual(transform['m_LocalPosition']['z'], .001)
+        self.assertEqual(shade.q16(transform['m_LocalScale']['x']), 83233)
+        self.assertEqual([shade.q16(transform['m_LocalPosition'][axis]) for axis in 'xy'], [-3187, -767])
+
+        def child_action(state, action, field):
+            row, = shade._fields(fsm, state, action)
+            self.assertEqual(row['gameObject']['gameObject']['value']['m_PathID'], gid)
+            return shade._scalar(row[field])
+
+        self.assertTrue(child_action('Slash', 'ActivateGameObject', 'activate'))
+        self.assertEqual(child_action('Slash', 'Tk2dPlayAnimation', 'clipName'), 'Slash Effect')
+        self.assertEqual(child_action('Slash', 'Tk2dPlayFrame', 'frame'), 0)
+        self.assertFalse(child_action('Slash Box', 'SetPolygonCollider', 'active'))
+        self.assertFalse(shade._fields(fsm, 'Slash Box', 'ActivateGameObject'))
+        self.assertFalse(child_action('Slash CD', 'ActivateGameObject', 'activate'))
+        clips = shade.audit(self.source)[0]
+        for name, ids in [('Slash', [33, 30]), ('Slash Effect', [72, 73])]:
+            self.assertEqual((clips[name]['fps'], clips[name]['wrapMode']), (24., 2))
+            self.assertEqual([f['spriteId'] for f in clips[name]['frames']], ids)
+
     def test_lake(self):
         rows = self.markers('Fungus1_26')
         self.assertEqual([(m['source'], m['special']) for m in rows], [('level154:771', 1)])

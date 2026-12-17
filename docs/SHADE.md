@@ -139,15 +139,21 @@ its last frame, and Cast Charge ping-pongs.
 
 ## Presentation
 
-The Shade can appear in any scene, so its art is in no room atlas. Frames sit
-in linked RAM and reach VRAM through the shared 64x64 animation slots under
-keys above `SCENE_TEXTURE_CAPACITY`; only two 16-colour CLUTs are resident, in
-the free rows above the dialogue palette. Not presented: every particle
-system, the death orbs and Soul Orb HUD event, all Shade audio, the light
-effect, the parry's FreezeMoment(3), NailParryRecover and Nail Clash Effect, and the map compass,
-journal and story records. The Slash polygon becomes its axis-aligned bounds
-and the retreat iTween path a straight line. The Quake, Scream, Friendly
-and Jar branches are not implemented.
+The Shade can appear in any scene. Its carried pack streams into the shared
+64x64 animation slots under keys above `SCENE_TEXTURE_CAPACITY`. The current
+pack has two resident 16-colour CLUTs above the dialogue palette.
+
+Slash and its Slash Effect child both play two frames at 24 fps. Each effect
+fits in the unused rows below the corresponding body frame, so one cache
+key selects both. The effect draws behind the body at the child's local
+scale and offset. Slash Box disables damage while leaving the child visible
+until Slash CD deactivates it. A parry uses the shared FreezeMoment(3) and
+NailParryRecover path.
+
+Outstanding presentation includes particles, death orbs, the Soul Orb HUD
+event, Shade audio, the light, Nail Clash Effect and the map compass.
+Journal and story records and the Quake, Scream, Friendly and Jar branches
+are still incomplete.
 
 ## When the card is written
 

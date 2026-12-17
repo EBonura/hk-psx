@@ -1,7 +1,7 @@
 //! The Hollow Shade left behind by death, and the Geo pool it carries.
 //!
 //! The Shade can appear in whichever scene the Knight died in, so its frames
-//! are not in any room's atlas: they live in linked RAM and reach VRAM through
+//! are not in any room's atlas: the carried art pack reaches VRAM through
 //! the shared 64x64 animation slots under keys above `SCENE_TEXTURE_CAPACITY`.
 //! Only its CLUTs are resident. Behaviour is hk_sim::shade; see docs/SHADE.md.
 //! The Shadow Ball and the Shade Cast Ring it makes when it casts are drawn
@@ -684,8 +684,46 @@ std::thread_local! { static SHAKE_REQUESTS: std::cell::Cell<u32> = const { std::
 fn shake() {
     SHAKE_REQUESTS.set(SHAKE_REQUESTS.get() + 1);
 }
-/// One Shade frame for the animation cache's upload closure: its packbits code, its texel bytes, width and height.
-pub fn coded(index: usize) -> Option<(&'static [u8], usize, u16, u16)> {
+/// A cooked layer and its Y offset in the animation slot, in drawing order.
+/// Both Slash clips start at frame 0 and advance at 24 fps. Their frames
+/// always travel as pairs. The child's z is +.001, just behind the body.
+fn layers(index: usize) -> impl Iterator<Item = (usize, u16)> {
+    let body = SHADE_CLIPS[CLIP_SLASH];
+    let child = (body.start..body.start + body.count).contains(&index).then(|| {
+        let effect = SHADE_CLIPS[CLIP_SLASH_EFFECT];
+        (effect.start + (index - body.start), SHADE_FRAMES[index].height)
+    });
+    child.into_iter().chain(core::iter::once((index, 0)))
+}
+
+fn layer_bounds(index: usize, row: u16) -> [i32; 4] {
+    let bounds = SHADE_FRAMES[index].bounds;
+    if row == 0 {
+        return bounds;
+    }
+    // Slash Effect frames retain sprite-local bounds. Apply 5782's transform
+    // before the parent's facing mirror, as for the damage polygon.
+    let x = |v| Wide::mul(v, 83233).shr_i32(16) - 3187;
+    [x(bounds[0]), bounds[1] - 767, x(bounds[2]), bounds[3] - 767]
+}
+
+pub fn upload_frame(
+    index: usize,
+    mut send: impl FnMut(u16, u16, u16, &[u8], usize) -> u32,
+) -> Option<u32> {
+    let mut bytes = 0;
+    for (layer, row) in layers(index) {
+        let (src, len, width, height) = coded(layer)?;
+        if width > 64 || height > 64 || row > 64 - height || len > 2048 {
+            return None;
+        }
+        bytes += send(row, width, height, src, len);
+    }
+    Some(bytes)
+}
+
+/// One Shade layer: its packbits code, its texel bytes, width and height.
+fn coded(index: usize) -> Option<(&'static [u8], usize, u16, u16)> {
     let frame = SHADE_FRAMES.get(index)?;
     let len = (frame.width as usize + 3) / 4 * 2 * frame.height as usize;
     let data = data()?;
@@ -770,27 +808,33 @@ mod presentation {
             let mut drawn = 0;
             if let (Some(index), Some(live)) = (self.frame_index(), self.live.as_ref()) {
                 // The Shade's art faces left and its facing -1 is left: it mirrors for facing +1.
-                if quad(index, live.position, -live.facing, camera) {
-                    drawn += 1;
-                    unsafe {
-                        HK_SHADE_DRAWN = HK_SHADE_DRAWN.saturating_add(1);
+                for (layer, row) in layers(index) {
+                    if quad(index, layer, row, live.position, -live.facing, camera) {
+                        drawn += 1;
+                        if row == 0 {
+                            unsafe {
+                                HK_SHADE_DRAWN = HK_SHADE_DRAWN.saturating_add(1);
+                            }
+                        }
                     }
                 }
             }
             // The ring and the ball are authored at x scale +1 and take their own sign.
             for ((first, count), at, sign) in self.effects().into_iter().flatten() {
                 for k in 0..count {
-                    drawn += u32::from(quad(first as usize + k as usize, at, sign, camera));
+                    let i = first as usize + k as usize;
+                    drawn += u32::from(quad(i, i, 0, at, sign, camera));
                 }
             }
             drawn
         }
     }
     /// One cooked frame at `at`, its x scaled by `sign` (1 or -1).
-    fn quad(index: usize, at: [i32; 2], sign: i32, camera: (i32, i32)) -> bool {
-        let frame = SHADE_FRAMES[index];
+    fn quad(index: usize, layer: usize, row: u16, at: [i32; 2], sign: i32, camera: (i32, i32)) -> bool {
+            let frame = SHADE_FRAMES[layer];
             let (u, v) = crate::render::animation_uv(KEY_BASE + index as u16);
-            let b = frame.bounds;
+            let v = v + row as u8;
+            let b = layer_bounds(layer, row);
             let world = [[b[0], b[3]], [b[2], b[3]], [b[0], b[1]], [b[2], b[1]]];
             let vertices = world.map(|[x, y]| {
                 let x = at[0] + x * sign;
@@ -1156,7 +1200,13 @@ mod tests {
             let mut words = 0;
             crate::unpack::decode_words(code, len, |_| words += 1);
             assert_eq!(words, len.div_ceil(4), "the code holds the whole frame");
+            let bytes = upload_frame(index, |_, _, _, _, n| n as u32).unwrap();
+            assert!((1..=2048).contains(&bytes));
+            if !(39..=40).contains(&index) {
+                assert_eq!(bytes as usize, len);
+            }
         }
+        assert!(upload_frame(SHADE_FRAMES.len(), |_, _, _, _, _| panic!()).is_none());
     }
     mod hero {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/params.rs"));
@@ -1181,6 +1231,54 @@ mod tests {
             }
         }
         panic!("no Slash");
+    }
+
+    #[test]
+    fn visible_slash_and_body_share_one_animation_slot_in_lockstep() {
+        for side in [-1, 1] {
+            let mut w = lunging(side);
+            for tick in 0..7 {
+                let mut keys = [0; 1];
+                let mut len = 0;
+                w.append_needed(&mut keys, &mut len);
+                assert_eq!(len, 1);
+                let key = usize::from(keys[0] - KEY_BASE);
+                let live = w.live.as_ref().unwrap();
+                assert_eq!(live.control.slashing(), tick < 5);
+                assert_eq!(live.facing, side);
+                let parts = layers(key).collect::<Vec<_>>();
+                assert_eq!(parts.last(), Some(&(key, 0)));
+                assert_eq!(parts.len(), if tick < 6 { 2 } else { 1 }, "tick {tick}");
+                let mut uploads = Vec::new();
+                let bytes = upload_frame(key, |row, width, height, src, size| {
+                    let mut words = 0;
+                    crate::unpack::decode_words(src, size, |word| words += u32::from(word != 0));
+                    assert!(words > 0);
+                    uploads.push((row, width, height));
+                    size as u32
+                }).unwrap();
+                assert_eq!(uploads.len(), parts.len());
+                if tick < 6 {
+                    let phase = usize::from(tick >= 3);
+                    assert_eq!(key, 39 + phase);
+                    assert_eq!(parts[0], (70 + phase, SHADE_FRAMES[key].height));
+                    let (child, row) = parts[0];
+                    assert_eq!(SHADE_FRAMES[child].clut, 1);
+                    assert_eq!(SHADE_FRAMES[key].clut, 0);
+                    assert_eq!(uploads[0], [(25, 56, 17), (27, 53, 11)][phase]);
+                    assert_eq!(bytes, [926, 794][phase]);
+                    let bounds = layer_bounds(child, row);
+                    assert_eq!(bounds, [
+                        [-216472, -66303, 95652, 6401],
+                        [-187861, -39679, 104755, 7425],
+                    ][phase]);
+                } else {
+                    assert_eq!(live.clip, CLIP_SLASH_CD);
+                }
+                let x = side * 2 * ONE;
+                w.tick([x, 0], hero_box(x, 0), 0, |_| unreachable!());
+            }
+        }
     }
 
     #[test]

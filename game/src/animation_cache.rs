@@ -134,12 +134,12 @@ pub fn prepare(room: &Room, ids: &[u16]) -> Stats {
                 }
                 if key >= crate::shade::KEY_BASE {
                     // The Shade's frames are packbits-coded in his carried package, like the panel's ornaments.
-                    let (src, len, width, height) =
-                        crate::shade::coded((key - crate::shade::KEY_BASE) as usize)?;
-                    if len > 2048 {
-                        return None;
-                    }
-                    return Some(crate::linked_art::upload(dest(slot, width, height), src, len));
+                    let index = (key - crate::shade::KEY_BASE) as usize;
+                    return crate::shade::upload_frame(index, |row, width, height, src, len| {
+                        let mut rect = dest(slot, width, height);
+                        rect.y += row;
+                        crate::linked_art::upload(rect, src, len)
+                    });
                 }
                 if key as usize >= room.counts[1] {
                     return None;
