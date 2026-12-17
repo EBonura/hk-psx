@@ -1,7 +1,6 @@
-# Disc r15. This tests live combat and the return dialogue from a seeded start.
+# Live combat and the return dialogue, shared by New Game and seeded walks.
 # Keep the Mound kill separate from the Crossroads Elder. Both set bits in
 # HK_BLOCKERS_DEAD, and either one can be the first kill on the card.
-# The approach supplies the pre-spell card, title flow and 50 upstream checks.
 # The Knight reaches this fight with one mask and no SOUL on r15.
 # Earn each cast from three nail strikes. The first Roller lands short, so
 # move right after the first cast and face left for the following Rollers.
@@ -41,9 +40,11 @@ wait 35
 wait 48
 hold left until x le 44.9 timeout 40
 wait 16
-check return y ge 8 ; y le 9 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+check return y ge 8 ; y le 9 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_BONE_GATE_OPEN == 0 ; HK_BONE_GATE_OPENS == 0
 press up
 wait until HK_SHAMAN_PHASE == 1 timeout 180
 include mound-pages.walk
 wait until HK_SHAMAN_STATE == 6 timeout 300
-check released HK_SHAMAN_STATE == 6 ; expr $mound_dead ; HK_DEATHS == 0 ; HK_HEALTH >= 1 ; HK_CHEATS == 0
+# Open Gate Dial starts at 60 ticks, but the slab needs 62.
+wait until HK_BONE_GATE_OPEN == 1 timeout 120
+check released HK_SHAMAN_STATE == 6 ; expr $mound_dead ; HK_DEATHS == 0 ; HK_HEALTH >= 1 ; HK_CHEATS == 0 ; HK_BONE_GATE_OPENS == 1

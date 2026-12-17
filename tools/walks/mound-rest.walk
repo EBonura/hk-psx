@@ -1,0 +1,14 @@
+# Refill masks after combat, declining a write. Preserve the existing count
+# (three from New Game, zero on the pre-spell fixture). A bench grants no SOUL.
+press up
+wait until HK_SAVE_UI == 1 timeout 600
+check mound-ask HK_HEALTH >= 5 ; expr $mound_writes ; HK_SAVE_ERRORS == 0
+press down
+wait 12
+press cross
+wait until HK_SAVE_UI == 0 timeout 900
+wait 60
+check mound-declined expr $mound_writes ; HK_SAVE_ERRORS == 0 ; expr $mound_dead ; HK_SHAMAN_STATE == 6
+press cross
+wait until expr u8(HK_BENCH_HOLDS) == 0 timeout 300
+wait until HK_WALK_READY == 1 timeout 600

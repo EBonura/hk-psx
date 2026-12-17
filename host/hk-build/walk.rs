@@ -1696,6 +1696,41 @@ mod tests {
     }
 
     #[test]
+    fn mound_exits_require_the_earned_gate_before_the_west_crossing() {
+        let walks = crate::root().join("tools/walks");
+        for (name, writes) in [
+            ("walk-new-game-to-greenpath", Some(3)),
+            ("walk-new-game-to-hornet", Some(3)),
+            ("walk-mound-exit", Some(0)),
+            ("walk-mound-no-rest", None),
+        ] {
+            let script = expand(&walks.join(format!("{name}.walk"))).unwrap();
+            let mut lines = script.lines().map(|line| line.split('#').next().unwrap().trim());
+            for needs in [
+                "check spell-rising ",
+                "def mound_dead blocker-dead level76:14853",
+                "check victory expr $mound_dead ",
+                "HK_BONE_GATE_OPENS == 0",
+                "wait until HK_BONE_GATE_OPEN == 1 ",
+                "HK_BONE_GATE_OPENS == 1",
+                "check west-side ",
+                "check mound-west ",
+            ] {
+                assert!(lines.any(|l| l.contains(needs)), "{name} missed {needs}");
+            }
+            if let Some(writes) = writes {
+                assert!(script.contains(&format!("def mound_writes u32(HK_SAVE_WRITES) == {writes}")));
+                for needs in ["check mound-ask ", "press down", "press cross", "check mound-declined expr $mound_writes"] {
+                    assert!(lines.any(|l| l.starts_with(needs)), "{name} missed {needs}");
+                }
+            } else {
+                assert!(!script.contains("check mound-ask "));
+                assert!(script.contains("HK_BENCH_RESTS == 0 ; HK_SAVE_WRITES == 0"));
+            }
+        }
+    }
+
+    #[test]
     fn title_card_follows_the_generated_event_order() {
         for index in [0, 8, 9, 253] {
             let row = format!("pub const HORNET:u8={index};\n");

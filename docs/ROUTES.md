@@ -258,6 +258,14 @@ The pad reaches the game byte by byte: Select, Start and the d-pad are in the fi
 
 ### Poll-synchronous walks, and the way out of the Mound (2026-11-02)
 
+**December 17 revision, pending a new disc run.** New Game and `walk-mound-exit` now check
+the full SOUL award *before* spending it. They climb east, kill the Mound Elder, return by
+the shaft, wait for the Shaman to open the Bone Gate, and cross the actual slab. The second
+bench visit restores masks and explicitly declines the save. `walk-mound-no-rest` skips
+that stop and checks arrival on the Crossroads platform with no rest or write.
+Compile with the current host. Older compilers can leave `blocker-dead` unresolved in
+expressions. The dated results below predate the mandatory fight.
+
 **`sync poll`** (walk directive; or `HK_WALK_SYNC=poll` in the environment of `cargo hk-build walk`, so a planner run or a whole validate can turn it on) adds `sync = "poll"` to every `wait`, `hold` and `press` the script compiles to (psoxide-gate 03b72e6f or later, TESTING.md "Poll-synchronous steps"). A step then starts on a pad poll and the whole pad is set at once, so a held direction and a face button cannot be read half and half (the torn-pad class of the 2026-11-01 section), a `hold ... until` ends on the poll that satisfied it, and `wait N` / `hold ... for N` count completed polls (HK polls once per simulation tick, so N ticks of the game). Off by default: a walk that does not say so plays as before. `--audit-pad` on the gate (a flag of `wk12.sh`-style runs) judges every completed poll against the pads the walk set and fails the journey on a torn one; on 2026-11-02 it found none in any of the 17 walks at 76de68d (frame mode), and none with `sync poll`. A journey with a `reboot` (crest-save-reload, toll-31-reload) carries no audit section.
 
 **`walk-mound-exit`** (`mound-exit.walk`, `crossroads-06-from-mound.walk`; card `mound-spell.mcd`): the Snail Shaman's spell, then back along the Mound's pits to the left gate and out into Crossroads_06, where the Knight must stand on the top platform at the door (x 24.5 to 28.4, y 30.39), down the room by the planned hops to the Gate Switch, one swing, and out through the pillar into Crossroads_33 (the pillar is waited out by pushing left until the arrival). It exists because the door1 spawn used to be 0.73 inside that platform and the Knight dropped into a sealed pocket (docs/WORLD_LINKS.md, Gate arrivals).

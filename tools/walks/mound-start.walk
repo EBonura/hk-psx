@@ -1,7 +1,7 @@
 max_ticks 12000
 sync poll
-# Retail-model R15 regression with live enemies. The card predates the conversation.
-# Earn the spell normally. This route never asks the absent Bone Gate to open.
+# Retail-model regression with live enemies. The card predates the conversation.
+# Earn the spell normally before climbing to the Elder.
 card mound-spell.mcd
 include title-continue.walk
 at 28 8.39
