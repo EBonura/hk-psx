@@ -1,8 +1,7 @@
 //! Per-scene one-shot banks, read at the scene gate like the ambience clips.
-//! Ported from host/scene_sfx.py, whose output it reproduces byte for byte.
 //!
 //! The resident banks (SFX, Geo, world, Focus, Runner) hold what every scene
-//! can play and are full. A sound only some scenes need (a bench, a secret, an
+//! can play. A sound only some scenes need (a bench, a secret, an
 //! arena gate, one enemy family, the False Knight's own clips) goes in its
 //! scene's bank instead: one WORLD.PAK chunk per scene, first in that scene's
 //! disc group, so the gate load that reads the scene reads it too with no extra
@@ -4756,6 +4755,115 @@ struct Bank {
     spells: u8,
 }
 
+/// The title samples follow the hero bank and survive boot. Geo has its
+/// own fixed base. Only the two aligned suffixes are unclaimed in every cue.
+fn resident_tails(root: &Path, ambience: &J) -> Result<Gaps> {
+    let size = |bank: &str, manifest: &str, key: &str| -> Result<i64> {
+        let bytes = std::fs::metadata(root.join(format!("data/{bank}.adpcm")))
+            .map_err(|e| format!("{bank}: {e}"))?
+            .len();
+        let declared = crate::ambience::bank_constant(
+            &root.join(format!("data/{manifest}.rs")),
+            key,
+            "usize",
+        )?;
+        if declared <= 0 || declared % 16 != 0 || bytes != declared as u64 {
+            return err(format!("{bank} audio size mismatch"));
+        }
+        Ok(declared)
+    };
+    let hero = size("sfx", "sfx", "BANK_BYTES")?;
+    let ui = size("ui_sfx", "sfx", "UI_BYTES")?;
+    let geo = size("geo-audio", "geo-audio", "BANK_BYTES")?;
+    let end = 0x1010 + hero;
+    if ambience["sfx_reservation"]["end"].as_i64() != Some(end)
+        || ambience["spu_start"].as_i64() != Some(0x18000)
+        || end > 0x14000
+        || ui > 0x14000 - end
+        || geo > 0x4000
+    {
+        return err("unexpected resident sound layout");
+    }
+    Ok(vec![(end + ui, 0x14000), (0x14000 + geo, 0x18000)])
+}
+
+/// A completely refused family is silent. Try the normal spare rate ladder
+/// across all its alternatives before lowering the rate. These additional
+/// rows load at entry, so neither combat nor a retreat needs a disc seek.
+fn recover_cries(bank: &mut Bank, tails: &mut [(i64, i64)], clips: &mut dyn Audio) -> Result<()> {
+    for family in ["false_knight_attack_", "false_knight_head_hit_"] {
+        if bank.entries.iter().any(|e| e.event.starts_with(family)) {
+            continue;
+        }
+        let missing: Vec<_> = EVENTS
+            .iter()
+            .filter(|e| e.name.starts_with(family) && bank.refused.iter().any(|r| r.0 == e.name))
+            .collect();
+        let Some(first) = missing.first() else {
+            continue;
+        };
+        let mut choice = None;
+        'rate: for rate in candidate_rates(first.rate) {
+            for e in &missing {
+                if rate > e.rate {
+                    continue;
+                }
+                let bytes = clips.size(e, rate)? as i64;
+                if let Some((gap, _)) = tails
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (a, b))| b - a >= bytes)
+                    .min_by_key(|(_, (a, b))| b - a)
+                {
+                    if !clips.check(e, rate)?.pass {
+                        continue;
+                    }
+                    choice = Some((*e, rate, gap, bytes));
+                    break 'rate;
+                }
+            }
+        }
+        let Some((e, rate, gap, bytes)) = choice else {
+            continue;
+        };
+        let payload = clips.payload(e, rate)?;
+        if bytes <= 0 || bytes % 16 != 0 || payload.len() as i64 != bytes {
+            return err("unexpected spare clip size");
+        }
+        // Fight rows must remain contiguous at the very end of the bank.
+        let index = bank
+            .entries
+            .iter()
+            .position(|r| r.fight)
+            .unwrap_or(bank.entries.len());
+        let offset = bank
+            .entries
+            .get(index)
+            .map_or(bank.chunk.len(), |r| r.offset);
+        if bank.entries.is_empty() {
+            return err("empty boss bank");
+        }
+        for row in &mut bank.entries[index..] {
+            row.offset += payload.len();
+        }
+        bank.entries.insert(
+            index,
+            Entry {
+                event: e.name,
+                spu_address: tails[gap].0,
+                offset,
+                bytes: payload.len(),
+                rate,
+                fight: false,
+            },
+        );
+        bank.chunk.splice(offset..offset, payload);
+        bank.refused.retain(|r| r.0 != e.name);
+        tails[gap].0 += bytes;
+    }
+    Ok(())
+}
+
 fn set_rate(rates: &mut Vec<(String, i64)>, name: &str, rate: i64) {
     match rates.iter_mut().find(|r| r.0 == name) {
         Some(slot) => slot.1 = rate,
@@ -5591,6 +5699,10 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
     let needs = scene_needs(root, &report, &gates, &scenes, &scanned)?;
     let mut clips = Clips::new(root, source)?;
     let mut banks = assemble(&needs, &ambience, &mut clips)?;
+    let tails = resident_tails(root, &ambience)?;
+    for bank in banks.values_mut() {
+        recover_cries(bank, &mut tails.clone(), &mut clips)?;
+    }
     let (spells, plan) = place_spells(&mut banks, &ambience, &report, &mut clips)?;
     frame_rows(&mut banks);
     let out = root.join("data/scene-sfx");
@@ -5871,6 +5983,94 @@ mod tests {
             ship6_level_off_db: 0.0,
             level_off_db: 0.0,
         }
+    }
+
+    #[test]
+    fn no_cry_bypasses_the_quality_floor() {
+        let attack = "false_knight_attack_1";
+        let hit = "false_knight_head_hit_1";
+        let mut audio = fake(
+            &[(attack, 1.08), (hit, 0.44)],
+            &[(attack, 4500), (hit, 5512)],
+        );
+        let mut bank = Bank {
+            chunk: vec![0; 16],
+            entries: vec![Entry {
+                event: "scene",
+                spu_address: 120000,
+                offset: 0,
+                bytes: 16,
+                rate: 4000,
+                fight: false,
+            }],
+            refused: vec![(attack, 3424, 5512), (hit, 1408, 5512)],
+            free_before: 16,
+            free_after: 0,
+            fitted: None,
+            spells: 0,
+        };
+        let mut gaps = vec![(80496, 81920), (95808, 98304)];
+        recover_cries(&mut bank, &mut gaps, &mut audio).unwrap();
+        assert_eq!(bank.entries.len(), 2);
+        assert_eq!(bank.entries[1].event, hit);
+        assert_eq!(bank.refused, [(attack, 3424, 5512)]);
+        assert_eq!(gaps[1], (95808, 98304));
+    }
+    #[test]
+    fn resident_tails_preserve_held_rows_and_the_fight_suffix() {
+        let attack = "false_knight_attack_1";
+        let hit = "false_knight_head_hit_1";
+        let mut audio = fake(&[(attack, 0.013), (hit, 0.004)], &[]);
+        let mut bank = Bank {
+            chunk: vec![11; 48],
+            entries: vec![
+                Entry {
+                    event: "first",
+                    spu_address: 512,
+                    offset: 0,
+                    bytes: 32,
+                    rate: 8000,
+                    fight: false,
+                },
+                Entry {
+                    event: "last",
+                    spu_address: 544,
+                    offset: 32,
+                    bytes: 16,
+                    rate: 4000,
+                    fight: true,
+                },
+            ],
+            refused: vec![(attack, 64, 5512), (hit, 32, 5512)],
+            free_before: 48,
+            free_after: 0,
+            fitted: None,
+            spells: 0,
+        };
+        recover_cries(&mut bank, &mut vec![(48, 64)], &mut audio).unwrap();
+        assert_eq!(bank.refused.len(), 2);
+        let mut gaps = vec![(48, 80), (160, 224)];
+        recover_cries(&mut bank, &mut gaps, &mut audio).unwrap();
+        assert_eq!(gaps, vec![(80, 80), (224, 224)]);
+        assert_eq!(
+            bank.entries
+                .iter()
+                .map(|r| (r.event, r.spu_address, r.offset, r.fight))
+                .collect::<Vec<_>>(),
+            [
+                ("first", 512, 0, false),
+                (attack, 160, 32, false),
+                (hit, 48, 96, false),
+                ("last", 544, 128, true)
+            ]
+        );
+        assert!(bank.refused.is_empty());
+        assert_eq!(bank.chunk[128..], [11; 16]);
+        assert_eq!(bank.chunk[..32], [11; 32]);
+        bank.refused.push(("false_knight_attack_2", 80, 5512));
+        recover_cries(&mut bank, &mut vec![(0, 256)], &mut audio).unwrap();
+        assert_eq!(bank.entries.len(), 4);
+        assert_eq!(bank.refused.len(), 1);
     }
 
     /// Fixed payload sizes and no measure: refusals stand.

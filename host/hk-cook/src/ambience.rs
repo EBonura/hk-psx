@@ -145,7 +145,7 @@ fn boosts(gains_db: &[f64]) -> Json {
 }
 
 /// `bank_constant`: one `pub const <name>:<kind>=<integer>;` out of a generated manifest.
-fn bank_constant(path: &Path, name: &str, kind: &str) -> Result<i64> {
+pub(crate) fn bank_constant(path: &Path, name: &str, kind: &str) -> Result<i64> {
     let text: String = std::fs::read_to_string(path)
         .map_err(|e| format!("{}: {e}", path.display()))?
         .split_whitespace()
