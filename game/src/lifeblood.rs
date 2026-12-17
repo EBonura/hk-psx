@@ -833,3 +833,38 @@ pub fn strike(life: &mut World, scene: usize, polygon: &[[i32; 2]]) -> Strike {
         Strike::default()
     }
 }
+
+/// Return the strike, the ball centre if it opened the cocoon, and the number
+/// of leading hits from the nail. Only those hits play its slash impact.
+#[cfg(not(test))]
+#[inline(never)]
+pub fn strike_lifeblood(
+    life: &mut World,
+    scene: usize,
+    attacks: &hk_sim::HeroAttacks,
+) -> (Strike, Option<[i32; 2]>, u16) {
+    let mut out = match attacks.slash() {
+        Some(hit) => strike(life, scene, hit.points()),
+        None => Strike::default(),
+    };
+    let nail_hits = out.hit_bugs;
+    let mut by_spell = None;
+    for attack in attacks.of(hk_sim::hero_attack::Class::Spell) {
+        // HealthCocoon checks trigger tags. Keep the in-route Hero Spell
+        // opener. Active Scuttlers accept all DamageEnemies hits, including
+        // the Generic attacks that also travel in this queue.
+        if !life.opened() && attack.source != hk_sim::hero_attack::Source::Fireball {
+            continue;
+        }
+        let shape = attack.outlined();
+        let hit = strike(life, scene, shape.points());
+        if hit.opened {
+            out.opened = true;
+            by_spell = Some(shape.centre());
+        }
+        for at in hit.hits() {
+            out.add_hit(at);
+        }
+    }
+    (out, by_spell, nail_hits)
+}

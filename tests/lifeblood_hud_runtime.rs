@@ -94,6 +94,7 @@ fn main(){
  assert_eq!(lifeblood::LIFE_SITES.len(),3);
  let mut rooms=std::env::args().skip(1);
  for (spec,_) in lifeblood::LIFE_SITES {
+  attack_routing(*spec);
   let scene=spec.scene;
   let [x,y]=lifeblood::origin(scene);
   let [l,b,r,t]=spec.bounds;
@@ -175,4 +176,50 @@ fn main(){
   assert_eq!(std::mem::take(&mut *render::HIDDEN.lock().unwrap()),binding.off);
  }
  println!("actual Lifeblood uploads, source blue HUD and cocoon/bug draw paths passed");
+}
+
+/// HealthCocoon checks trigger tags. A live Scuttler takes DamageEnemies hits,
+/// but the nail impact belongs to the bug touched by the nail alone.
+fn attack_routing(spec: lifeblood::Spec) {
+    use hk_sim::{HeroAttacks, HeroHit, ONE};
+    use hk_sim::hero_attack::{Class, Source};
+    use lifeblood::strike_lifeblood;
+    let [x,y] = spec.origin;
+    let first = [x,y];
+    let second = [x + 5 * ONE,y];
+    let square = [[-ONE,-ONE],[ONE,-ONE],[ONE,ONE],[-ONE,ONE]];
+    let mut generic = HeroAttacks::new();
+    generic.push(HeroHit::polygon(Source::Thorns, Class::Spell, &square, first, 1));
+    generic.push(HeroHit::polygon(Source::Hatchling, Class::Spell, &square, second, 1));
+    let mut dream = HeroAttacks::new();
+    dream.push(HeroHit::polygon(Source::DreamNail, Class::Dream, &square, first, 1));
+    let mut ball = HeroAttacks::new();
+    ball.push(HeroHit::spell_box(Source::Fireball, spec.bounds, 15, 1));
+    let mut mixed = HeroAttacks::new();
+    mixed.push(HeroHit::spell_box(Source::Fireball,
+        [second[0]-ONE,y-ONE,second[0]+ONE,y+ONE], 15, 1));
+    mixed.push(HeroHit::polygon(Source::Nail, Class::Slash, &square, first, 1));
+    let mut results = Vec::new();
+    for hits in [&generic, &mixed] {
+        let mut life = lifeblood::World::new();
+        for blocked in [&generic, &dream] {
+            assert!(!strike_lifeblood(&mut life,spec.scene,blocked).0.opened);
+        }
+        let (opened, centre, nails) = strike_lifeblood(&mut life,spec.scene,&ball);
+        assert!(opened.opened && centre.is_some() && nails == 0);
+        for (bug, at) in life.bugs.iter_mut().flatten().zip([first,second]) {
+            bug.body.x = at[0];
+            bug.body.y = at[1];
+            bug.age = u32::from(spec.activate_ticks)-1;
+        }
+        assert_eq!(strike_lifeblood(&mut life,spec.scene,hits).0.hit_bugs,0);
+        for bug in life.bugs.iter_mut().flatten() { bug.age += 1; }
+        assert_eq!(strike_lifeblood(&mut life,spec.scene,&dream).0.hit_bugs,0);
+        let (strike, by_spell, count) = strike_lifeblood(&mut life,spec.scene,hits);
+        assert!(!strike.opened && by_spell.is_none());
+        assert_eq!(strike_lifeblood(&mut life,spec.scene,hits).0.hit_bugs,0);
+        results.push((strike.hits().collect::<Vec<_>>(), count, life.leave_scene()));
+        assert_eq!(life.leave_scene(),0);
+    }
+    assert_eq!(results, [(vec![first,second],0,2), (vec![first,second],1,2)]);
 }

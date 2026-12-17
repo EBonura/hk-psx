@@ -202,3 +202,20 @@ zero blue masks followed by ordinary damage. Final state is region 44, ordinary
 health 3, blue health 0, Geo 30, no deaths. Its crash-prefix burst still records
 14 rejected particle spawns; that is separate from the two successful health
 grants and remains an effects limitation.
+
+### Which hit reached the Scuttler
+
+In the installed assembly, HealthCocoon.OnTriggerEnter2D checks the Nail Attack
+and Hero Spell tags. DamageEnemies.DoDamage delivers a HitInstance through
+HitTaker.Hit. Once active, ScuttlerControl.Hit accepts generic damage too.
+Its nail impact is specific to AttackTypes.Nail. Keep the route's nail and
+Fireball shell openers, and process every damaging polygon or box queued for
+live bugs. Preserve nail-first hit order for simultaneous contacts and use
+the number hit by the nail to route impact effects. Dream Nail cannot kill.
+
+The native HUD harness places both bugs five units apart at each authored
+site, checks activation, and feeds two generic contacts or one ball and one
+nail. In both cases two distinct grants must survive a room exit exactly
+once. Expected nail impacts are zero and one respectively. The test supplies
+contacts directly. Availability of a charm or its targeting AI is outside
+this test. The spell impact prefab remains uncooked.

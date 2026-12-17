@@ -697,33 +697,6 @@ fn hero_attacks(
     }
     attacks
 }
-/// The nail and Vengeful Spirit's ball against the Lifeblood cocoon and its Scuttlers. `HealthCocoon.OnTriggerEnter2D`
-/// opens on the `Nail Attack` and the `Hero Spell` tags alike (a spell spawns its `spellEffects` where the nail spawns
-/// `slashEffects`), and `ScuttlerControl.Hit` takes any `damages_enemy`. The second value is the ball's centre when the
-/// ball, not the nail, opened the cocoon.
-fn strike_lifeblood(
-    life: &mut lifeblood::World,
-    scene: usize,
-    attacks: &HeroAttacks,
-) -> (lifeblood::Strike, Option<[i32; 2]>) {
-    let mut out = match attacks.slash() {
-        Some(hit) => lifeblood::strike(life, scene, hit.points()),
-        None => lifeblood::Strike::default(),
-    };
-    let mut by_spell = None;
-    if let Some(ball) = attacks.iter().find(|h| h.source == hk_sim::hero_attack::Source::Fireball) {
-        let ball = ball.outlined();
-        let hit = lifeblood::strike(life, scene, ball.points());
-        if hit.opened {
-            out.opened = true;
-            by_spell = Some(ball.centre());
-        }
-        for at in hit.hits() {
-            out.add_hit(at);
-        }
-    }
-    (out, by_spell)
-}
 fn strike_great_door(door: &mut great_door::World, scene: usize, attacks: &HeroAttacks) -> great_door::Strike {
     match attacks.slash() {
         Some(hit) => door.strike(scene, hit.points()),

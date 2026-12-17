@@ -2571,12 +2571,12 @@ pub fn simulate(
         // an arena gate, and none carries a cocoon and the Great Door. It is
         // written anyway because the symptom is a wall that exists for one
         // simulation tick, which is close to undiagnosable from a bug report.
-        let (life_strike, spell_opened) = strike_lifeblood(game.life, r.scene, &attacks);
+        let (life_strike, spell_opened, nail_hits) = lifeblood::strike_lifeblood(game.life, r.scene, &attacks);
         // `ScuttlerControl.Hit` runs once per struck bug: its sound, the nail's strike and slash
         // impact where it was, `EnemyKillShake` and the blue blood, for each of them.
-        for at in life_strike.hits() {
+        for (index, at) in life_strike.hits().enumerate() {
             audio::scuttler_hit();
-            if attacks.slash().is_some() {
+            if index < usize::from(nail_hits) {
                 let quarter = hk_sim::ONE / 4;
                 game.state.hit_impact(
                     r,
