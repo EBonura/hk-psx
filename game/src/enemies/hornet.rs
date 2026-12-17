@@ -531,21 +531,23 @@ pub fn draw(_draws: &mut Draws, room: &Room, camera: (i32, i32)) {
     });
 }
 
-/// One tick of the greeting's panel: Cross turns the page and closes after the last, Circle closes (the NPC panel's keys, npc_state.rs).
+#[path = "../page_buttons.rs"]
+mod page_buttons;
+
+/// The encounter waits for the last page of HORNET_GREENPATH before starting combat.
 /// Runs every tick the room's module is resident, so the pad's edges are never missed.
 #[inline(never)]
 pub fn convo_tick(bits: u16) {
     let Some(s) = state_block() else { return };
     let pressed = bits & !s.convo_prev;
     s.convo_prev = bits;
-    let (cross, circle) = (0x4000, 0x2000);
-    if !s.convo_open {
+    if !s.convo_open || pressed & page_buttons::CONTINUE == 0 {
         return;
     }
-    if pressed & circle != 0 || (pressed & cross != 0 && s.convo_page as usize + 1 >= HORNET_CONVO.len()) {
+    if s.convo_page as usize + 1 >= HORNET_CONVO.len() {
         s.convo_open = false;
         s.done = true;
-    } else if pressed & cross != 0 {
+    } else {
         s.convo_page += 1;
     }
 }
