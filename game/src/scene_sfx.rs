@@ -447,6 +447,8 @@ const fn weight_of(event: Sfx) -> Weight {
         ZOMBIE_GUARD_FOOTSTEP | GRUB_SAD_IDLE_01 | GRUB_SAD_IDLE_02 | GRUB_SAD_IDLE_03 | GRUB_SAD_IDLE_04 => {
             Weight::Ambient
         }
+        // Both contiguous voice tables play during the slam sequence.
+        FALSE_KNIGHT_HEAD_HIT_1..=FALSE_KNIGHT_ATTACK_5 => Weight::Boss,
         FALSE_KNIGHT_STRIKE_GROUND
         | FALSE_KNIGHT_RAGE
         | BOSS_FINAL_HIT

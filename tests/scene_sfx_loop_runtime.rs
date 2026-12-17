@@ -203,3 +203,35 @@ fn warrior_swords_play_all_five_variants_on_pool_voices_with_pitch_variation() {
     }
     invalidate();
 }
+
+#[test]
+fn false_knight_calls_have_the_same_claim_as_other_boss_sounds() {
+    let _guard = AUDIO.lock().unwrap();
+    let (scene, mut bytes) = chunk_with_loops();
+    // Put both Voice tables on one resident row each, as in Crossroads_10.
+    for (i, event) in [FALSE_KNIGHT_HEAD_HIT_1, FALSE_KNIGHT_ATTACK_1].into_iter().enumerate() {
+        bytes[i * 12] = event as u8;
+        bytes[i * 12 + 1] = ((event >> 8) << 1) as u8;
+    }
+    audio::init();
+    upload(scene, &bytes);
+    // A full pool during the repeated arena slams. The oldest equal
+    // priority voice can yield. Ordinary World events must still wait.
+    for _ in audio::POOL_VOICES {
+        audio::pool_play(audio::Weight::Boss, (0x1000, 11025, 1000), None, 1024).unwrap();
+        audio::movement_tick(true, true, false, false);
+    }
+    assert!(audio::pool_play(audio::Weight::World, (0x1000, 11025, 1000), None, 1024).is_none());
+    take();
+    false_knight_attack();
+    false_knight_head_hit();
+    let keyed: Vec<_> = take().into_iter().filter_map(|v| match v {
+        Event::On(i) => Some(i),
+        _ => None,
+    }).collect();
+    let (drops, cuts) = unsafe { (audio::HK_POOL_DROPS, audio::HK_POOL_CUTS) };
+    audio::init();
+    drop(_guard);
+    assert_eq!(keyed, &audio::POOL_VOICES[..2]);
+    assert_eq!((drops,cuts),(1,2));
+}
