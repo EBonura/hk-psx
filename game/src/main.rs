@@ -1465,7 +1465,7 @@ fn main() {
         // lag can make a neighbour of the Knight's (disc::Cache::camera_view).
         let mut rv = bind_view(cache, &mut game, bank, r.scene);
         input::checkpoint();
-        game.state.apply(&rv);
+        game.state.apply(&rv, shaman::BONE_GATE_ID);
         apply_reveal_masks(&game.reveals, &rv);
         input::checkpoint();
         geo_render::apply(game.geo, &mut game.state, game.region_id, game.view);

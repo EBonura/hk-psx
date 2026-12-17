@@ -1829,7 +1829,7 @@ impl State {
     /// One pass over the region's bank objects: grass and breakable
     /// visibility, then every mask fade (own and remote). Runs every frame.
     #[inline(never)]
-    pub fn apply(&self, region: &Region) {
+    pub fn apply(&self, region: &Region, bone_gate_id: usize) {
         crate::render::reset_visibility();
         let Some(bank) = bank_region(region) else {
             return;
@@ -1868,11 +1868,27 @@ impl State {
                 }
                 KIND_REMOTE_ART => {
                     for entry in object.remote_art() {
+                        let id = object.state_id() as usize + entry.state as usize;
                         let changed = if entry.grass {
                             self.cut(entry.state as usize)
                         } else {
-                            self.broken(object.state_id() as usize + entry.state as usize)
+                            self.broken(id)
                         };
+                        // The Mound's OPEN waits 42 ticks, then plays four 12 Hz
+                        // frames before removing both art and slab. Read the
+                        // simulation countdown so skipped renders cannot retime it.
+                        if !entry.grass && id == bone_gate_id && !changed {
+                            let mut shown = 0;
+                            for &(gate, remaining) in &self.pending_levers {
+                                if gate as usize == id && (1..=20).contains(&remaining) {
+                                    shown = 1 + (20 - remaining) as usize / 5;
+                                }
+                            }
+                            for (index, draw) in entry.off.enumerate() {
+                                crate::render::set_visible(draw as usize, index == shown);
+                            }
+                            continue;
+                        }
                         for draw in entry.off {
                             crate::render::set_visible(draw as usize, !changed);
                             remote_hidden += u32::from(changed);

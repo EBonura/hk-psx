@@ -226,7 +226,7 @@ def tk_sprite(s,file,collection,index,textures):
     im=tex.transform((w,h),Image.Transform.AFFINE,((b[0]-a[0])/w,(c[0]-a[0])/h,a[0],(b[1]-a[1])/w,(c[1]-a[1])/h,a[1]),Image.Resampling.BILINEAR)
     return im,(xmin,ymin,xmax,ymax)
 
-def tk2d_wall_draw(s,sc,record,atlas,images,shared_pixels,cap,cull=None):
+def tk2d_wall_draw(s,sc,record,atlas,images,shared_pixels,cap,cull=None,*,frame=None):
     """`Break Wall 2`'s tk2dSprite as one scenery draw, like a SpriteRenderer's.
 
     tk2d applies the sprite's own `_scale` to its mesh before the transform, and
@@ -235,6 +235,7 @@ def tk2d_wall_draw(s,sc,record,atlas,images,shared_pixels,cap,cull=None):
     """
     rid=int(record['renderer_source'].split(':')[1]);typ,sprite=sc.objects[rid]
     if typ!='tk2dSprite':raise ValueError('tk2d wall renderer is not a tk2dSprite')
+    if frame is not None:sprite=dict(sprite,_spriteId=frame)
     gid=sprite['m_GameObject']['m_PathID']
     renderer=next((t for i,k,t in ((c['component']['m_PathID'],)+sc.objects.get(c['component']['m_PathID'],(None,None)) for c in sc.gos[gid]['m_Component']) if k=='MeshRenderer'),None)
     if renderer is None or not renderer['m_Enabled']:raise ValueError('tk2d wall has no enabled MeshRenderer')
@@ -255,6 +256,32 @@ def tk2d_wall_draw(s,sc,record,atlas,images,shared_pixels,cap,cull=None):
     return {'source':record['renderer_source'],'sprite':s.sid(collection_o)+f":{sprite['_spriteId']}",'name':sc.gos[gid]['m_Name'],
             'texture':texture,'points':points,'scale':scale,'tint':[min(255,round(color[c]*128)) for c in 'rgb'],'z':z,
             'order':renderer['m_SortingOrder'],'layer':renderer['m_SortingLayer']}
+
+def switch_draws(s,sc,sprite_source,atlas,images,shared_pixels,cap,cull):
+    """Idle art and, only for the Mound gate, its authored one-shot siblings.
+
+    Each sprite has its own bounds. The stable scenery sort preserves clip order
+    for their shared source, layer, order and depth. The lever clock selects one.
+    """
+    record={'renderer_source':sprite_source}
+    idle=tk2d_wall_draw(s,sc,record,atlas,images,shared_pixels,cap,cull)
+    if idle is None:return []
+    if sprite_source!='level76:13919':return [idle]
+    from breakables import _components
+    from world_links import _object_actions,_scalar
+    animator,=[t for _,kind,t in _components(sc,2144) if kind=='tk2dSpriteAnimator']
+    library=s.ref(sc.file,animator['library'])
+    fsm=sc.objects[14163][1]['fsm']
+    name,=[_scalar(fields['clipName']) for action,fields in _object_actions(fsm,'Open Anim')
+           if action=='Tk2dPlayAnimation']
+    clip,=[c for c in s.read(library)['clips'] if c['name']==name]
+    collection=s.sid(s.ref(sc.file,sc.objects[13919][1]['collection']))
+    if (name!='Bone Gate Open' or clip['fps']!=12 or clip['wrapMode']!=2 or len(clip['frames'])!=4
+            or any(s.sid(s.ref(library.assets_file,f['spriteCollection']))!=collection for f in clip['frames'])):
+        raise ValueError('Mound gate opening no longer matches its four 5-tick draws')
+    return [idle]+[tk2d_wall_draw(s,sc,record,atlas,images,shared_pixels,cap,frame=f['spriteId'])
+                   for f in clip['frames']]
+
 
 # Animated tk2d scenery: an object whose only behaviour is its sprite animator
 # playing its default clip (Crossroads_ShamanTemple's torches, Crossroads_30's
@@ -886,8 +913,7 @@ def cook(source=None,scene=None,region=None,output=None,shared_pixels=None,share
     # The idle art of every switch and gate (host/world_links.py): tk2d sprites no other pass draws.
     for sprite_source in tk2d_art(sc):
         try:
-            draw=tk2d_wall_draw(s,sc,{'renderer_source':sprite_source},atlas,images,shared_pixels,scenery_cap,(cam_x,cam_y))
-            if draw is not None:draws.append(draw)
+            draws.extend(switch_draws(s,sc,sprite_source,atlas,images,shared_pixels,scenery_cap,(cam_x,cam_y)))
         except Exception as ex:unsupported.append({'id':sprite_source,'type':'tk2dSprite','error':str(ex)})
     decor_groups=[]
     for record in ([] if region.get('scene_name') in DECOR_DEFERRED else decor_sources(sc)):

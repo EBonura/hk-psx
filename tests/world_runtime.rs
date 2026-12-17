@@ -187,12 +187,12 @@ fn source_fade_advances_once_without_restarting_on_repeat_hit() {
     assert!(!state.break_object(0, 60));
     assert_eq!(state.fade_left[0], 30);
     let r = region();
-    state.apply(&r);
+    state.apply(&r, shaman::BONE_GATE_ID);
     assert_eq!(*render::GAINS.lock().unwrap(), vec![(5, 64)]);
     for _ in 0..30 {
         state.tick();
     }
-    state.apply(&r);
+    state.apply(&r, shaman::BONE_GATE_ID);
     assert_eq!(*render::GAINS.lock().unwrap(), vec![(5, 0)]);
 }
 #[test]
@@ -729,13 +729,13 @@ fn door1_mask_survives_region_entry_outside_its_collider() {
         // with unrelated fade tests run by the native parallel test harness.
         assert_eq!(state.fade_left[binding.0],30);
     }
-    state.apply(distant);
+    state.apply(distant, shaman::BONE_GATE_ID);
     let gains = render::GAINS.lock().unwrap().clone();
     for binding in &bindings { for draw in &binding.1 {
         assert!(gains.contains(&(*draw as usize,64)));
     }}
     for _ in 0..30 { state.tick(); }
-    state.apply(distant);
+    state.apply(distant, shaman::BONE_GATE_ID);
     let gains = render::GAINS.lock().unwrap().clone();
     for binding in &bindings { for draw in &binding.1 {
         assert!(gains.contains(&(*draw as usize,0)));
@@ -1199,15 +1199,22 @@ fn remote_art_follows_scene_state_in_every_scene0_view() {
             let edges: Vec<usize> = entry.edges.map(|e| e as usize).collect();
             assert!(grass || id < 128 * 1024, "breakable state id {id}");
             let mut state = State::new();
-            state.apply(&region);
+            state.apply(&region, shaman::BONE_GATE_ID);
             let authored = render::VISIBLE.lock().unwrap().clone();
-            assert!(!authored.iter().any(|&(d, v)| off.contains(&d) && !v), "authored art stays");
+            if !grass && id == shaman::BONE_GATE_ID && !off.is_empty() {
+                assert_eq!(off.len(), 5);
+                for (i, draw) in off.iter().enumerate() {
+                    assert!(authored.contains(&(*draw, i == 0)), "only the idle Bone Gate is visible");
+                }
+            } else {
+                assert!(!authored.iter().any(|&(d, v)| off.contains(&d) && !v), "authored art stays");
+            }
             if grass {
                 state.cut_grass(id);
             } else {
                 state.break_object(id, 0);
             }
-            state.apply(&region);
+            state.apply(&region, shaman::BONE_GATE_ID);
             let seen = render::VISIBLE.lock().unwrap().clone();
             for &d in &off {
                 assert_eq!(seen.iter().rev().find(|x| x.0 == d), Some(&(d, false)),

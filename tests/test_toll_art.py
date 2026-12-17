@@ -67,6 +67,12 @@ class GateRecordTests(unittest.TestCase):
             self.assertEqual(reload, {W.DESTROYED_ON_RELOAD})
         art = W.tk2d_art(sc)
         self.assertEqual(art, ['level39:4583', 'level39:4587', 'level39:4594'])
+        import cook
+        for sprite in art:
+            draws = cook.switch_draws(self.source, sc, sprite, cook.Atlas(), {}, {}, cook.SCENERY_TEXEL_CAP, None)
+            idle = cook.tk2d_wall_draw(self.source, sc, {'renderer_source': sprite}, cook.Atlas(), {}, {},
+                                       cook.SCENERY_TEXEL_CAP)
+            self.assertEqual(draws, [idle])
 
     def test_the_bone_gate_is_opened_by_the_killed_blocker_shaman(self):
         import world_links as W
@@ -123,9 +129,13 @@ class GateRecordTests(unittest.TestCase):
         for row in rows:
             row['edge_sources'] = ['level76:9288' for a, b in zip(polygon, polygon[1:] + polygon[:1])
                                    if cook.cooked_edge(a, b, row)[0] is not None]
-            art = cook.tk2d_wall_draw(self.source, self.mound, {'renderer_source': 'level76:13919'},
-                                      cook.Atlas(), {}, {}, cook.SCENERY_TEXEL_CAP, (row['camera_x'], row['camera_y']))
-            draws[row['chunk_id']] = [art['source']] if art else []
+            art = cook.switch_draws(self.source, self.mound, 'level76:13919', cook.Atlas(), {}, {},
+                                    cook.SCENERY_TEXEL_CAP, (row['camera_x'], row['camera_y']))
+            if art:
+                self.assertEqual([d['sprite'] for d in art],
+                                 [f'sharedassets9.assets:180:{i}' for i in (64, 60, 62, 61, 63)])
+                self.assertEqual([round(d['points'][2][1], 2) for d in art], [6.53, 6.39, 7.51, 9.5, 10.42])
+            draws[row['chunk_id']] = [d['source'] for d in art]
         world.postpack_remote_art(report, draws)
         self.assertEqual(shaman.check_gate_views(report, sid, self.source, self.mound),
                          (sid * 128 + link['state_index'], 62))
@@ -136,11 +146,11 @@ class GateRecordTests(unittest.TestCase):
         import shaman
         report, scene, _, views = self.projected_mound()
         self.assertEqual(sorted(len(r['edge_sources']) for r in views), [0, 0, 4, 4])
-        for key in ('edge_indices', 'off_draws', 'state_index'):
+        for key, bad in (('edge_indices', []), ('off_draws', []), ('off_draws', [0]), ('state_index', 128)):
             binding, = next(r['remote_art_bindings'] for r in views if r['edge_sources'])
-            with self.subTest(key=key), self.assertRaises(ValueError):
+            with self.subTest(key=key, value=bad), self.assertRaises(ValueError):
                 old = binding[key]
-                binding[key] = [] if isinstance(old, list) else old + 1
+                binding[key] = bad
                 try:
                     shaman.check_gate_views(report, scene['scene_id'], self.source, self.mound)
                 finally:
@@ -157,10 +167,11 @@ class GateRecordTests(unittest.TestCase):
         row, = [r for r in views if r['activation_bounds'][0] < x < r['activation_bounds'][2]
                 and r['activation_bounds'][1] < y < r['activation_bounds'][3]]
         levers, bindings = row['levers'], row['remote_art_bindings']
-        self.assertEqual([(b['off_draws'], b['edge_indices']) for b in bindings], [([0], [0,1,2,3])])
+        self.assertEqual([(b['off_draws'], b['edge_indices']) for b in bindings],
+                         [([0, 1, 2, 3, 4], [0, 1, 2, 3])])
         fixture = {key: row[key] for key in ('chunk_id', 'scene_id', 'activation_bounds', 'camera_bounds')}
         fixture["statics"] = dict(packet_budget=0, particle_bank=-1, grass_impact=-1)
-        fixture.update(draws=1, edges=4, levers=levers, breakables=[], remote_art_bindings=bindings)
+        fixture.update(draws=5, edges=4, levers=levers, breakables=[], remote_art_bindings=bindings)
         payload, _ = encode_scene(scene, [fixture])
         with tempfile.TemporaryDirectory(prefix='mound-gate-test-') as folder:
             bank = Path(folder) / 'receiver.hkwm'

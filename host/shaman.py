@@ -299,7 +299,7 @@ def check_gate_views(regions, scene_id, source, sc):
         found |= edges == 4 and draw is not None
         if (len(bindings) != 1 or bindings[0]['state_scene'] != scene_id
                 or bindings[0]['state_index'] != gate_id % 128
-                or len(bindings[0]['off_draws']) != int(draw is not None)
+                or len(bindings[0]['off_draws']) != (5 if draw is not None else 0)
                 or len(expected) != edges or bindings[0]['edge_indices'] != expected):
             raise ValueError(f"region {row['chunk_id']} has stale or incomplete Bone Gate bindings")
     if not found:

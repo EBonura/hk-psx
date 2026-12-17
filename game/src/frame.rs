@@ -304,7 +304,7 @@ fn raise_fk_dust() {}
 /// including which draw was touched first. Only drawn frames count for stats.
 #[inline(never)]
 pub(super) fn apply_view(game: &mut Game, view: &world::Region, drawn: bool) {
-    game.state.apply(view);
+    game.state.apply(view, shaman::BONE_GATE_ID);
     apply_reveal_masks(&game.reveals, view);
     geo_render::apply(game.geo, &mut game.state, game.region_id, game.view);
     lifeblood::apply(game.life, &mut game.state, game.region_id, game.view);

@@ -533,13 +533,30 @@ fn check_gate_receiver(
     }
     assert!(touched);
     assert!(cross(state) >= right + PARAMS.half_width);
-    render::reset_visibility();
-    state.apply(&r);
-    assert!(render::VISIBLE.lock().unwrap().contains(&(0, true)));
+    // The test-only metadata supplies the actual generated ID before a full disc cook.
+    let expect_frame = |s: &world::State, expected: Option<usize>| {
+        s.apply(&r, id);
+        let shown = render::VISIBLE.lock().unwrap().clone();
+        assert_eq!(shown.len(), 5);
+        for draw in 0..5 {
+            assert!(shown.contains(&(draw, expected == Some(draw))), "frame {expected:?}: {shown:?}");
+        }
+    };
+    expect_frame(state, Some(0));
     assert!(state.open_scripted_gate(id, ticks));
     assert!(!state.open_scripted_gate(id, ticks));
-    for _ in 0..ticks {
+    for elapsed in 0..ticks {
         assert!(!state.broken(id));
+        let index = match elapsed {
+            0..=41 => 0,
+            42..=46 => 1,
+            47..=51 => 2,
+            52..=56 => 3,
+            57..=61 => 4,
+            _ => unreachable!(),
+        };
+        expect_frame(state, Some(index));
+        assert!(cross(state) >= right + PARAMS.half_width);
         state.tick();
     }
     assert!(state.broken(id));
@@ -548,9 +565,7 @@ fn check_gate_receiver(
         assert_eq!(state.edge(&r, &room, i), [0; 4]);
     }
     assert!(cross(state) < x - PARAMS.half_width);
-    render::reset_visibility();
-    state.apply(&r);
-    assert!(render::VISIBLE.lock().unwrap().contains(&(0, false)));
+    expect_frame(state, None);
     // Same world/snapshot join as persist::snapshot/apply, in memory only.
     let per = world::BREAKABLES_PER_SCENE;
     state.for_each_persistent_broken(r.scene, |key| {
@@ -566,6 +581,7 @@ fn check_gate_receiver(
         }
     });
     reloaded.refresh_edges(&r, &room);
+    expect_frame(&reloaded, None);
     assert!(cross(&reloaded) < x - PARAMS.half_width);
     // Scene reset during the delay must flush, never lose, the original OPEN.
     let mut interrupted = world::State::new();
@@ -573,6 +589,7 @@ fn check_gate_receiver(
     interrupted.tick();
     interrupted.reset_scene(r.scene);
     assert!(interrupted.broken(id));
+    expect_frame(&interrupted, None);
     super::use_bank(saved);
     eprintln!("Bone Gate receiver: opened at 62, persisted on reload");
 }
