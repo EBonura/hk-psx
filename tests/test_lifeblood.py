@@ -58,7 +58,24 @@ class LifebloodTests(unittest.TestCase):
    # game/src/lifeblood.rs calls psx-math directly; hk-sim's build leaves it in its deps.
    deps=(Path(os.environ['CARGO_TARGET_DIR'])/'debug/deps' if os.environ.get('CARGO_TARGET_DIR') else ROOT/'shared/hk-sim/target/debug/deps');lib=max(deps.glob('libpsx_math-*.rlib'),key=lambda p:p.stat().st_mtime)
    args+=['--extern','psx_math='+str(lib),*psx_fx_args()]
+   roomlib=max(deps.glob('libhk_format-*.rlib'),key=lambda p:p.stat().st_mtime)
+   args+=['--extern','hk_format='+str(roomlib)]
    result=subprocess.run(args,env=dict(os.environ,CARGO_MANIFEST_DIR=str(ROOT/'game')),capture_output=True,text=True)
    self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-   result=subprocess.run([temp+'/run'],capture_output=True,text=True);self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+   # Use the overlapping view with the most complete terrain around each source origin.
+   report=json.loads((ROOT/'.hkpsx/lifeblood-provenance.json').read_text())
+   regions=json.loads((ROOT/'data/regions.json').read_text())['regions']
+   rooms=[]
+   for site in report['sites']:
+    x,y=site['origin']
+    candidates=[]
+    for i,binding in enumerate(report['bindings']):
+     if not binding['edges'] or regions[i]['scene_id']!=site['scene']:continue
+     l,b,r,t=regions[i]['collision_bounds']
+     margin=min(x-l,y-b,r-x,t-y)
+     if margin>=0:candidates.append((margin,i))
+    _,i=max(candidates)
+    rooms+=[str(i),str(ROOT/regions[i]['path']),*[str(round(v*65536)) for v in regions[i]['collision_bounds']]]
+   result=subprocess.run([temp+'/run',*rooms],capture_output=True,text=True);self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+   if os.environ.get('HK_LIFEBLOOD_TRACE'): print(result.stdout)
 if __name__=='__main__':unittest.main()

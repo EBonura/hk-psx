@@ -42,6 +42,40 @@ pub struct Bug {
     /// Countdown outside Run. In Run, 1 means resume at the direction read.
     pub timer: u16,
     pub direction: i32,
+    bounce: BounceSample,
+}
+/// ObjectBounce.FixedUpdate records the displacement since its previous
+/// sample and the speed immediately before integrating physics.
+#[derive(Clone, Copy, Debug, Default)]
+struct BounceSample {
+    last: [i32; 2],
+    displacement: [i32; 2],
+    speed: i32,
+    clock: u8,
+}
+impl BounceSample {
+    fn sample(&mut self, body: &Player, vx: i32) {
+        // Four 50 Hz callbacks per sample, on the port's 60 Hz clock.
+        self.clock += 5;
+        if self.clock >= 24 {
+            self.clock -= 24;
+            self.displacement = [body.x - self.last[0], body.y - self.last[1]];
+            self.last = [body.x, body.y];
+            self.speed = hk_sim::fixed::hypot(vx, body.vy) as i32;
+        }
+    }
+
+    fn reflect(&self, rng: &mut u32, wall: bool) -> [i32; 2] {
+        let [dx, dy] = self.displacement;
+        let len = hk_sim::fixed::hypot(dx, dy) as i32;
+        if len == 0 {
+            return [0; 2];
+        }
+        // ObjectBounce 1170: speed * 0.45 * Random.Range(0.8, 1.2).
+        let speed = mul(mul(self.speed, 29491), range(rng, [52429, 78643]));
+        let reflected = if wall { [-dx, dy] } else { [dx, -dy] };
+        reflected.map(|d| psx_math::int32::mul_div_i32(d, speed, len))
+    }
 }
 pub struct World {
     pub bugs: [Option<Bug>; 2],
@@ -184,6 +218,7 @@ impl World {
                     animation_age: 0,
                     timer: 0,
                     direction: 1,
+                    bounce: BounceSample::default(),
                 });
             }
         }
@@ -322,12 +357,40 @@ impl Bug {
             top: mul(spec.body[3], self.scale),
             ..Params::ZERO
         };
+        self.bounce.sample(&self.body, self.vx);
         let old = self.body;
         self.body.step(p, self.vx.signum(), false, count, edge);
-        if self.phase == Phase::Air && !old.grounded && self.body.grounded {
-            self.phase = Phase::Land;
-            self.timer = spec.land_ticks;
-            self.animation_age = 0;
+        if !old.grounded && self.body.grounded {
+            if self.phase == Phase::Air {
+                self.phase = Phase::Land;
+                self.timer = spec.land_ticks;
+                self.animation_age = 0;
+            }
+            // Land starts once. ObjectBounce responds independently on each
+            // new contact. Only use a vertical normal on confirmed flat floor.
+            let foot = self.body.y + p.bottom;
+            if self.bounce.speed > ONE && (0..count).any(|i| {
+                let [x0, y0, x1, y1] = edge(i);
+                y0 == foot && y1 == foot && x0 != x1
+                    && self.body.x + p.half_width > x0.min(x1) + 32
+                    && self.body.x - p.half_width < x0.max(x1) - 32
+            }) {
+                let [vx, vy] = self.bounce.reflect(rng, false);
+                // Run keeps its own X velocity between Updates and re-reads only Y.
+                if self.phase != Phase::Run {
+                    self.vx = vx;
+                }
+                self.body.vy = vy;
+                self.body.grounded = vy <= 0;
+            }
+        } else if self.phase == Phase::Air && self.body.x != old.x + self.vx / 60 {
+            // Player's X sweep clips only at vertical walls. A launched bug
+            // has no Run ray yet, so ObjectBounce owns this contact.
+            if self.bounce.speed > ONE {
+                [self.vx, self.body.vy] = self.bounce.reflect(rng, true);
+            } else {
+                self.vx = 0;
+            }
         }
         // ScuttlerControl.Start caches the centre offset and half-width plus 0.1.
         // Update tests along velocity, even during a change of facing.

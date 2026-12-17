@@ -92,6 +92,7 @@ fn main(){
  let mut life=lifeblood::World::new();
  let mut state=world::State{edges:vec![]};
  assert_eq!(lifeblood::LIFE_SITES.len(),3);
+ let mut rooms=std::env::args().skip(1);
  for (spec,_) in lifeblood::LIFE_SITES {
   let scene=spec.scene;
   let [x,y]=lifeblood::origin(scene);
@@ -108,6 +109,55 @@ fn main(){
   assert!(life.splat_visible());
   assert!(lifeblood::draw(&life,scene,(x,y))>=4);
   assert_eq!(lifeblood::draw(&life,99,(x,y)),0);
+  // Use each room's actual terrain with the shell's collider removed.
+  let region:usize=rooms.next().unwrap().parse().unwrap();
+  let bytes=std::fs::read(rooms.next().unwrap()).unwrap();
+  let room=hk_format::Room::parse(&bytes).unwrap();
+  let bounds=std::array::from_fn(|_| rooms.next().unwrap().parse::<i32>().unwrap());
+  let off=lifeblood::LIFE_BINDINGS.iter().find(|(id,_)| *id as usize==region).unwrap().1.edges;
+  let edge=|i:usize| if off.contains(&(i as u16)){[0;4]}else{room.edge(i)};
+  // A fresh world's ordinary two-bug fling, with no position changes.
+  let mut free=lifeblood::World::new();
+  assert!(free.strike(scene,&poly).opened);
+  let mut impacts=[None;2];
+  let mut walls=[None;2];
+  for tick in 1..=90 {
+   let prev=free.bugs;
+   assert_eq!(free.tick(scene,x,bounds,room.counts[5],edge),0);
+   for (i,entry) in impacts.iter_mut().enumerate() {
+    let bug=free.bugs[i].unwrap();
+    let old=prev[i].unwrap();
+    if old.phase==lifeblood::Phase::Air && old.body.x+old.vx/60!=bug.body.x && walls[i].is_none() {
+     walls[i]=Some((tick,bug.body.x,bug.body.y,old.vx,bug.vx));
+    }
+    if bug.phase==lifeblood::Phase::Land && bug.timer==spec.land_ticks {
+     assert!(entry.is_none(),"Land restarted in scene {scene}");
+     *entry=Some((tick,bug.body.x,bug.body.y,bug.body.vy));
+    }
+   }
+  }
+  println!("scene {scene} region {region} floors (tick, Q16 x/y/vy) {impacts:?} walls (tick, Q16 x/y/vx in/out) {walls:?}");
+  for impact in impacts {
+   assert!(impact.is_some_and(|v| v.3>0),"missing first floor rebound in scene {scene}");
+  }
+  if matches!(scene,44|64) {
+   for wall in walls {
+    assert!(wall.is_some_and(|v| v.3>0 && v.4<0),"missing airborne reflection in scene {scene}");
+   }
+  }
+  // Isolate the floor directly below the shell from the horizontal throw.
+  let bug=life.bugs[0].as_mut().unwrap();
+  bug.body=hk_sim::Player::spawn(x,y);
+  bug.vx=0;
+  for _ in 0..60 {
+   assert_eq!(life.tick(scene,x,bounds,room.counts[5],edge),0);
+   let bug=life.bugs[0].unwrap();
+   if bug.phase==lifeblood::Phase::Land {
+    assert!(bug.body.y<y && bug.body.vy>0,"scene {scene} should rebound below the shell");
+    break;
+   }
+  }
+  assert_eq!(life.bugs[0].unwrap().phase,lifeblood::Phase::Land,"scene {scene}");
   assert_eq!(life.leave_scene(),0);
   life.enter_scene(true);
   assert_eq!(lifeblood::draw(&life,scene,(x,y)),0);

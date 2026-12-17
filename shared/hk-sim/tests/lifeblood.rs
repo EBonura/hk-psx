@@ -126,6 +126,59 @@ fn authored_floor_landing_animation_then_runs_away_from_hero() {
     }
 }
 #[test]
+fn first_landing_starts_the_clip_and_reflects_the_sampled_fall() {
+    let mut w = World::new();
+    w.strike_with(SPEC, 0, &POLY);
+    for _ in 0..21 {
+        tick(&mut w, SPEC);
+        assert_eq!(w.bugs[0].unwrap().phase, Phase::Air);
+    }
+    tick(&mut w, SPEC);
+    for b in w.bugs.iter().flatten() {
+        assert_eq!((b.phase, b.timer), (Phase::Land, SPEC.land_ticks));
+        assert_eq!(b.body.y, ONE / 2);
+        // Sample 4 is due at 0.32s, before integrating tick 20. Tick 22
+        // reaches the ground. The retained speed is 19 steps of gravity.
+        let speed = 19 * (SPEC.gravity / 60);
+        assert!((speed * 36 / 100 - 16..=speed * 54 / 100 + 16).contains(&b.body.vy),
+            "source rebound expected, got {}", b.body.vy);
+        assert!(!b.body.grounded);
+    }
+    tick(&mut w, SPEC);
+    assert!(w.bugs[0].unwrap().body.y > ONE / 2);
+    for _ in 1..SPEC.land_ticks {
+        tick(&mut w, SPEC);
+    }
+    assert_eq!(w.bugs[0].unwrap().phase, Phase::Run);
+    for _ in 0..30 {
+        tick(&mut w, SPEC);
+        assert_eq!(w.bugs[0].unwrap().phase, Phase::Run, "a later contact cannot restart Land");
+    }
+}
+
+#[test]
+fn scuttler_ground_contact_requires_a_sample_faster_than_one_unit_per_second() {
+    for (gap, speed) in [(ONE / 50, 4 * ONE), (ONE / 5, ONE)] {
+        let p = Spec { gravity: 0, ..SPEC };
+        let mut w = World::new();
+        w.strike_with(p, 0, &POLY);
+        let b = w.bugs[0].as_mut().unwrap();
+        b.body.y = ONE / 2 + gap;
+        b.body.vy = -speed;
+        for _ in 0..14 {
+            tick(&mut w, p);
+            let b = w.bugs[0].unwrap();
+            if b.phase == Phase::Land {
+                assert_eq!(b.body.vy, 0);
+                assert!(b.body.grounded);
+                break;
+            }
+        }
+        assert_eq!(w.bugs[0].unwrap().phase, Phase::Land);
+    }
+}
+
+#[test]
 fn scuttlers_start_running_on_the_first_update_after_landing_or_bouncing() {
     for phase in [Phase::Land, Phase::Bounce] {
         for side in [-1, 1] {
@@ -299,6 +352,7 @@ fn source_splat_last_blank_frame_retires_after15ticks_even_outside_coverage() {
 }
 #[test]
 fn world_stays_within_its_ram_budget() {
+    eprintln!("native World {} B, Bug {} B", core::mem::size_of::<World>(), core::mem::size_of::<Bug>());
     // The bugs embed a Player each, purely for its collision. Player carries the
     // hero's ability state too, which P14 and P15 grew from 40 to 80 bytes, so
     // this budget moved with it. If it needs raising again, split the hero-only

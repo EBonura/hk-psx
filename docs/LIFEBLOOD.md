@@ -33,6 +33,11 @@ provenance remain under ignored `.hkpsx/lifeblood/` and
   from the box centre to 0.1 units beyond its leading side. A wall launches
   the Scuttler at speed 5, angle 50–70 or 110–130 degrees. Running resumes
   after 0.5 seconds.
+- The initial throw also uses `ObjectBounce` on prefab component 1170.
+  Every four 50 Hz physics callbacks it samples position change and speed.
+  A new contact above speed 1 reflects the sampled direction at 45% of that
+  speed times a random 0.8–1.2. The landing animation runs once, even when
+  the first contact immediately sends the Scuttler back into the air.
 - ScuttlerControl.Heal waits 1.2 seconds, then sends `ADD BLUE HEALTH`. A registered
   Unity scene-unload callback performs a pending grant early and unregisters
   itself, preventing duplicate grants. `resources.assets:20959` adds exactly
@@ -89,7 +94,7 @@ The full VRAM allocation test also includes framebuffers, animation, scene
 pages/palettes, existing HUD, dialogue, Geo and independent break effects.
 No gameplay-time texture upload or new SPU allocation is required.
 
-Native layout measurement gives `World` 136 bytes and `Bug` 60 bytes, with only two
+Native layout measurement gives `World` 304 bytes and `Bug` 144 bytes, with only two
 bug slots and no heap. Generated metadata and packet storage are additional;
 the final guest build report remains authoritative for total RAM/stack usage.
 World drawing has an explicit 16-quad limit. The intact cocoon uses five parts;
@@ -97,10 +102,11 @@ two visible bugs plus the splat use at most six parts in the admitted states.
 
 ## Approximations and remaining work
 
-- Existing 60 Hz swept boxes replace Unity's 50 Hz Box2D contacts. The ray
-  tests the current cooked terrain after a movement step. Floor ObjectBounce
-  and collision ordering remain approximate. Bugs outside the current collision
-  apron retain state and pause movement until the terrain is available.
+- The 60 Hz solver schedules bounce samples every 0.08 s on the next simulation
+  tick. It reflects confirmed flat floor contacts and vertical walls during
+  the initial fling. Slopes, ceiling contacts, simultaneous collisions and
+  friction remain approximate. The running ray tests the current cooked terrain
+  after movement. Bugs outside the coverage apron wait for terrain.
 - ScuttlerControl.Start reverses the flee direction when charm 27 is equipped.
   The port does not yet implement Joni's Blessing.
 - Source variation uses a separate deterministic PRNG, not Unity's RNG sequence.

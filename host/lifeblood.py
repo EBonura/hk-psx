@@ -100,6 +100,7 @@ def source_contract(source):
     path=source.directory/'Managed/Assembly-CSharp.dll';pe=dnfile.dnPE(str(path));found={}
     expected={('ScuttlerControl','.ctor'):(.3,.25),('ScuttlerControl','Start'):(1.35,1.5,6.,9.),
               ('<Heal>d__48','MoveNext'):(1.2,),('<Bounce>d__47','MoveNext'):(5.,.5),
+              ('ObjectBounce','FixedUpdate'):(3,),('ObjectBounce','OnCollisionEnter2D'):(.8,1.2),
               ('PlayerData','TakeHealth'):(),('PlayerData','UpdateBlueHealth'):()}
     for typ in pe.net.mdtables.TypeDef.rows:
         for ref in typ.MethodList:
@@ -109,6 +110,16 @@ def source_contract(source):
             if not all(any(abs(v-x)<1e-5 for x in lit)for v in expected[key]):raise ValueError('changed Lifeblood CIL literals: '+str(key))
             found['.'.join(key)]={'sha256':hashlib.sha256(pe.get_data(method.Rva,body.size)).hexdigest(),'literals':expected[key]}
     if len(found)!=len(expected):raise ValueError('missing Lifeblood CIL method')
+    step=source.read(source.file('globalgamemanagers').objects[8])['Fixed Timestep']
+    dt=step['m_Count']*step['m_Rate']['m_Denominator']/step['m_Rate']['m_Numerator']
+    prefab=source.file('sharedassets6.assets')
+    obj=prefab.objects[1170]
+    bounce=source.read(obj)
+    if (abs(dt-.02)>1e-6 or source.typename(obj)!='ObjectBounce'
+            or bounce['m_GameObject']!={'m_FileID':0,'m_PathID':436} or not bounce['m_Enabled']
+            or q16(bounce['bounceFactor'])!=29491 or bounce['speedThreshold']!=1
+            or any(bounce[k] for k in ('playSound','playAnimationOnBounce','sendFSMEvent'))):
+        raise ValueError('changed Scuttler floor bounce contract')
     f=source.file('resources.assets');fsm=source.read(f.objects[20959])['fsm'];state=next(st for st in fsm['states']if st['name']=='Add Blue Health');d=state['actionData']
     adds=[compact_fields(d,i)for i,n in enumerate(d['actionNames'])if n.endswith('.IntAdd')]
     if not any(a['intVariable']['name']=='Blue HP'and a['add']=={'value':1,'useVariable':False,'name':''}for a in adds):raise ValueError('blue health grant is no longer one')
