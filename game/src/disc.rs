@@ -1531,12 +1531,19 @@ impl Cache {
         // base; the lowest window start that gives every member that.
         let mut low = 0usize;
         let mut first = 0usize;
-        for j in k..n {
+        for j in 0..n {
             let index = member(g, j);
             let (Some((stored, _, _)), Some((raw, lo))) = (chunk_spec(index), in_place(scene, index))
             else {
                 return ARENA_TOTAL - b;
             };
+            // The read can overlap A's last decodes. Their stored inputs
+            // are above B, but their outputs start at the arena floor.
+            // Fungus1_04 used to overwrite B's first atlas this way.
+            if j < k {
+                low = low.max(lo + raw);
+                continue;
+            }
             low = low
                 .max((lo + raw + (stored >> 8) + 32).saturating_sub(stored + first * SECTOR_BYTES));
             first += stored.div_ceil(SECTOR_BYTES);
