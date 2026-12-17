@@ -1,0 +1,23 @@
+name walk-cloak-continue
+title Beat Hornet from the Greenpath bench, take the Cloak, confirm Quit and dash again after a cold Continue
+# Use the bench card saved by this build in walk-new-game-to-hornet.
+max_ticks 160000
+sync poll
+card fungus1-31-bench.mcd
+include continue-title.walk
+include fungus1-31-bench-to-hornet.walk
+hold start until HK_PAUSED == 1 timeout 60
+press up rest 12
+press cross rest 40
+check quit-question HK_PAUSED == 1 ; HK_SAVE_WRITES == 0 ; HK_CHEATS == 0
+hold cross until HK_SAVE_UI == 3 timeout 60
+wait until HK_GAME_MODE == 0 timeout 1000
+include continue-reload.walk
+wait 90
+check back-at-bench HK_SAVE_LOADED == 1 ; HK_CHEATS == 0 ; HK_DEATHS == 0 ; x between 26.5 28.2 ; y between 50.5 52.5
+check still-equipped expr (u32(HK_WORLD_PLAYER) & 67108868) == 67108868 ; HK_FX_DASH_RAISED == 0
+wait until resident ART_FX timeout 1800
+hold right for 5
+hold right+r2 for 18
+wait 20
+check dash-reloaded x between 31 32 ; HK_FX_DASH_RAISED >= 1 ; HK_CHEATS == 0 ; HK_ROOM_LOAD_ERROR == 0 ; HK_CD_STREAM_ERROR == 0 ; HK_SAVE_ERRORS == 0
