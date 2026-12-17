@@ -126,6 +126,41 @@ fn authored_floor_landing_animation_then_runs_away_from_hero() {
     }
 }
 #[test]
+fn scuttlers_start_running_on_the_first_update_after_landing_or_bouncing() {
+    for phase in [Phase::Land, Phase::Bounce] {
+        for side in [-1, 1] {
+            let mut w = World::new();
+            w.strike_with(SPEC, 0, &POLY);
+            let bug = w.bugs[0].as_mut().unwrap();
+            bug.phase = phase;
+            bug.timer = 1;
+            bug.direction = -side;
+            w.tick_with(SPEC, 0, side * 10 * ONE, COVER, 0, |_| unreachable!());
+            let b = w.bugs[0].unwrap();
+            assert_eq!((b.phase, b.direction, b.vx), (Phase::Run, side, -side * SPEC.acceleration));
+        }
+    }
+}
+
+#[test]
+fn a_running_scuttler_holds_its_pose_for_one_update_then_rechecks_the_side() {
+    for next_side in [-1, 1] {
+        let mut w = World::new();
+        w.strike_with(SPEC, 0, &POLY);
+        let bug = w.bugs[0].as_mut().unwrap();
+        bug.phase = Phase::Run;
+        bug.direction = 1;
+        bug.vx = -ONE;
+        w.tick_with(SPEC, 0, -10 * ONE, COVER, 0, |_| unreachable!());
+        let held = w.bugs[0].unwrap();
+        assert_eq!((held.direction, held.vx), (1, -ONE));
+        w.tick_with(SPEC, 0, next_side * 10 * ONE, COVER, 0, |_| unreachable!());
+        let b = w.bugs[0].unwrap();
+        assert_eq!((b.direction, b.vx), (next_side, -ONE - next_side * SPEC.acceleration));
+    }
+}
+
+#[test]
 fn wall_contact_launches_source_bounce_then_resumes_run() {
     let mut w = World::new();
     w.strike_with(SPEC, 0, &POLY);

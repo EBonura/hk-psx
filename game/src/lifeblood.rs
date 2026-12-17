@@ -39,6 +39,7 @@ pub struct Bug {
     pub phase: Phase,
     pub age: u32,
     pub animation_age: u32,
+    /// Countdown outside Run. In Run, 1 means resume at the direction read.
     pub timer: u16,
     pub direction: i32,
 }
@@ -295,16 +296,22 @@ impl Bug {
             if self.timer == 0 {
                 self.phase = Phase::Run;
                 self.animation_age = 0;
+                self.timer = 1;
             }
         }
         if self.phase == Phase::Run {
-            // Source Run yields one extra Update when crossing the hero's X.
+            // Run.MoveNext enters at IL 104, facing and accelerating immediately.
+            // A crossing yields at 404 with the old facing, then branches back
+            // to 104 to read the hero's current side, even if they crossed back.
             let dir = if hero_x >= self.body.x { 1 } else { -1 };
-            if dir == self.direction {
+            if self.timer == 0 && dir != self.direction {
+                self.timer = 1;
+            } else {
+                self.timer = 0;
+                self.direction = dir;
                 self.vx =
                     (self.vx - dir * spec.acceleration).clamp(-self.max_speed, self.max_speed);
             }
-            self.direction = dir;
         }
         let p = Params {
             speed: self.vx.abs(),
