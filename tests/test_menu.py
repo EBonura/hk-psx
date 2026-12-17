@@ -49,4 +49,5 @@ class PauseRuntimeTests(unittest.TestCase):
             self.assertEqual(compiled.returncode,0,compiled.stdout+compiled.stderr)
             run=subprocess.run([str(binary),'pause::','--test-threads=1'],capture_output=True,text=True)
             self.assertEqual(run.returncode,0,run.stdout+run.stderr)
-            self.assertIn('9 passed',run.stdout)
+            self.assertIn('test pause::tests::map_shortcut_overrides_the_remembered_pane_without_turning_left ... ok',run.stdout)
+            self.assertIn('test result: ok. 10 passed; 0 failed; 0 ignored;',run.stdout)
