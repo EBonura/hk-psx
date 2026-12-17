@@ -46,6 +46,8 @@ const CIRCLE: u16 = 0x2000;
 const SQUARE: u16 = 0x8000;
 #[path = "page_buttons.rs"]
 mod page_buttons;
+#[path = "get_item_timing.rs"]
+mod timing;
 const ACTIONS: u16 = UP | DOWN | page_buttons::CONTINUE;
 /// PlayerData `shaman`.
 pub fn state(pd: &impl Player) -> u8 {
@@ -61,6 +63,7 @@ pub const APPEAR_TICKS: u16 = 60; // Spell Appear: Wait 1
 pub const ABSORB_TICKS: u16 = 300; // Get Fireball: Start 3 + Rumble 2
 pub const BLACK_TICKS: u16 = 120; // Check Fall: Black, Wait 2
 pub const FADE_TICKS: u16 = 180; // Fade Back: EaseColor 3
+const WAIT_FOR_INPUT_TICKS: u16 = 210; // Fade Back: Wait 3.5 runs alongside EaseColor
 
 /// Which of the Mound's three Shamans stands (each `Check Active`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -121,7 +124,8 @@ pub enum Phase {
     Appear(u16),
     Absorb(u16),
     Black(u16),
-    Message,
+    Message(u16),
+    Closing(u16),
     Fade(u16),
     Prostrate,
     /// `Open gate`: OPEN sent to the Bone Gate, then `GATE_TICKS` before `Open Gate Dial`.
@@ -367,18 +371,29 @@ impl Shaman {
                 self.phase = Some(if t + 1 >= BLACK_TICKS {
                     pd.set_fireball(1);
                     event.set_respawns = true;
-                    Phase::Message
+                    Phase::Message(timing::UNTIL_DETECT)
                 } else {
                     Phase::Black(t + 1)
                 });
             }
-            Some(Phase::Message) => {
-                if pressed & (CROSS | CIRCLE | SQUARE) != 0 {
-                    self.phase = Some(Phase::Fade(0));
-                }
+            Some(Phase::Message(wait)) => {
+                // Check Fall spawns UI Msg Get Item and awaits GET ITEM MSG END.
+                let left = wait.saturating_sub(1);
+                self.phase = Some(if left == 0 && pressed & (CROSS | CIRCLE | SQUARE) != 0 {
+                    Phase::Closing(timing::DOWN_TICKS)
+                } else {
+                    Phase::Message(left)
+                });
+            }
+            Some(Phase::Closing(wait)) => {
+                self.phase = Some(if wait <= 1 {
+                    Phase::Fade(0)
+                } else {
+                    Phase::Closing(wait - 1)
+                });
             }
             Some(Phase::Fade(t)) => {
-                self.phase = Some(if t + 1 >= FADE_TICKS {
+                self.phase = Some(if t + 1 >= WAIT_FOR_INPUT_TICKS {
                     Phase::Prostrate
                 } else {
                     Phase::Fade(t + 1)
@@ -398,8 +413,8 @@ impl Shaman {
     /// Screen darkness: 255 on black and behind the message, easing back.
     pub fn shade(&self) -> u8 {
         match self.phase {
-            Some(Phase::Black(_)) | Some(Phase::Message) => 255,
-            Some(Phase::Fade(t)) => (255 - u32::from(t) * 255 / u32::from(FADE_TICKS)) as u8,
+            Some(Phase::Black(_) | Phase::Message(_) | Phase::Closing(_)) => 255,
+            Some(Phase::Fade(t)) if t < FADE_TICKS => (255 - u32::from(t) * 255 / u32::from(FADE_TICKS)) as u8,
             _ => 0,
         }
     }
@@ -450,7 +465,8 @@ mod live {
     static mut SHAMAN: Shaman = Shaman::new();
     #[no_mangle]
     pub static mut HK_SHAMAN_STATE: u32 = 0;
-    /// 0 idle, 1 talk, 2 summon, 3 appear, 4 absorb, 5 black, 6 message, 7 fade, 8 prostrate.
+    /// 0 idle, 1 talk, 2 summon, 3 appear, 4 absorb, 5 black, 6 message,
+    /// 7 fade, 8 prostrate, 9 gate, 10 message input, 11 message down.
     #[no_mangle]
     pub static mut HK_SHAMAN_PHASE: u32 = 0;
     #[no_mangle]
@@ -537,7 +553,9 @@ mod live {
                 Some(Phase::Appear(_)) => 3,
                 Some(Phase::Absorb(_)) => 4,
                 Some(Phase::Black(_)) => 5,
-                Some(Phase::Message) => 6,
+                Some(Phase::Message(0)) => 10,
+                Some(Phase::Message(_)) => 6,
+                Some(Phase::Closing(_)) => 11,
                 Some(Phase::Fade(_)) => 7,
                 Some(Phase::Prostrate) => 8,
                 Some(Phase::Gate(_)) => 9,
@@ -655,12 +673,15 @@ mod live {
                 panel_pages(talk.pages(), page);
                 true
             }
-            Some(Phase::Message) => {
+            Some(Phase::Message(_) | Phase::Closing(_)) => {
                 // The spell's full-screen card, as the Cloak's: its name in capitals, then the lines.
                 use crate::dialogue::{caps_text, caps_width, item_card, CARD_LINE_Y, CARD_NAME_Y};
                 const ROW: i16 = 16;
                 item_card(CARD_LINE_Y + (1 + SPELL_NOTE.len() as i16) * ROW);
                 caps_text(160 - caps_width(SPELL_NAME) / 2, CARD_NAME_Y, SPELL_NAME, 0x80);
+                if matches!(s.phase, Some(Phase::Message(wait)) if wait > timing::BOT_AND_STOP_TICKS) {
+                    return true;
+                }
                 let y = CARD_LINE_Y - ROW;
                 let o = "O";
                 let w = panel_width(TAP) + 6 + panel_width(o) + 6 + panel_width(SPELL_LINE);
@@ -830,6 +851,45 @@ mod tests {
         }
     }
     #[test]
+    fn spell_message_rejects_early_and_held_input_then_closes_before_the_fade() {
+        for button in [CROSS, CIRCLE, SQUARE] {
+            let (mut s, mut pd) = (Shaman::new(), Pd(2, 0));
+            let orb = at(ORB_TRIGGER);
+            assert!(s.step(&mut pd, SHAMAN_SCENE, orb, false, 0).shake);
+            for tick in 1..=420 {
+                let event = s.step(&mut pd, SHAMAN_SCENE, orb, false, 0);
+                assert_eq!(event.set_respawns, tick == 420);
+            }
+            assert_eq!(pd.fireball(), 1);
+            // The first tap and a press held across Detect must both be ignored.
+            for tick in 1..=350 {
+                let bits = if tick == 1 || tick >= 344 { button } else { 0 };
+                assert_eq!(s.step(&mut pd, SHAMAN_SCENE, orb, false, bits), Event::default());
+                assert_eq!(s.shade(), 255, "message tick {tick}");
+            }
+            s.cancel();
+            for bits in [0, RIGHT, UP, 0x1000, 0x0008, 0, button] {
+                assert_eq!(s.step(&mut pd, SHAMAN_SCENE, orb, false, bits), Event::default());
+                assert_eq!(s.shade(), 255);
+            }
+            for tick in 1..=60 {
+                s.step(&mut pd, SHAMAN_SCENE, orb, false, button);
+                assert_eq!(s.shade(), 255);
+                assert_eq!(s.phase == Some(Phase::Fade(0)), tick == 60);
+            }
+            for tick in 1..=210 {
+                let bits = if tick >= 181 { RIGHT } else { 0 };
+                assert_eq!(s.step(&mut pd, SHAMAN_SCENE, orb, false, bits), Event::default());
+                assert_eq!(s.shade() == 0, tick >= 180);
+                assert_eq!(s.phase == Some(Phase::Prostrate), tick == 210);
+            }
+            assert!(!s.step(&mut pd, SHAMAN_SCENE, orb, false, RIGHT).risen);
+            s.step(&mut pd, SHAMAN_SCENE, orb, false, 0);
+            assert!(s.step(&mut pd, SHAMAN_SCENE, orb, false, RIGHT).risen);
+            assert!(!s.open());
+        }
+    }
+    #[test]
     fn the_spell_is_met_summoned_taken_and_woken_from() {
         let (mut s, mut pd) = (Shaman::new(), Pd(0, 0));
         let near = at(MEETING_TRIGGER);
@@ -869,10 +929,15 @@ mod tests {
         }
         assert_eq!(s.step(&mut pd, SHAMAN_SCENE, near, true, 0), Event::default());
         assert_eq!(pd.fireball(), 1);
-        assert_eq!(s.phase, Some(Phase::Message));
+        assert_eq!(s.phase, Some(Phase::Message(344)));
         assert_eq!(s.shade(), 255);
-        run(&mut s, &mut pd, near, CROSS);
-        for _ in 0..FADE_TICKS {
+        for _ in 0..343 {
+            s.step(&mut pd, SHAMAN_SCENE, near, true, 0);
+        }
+        assert_eq!(s.phase, Some(Phase::Message(1)));
+        s.step(&mut pd, SHAMAN_SCENE, near, true, CROSS);
+        assert_eq!(s.phase, Some(Phase::Closing(60)));
+        for _ in 0..60 + 210 {
             s.step(&mut pd, SHAMAN_SCENE, near, true, 0);
         }
         assert_eq!(s.phase, Some(Phase::Prostrate));

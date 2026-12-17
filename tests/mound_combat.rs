@@ -100,7 +100,8 @@ fn earn_spell(vitals: &mut Vitals) -> shaman::Shaman {
     let mut s = shaman::Shaman::new();
     let mut pd = player_data::store();
     let mut orb = false;
-    for tick in 0..1200 {
+    // Meeting + summon + orb, including the shared Get Item waits and Fade Back.
+    for tick in 0..1800 {
         let body = if orb {
             shaman::ORB_TRIGGER
         } else {

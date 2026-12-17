@@ -37,8 +37,8 @@ pub fn card_hold(
     }
 }
 
-const ITEM_TOP_TICKS: u16 = 150;
-const ITEM_BOT_AND_STOP_TICKS: u16 = 180 + 15;
+#[path = "get_item_timing.rs"]
+mod timing;
 // Top Up schedules spell_information_screen after 0.75 s.
 const ITEM_SOUND_TICKS: u16 = 45;
 
@@ -47,7 +47,7 @@ const ITEM_SOUND_TICKS: u16 = 45;
 #[inline]
 pub(super) fn visible_lines() -> &'static [&'static str] {
     unsafe {
-        if matches!(CARD_PHASE, CardPhase::GetItem) && HK_CARD_WAIT > ITEM_BOT_AND_STOP_TICKS {
+        if matches!(CARD_PHASE, CardPhase::GetItem) && HK_CARD_WAIT > timing::BOT_AND_STOP_TICKS {
             &[]
         } else {
             CARD_LINES
@@ -62,7 +62,7 @@ pub fn get_item_card(lines: &'static [&'static str]) {
     let Some((name, body)) = lines.split_first() else {
         return;
     };
-    card_hold(name, body, ITEM_TOP_TICKS + ITEM_BOT_AND_STOP_TICKS, (0, 0));
+    card_hold(name, body, timing::UNTIL_DETECT, (0, 0));
     unsafe { CARD_PHASE = CardPhase::GetItem };
 }
 
@@ -90,7 +90,7 @@ pub fn card_tick(bits: u16) -> bool {
         HK_CARD_WAIT = HK_CARD_WAIT.saturating_sub(1);
         if HK_CARD_WAIT != 0 {
             return matches!(CARD_PHASE, CardPhase::GetItem)
-                && HK_CARD_WAIT == ITEM_TOP_TICKS + ITEM_BOT_AND_STOP_TICKS - ITEM_SOUND_TICKS;
+                && HK_CARD_WAIT == timing::UNTIL_DETECT - ITEM_SOUND_TICKS;
         }
         if !matches!(CARD_PHASE, CardPhase::Closing) {
             if pressed & (npc_state::CROSS | npc_state::CIRCLE | CARD_SQUARE) == 0 {
@@ -99,7 +99,7 @@ pub fn card_tick(bits: u16) -> bool {
             if matches!(CARD_PHASE, CardPhase::GetItem) {
                 // Down waits one second before Done sends GET ITEM MSG END.
                 CARD_PHASE = CardPhase::Closing;
-                HK_CARD_WAIT = 60;
+                HK_CARD_WAIT = timing::DOWN_TICKS;
                 return false;
             }
         }
