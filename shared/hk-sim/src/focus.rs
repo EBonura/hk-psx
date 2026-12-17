@@ -331,14 +331,55 @@ mod tests {
     };
 
     fn circle(f: &mut Focus, cast: &mut crate::Cast, v: &mut Vitals, held: bool) -> FocusEvents {
+        buttons(f, cast, v, held, false)
+    }
+
+    fn buttons(f: &mut Focus, cast: &mut crate::Cast, v: &mut Vitals, held: bool, quick: bool) -> FocusEvents {
         let mut player = crate::Player::spawn(0, 0);
         player.grounded = true;
-        cast.tick(SPELL, 8, 8, held, &mut v.soul, &player, false);
+        cast.tick_buttons(SPELL, 8, 8, held, quick, &mut v.soul, &player, false, f.locks_control());
         let input = FocusInput {
             held: held && cast.held_past_tap(SPELL) && !cast.locks_control(),
             ..HELD
         };
         f.step_after_tap(P, V, input, v)
+    }
+
+    #[test]
+    fn quick_cast_cannot_spend_soul_during_button_down_or_focus() {
+        for press in [40, 7, 16, 21, 86, 105, 1] {
+            let (mut f, mut v) = setup(4, 99);
+            let mut cast = crate::Cast::new();
+            cast.has_fireball = true;
+            for t in 1..=120 {
+                buttons(&mut f, &mut cast, &mut v, t <= 85, t >= press);
+                assert_eq!(cast.phase, crate::CastPhase::Off, "pressed {press}, tick {t}");
+            }
+            assert_eq!((v.health, v.soul), (5, 66));
+            buttons(&mut f, &mut cast, &mut v, false, false);
+            buttons(&mut f, &mut cast, &mut v, false, true);
+            assert_eq!(cast.phase, crate::CastPhase::Antic);
+            assert_eq!(v.soul, 33);
+        }
+    }
+
+    #[test]
+    fn taps_started_during_focus_cancel_do_not_cast_on_release() {
+        for release in [28, 37] {
+            let (mut f, mut v) = setup(3, 66);
+            let mut cast = crate::Cast::new();
+            cast.has_fireball = true;
+            for t in 1..=40 {
+                let held = t <= 20 || (25..release).contains(&t);
+                circle(&mut f, &mut cast, &mut v, held);
+                assert_eq!(cast.phase, crate::CastPhase::Off, "released {release}, tick {t}");
+            }
+            assert_eq!(v.soul, 66);
+            circle(&mut f, &mut cast, &mut v, true);
+            circle(&mut f, &mut cast, &mut v, false);
+            assert_eq!(cast.phase, crate::CastPhase::Antic);
+            assert_eq!(v.soul, 33);
+        }
     }
 
     #[test]

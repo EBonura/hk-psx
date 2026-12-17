@@ -66,6 +66,9 @@ pub struct Cast {
     chosen: Option<Choice>,
     was_button: bool,
     was_quick: bool,
+    /// A new Circle press during Focus did not enter Button Down, even
+    /// if its release comes after Focus Cancel gives control back.
+    press_during_focus: bool,
     held: u16,
 }
 impl Default for Cast {
@@ -93,6 +96,7 @@ impl Cast {
             chosen: None,
             was_button: false,
             was_quick: false,
+            press_during_focus: false,
             held: 0,
         }
     }
@@ -105,6 +109,32 @@ impl Cast {
     /// cast, so the caller can keep the source's single-button priority.
     pub fn held_past_tap(&self, p: FireballParams) -> bool {
         self.held > p.tap_ticks
+    }
+    /// Sample Circle and Quick Cast together, before advancing Focus.
+    #[allow(clippy::too_many_arguments)]
+    pub fn tick_buttons(
+        &mut self,
+        p: FireballParams,
+        antic_ticks: u16,
+        cast_ticks: u16,
+        button: bool,
+        quick: bool,
+        soul: &mut u16,
+        player: &Player,
+        blocked: bool,
+        focus_locked: bool,
+    ) {
+        let down = button && !self.was_button;
+        if down {
+            self.press_during_focus = focus_locked;
+        }
+        // Inactive listens to Circle before Quick Cast. Button Down and
+        // Focus have no Quick Cast listener. Still sample R1 every tick
+        // so a held, rejected press cannot fire when control returns.
+        let selecting = down || (self.was_button && self.held <= p.tap_ticks);
+        let blocked = blocked || focus_locked;
+        self.tick(p, antic_ticks, cast_ticks, button, soul, player, blocked || self.press_during_focus);
+        self.quick(p, quick, soul, player, blocked || selecting);
     }
     /// One tick of the cast. `antic_ticks` and `cast_ticks` are the two clip
     /// lengths; `soul` is the caller's SOUL, debited only when a cast starts.

@@ -14,6 +14,12 @@ first SOUL on tick 33 and restores one mask on tick 85 after 33 charges.
 The next mask arrives on tick 151 if still held with enough SOUL and health
 missing. The drain tracks the fractional 0.027 seconds per charge.
 
+Quick Cast uses R1. The original only listens for it in Inactive. Circle
+takes priority on the same tick, and an R1 press during Button Down,
+Focus or the closing animation must be released before it can cast.
+A new Circle tap during Focus Cancel cannot cast on its release, even
+when that release arrives after control returns.
+
 Releasing the button or leaving the floor during the initial0.2-second drain
 grace period restores the SOUL present at that cycle's start. Later cancellation
 keeps the spent SOUL. Repeated healing cycles use the source0.45-second grace

@@ -1826,22 +1826,16 @@ pub fn simulate(
                 }
             }
         }
-        game.cast.tick(
+        game.cast.tick_buttons(
             hero.fireball,
             FIREBALL_ANTIC_TICKS,
             FIREBALL_CAST_TICKS,
             cast_button,
-            &mut game.vitals.soul,
-            &game.player,
-            cast_blocked,
-        );
-        // Quick Cast: the same cast from its own button, with no hold to wait out.
-        game.cast.quick(
-            hero.fireball,
             pad.is_held(input::bind::QUICK_CAST) && !read_consumes && game.vitals.can_control(),
             &mut game.vitals.soul,
             &game.player,
             cast_blocked,
+            game.focus.locks_control(),
         );
         if let Some(choice) = game.cast.take_chosen() {
             // RelinquishControl: no bounce carries into the spell.
