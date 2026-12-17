@@ -1,7 +1,7 @@
 //! Chests and pickups (host/pickups.py).
 //!
 //! A chest opens to a nail hit with the Knight inside its `Hero Region`,
-//! flings its Geo and frees the item it holds. A shiny is taken with UP inside
+//! flings its Geo and frees the item it holds. A shiny is taken with UP (or DOWN for the Cloak) inside
 //! its `Inspect Region`; a heart or vessel piece on touch. The `Key Giver`'s
 //! City Crest waits for `falseKnightDefeated`; the Egg Sac's Rancid Egg for its corpse's
 //! `Burst` this visit (`release`). Opened chests and taken pickups
@@ -155,7 +155,7 @@ pub fn release(source: u32) {
 static mut PROMPT: Option<[i32; 2]> = None;
 /// Where the marker sits above the shiny: 3 units.
 const PROMPT_RISE: i32 = 3 * 65536;
-/// The prompt marker's point while a shiny can be inspected (see `collect`).
+/// The prompt marker's point while a shiny can be inspected (see `collect_pad`).
 pub fn prompt() -> Option<[i32; 2]> {
     unsafe { PROMPT }
 }
@@ -164,9 +164,9 @@ pub struct World {
     scene: usize,
     chests: [Option<ChestState>; MAX_CHESTS],
     pickups: [Option<PickupState>; MAX_PICKUPS],
-    up_held: bool,
+    inspect_held: u8,
     kneel: Option<Kneel>,
-    /// `hornet1Defeated`, set by the caller each tick before `collect`.
+    /// `hornet1Defeated`, set by the caller each tick before `collect_pad`.
     pub hornet_defeated: bool,
     /// `metHunter`, set the same way.
     pub hunter_met: bool,
@@ -188,7 +188,7 @@ impl World {
             scene: usize::MAX,
             chests: [None; MAX_CHESTS],
             pickups: [None; MAX_PICKUPS],
-            up_held: false,
+            inspect_held: 0,
             kneel: None,
             hornet_defeated: false,
             hunter_met: false,
@@ -270,21 +270,38 @@ impl World {
         }
         None
     }
-    /// One tick of pickups. `inspect` is UP held while the Knight is free to
-    /// inspect; a shiny answers the press (`START INSPECT`), a piece the
-    /// Knight's touch (`GET`). `taken` records each one taken.
-    #[inline(never)]
-    #[cfg_attr(not(test), optimize(size))]
+    #[cfg(test)]
     pub fn collect(
         &mut self,
         body: [i32; 4],
-        inspect: bool,
+        up: bool,
+        false_knight_defeated: bool,
+        arena_won: bool,
+        taken: impl FnMut(&'static Pickup),
+    ) {
+        self.collect_pad(body, true, up, false, false_knight_defeated, arena_won, taken)
+    }
+    /// One tick of pickups. Pass both directions even while inspection is blocked.
+    #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
+    pub fn collect_pad(
+        &mut self,
+        body: [i32; 4],
+        can_inspect: bool,
+        up: bool,
+        down: bool,
         false_knight_defeated: bool,
         arena_won: bool,
         mut taken: impl FnMut(&'static Pickup),
     ) {
-        let pressed = inspect && !self.up_held && self.kneel.is_none();
-        self.up_held = inspect;
+        // level132:5141 listens for either WasPressed before CanInspect. Keep
+        // the existing eligible-UP edge for other shinies in the same byte.
+        const UP: u8 = 1;
+        const DOWN: u8 = 2;
+        const ELIGIBLE_UP: u8 = 4;
+        let held = (u8::from(up) * UP) | (u8::from(down) * DOWN) | (u8::from(up && can_inspect) * ELIGIBLE_UP);
+        let pressed = held & !self.inspect_held;
+        self.inspect_held = held;
         for c in self.chests.iter_mut().flatten() {
             c.age = c.age.saturating_add(1);
         }
@@ -332,7 +349,8 @@ impl World {
                 } else if self.kneel.is_none() {
                     prompt = Some([spec.position[0], spec.position[1] + PROMPT_RISE]);
                 }
-                if !spec.touch && pressed && kneel.is_none() {
+                let buttons = if spec.after_hornet { UP | DOWN } else { ELIGIBLE_UP };
+                if !spec.touch && can_inspect && pressed & buttons != 0 && self.kneel.is_none() && kneel.is_none() {
                     // `START INSPECT`: the Cloak takes the big-item branch.
                     kneel = Some(Kneel {
                         slot: slot as u8,

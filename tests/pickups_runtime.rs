@@ -14,6 +14,47 @@ mod scene_sfx {
 }
 
 #[test]
+fn cloak_inspect_requires_a_fresh_up_or_down_press_even_after_an_interruption() {
+    use pickups::{World, PICKUPS};
+    let Some(spec) = PICKUPS.iter().find(|p| p.after_hornet) else { return };
+    for button in [npc_state::UP, npc_state::DOWN] {
+        let mut w = World::new();
+        w.enter_scene(spec.scene as usize, &|_| false);
+        w.hornet_defeated = true;
+        let poll = |w: &mut World, free, bits| {
+            let up = bits & npc_state::UP != 0;
+            let down = bits & npc_state::DOWN != 0;
+            w.collect_pad(spec.reach, free, up, down, true, true, |_| unreachable!());
+        };
+        poll(&mut w, true, 0);
+        poll(&mut w, true, button);
+        assert!(w.inspecting_cloak(), "fresh {button:#x}");
+        assert!(w.kneel_tick(true).is_none());
+        poll(&mut w, false, button);
+        poll(&mut w, true, button);
+        assert!(!w.kneeling(), "held through recovery {button:#x}");
+        poll(&mut w, true, 0);
+        poll(&mut w, false, button);
+        poll(&mut w, true, button);
+        assert!(!w.kneeling(), "pressed while blocked {button:#x}");
+        poll(&mut w, true, 0);
+        poll(&mut w, true, button);
+        assert!(w.inspecting_cloak());
+    }
+}
+
+#[test]
+fn down_does_not_take_the_city_crest() {
+    let Some(spec) = pickups::PICKUPS.iter().find(|p| p.after_false_knight) else { return };
+    let mut w = pickups::World::new();
+    w.enter_scene(spec.scene as usize, &|_| false);
+    w.collect_pad(spec.reach, true, false, true, true, true, |_| unreachable!());
+    assert!(!w.kneeling());
+    w.collect_pad(spec.reach, true, true, false, true, true, |_| unreachable!());
+    assert!(w.kneeling());
+}
+
+#[test]
 fn cloak_grant_follows_big_get_flash_and_hero_up_waits_for_the_panel() {
     use pickups::{World, PICKUPS};
     let Some(spec) = PICKUPS.iter().find(|p| p.after_hornet) else {

@@ -1093,15 +1093,14 @@ pub fn interact(
             || crate::shaman::open()
             || game.shop_screen.talk.is_some(),
     );
-    // Shiny items answer UP the way the shop and NPCs do; heart and vessel
-    // pieces are taken on touch. Each is saved as it is taken.
-    let inspect =
-        can_inspect && !dialogue::open() && !game.shop_screen.open && presses.is_held(button::UP);
+    // The Cloak also answers DOWN. Keep direction edges independent of CanInspect.
     game.pickups.hornet_defeated = persist::player(persist::HORNET_1_DEFEATED) && !crate::enemies::cloak_waiting();
     game.pickups.hunter_met = crate::hunter::spat();
-    game.pickups.collect(
+    game.pickups.collect_pad(
         body,
-        inspect,
+        can_inspect && !dialogue::open() && !game.shop_screen.open,
+        presses.is_held(button::UP),
+        presses.is_held(button::DOWN),
         persist::player(persist::FALSE_KNIGHT_DEFEATED),
         crate::enemies::arena_piece_ready(),
         |p| take_pickup(r.scene, p),
