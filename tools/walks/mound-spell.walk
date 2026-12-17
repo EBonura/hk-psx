@@ -1,7 +1,7 @@
 # The Snail Shaman in the Ancestral Mound (Crossroads_ShamanTemple), closed loop on HK_SHAMAN_PHASE / HK_SHAMAN_STATE: stand in his listening
 # box, UP to talk, finish his pages to summon the orb, wait out the summon, walk under the orb that
 # appears and jump into it, wait for the black and the get-item message, confirm it and rise. Nothing here is timed: every wait is on a phase.
-# Phases (game/src/shaman.rs): 0 idle, 1 talk, 2 summon, 3 appear, 4 absorb, 5 black, 6 message, 7 fade, 8 prostrate, 10 Detect, 11 Down.
+# Phases (game/src/shaman.rs): 0 idle, 1 talk, 2 summon, 3 appear, 4 absorb, 5 black, 6 message, 7 fade, 8 prostrate, 10 Detect, 11 Down, 12 Get Up.
 # Starts anywhere on the Mound's floor left of the Shaman's trapped half (x 0..38); ends where the cutscene wakes the Knight (x ~46).
 at 15.09 8.39
 walk 24 tol 0.5                                # the listening box is x 20.9 .. 26.9
@@ -20,6 +20,7 @@ wait until HK_SHAMAN_PHASE == 10 timeout 500
 press cross rest 10
 check spell-message-down HK_SHAMAN_PHASE == 11 ; HK_SPELL_EARNED == 1
 wait until HK_SHAMAN_PHASE == 8 timeout 900    # the fade back
-press right                                    # he rises
+press right rest 10
+check spell-rising HK_SHAMAN_PHASE == 12 ; expr u8(HK_BENCH_HOLDS) == 1
 wait until HK_SHAMAN_PHASE == 0 timeout 300
-wait until HK_BENCH_HOLDS == 0 timeout 300     # off the ground (Wake Up Ground's rising frames)
+wait until expr u8(HK_BENCH_HOLDS) == 0 timeout 300     # Prostrate Rise complete

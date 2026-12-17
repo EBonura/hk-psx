@@ -15,8 +15,10 @@
 //! orb goes, the Knight is held while the camera rumbles for the 5 s the
 //! cutscene takes, the screen goes black, and on black the Knight is moved to
 //! where he wakes with 100 SOUL. Two seconds later the spell and the two
-//! respawn points are set in memory. The get-item message waits for a press. Then a 3 s
-//! fade back and he is his own again at the first direction, jump or attack.
+//! respawn points are set in memory. The get-item message waits for a fresh
+//! press. Fade Back takes 3.5 s including 3 s of easing. A direction (except
+//! Down), jump or attack then starts Prostrate Rise, which owns the controls
+//! until its 21 frames finish.
 //! Not shown: the cutscene knight and its orbs, the flash and the Shaman's
 //! talk animation (he idles).
 use crate::persist;
@@ -64,6 +66,7 @@ pub const ABSORB_TICKS: u16 = 300; // Get Fireball: Start 3 + Rumble 2
 pub const BLACK_TICKS: u16 = 120; // Check Fall: Black, Wait 2
 pub const FADE_TICKS: u16 = 180; // Fade Back: EaseColor 3
 const WAIT_FOR_INPUT_TICKS: u16 = 210; // Fade Back: Wait 3.5 runs alongside EaseColor
+const GET_UP_TICKS: u16 = 21 * 60 / 12; // resources.assets:20600 Prostrate Rise
 
 /// Which of the Mound's three Shamans stands (each `Check Active`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -128,6 +131,7 @@ pub enum Phase {
     Closing(u16),
     Fade(u16),
     Prostrate,
+    GetUp(u16),
     /// `Open gate`: OPEN sent to the Bone Gate, then `GATE_TICKS` before `Open Gate Dial`.
     Gate(u16),
 }
@@ -401,10 +405,17 @@ impl Shaman {
             }
             Some(Phase::Prostrate) => {
                 if pressed & (LEFT | RIGHT | UP | CROSS | SQUARE) != 0 {
-                    // Regain Control: shaman 2.
+                    self.phase = Some(Phase::GetUp(0));
+                }
+            }
+            Some(Phase::GetUp(t)) => {
+                // Check Fall waits for Prostrate Rise's animation completion.
+                if t + 1 >= GET_UP_TICKS {
                     set_state(pd, 2);
                     self.phase = None;
                     event.risen = true;
+                } else {
+                    self.phase = Some(Phase::GetUp(t + 1));
                 }
             }
         }
@@ -466,7 +477,7 @@ mod live {
     #[no_mangle]
     pub static mut HK_SHAMAN_STATE: u32 = 0;
     /// 0 idle, 1 talk, 2 summon, 3 appear, 4 absorb, 5 black, 6 message,
-    /// 7 fade, 8 prostrate, 9 gate, 10 message input, 11 message down.
+    /// 7 fade, 8 prostrate, 9 gate, 10 message input, 11 message down, 12 rising.
     #[no_mangle]
     pub static mut HK_SHAMAN_PHASE: u32 = 0;
     #[no_mangle]
@@ -495,6 +506,12 @@ mod live {
     }
     pub fn shade() -> u8 {
         me().shade()
+    }
+    pub fn rise_age() -> Option<u16> {
+        match me().phase {
+            Some(Phase::GetUp(t)) => Some(t),
+            _ => None,
+        }
     }
     /// Away from the Mound's rooms (the module is not resident).
     pub fn idle(scene: usize, bits: u16) {
@@ -558,6 +575,7 @@ mod live {
                 Some(Phase::Closing(_)) => 11,
                 Some(Phase::Fade(_)) => 7,
                 Some(Phase::Prostrate) => 8,
+                Some(Phase::GetUp(_)) => 12,
                 Some(Phase::Gate(_)) => 9,
             };
         }
@@ -885,7 +903,12 @@ mod tests {
             }
             assert!(!s.step(&mut pd, SHAMAN_SCENE, orb, false, RIGHT).risen);
             s.step(&mut pd, SHAMAN_SCENE, orb, false, 0);
-            assert!(s.step(&mut pd, SHAMAN_SCENE, orb, false, RIGHT).risen);
+            assert!(!s.step(&mut pd, SHAMAN_SCENE, orb, false, RIGHT).risen);
+            for tick in 1..=105 {
+                assert!(s.consumes_actions());
+                let event = s.step(&mut pd, SHAMAN_SCENE, orb, false, button);
+                assert_eq!(event.risen, tick == 105, "rise tick {tick}");
+            }
             assert!(!s.open());
         }
     }
@@ -941,7 +964,15 @@ mod tests {
             s.step(&mut pd, SHAMAN_SCENE, near, true, 0);
         }
         assert_eq!(s.phase, Some(Phase::Prostrate));
-        assert!(run(&mut s, &mut pd, near, RIGHT).risen);
+        for key in [DOWN, CIRCLE, 0] {
+            assert!(!s.step(&mut pd, SHAMAN_SCENE, near, true, key).risen);
+            assert_eq!(s.phase, Some(Phase::Prostrate));
+        }
+        assert!(!s.step(&mut pd, SHAMAN_SCENE, near, true, RIGHT).risen);
+        for tick in 1..=105 {
+            assert_eq!(state(&pd), 1, "shaman set before animation finished at {tick}");
+            assert_eq!(s.step(&mut pd, SHAMAN_SCENE, near, true, 0).risen, tick == 105);
+        }
         assert_eq!(state(&pd), 2);
         assert!(!s.open());
         // Now the Trapped Shaman: once Trapped 1, then Trapped 2.

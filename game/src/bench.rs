@@ -130,10 +130,10 @@ impl State {
     pub fn prone(&mut self) {
         self.phase = Phase::Prone;
     }
-    /// `Regain Control`: he gets up (`Wake Up Ground`'s rising frames), then stands.
+    /// `Regain Control`: Check Fall's Get Up has already played to completion.
     pub fn rise(&mut self) {
         if self.phase == Phase::Prone {
-            self.phase = Phase::Rising(0);
+            self.phase = Phase::Idle;
         }
     }
     pub fn locks_control(&self) -> bool {
@@ -210,7 +210,18 @@ impl State {
             Phase::Waking(t) => Some((ability_art::WAKE_TO_SIT, u32::from(t))),
             Phase::Lying(t) => Some((ability_art::WAKE_GROUND_LIE, u32::from(t))),
             // Only once the lying art is in (it streams with the scene, `carry_streamed_art`); he stands until then.
-            Phase::Prone if ability_art::ready(ability_art::WAKE_GROUND_LIE) => Some((ability_art::WAKE_GROUND_LIE, 0)),
+            Phase::Prone if ability_art::ready(ability_art::WAKE_GROUND_LIE) => {
+                let Some(t) = crate::shaman::rise_age() else {
+                    return Some((ability_art::WAKE_GROUND_LIE, 0));
+                };
+                // Prostrate Rise plays at 12 fps. Index the existing 18 fps Wake
+                // Up Ground Rise by the shared sprite IDs in resources.assets:20600.
+                // Hold the previous pose for uncooked 342, 340, 333 and 339.
+                const AGES: [u8; 21] = [
+                    7, 10, 14, 17, 20, 24, 27, 27, 27, 27, 27, 27, 27, 44, 47, 50, 54, 57, 60, 64, 64,
+                ];
+                Some((ability_art::WAKE_GROUND_RISE, u32::from(AGES[usize::from(t / 5)])))
+            }
             Phase::Rising(t) => Some((ability_art::WAKE_GROUND_RISE, u32::from(t))),
             _ => None,
         }

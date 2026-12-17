@@ -39,6 +39,13 @@ pub mod ability_art {
 #[path = "../game/src/bench.rs"]
 pub mod bench;
 
+pub mod shaman {
+    std::thread_local!(pub static AGE: std::cell::Cell<Option<u16>> = const { std::cell::Cell::new(None) });
+    pub fn rise_age() -> Option<u16> {
+        AGE.get()
+    }
+}
+
 use bench::State;
 
 const BODY: [i32; 4] = [40, 40, 60, 60];
@@ -59,6 +66,39 @@ fn seated(bench: &mut State, player: &mut hk_sim::Player) {
         step(bench, player, false, false, 0);
     }
     assert!(bench.seated());
+}
+
+#[test]
+fn prostrate_rise_finishes_once_and_does_not_replace_an_ordinary_ground_wake() {
+    let mut player = hk_sim::Player::spawn(45, 50);
+    let mut bench = State::new();
+    bench.prone();
+    assert_eq!(bench.ability_animation(), Some((ability_art::WAKE_GROUND_LIE, 0)));
+    // Source sprite indices in Wake Up Ground Rise, holding the last available
+    // pose for frames not carried in the wake bank.
+    let frames = [2, 3, 4, 5, 6, 7, 8, 8, 8, 8, 8, 8, 8, 13, 14, 15, 16, 17, 18, 19, 19];
+    for t in 0..105 {
+        shaman::AGE.set(Some(t));
+        step(&mut bench, &mut player, false, true, 1);
+        assert!(bench.respawning() && bench.locks_control());
+        let (clip, age) = bench.ability_animation().unwrap();
+        assert_eq!(clip, ability_art::WAKE_GROUND_RISE);
+        assert_eq!(age * 18 / 60, frames[t as usize / 5], "tick {t}");
+    }
+    shaman::AGE.set(None);
+    bench.rise();
+    assert!(!bench.locks_control());
+    assert!(!bench.respawning());
+    assert_eq!(bench.ability_animation(), None);
+    bench.respawn(false);
+    step(&mut bench, &mut player, false, false, 0);
+    for t in 0..153 {
+        assert!(bench.locks_control());
+        let expected = if t < 83 { (ability_art::WAKE_GROUND_LIE, t) } else { (ability_art::WAKE_GROUND_RISE, t - 83) };
+        assert_eq!(bench.ability_animation(), Some(expected));
+        step(&mut bench, &mut player, false, false, 0);
+    }
+    assert!(!bench.locks_control());
 }
 
 #[test]
