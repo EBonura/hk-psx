@@ -1899,6 +1899,8 @@ pub fn simulate(
                 grounded: game.player.grounded && !game.player.hard_landing(),
                 can_start: game.vitals.can_control()
                     && !encounter_locked
+                    // A dash begun during Button Down Time can still follow a slope.
+                    && game.player.dash_left == 0
                     && !game.player.casting()
                     && !game.door.pending()
                     && !thorns_holding()
