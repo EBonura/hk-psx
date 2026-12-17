@@ -3,6 +3,7 @@ title Lose the first Mound fight, wake at the death marker and hear both trapped
 # On the seeded r15 route this reaches the Elder with one mask and 104 Geo.
 # The cook used by r15 still reuses the spell pickup for death. Keep this
 # pending until a new disc proves the separate marker and the left-facing wake.
+include mound-start.walk
 include mound-approach.walk
 # Leave the pad neutral for the Roller. Return control without a card write.
 check before HK_DEATHS == 0 ; HK_GEO_WALLET == 104 ; HK_SHAMAN_STATE == 2

@@ -1,0 +1,9 @@
+max_ticks 12000
+sync poll
+# Retail-model R15 regression with live enemies. The card predates the conversation.
+# Earn the spell normally. This route never asks the absent Bone Gate to open.
+card mound-spell.mcd
+include title-continue.walk
+at 28 8.39
+include mound-spell.walk
+check spell-earned HK_SPELL_EARNED == 1 ; HK_SHAMAN_STATE == 2 ; HK_SHAMAN_TALKS == 1 ; HK_SOUL >= 99 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HEALTH >= 5

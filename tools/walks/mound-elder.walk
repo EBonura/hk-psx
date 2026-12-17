@@ -2,7 +2,6 @@
 # Keep the Mound kill separate from the Crossroads Elder. Both set bits in
 # HK_BLOCKERS_DEAD, and either one can be the first kill on the card.
 # The approach supplies the pre-spell card, title flow and 50 upstream checks.
-include mound-approach.walk
 # The Knight reaches this fight with one mask and no SOUL on r15.
 # Earn each cast from three nail strikes. The first Roller lands short, so
 # move right after the first cast and face left for the following Rollers.
@@ -29,7 +28,7 @@ check victory expr $mound_dead ; HK_DEATHS == 0 ; HK_HEALTH >= 1 ; HK_CHEATS == 
 wait 40
 hold left until x le 46.33 timeout 280
 wait 18
-check shaft y ge 20 ; y le 21 ; HK_SHAMAN_STATE == 5
+check shaft y ge 20 ; y le 21 ; expr $after_kill
 hold down+cross for 2
 hold down+square for 5
 wait 35

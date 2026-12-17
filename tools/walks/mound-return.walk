@@ -1,4 +1,3 @@
-include mound-elder.walk
 # Finish the second conversation and walk west. R15 has no physical gate.
 # Crossing here cannot establish that the Bone Gate blocks or receives OPEN.
 wait until HK_SHAMAN_PHASE == 1 timeout 120

@@ -1,5 +1,9 @@
 name walk-mound-reload
 title Earn the Mound kill, refuse a save, accept a later save, then return after a power cycle
+include mound-start.walk
+include mound-approach.walk
+def after_kill u32(HK_SHAMAN_STATE) == 5
+include mound-elder.walk
 include mound-return.walk
 # No must leave both journal slots alone. Compare the first two snapshot files
 # with the seeded card, and the last snapshot with the card handed to reboot.
