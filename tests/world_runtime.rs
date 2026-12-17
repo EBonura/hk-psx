@@ -906,6 +906,93 @@ mod nail_data {
     include!("../data/params.rs");
 }
 
+/// The broad sweep below can start inside solid terrain and force a downward swing
+/// while grounded. Approach the Mound barricades from their actual entry sides,
+/// using only movement, jump and the unmodified nail. This isolates each approach
+/// from enemies and the route between them.
+#[test]
+#[ignore = "requires the local Shaman Temple scene bank and room packs"]
+fn mound_planks_yield_to_the_starting_nail() {
+    use nail_data::{ATTACK_PARAMS, NAIL_POLYGONS, PARAMS};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let data = std::fs::read_to_string(root.join("data/shaman.rs")).unwrap();
+    let scene: usize = data.lines().find_map(|l| l.strip_prefix("pub const SHAMAN_SCENE:usize="))
+        .unwrap().trim_end_matches(';').parse().unwrap();
+    let bank = std::fs::read(root.join(format!(".hkpsx/world-metadata-packed/scene_{scene}.hkwm"))).unwrap();
+    let bytes = Box::leak(bank.into_boxed_slice());
+    use_bank(bytes);
+    let meta = hk_format::WorldMeta::parse(bytes).unwrap();
+    let packs: Vec<_> = meta.regions().map(|m| {
+        let id = m.global_id() as usize;
+        let room = std::fs::read(root.join(format!("data/regions/chunk_{id}.hk"))).unwrap();
+        (world::resident(id - 1).unwrap(), room)
+    }).collect();
+    let q = |v: f64| (v * 65536.).round() as i32;
+    let units = |v: i32| f64::from(v) / 65536.;
+    for (x, y, dir, vertical, owners) in [
+        (79., 7.39, 1, 0, &[7, 9, 37, 10, 35][..]),
+        (137.5, 18.39, 0, 1, &[25]),
+        (99., 40.65, 0, -1, &[28, 30]),
+        (69., 33.66, 0, -1, &[29]),
+        (51.5, 34.39, -1, 0, &[38, 8, 36, 11, 6]),
+        (45.8, 28.10, 0, -1, &[27, 26, 31, 24]),
+    ] {
+        let mut state = State::new();
+        let mut player = Player::spawn(q(x), q(y + 0.25));
+        let mut nail = Nail::new();
+        let mut count = 0;
+        let mut start = None;
+        let mut next = 0;
+        let mut pressed = 0;
+        let id = |owner: usize| scene * world::BREAKABLES_PER_SCENE + owner;
+        for tick in 0..300 {
+            let (region, pack) = packs.iter().find(|(r,_)| world::contains(r.bounds, player.x, player.y)).unwrap();
+            let room = hk_format::Room::parse(pack).unwrap();
+            state.refresh_edges(region, &room);
+            if start.is_none() && player.grounded {
+                assert!((units(player.y) - y).abs() < 0.06, "floor at {x} is {}", units(player.y));
+                start = Some(tick);
+            }
+            let moving = start.is_some();
+            let launch = moving && vertical != 0 && player.grounded && nail.ready();
+            if launch { pressed = tick; }
+            let jumping = launch || (vertical > 0 && moving && tick - pressed < 22);
+            player.step(PARAMS, if moving {dir} else {0}, jumping, room.counts[5], |i| state.edge(region, &room, i));
+            let attack = moving && match vertical {
+                1 => tick - pressed == 12,
+                -1 => launch,
+                _ => (tick - start.unwrap()) % 27 == 0,
+            };
+            count += u32::from(nail.tick(ATTACK_PARAMS, attack, vertical, &mut player));
+            let body = [player.x - PARAMS.half_width, player.y + PARAMS.bottom,
+                        player.x + PARAMS.half_width, player.y + PARAMS.top];
+            swing(&mut state, region, &nail, ATTACK_PARAMS, NAIL_POLYGONS, &player, count, body);
+            while next < owners.len() && state.broken(id(owners[next])) {
+                eprintln!("from {x} owner {} tick {tick} swing {count} kind {} at {:.2},{:.2}",
+                          owners[next], nail.kind, units(player.x), units(player.y));
+                next += 1;
+            }
+            if next == owners.len() { break; }
+        }
+        assert_eq!(next, owners.len(), "from {x} at {},{} expected {owners:?}", units(player.x), units(player.y));
+        // A neighboring region may only carry three sides of a clipped box.
+        let mut sides = vec![std::collections::BTreeSet::new(); owners.len()];
+        for (region, pack) in &packs {
+            let room = hk_format::Room::parse(pack).unwrap();
+            state.refresh_edges(region, &room);
+            for plank in world::breakables(world::bank_region(region).unwrap()) {
+                if let Some(i) = owners.iter().position(|&n| plank.id() == id(n)) {
+                    for edge in plank.edges() {
+                        sides[i].insert(room.edge(edge as usize));
+                        assert_eq!(state.edge(region, &room, edge as usize), [0; 4]);
+                    }
+                }
+            }
+        }
+        assert!(sides.iter().all(|s| s.len() == 4), "missing plank sides from {x}");
+    }
+}
+
 /// Every non-secret breakable of every cooked disc bank answers a nail swing
 /// from some place the Knight can stand: a sweep of Knight positions and facings
 /// around the object, with each of the four swing shapes, finds one that breaks
