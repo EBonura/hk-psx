@@ -1,6 +1,8 @@
 //! Map Control on the source Knight (object 3916). The map owns all
 //! actions while open. Only its Walk Left and Walk Right states steer.
 pub const WALK_SPEED: i32 = 4 << 16; // Map Control's Walk Speed, not the NPC walk speed.
+// While released, HOLD + remaining ticks encodes Check Double's 0.25 s wait.
+const DOUBLE: u8 = 15;
 const HOLD: u8 = 6; // Button Down Time, 0.1 seconds at 60 Hz.
 const OPEN: u8 = 15; // Map Open, 3 frames at 12 Hz.
 const TURN: u8 = 7; // Map Turn, 2 frames at 18 Hz, rounded up.
@@ -23,7 +25,7 @@ impl Quick {
     };
 
     pub fn cancel(&mut self) {
-        self.release |= self.open || self.ticks != 0;
+        self.release |= self.open || (self.ticks != 0 && self.ticks < HOLD);
         self.close();
     }
 
@@ -33,9 +35,19 @@ impl Quick {
         self.turning = 0;
     }
 
-    /// True once on entry. Do not test ownership again while open.
+    /// True once on entry to the quick map (open) or the inventory shortcut (closed).
     pub fn tick(&mut self, down: bool, grounded: bool, can_open: impl FnOnce() -> bool) -> bool {
         if !down {
+            if !self.open && self.ticks != 0 && !self.release {
+                if self.ticks < HOLD {
+                    self.ticks = HOLD + DOUBLE;
+                    return false;
+                }
+                if self.ticks > HOLD + 1 {
+                    self.ticks -= 1;
+                    return false;
+                }
+            }
             self.release = false;
             self.close();
         } else if self.open {
@@ -43,6 +55,11 @@ impl Quick {
                 self.cancel();
             }
         } else if !self.release {
+            if self.ticks > HOLD {
+                self.release = true;
+                self.close();
+                return can_open();
+            }
             // Inactive listens for wasPressed. A rejected press cannot
             // turn into another one merely because control returns.
             if (self.ticks == 0 || self.ticks == HOLD - 1) && !can_open() {
@@ -136,6 +153,41 @@ mod tests {
         assert!(!q.tick(true, true, || true));
         assert_eq!(q.walk(1, 1), 0);
         assert_eq!(core::mem::size_of::<Quick>(), 4);
+    }
+
+    #[test]
+    fn short_tap_then_second_press_requests_inventory_map_once() {
+        for held in 1..HOLD {
+            for gap in 1..=16 {
+                let mut q = Quick::NEW;
+                for _ in 0..held {
+                    assert!(!q.tick(true, true, || true));
+                }
+                for _ in 0..gap {
+                    assert!(!q.tick(false, true, || unreachable!()));
+                }
+                assert_eq!(q.tick(true, true, || true), gap <= 15);
+                assert!(!q.open);
+                for t in 2..=12 {
+                    assert_eq!(q.tick(true, true, || true), gap > 15 && t == HOLD);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn second_tap_rechecks_permission_and_a_scene_change_forgets_the_first() {
+        for cancelled in [true, false] {
+            let mut q = Quick::NEW;
+            q.tick(true, true, || true);
+            q.tick(false, true, || unreachable!());
+            if cancelled {
+                q.cancel();
+            }
+            for t in 1..=8 {
+                assert_eq!(q.tick(true, true, || cancelled || t > 1), cancelled && t == HOLD);
+            }
+        }
     }
 
     #[test]

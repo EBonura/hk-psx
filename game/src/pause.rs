@@ -283,11 +283,13 @@ impl State {
     /// The inventory button: the inventory on the pane `currentInvPane` remembers, or the Inventory pane. A bench
     /// changes nothing: `Inventory Control`'s `Check Current Pane` holds a `hasCharm atBench -> CHARMS` test, but it
     /// is disabled in the source (resources.assets 23965).
-    pub fn enter_inventory(&mut self, bits: u16) {
+    pub fn enter_inventory(&mut self, bits: u16, map_shortcut: bool) {
         self.enter(bits);
         self.row = index_of(Row::Charms);
         self.from_button = true;
-        let pane = if pane_owned(remembered()) {
+        let pane = if map_shortcut && pane_owned(PANE_MAP) {
+            PANE_MAP
+        } else if pane_owned(remembered()) {
             remembered()
         } else {
             PANE_INVENTORY
@@ -617,7 +619,7 @@ mod tests {
         let mut p = State::new();
         let mut s = crate::menu::Settings::new();
         unsafe { TEST_OWNED = 0b1111 };
-        p.enter_inventory(0);
+        p.enter_inventory(0, false);
         p.open_pane(PANE_CHARMS);
         // Left from the first column rests on the arrow; Left again shifts to the Inventory pane.
         tap(&mut p, &mut s, LEFT);
@@ -631,13 +633,28 @@ mod tests {
         assert_eq!(p.pane(), Some(PANE_JOURNAL), "X on the right arrow shifts too");
     }
     #[test]
+    fn map_shortcut_overrides_the_remembered_pane_without_turning_left() {
+        let mut p = State::new();
+        let mut s = crate::menu::Settings::new();
+        unsafe { TEST_OWNED = 0b1111 };
+        remember(PANE_JOURNAL);
+        p.enter_inventory(PANE_LEFT, true);
+        assert!(!p.step(PANE_LEFT, &mut s));
+        assert_eq!(p.pane(), Some(PANE_MAP));
+        assert!(tap(&mut p, &mut s, CIRCLE));
+        unsafe { TEST_OWNED = 0b0001 };
+        p.enter_inventory(0, true);
+        assert_eq!(p.pane(), Some(PANE_INVENTORY));
+        unsafe { TEST_OWNED = 0b1111 };
+    }
+    #[test]
     fn the_inventory_opens_the_remembered_pane_and_bumpers_skip_unowned_ones() {
         let mut p = State::new();
         let mut s = crate::menu::Settings::new();
         unsafe { TEST_OWNED = 0b0101 };
         remember(PANE_INVENTORY);
         // The remembered pane.
-        p.enter_inventory(0);
+        p.enter_inventory(0, false);
         assert_eq!(p.pane(), Some(PANE_INVENTORY));
         // R1 skips the unowned Charms pane.
         p.step(1 << 11, &mut s);
@@ -654,10 +671,10 @@ mod tests {
         assert_eq!(p.pane(), None);
         // With every pane owned (a charm, so at a bench too): still the remembered pane, Journal.
         unsafe { TEST_OWNED = 0b1111 };
-        p.enter_inventory(0);
+        p.enter_inventory(0, false);
         assert_eq!(p.pane(), Some(PANE_JOURNAL));
         unsafe { TEST_OWNED = 0b0001 };
-        p.enter_inventory(0);
+        p.enter_inventory(0, false);
         assert_eq!(p.pane(), Some(PANE_INVENTORY));
         unsafe { TEST_OWNED = 0b1111 };
     }

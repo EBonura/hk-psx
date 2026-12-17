@@ -965,7 +965,7 @@ pub fn interact(
         && !spell_locked;
     // `Map Control`: the map button held opens the quick map when nothing else
     // owns the Knight (`CanQuickMap`, no panel, no shop), or from a bench's `Resting` (`Open Map`).
-    game_map::tick(
+    let map_shortcut = game_map::tick(
         pad.bits(),
         can_inspect
             // CanQuickMap allows the rest of the swing after ATTACK_RECOVERY_TIME.
@@ -1195,7 +1195,8 @@ pub fn interact(
         && game.player.dash_left == 0
         && !game.door.pending()
         && (!game.bench.locks_control() || game.bench.seated());
-    if game.save_ui.menu_edge(inventory, &mut game.inventory_held)
+    let inventory_edge = game.save_ui.menu_edge(inventory, &mut game.inventory_held);
+    if (inventory_edge || (map_shortcut && !ui_consumed && !game.save_ui.modal()))
         && (game.paused || can_open)
         && !dialogue::open()
         && !game.shop_screen.open
@@ -1205,7 +1206,7 @@ pub fn interact(
         ui_consumed = true;
         if game.paused {
             crate::inventory::set_wallet(game.geo.wallet());
-            game.pause_menu.enter_inventory(pad.bits());
+            game.pause_menu.enter_inventory(pad.bits(), map_shortcut);
         } else {
             game.player.was_jump = pad.is_held(button::CROSS);
         }
