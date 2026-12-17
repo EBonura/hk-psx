@@ -76,6 +76,20 @@ pub struct Style {
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::size_of::<Style>() <= 176);
 impl Style {
+    #[inline(always)]
+    fn pose_cell(&self, cell: u8, age: u16) -> usize {
+        // Only GlobControl has these two Once clips. Physics keeps cell
+        // zero until floor contact, which resets age and selects cell 7.
+        if self.bottom_only && self.frames.len() == 15 {
+            if cell == 0 {
+                usize::from(age.min(18) / 3)
+            } else {
+                7 + usize::from(age.min(35) / 5)
+            }
+        } else {
+            cell as usize
+        }
+    }
     /// A particle of this style turns into a splash where it lands.
     #[inline(always)]
     fn lands(&self) -> bool {
@@ -1336,7 +1350,7 @@ pub(super) fn draw_particle(p: &Particle, track: u16, camera: (i32, i32), front:
     let cell = if resident.anim[(p.kind - 2) as usize] {
         (phase(p) * s.frames.len() / 33).min(s.frames.len() - 1)
     } else {
-        p.cell as usize
+        s.pose_cell(p.cell, p.age)
     };
     let a = scene_art(p.scene as usize)[s.frames[cell][art_level as usize - 1] as usize];
     let depth = 2496922 + p.position[2];
@@ -2228,6 +2242,23 @@ mod tests {
         }
         assert!(floor.particles[0].unwrap().position[1] < last);
     }
+    #[test]
+    fn glob_one_shots_use_clip_ticks_then_hold_their_last_pose() {
+        let glob = Style {
+            bottom_only: true,
+            splash: 100 | 7 << 8 | 4 << 12,
+            frames: &[[0; 3]; 15],
+            ..STYLE
+        };
+        for age in 0..240u16 {
+            assert_eq!(glob.pose_cell(0, age), usize::from(age.min(18) / 3), "fall tick {age}");
+            assert_eq!(glob.pose_cell(7, age), 7 + usize::from(age.min(35) / 5), "land tick {age}");
+            let other = Style { bottom_only: false, ..glob };
+            assert_eq!(other.pose_cell(0, age), 0);
+            assert_eq!(other.pose_cell(7, age), 7);
+        }
+    }
+
     #[test]
     fn glob_slides_off_walls_and_ceilings_then_settles_on_either_floor_winding() {
         let glob = Style {

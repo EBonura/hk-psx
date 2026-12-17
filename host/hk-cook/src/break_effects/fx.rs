@@ -351,7 +351,7 @@ fn push_burst_with(
     what: &str,
     adjust: impl FnOnce(&mut Style),
 ) -> Result<()> {
-    let (image, side) = sheet(frames)?;
+    let (image, side) = if key == "blue_glob" { glob_sheet(frames)? } else { sheet(frames)? };
     let texture = format!("fx:{key}");
     let mut style = burst_style(b, side, gravity, frames.len() as i64, &texture)?;
     adjust(&mut style);
@@ -2469,6 +2469,46 @@ fn collect_door(
     push_glow(c, scene_id, FX_DOOR_DUST, &dust, gravity, origin, "Door dust")
 }
 
+fn blue_glob_frames(source: &Source) -> Result<Vec<(hk_pil::Image, [f64; 4])>> {
+    let file = "sharedassets6.assets";
+    let animator = source.read(&prefab_obj(source, file, 1144)?).map_err(|e| e.to_string())?;
+    if i(&animator, "defaultClipId")? != 11 || i(get(&animator, "library")?, "m_PathID")? != 1092 {
+        return err("unexpected Blue Glob animator");
+    }
+    let library = source.read(&prefab_obj(source, file, 1092)?).map_err(|e| e.to_string())?;
+    let clips = get(&library, "clips")?.list().ok_or("missing glob clips")?;
+    let mut ids = Vec::new();
+    for (index, name, hz, count) in [(11, "Glob Fall", 20., 7), (12, "Glob Land", 12., 8)] {
+        let clip = clips.get(index).ok_or("missing glob clip")?;
+        let frames = get(clip, "frames")?.list().ok_or("missing glob frames")?;
+        if get(clip, "name")?.str().as_deref() != Some(name) || i(clip, "wrapMode")? != 2
+            || f(clip, "fps")? != hz || frames.len() != count {
+            return err("Blue Glob clip does not match the two Once playback rates");
+        }
+        for frame in frames {
+            ids.push(usize::try_from(i(frame, "spriteId")?).map_err(|_| "bad glob sprite")?);
+        }
+    }
+    tk2d_ids(source, file, 1135, &ids)
+}
+
+// Keep each source sprite's pivot relative to the particle, including the
+// downward displacement of the splash. All bounds are integral at 64 px/unit.
+fn glob_sheet(frames: &[(hk_pil::Image, [f64; 4])]) -> Result<(hk_pil::Image, f64)> {
+    const SIDE: usize = 87;
+    let mut out = hk_pil::Image::new(hk_pil::Mode::Rgba, SIDE, SIDE * frames.len());
+    for (k, (im, bounds)) in frames.iter().enumerate() {
+        let [l, b, r, t] = bounds.map(|v| py_round(v * 64.0));
+        let (x, y) = (43 + l, 43 - t);
+        if r-l != im.width as i64 || t-b != im.height as i64 || x < 0 || y < 0
+            || x + r-l > SIDE as i64 || y + t-b > SIDE as i64 {
+            return err("Blue Glob pivot outside the source sheet");
+        }
+        out.paste(im, x, ((frames.len()-1-k)*SIDE) as i64 + y, None);
+    }
+    Ok((out, SIDE as f64 / 64.0))
+}
+
 fn blue_glob_scale(source: &Source) -> Result<[f64; 2]> {
     let control = prefab_obj(source, "sharedassets6.assets", 1341)?;
     let tree = source.read(&control).map_err(|e| e.to_string())?;
@@ -2495,7 +2535,7 @@ fn blue_glob(size: [f64; 2]) -> Burst {
         spin: 0.0,
         size,
         radius: 0.3,
-        splash: Some((1, 100, 4)),
+        splash: Some((7, 100, 4)),
         fade_from: 0.8,
         zoom: 2.0,
     }
@@ -2617,8 +2657,13 @@ fn collect_cocoon(
         "Health Scuttler blood x12..18",
     )?;
     // GlobControl.OnEnable samples once and uses the same scale on both axes.
-    // The two-cell approximation still holds the opening pose of Glob Land.
-    let glob = tk2d_ids(source, "sharedassets6.assets", 1135, &[95, 101])?;
+    let glob = blue_glob_frames(source)?;
+    // Preserve the two original colour samples for neighbouring FX.
+    // These never become upload planes or guest frames.
+    if !c.synthetic.iter().any(|t| t.0 == "fx:glob_palette") {
+        let sample = sheet(&[glob[0].clone(), glob[7].clone()])?.0;
+        c.synthetic.push(("fx:glob_palette".into(), Arc::new(sample)));
+    }
     let size = blue_glob_scale(source)?;
     push_burst_with(
         c,
@@ -2907,7 +2952,7 @@ mod tests {
             let drawn = s.size[n] * s.samples[0].size[n] / 65536;
             assert!((drawn - q(side * scale).unwrap()).abs() <= 1);
         }
-        assert_eq!(s.splash >> 8 & 15, 1, "land pose is the second cell");
+        assert_eq!(s.splash >> 8 & 15, 7, "landing follows seven falling poses");
         assert_eq!(s.splash >> 12 & 7, 4, "landing keeps the chosen scale");
     }
 
@@ -3027,4 +3072,91 @@ mod tests {
         assert_eq!((im.width, im.height), (40, 80));
         assert!((side - 0.4).abs() < 1e-9, "40 px at 0.01 units a pixel");
     }
+}
+
+#[test]
+#[ignore = "requires the supplied Unity installation"]
+fn blue_glob_scene_pack() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = Source::from_doctor(&root).unwrap();
+    let metadata: J = serde_json::from_slice(&std::fs::read(root.join("data/regions.json")).unwrap()).unwrap();
+    let mut c = super::collect(&source, &metadata).unwrap();
+    let mut images: HashMap<String, Arc<Image>> = c.synthetic.iter().cloned().collect();
+    let mut ignored = Vec::new();
+    let mut seen = Vec::new();
+    let mut changed = Vec::new();
+    let poses = tk2d_ids(&source, "sharedassets6.assets", 1135, &[95, 101]).unwrap();
+    let original = Arc::new(sheet(&poses).unwrap().0);
+        let texels = |b: &Bank, a: &[i64; 6]| -> Vec<u16> {
+            let (u, v, w, h) = (a[0], a[1], a[2], a[3]);
+            let x = (a[5] & 15) * 64 + u / 4;
+            let y = (a[5] >> 4) * 256 + v;
+            let px = (a[4] & 63) * 16;
+            let py = a[4] >> 6;
+            let word = |wx: i64, wy: i64| -> u16 {
+                let up = b.uploads.iter().find(|u| u[1] <= wx && wx < u[1] + u[3] && u[2] <= wy && wy < u[2] + u[4]).unwrap();
+                let at = (up[0] + ((wy - up[2]) * up[3] + wx - up[1]) * 2) as usize;
+                u16::from_le_bytes([b.blob[at], b.blob[at + 1]])
+            };
+            let mut out = Vec::new();
+            for yy in 0..h {
+                for xx in 0..w {
+                    let t = (word(x + xx / 4, y + yy) >> (4 * (xx % 4))) & 15;
+                    out.push(word(px + i64::from(t), py));
+                }
+            }
+            out
+        };
+
+    for scene in 0..90 {
+        let data = pack_scene_art(&source, scene, &c, &mut images, &mut ignored).unwrap();
+        let mut curves = vec![];
+        if let Some(bank) = &data.bank {
+            for s in data.styles.iter().filter(|s| s.texture.contains("blue_glob")) {
+                let raw = pack_scene_effects(&data, &mut curves).unwrap();
+                eprintln!("glob scene {scene} styles {} emitters {} cells {} vram {} art {} uploads {} raw {}",data.styles.len(),data.emitters.len(),s.cells,bank.blob.len(),bank.art.len(),bank.uploads.len(),raw.len());
+                seen.push((scene,s.cells));
+                let key = "fx:blue_glob";
+                assert_eq!(s.splash >> 8 & 15, 7);
+                let mut images2 = images.clone();
+                images2.insert(key.into(), original.clone());
+                for t in c.styles.iter_mut().filter(|v| v.texture == key) {
+                    t.cells = 2;
+                    t.splash = (t.splash & !0xf00) | 0x100;
+                }
+                let base = pack_scene_art(&source, scene, &c, &mut images2, &mut ignored).unwrap();
+                for t in c.styles.iter_mut().filter(|v| v.texture == key) {
+                    t.cells = 15;
+                    t.splash = s.splash;
+                }
+                assert_eq!(base.emitters.len(),data.emitters.len());
+                assert_eq!(base.styles.len(),data.styles.len());
+                let b = base.bank.unwrap();
+                assert_eq!(b.frames.len(), bank.frames.len());
+                for (name,frames) in &b.frames {
+                    let new_frames = &bank.frames.iter().find(|(k,_)| k==name).unwrap().1;
+                    if name == key {
+                        let mut seen_poses = std::collections::HashSet::new();
+                        for f in new_frames {
+                            let pose = texels(bank,&bank.art[f[2] as usize]);
+                            assert!(pose.iter().any(|&v| v!=0));
+                            assert!(seen_poses.insert(pose));
+                        }
+                        assert_eq!(seen_poses.len(), 15);
+                        continue;
+                    }
+                    assert_eq!(frames.len(), new_frames.len());
+                    for (x,y) in frames.iter().flatten().zip(new_frames.iter().flatten()) {
+                        if texels(&b,&b.art[*x as usize]) != texels(bank,&bank.art[*y as usize]) {
+                            changed.push((scene,name.clone()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    refuse_dropped(&ignored).unwrap();
+    changed.dedup(); assert!(changed.is_empty(), "{changed:?}");
+    assert_eq!(seen.len(),3);
+    assert!(seen.iter().all(|&(_, cells)| cells==15));
 }

@@ -2989,6 +2989,16 @@ fn art_bank_split(
     split: usize,
     wide: bool,
 ) -> Result<Bank> {
+    art_bank_with_palette(styles, textures, split, wide, None)
+}
+
+fn art_bank_with_palette(
+    styles: &[Style],
+    textures: &[(String, Arc<Image>)],
+    split: usize,
+    wide: bool,
+    glob_palette: Option<&Image>,
+) -> Result<Bank> {
     if textures.is_empty() {
         return Ok(Bank {
             blob: Vec::new(),
@@ -3043,26 +3053,40 @@ fn art_bank_split(
     if cells.iter().any(|c| c.width > 32 || c.height > 32) {
         return err("particle art exceeds source-projection bank");
     }
-    // The sheets, as cell ranges: the first `split` textures, then the rest a texture at a time.
-    let base_cells: usize = families.iter().take(split).map(|f| f.2).sum();
-    let mut sheets: Vec<(usize, usize)> = Vec::new();
-    if base_cells > 0 || split >= families.len() {
-        sheets.push((0, base_cells));
-    }
-    for f in families.iter().skip(split) {
-        // A later sheet takes the next texture while it holds at most 32 cells; the first sheet takes none.
-        let open = sheets.len() > 1 || (sheets.len() == 1 && base_cells == 0 && split == 0);
-        match sheets.last_mut() {
-            Some(last) if open && last.1 - last.0 + f.2 <= 32 => last.1 += f.2,
-            _ => sheets.push((f.1, f.1 + f.2)),
+    // Quantize the same sheets as before the glob animation. Its two
+    // reference poses only contribute to the old palette. The new clip
+    // goes in its own sheet and has its own palette, avoiding drift in
+    // both its neighbours and the later sheets' 32-cell boundaries.
+    let mut samples = Vec::new();
+    let mut dedicated = Vec::new();
+    let mut sheets: Vec<Vec<usize>> = Vec::new();
+    if split > 0 { sheets.push(Vec::new()); }
+    for (i, (sid, start, count)) in families.iter().enumerate() {
+        let mut ids = (*start..*start + *count).collect::<Vec<_>>();
+        if sid == "fx:blue_glob" && *count == 15 {
+            if let Some(sample) = glob_palette {
+                let cell = &cells[*start];
+                dedicated = ids;
+                ids = vec![cells.len(), cells.len() + 1];
+                for y in [87, 0] {
+                    samples.push(sample.crop_int(0, y, 87, y + 87)
+                        .resize(cell.width, cell.height, Filter::Lanczos));
+                }
+            }
         }
+        if i >= split && (i == split || sheets.last().unwrap().len() + ids.len() > 32) {
+            sheets.push(Vec::new());
+        }
+        sheets.last_mut().unwrap().extend(ids);
     }
-    let mut sheet = Image::new(Mode::Rgba, 128, sheets.iter().map(|r| (r.1 - r.0).div_ceil(4) * 32).sum::<usize>().max(1));
+    if !dedicated.is_empty() { sheets.push(dedicated); }
+    let mut sheet = Image::new(Mode::Rgba, 128, sheets.iter().map(|r| r.len().div_ceil(4) * 32).sum::<usize>().max(1));
     let mut images: Vec<Image> = Vec::new();
     let mut top = 0;
-    for &(first, end) in &sheets {
-        let mut image = Image::new(Mode::Rgba, 128, (end - first).div_ceil(4) * 32);
-        for (n, c) in cells[first..end].iter().enumerate() {
+    for ids in &sheets {
+        let mut image = Image::new(Mode::Rgba, 128, ids.len().div_ceil(4) * 32);
+        for (n, &id) in ids.iter().enumerate() {
+            let c = cells.get(id).unwrap_or_else(|| &samples[id - cells.len()]);
             image.paste(c, ((n % 4) * 32) as i64, ((n / 4) * 32) as i64, None);
         }
         sheet.paste(&image, 0, top as i64, None);
@@ -3073,16 +3097,16 @@ fn art_bank_split(
     let mut planes: Vec<(i64, i64, Vec<u8>)> = Vec::new();
     let mut mapping: Vec<(usize, usize, i64, i64)> = vec![(0, 0, 0, 0); cells.len() * ALPHAS.len()];
     for (level, alpha) in ALPHAS.into_iter().enumerate() {
-      for (&(first, end), image) in sheets.iter().zip(&images) {
+      for (ids, image) in sheets.iter().zip(&images) {
         let qz = quantize_alpha_coverage(image, alpha)?;
         // A level only opaque cells would use stores nothing, palette included.
-        let used = (first..end).any(|n| !(opaque_cells[n] && level + 1 < ALPHAS.len()));
+        let used = ids.iter().any(|&n| n < cells.len() && !(opaque_cells[n] && level + 1 < ALPHAS.len()));
         if used && !palettes.contains(&qz.palette) {
             palettes.push(qz.palette);
         }
         let pal = palettes.iter().position(|p| *p == qz.palette).unwrap_or(0);
-        for (k, c) in cells[first..end].iter().enumerate() {
-            let n = first + k;
+        for (k, &n) in ids.iter().enumerate() {
+            let Some(c) = cells.get(n) else { continue };
             if opaque_cells[n] && level + 1 < ALPHAS.len() {
                 // Filled in from the densest level below.
                 mapping[level * cells.len() + n] = (usize::MAX, 0, c.width as i64, c.height as i64);
@@ -3715,7 +3739,7 @@ fn pack_scene_art(
     images: &mut HashMap<String, Arc<Image>>,
     ignored: &mut Vec<Json>,
 ) -> Result<SceneArt> {
-    scene_art(scene, &c.styles, &c.emitters, ignored, &mut |styles, sids, split, wide| {
+    let art = scene_art(scene, &c.styles, &c.emitters, ignored, &mut |styles, sids, split, wide| {
         let mut textures = Vec::new();
         for sid in sids {
             if !images.contains_key(sid) {
@@ -3727,8 +3751,30 @@ fn pack_scene_art(
             }
             textures.push((sid.clone(), images[sid].clone()));
         }
-        art_bank_split(styles, &textures, split, wide)
-    })
+        let sample = images.get("fx:glob_palette");
+        if !wide && styles.iter().any(|s| s.texture == "fx:blue_glob" && s.cells == 15) {
+            // Select first-pass palette membership against the same two
+            // silhouettes as before. This provisional bank must never ship.
+            let mut preview = styles.to_vec();
+            for s in preview.iter_mut().filter(|s| s.texture == "fx:blue_glob") {
+                s.cells = 2;
+            }
+            for (_, im) in textures.iter_mut().filter(|t| t.0 == "fx:blue_glob") {
+                *im = sample.ok_or("missing glob palette reference")?.clone();
+            }
+            return art_bank_split(&preview, &textures, split, false);
+        }
+        art_bank_with_palette(styles, &textures, split, wide, sample.map(AsRef::as_ref))
+    })?;
+    if let Some(bank) = &art.bank {
+        for st in art.styles.iter().filter(|s| s.texture == "fx:blue_glob") {
+            let n = bank.frames.iter().find(|t| t.0 == st.texture).map(|t| t.1.len());
+            if n != Some(st.cells as usize) {
+                return err("incomplete glob clip in the final bank");
+            }
+        }
+    }
+    Ok(art)
 }
 
 pub fn cook(root: &Path, source: &Source) -> Result<String> {
