@@ -1,6 +1,8 @@
 //! Host-only world integration tests; compile with the shared host rlibs.
 extern crate hk_format;
 extern crate hk_sim;
+mod mound_combat;
+use mound_combat::{persist, player_data, scene_sfx, shade, shaman};
 const KNIGHT_SCALE:i32=60693;
 #[path="../game/src/impact.rs"]
 mod impact;
@@ -929,8 +931,12 @@ fn mound_packs() -> (usize, Vec<(Region, Vec<u8>)>) {
 #[test]
 #[ignore = "requires the local Shaman Temple scene bank and room packs"]
 fn mound_wake_to_baldur() {
-    use nail_data::{ATTACK_PARAMS, NAIL_POLYGONS, PARAMS};
     let (scene, packs) = mound_packs();
+    mound_approach(scene, &packs);
+}
+
+fn mound_approach(scene: usize, packs: &[(Region,Vec<u8>)]) -> (Player,State,Nail,u32) {
+    use nail_data::{ATTACK_PARAMS, NAIL_POLYGONS, PARAMS};
     let mut state = State::new();
     // WAKE_AT from the regenerated Shaman marker. The bench releases control grounded.
     let mut player = Player::spawn(3014656, 550543);
@@ -1000,6 +1006,7 @@ fn mound_wake_to_baldur() {
     eprintln!("Mound {ticks} ticks, {count} swings, {broken:?} at {x:.3},{y:.3}");
     assert!(player.grounded && player.facing == -1);
     assert!((55.2..55.4).contains(&x) && (21.3..21.5).contains(&y));
+    (player,state,nail,count)
 }
 
 /// The broad sweep below can start inside solid terrain and force a downward swing

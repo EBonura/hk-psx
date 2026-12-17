@@ -254,6 +254,7 @@ fn frame() -> Option<(usize, [i32; 2], i32)> {
 /// `blocker_roller` room module (host/code_modules.py), carried by the Elder Baldurs' rooms: a Roller
 /// exists only where one spits it, and its state, tick and spawn stay resident.
 #[inline(always)]
+#[cfg(not(test))]
 pub fn draw(camera: (i32, i32)) -> u32 {
     if crate::modules::loaded(crate::modules::BLOCKER_ROLLER) {
         draw_here(camera)
@@ -262,6 +263,7 @@ pub fn draw(camera: (i32, i32)) -> u32 {
     }
 }
 #[inline(never)]
+#[cfg(not(test))]
 fn draw_here(camera: (i32, i32)) -> u32 {
     use crate::game_map::{MAP_CLUT_XY, MAP_PAGE_XY};
     use psx_gpu::{
