@@ -7,6 +7,31 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ShamanTests(unittest.TestCase):
     @unittest.skipUnless(Path(os.environ.get('HKD', ''), 'hollow_knight_Data').is_dir(), 'needs HKD')
+    def test_shaman_check_proximity(self):
+        import sys
+        sys.path.insert(0, str(ROOT / 'host'))
+        import shaman
+        from focus import fsm_variables
+        source = shaman.Source(Path(os.environ['HKD'], 'hollow_knight_Data'))
+        sc = shaman.Scene(source, shaman.Catalog(source).files[shaman.SCENE])
+        for name, centre in [(shaman.MEETING, 1569589), (shaman.TRAPPED, 2566339), (shaman.KILLED, 2573599)]:
+            owner = shaman._gid(sc, name)
+            self.assertEqual(round(sc.point(owner)[0] * 65536), centre)
+            fsm = shaman._fsm(sc, owner, 'npc_control')
+            variables = fsm_variables(fsm)
+            self.assertEqual(variables['Move To Offset'], 2)
+            self.assertFalse(variables['Hero Always Left'] or variables['Hero Always Right'])
+            states = {s['name']: s for s in fsm['states']}
+            intervals = shaman._action(states['Check Proximity'], 'FloatInRange')
+            self.assertEqual([r['trueEvent'] for r in intervals], ['MOVE RIGHT', 'MOVE LEFT'])
+            for side, turn, speed in [('Left', 'Right', -6), ('Right', 'Left', 6)]:
+                move = states['Move Hero ' + side]
+                self.assertEqual(shaman._action(move, 'SetVelocity2d')[0]['x']['value'], speed)
+                self.assertEqual(shaman._action(move, 'Wait')[0]['time']['value'], 3)
+                self.assertEqual(move['transitions'][0]['toState'], 'Turn Hero ' + turn)
+                self.assertEqual(states['Turn Hero ' + turn]['transitions'][0]['toState'], 'Convo Start')
+
+    @unittest.skipUnless(Path(os.environ.get('HKD', ''), 'hollow_knight_Data').is_dir(), 'needs HKD')
     def test_spell_fall_source(self):
         """Independent timings for both extreme contacts in the native spell test."""
         import sys

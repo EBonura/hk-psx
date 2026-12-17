@@ -622,6 +622,15 @@ mod live {
     pub fn paused(bits: u16) {
         me().paused(bits)
     }
+    /// The Trapped and Killed actors have different centres in the same
+    /// listening area. Check Proximity uses the current speaker's Self X.
+    pub fn prompt_x() -> Option<i32> {
+        Some(match me().prompt? {
+            Who::Meeting => MEETING_AT[0],
+            Who::Trapped => TRAPPED_AT[0],
+            Who::Killed => KILLED_AT[0],
+        })
+    }
     pub fn cancel() {
         me().cancel()
     }

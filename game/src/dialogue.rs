@@ -579,17 +579,25 @@ pub fn approach(scene: usize, player: &hk_sim::Player, eligible: bool, counter: 
     if !eligible || pressed & (npc_state::UP | npc_state::DOWN) == 0 || !(counter || module_prompting()) {
         return bits;
     }
+    // The Mound swaps two speakers whose listening areas overlap. Use
+    // the active speaker's exact centre for the side test, even at Self X.
+    let origin = if !counter && scene == crate::shaman::SHAMAN_SCENE {
+        crate::shaman::prompt_x()
+    } else {
+        None
+    };
     let distance = |s: &Spot| {
         ((i32::from(s.x) << 10) - player.x).abs().max(((i32::from(s.y) << 16) - player.y).abs())
     };
     let spot = APPROACHES
         .iter()
         .filter(|s| usize::from(s.scene) == scene && (s.flags & 4 != 0) == counter)
+        .filter(|s| origin.is_none_or(|x| (x + 512) >> 10 == i32::from(s.x)))
         .min_by_key(|s| distance(s));
     let Some(spot) = spot.filter(|s| distance(s) < 8 << 16) else {
         return bits;
     };
-    let x = i32::from(spot.x) << 10;
+    let x = origin.unwrap_or(i32::from(spot.x) << 10);
     let walk = if counter {
         npc_state::Approach::to_counter(player.x, player.facing, x, if spot.flags & 8 != 0 { 1 } else { -1 })
     } else {
@@ -1642,6 +1650,7 @@ const PROMPT_OUT: u32 = 14;
 /// A prompt that `CONVO` does not answer is up.
 fn module_prompting() -> bool {
     (unsafe { STATE.prompt.is_some() })
+        || crate::shaman::prompt_x().is_some()
         || crate::mapper::prompting()
         || crate::sly::prompting()
         || crate::salubra::prompting()
