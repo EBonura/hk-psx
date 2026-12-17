@@ -1317,6 +1317,7 @@ pub fn debug_reset(game: &mut Game, target: &mut Option<usize>) {
     game.state = world::State::new();
     game.reveals = reveal_masks::State::new();
     game.enemies = enemies::EnemyWorld::new();
+    game.shade.leave_scene();
     game.vitals = game.settings.cheats.new_vitals(VITAL_PARAMS);
     thorns_reset();
     womb::reset();
@@ -3397,6 +3398,7 @@ fn take_gate(
     game.state.reset_scene(r.scene);
     game.reveals.leave_scene();
     game.enemies.reset_scene(r.scene);
+    game.shade.leave_scene();
     runner_audio::reset();
     audio::reset_movement();
     game.player = Player::spawn(spawn[0], spawn[1]);

@@ -282,10 +282,14 @@ impl World {
     }
     pub fn restore(&mut self, record: Record) {
         self.record = record;
+        self.leave_scene();
+        self.publish();
+    }
+    /// Discard only the scene objects. The debt follows the Knight through a gate.
+    pub fn leave_scene(&mut self) {
         self.live = None;
         self.ball = None;
         self.ring = None;
-        self.publish();
     }
     /// The saved Shade belongs to its gate. After recovery its projectile
     /// and cast ring still draw from the same package until their last frame.
@@ -314,29 +318,28 @@ impl World {
     /// Hero Death Anim's Remove Geo and Set Shade, in that order. A second
     /// death overwrites the pool, so the earlier Shade's Geo is forfeit.
     pub fn record_death(&mut self, scene: usize, position: [i32; 2], hp: u16, wallet: u32) {
-        self.record = Record {
+        self.restore(Record {
             present: true,
             scene: scene as u32,
             position,
             hp,
             geo_pool: wallet,
-        };
-        self.live = None;
-        self.publish();
+        });
     }
     /// The main loop selects both a new scene and each spatial view within it.
     pub fn select_view(
         &mut self,
         scene: usize,
-        spatial: bool,
+        same_scene: bool,
         hero_x: i32,
         spells: impl FnOnce() -> Spells,
         lake_at: impl FnOnce([i32; 2]) -> bool,
     ) {
-        // SceneManager.Start does not run again when the Knight crosses a
-        // view seam. This includes projectiles and the corpse after recovery.
+        // SceneManager.Start does not run again on a view seam or a hazard
+        // respawn. This includes projectiles and the corpse after recovery.
+        // A true gate or death discards them even on a same-scene return.
         // Keep the initial loan check for a Shade that has yet to spawn.
-        if !spatial || !self.active_here() {
+        if !same_scene || !self.active_here() {
             self.enter_scene(scene, spells(), lake_at);
             if let Some(live) = &mut self.live {
                 if matches!(live.alert, Alert::Circle) {
@@ -1042,6 +1045,26 @@ mod tests {
         assert_eq!(w.position(), Some(player));
         assert_eq!(w.live.as_ref().unwrap().hp, 15);
         assert_eq!(w.record().geo_pool, 23);
+    }
+
+    #[test]
+    fn a_hazard_preserves_the_shot_but_a_new_death_cannot_inherit_it() {
+        let mut w = World::new();
+        w.record_death(3, [0, 0], 10, 72);
+        w.select_view(3, false, ONE, Spells::default, |_| false);
+        w.ball = Some(ShadowBall::new([0, 0], 1));
+        w.ring = Some(Ring { position: [0, 0], facing: 1, age: 4 });
+        // A hazard reload repositions the Knight within the running scene.
+        w.select_view(3, true, -ONE, || panic!("hazard reloaded spells"), |_| unreachable!());
+        assert!(w.ball.is_some());
+        assert_eq!(w.ring.unwrap().age, 4);
+        // Actual death can return to a bench in this very scene.
+        w.record_death(3, [2 * ONE, 0], 15, 31);
+        assert!(!w.active_here(), "a stale shot would block the replacement Shade");
+        w.select_view(3, true, ONE, Spells::default, |_| false);
+        assert_eq!(w.position(), Some([2 * ONE, 0]));
+        assert_eq!(w.live.as_ref().unwrap().hp, 15);
+        assert_eq!(w.record().geo_pool, 31);
     }
 
     #[test]
