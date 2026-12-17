@@ -384,7 +384,7 @@ impl Sim {
 
         let circle = held(B_CIRCLE);
         if circle { self.cast_held = self.cast_held.saturating_add(1); } else { self.cast_held = 0; }
-        let focus_events = self.focus.step(
+        let focus_events = self.focus.step_after_tap(
             FOCUS_PARAMS, VITAL_PARAMS,
             hk_sim::FocusInput {
                 held: circle && self.cast_held > FIREBALL_PARAMS.tap_ticks,

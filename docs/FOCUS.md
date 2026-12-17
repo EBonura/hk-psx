@@ -1,11 +1,18 @@
 # Focus and resident effects
 
 The no-charm healing subset is derived from the Windows HeroController and
-Spell Control FSM. Hold Circle while grounded with at least33 SOUL to focus.
-The entry sequence waits0.25 seconds for a held input, then0.25 seconds for
-Focus Start. The drain consumes one SOUL every0.027 seconds; completing33
-charges restores one mask. The guest retains the fractional drain phase at60Hz
-rather than rounding every charge to two simulation ticks.
+Spell Control FSM. Hold Circle while grounded with at least 33 SOUL to focus.
+Button Down waits 0.25 seconds for a release. A release within that interval
+can cast. If the button stays down, Can Focus? and Start Slug Anim lead
+directly to Focus Start, whose animation lasts another 0.25 seconds.
+
+The guest and boss simulator call `Focus::step_after_tap` once the spell
+selector owns the initial delay. Standalone tests with raw button input
+use `Focus::step`, which counts the delay itself. At 60 Hz with the first
+held sample numbered 1, the shared path locks on tick 16. It drains the
+first SOUL on tick 33 and restores one mask on tick 85 after 33 charges.
+The next mask arrives on tick 151 if still held with enough SOUL and health
+missing. The drain tracks the fractional 0.027 seconds per charge.
 
 Releasing the button or leaving the floor during the initial0.2-second drain
 grace period restores the SOUL present at that cycle's start. Later cancellation

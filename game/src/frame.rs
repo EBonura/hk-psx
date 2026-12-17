@@ -1867,7 +1867,7 @@ pub fn simulate(
             ability_sound(audio::FIREBALL);
             ability_fx::cast(&game.player);
         }
-        let focus_events = game.focus.step(
+        let focus_events = game.focus.step_after_tap(
             hero.focus,
             hero.vitals,
             hk_sim::FocusInput {

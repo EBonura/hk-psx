@@ -154,6 +154,16 @@ impl Focus {
         self.animation_age = 0;
         self.drain_phase = 0;
     }
+    /// The cast button has already spent Button Down Time in the spell
+    /// selector. Only the first post-tap tick enters Can Focus?.
+    #[inline]
+    pub fn step_after_tap(
+        &mut self, p: FocusParams, vp: VitalParams, input: FocusInput, v: &mut Vitals,
+    ) -> FocusEvents {
+        // step counts the current tick on entry. Keep the independent
+        // Focus Start animation and all drain/grace timers unchanged.
+        self.step(FocusParams { hold_ticks: 1, ..p }, vp, input, v)
+    }
     /// One simulation tick. Caller supplies CanFocus's ground/control/nail
     /// recovery gate, suppresses normal movement/jump/nail while locked, and
     /// calls interrupt after any accepted damage or scene/reset event.
@@ -313,6 +323,84 @@ mod tests {
         v.health = health;
         v.soul = soul;
         (Focus::new(), v)
+    }
+
+    const SPELL: crate::FireballParams = crate::FireballParams {
+        tap_ticks: 15, cost: 33, speed: 40 * crate::ONE, life_ticks: 27, damage: 15,
+        magnitude: 3 * crate::ONE / 2, bounds: [-50538, -70792, 120586, 68444],
+    };
+
+    fn circle(f: &mut Focus, cast: &mut crate::Cast, v: &mut Vitals, held: bool) -> FocusEvents {
+        let mut player = crate::Player::spawn(0, 0);
+        player.grounded = true;
+        cast.tick(SPELL, 8, 8, held, &mut v.soul, &player, false);
+        let input = FocusInput {
+            held: held && cast.held_past_tap(SPELL) && !cast.locks_control(),
+            ..HELD
+        };
+        f.step_after_tap(P, V, input, v)
+    }
+
+    #[test]
+    fn shared_cast_button_waits_only_once_before_focus() {
+        for has_fireball in [false, true] {
+            let (mut f, mut v) = setup(3, 66);
+            let mut cast = crate::Cast::new();
+            cast.has_fireball = has_fireball;
+            for t in 1..=151 {
+                let e = circle(&mut f, &mut cast, &mut v, true);
+                assert_eq!(cast.phase, crate::CastPhase::Off);
+                assert_eq!(e.started, t == 16, "tick {t}");
+                assert_eq!(e.completed, t == 85 || t == 151, "tick {t}");
+                if t < 33 {
+                    assert_eq!(v.soul, 66);
+                }
+                if t == 33 {
+                    assert_eq!(v.soul, 65);
+                }
+            }
+            assert_eq!((v.health, v.soul), (5, 0));
+        }
+    }
+
+    #[test]
+    fn shared_cast_focus_refunds_an_early_release_but_not_an_interrupt() {
+        for interrupt in [false, true] {
+            let (mut f, mut v) = setup(2, 66);
+            let mut cast = crate::Cast::new();
+            cast.has_fireball = true;
+            for _ in 0..39 {
+                circle(&mut f, &mut cast, &mut v, true);
+            }
+            assert_eq!(v.soul, 62);
+            if interrupt {
+                f.interrupt();
+            }
+            for _ in 0..150 {
+                let e = circle(&mut f, &mut cast, &mut v, interrupt);
+                assert!(!e.started && !e.completed);
+                assert_eq!(cast.phase, crate::CastPhase::Off);
+            }
+            assert_eq!(v.soul, if interrupt { 62 } else { 66 });
+            assert_eq!(v.health, 2);
+        }
+    }
+
+    #[test]
+    fn last_tap_and_first_focus_tick_cannot_both_cast_and_heal() {
+        for held in [15, 16] {
+            let (mut f, mut v) = setup(3, 33);
+            let mut cast = crate::Cast::new();
+            cast.has_fireball = true;
+            for _ in 0..held {
+                circle(&mut f, &mut cast, &mut v, true);
+            }
+            assert_eq!(f.focusing(), held == 16);
+            circle(&mut f, &mut cast, &mut v, false);
+            assert_eq!(cast.phase == crate::CastPhase::Antic, held == 15);
+            assert_eq!(v.soul, if held == 15 { 0 } else { 33 });
+            assert_eq!(v.health, 3);
+        }
     }
     #[test]
     fn shell_window_starts_after_hold_and_closes_before_control_returns() {
