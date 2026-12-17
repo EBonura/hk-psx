@@ -810,8 +810,17 @@ mod scene_sfx {
     std::thread_local! {
         pub static RUSTLES: std::cell::RefCell<Vec<([i32; 2], u32, u32)>> =
             const { std::cell::RefCell::new(Vec::new()) };
+        pub static SHIELDS: std::cell::RefCell<Vec<(Sfx, u32, u32)>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+        pub static SWORDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    pub fn warrior_sword(_: [i32; 2]) {
+        SWORDS.with(|count| count.set(count.get() + 1));
     }
     pub fn play_at_pitch(event: Sfx, at: [i32; 2], low: u32, high: u32) {
+        if matches!(event, ZOMBIE_SHIELD_RAISE | ZOMBIE_SHIELD_MOVE) {
+            SHIELDS.with(|log| log.borrow_mut().push((event, low, high)));
+        }
         if event == MOSS_KNIGHT_RUSTLE {
             RUSTLES.with(|log| log.borrow_mut().push((at, low, high)));
         }

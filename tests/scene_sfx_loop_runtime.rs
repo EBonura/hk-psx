@@ -1,4 +1,4 @@
-//! The scene banks' one loop slot (game/src/scene_sfx.rs) over the actual audio module, with only the SPU replaced.
+//! The scene banks' loop slot and one-shots over the actual audio module, with the SPU replaced.
 //! Every looping source (Myla's hum, a Husk Guard's run, Hornet's run) offers itself each frame and `frame_loops` keys
 //! the loudest; a source may stop only its own loop: a stop for another event leaves the slot and its voice alone, and
 //! a frame with no offer ends the loop. Built on the cooked data/scene_sfx.rs (its BANKS and event numbers); the rows
@@ -34,6 +34,11 @@ enum Event {
     Off(u8),
 }
 thread_local! { static TRACE: RefCell<Vec<Event>> = RefCell::new(Vec::new()); }
+// The production audio modules have one SPU and one process-wide bank.
+static AUDIO: std::sync::Mutex<()> = std::sync::Mutex::new(());
+thread_local! {
+    static CONFIG: RefCell<Vec<(u8, u32, u32, u16)>> = const { RefCell::new(Vec::new()) };
+}
 fn take() -> Vec<Event> {
     TRACE.with(|t| std::mem::take(&mut *t.borrow_mut()))
 }
@@ -41,9 +46,17 @@ impl Voice {
     pub fn new(index: u8) -> Self {
         Self(index)
     }
-    pub fn configure_sample(self, _: SpuAddr, _: u32, _: Volume, _: Adsr) {}
+    pub fn configure_sample(self, addr: SpuAddr, rate: u32, _: Volume, _: Adsr) {
+        CONFIG.with(|log| log.borrow_mut().push((self.0, addr.0, rate, 0)));
+    }
     pub fn set_volume(self, _: Volume, _: Volume) {}
-    pub fn set_pitch(self, _: Pitch) {}
+    pub fn set_pitch(self, pitch: Pitch) {
+        CONFIG.with(|log| {
+            if let Some(row) = log.borrow_mut().iter_mut().rev().find(|row| row.0 == self.0) {
+                row.3 = pitch.0;
+            }
+        });
+    }
     pub fn release(mask: u32) {
         TRACE.with(|t| t.borrow_mut().push(Event::Off(mask.trailing_zeros() as u8)));
     }
@@ -119,6 +132,7 @@ const MYLA_FAR: Option<[i32; 2]> = Some([1000 << 16, 1000 << 16]);
 
 #[test]
 fn a_source_stops_only_its_own_loop() {
+    let _guard = AUDIO.lock().unwrap();
     let (scene, bytes) = chunk_with_loops();
     upload(scene, &bytes);
     for &event in &LOOPS {
@@ -151,4 +165,41 @@ fn a_source_stops_only_its_own_loop() {
         frame_loops((0, 0), MYLA_FAR);
         assert_eq!(take(), [Event::Off(voice)], "a frame with no offer ends loop {event}");
     }
+}
+
+#[test]
+fn warrior_swords_play_all_five_variants_on_pool_voices_with_pitch_variation() {
+    let _guard = AUDIO.lock().unwrap();
+    audio::init();
+    audio::upload(&vec![0; audio::BANK_BYTES]);
+    let (scene, mut bytes) = chunk_with_loops();
+    // Stand-in scene samples for 1 and 5. The other three are already
+    // resident in the shared bank and must not key the player's nail voice.
+    for (i, event) in [SWORD_1, SWORD_5].into_iter().enumerate() {
+        bytes[i * 12] = event as u8;
+        bytes[i * 12 + 1] = ((event >> 8) << 1) as u8;
+    }
+    upload(scene, &bytes);
+    CONFIG.with(|log| log.borrow_mut().clear());
+    warrior_sword([100 * 65536, 0]);
+    CONFIG.with(|log| assert!(log.borrow().is_empty()));
+    for _ in 0..128 {
+        warrior_sword([0, 0]);
+    }
+    let rows = CONFIG.with(|log| log.take());
+    assert_eq!(rows.len(), 128);
+    for address in [0x1000, audio::EXTRA_SAMPLES[audio::NAIL_DOWN].0, audio::SAMPLES[3].0,
+        audio::EXTRA_SAMPLES[audio::NAIL_ALT].0, 0x1000 + CLIP as u32] {
+        let mut pitches = std::collections::BTreeSet::new();
+        for &(voice, addr, rate, pitch) in &rows {
+            assert!(audio::POOL_VOICES.contains(&voice));
+            if address == addr {
+                let base = if rate == 11025 { 4096 } else { 2048 };
+                assert!((base * 3686 / 4096..=base * 4506 / 4096).contains(&u32::from(pitch)));
+                pitches.insert(pitch);
+            }
+        }
+        assert!(pitches.len() > 1, "address {address}, pitches {pitches:?}");
+    }
+    invalidate();
 }

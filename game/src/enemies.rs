@@ -4683,11 +4683,8 @@ impl Actor {
             .controller
             .tick(senses, |e| ZombieShieldRuntime::counter(&mut shield.rng, e));
         for action in actions.iter() {
-            // Velocity and facing are read back off the controller. The
-            // Walker's loop is the only sound this FSM asks for, and the
-            // Shield's AudioSource is the Runner's: `zombie_five_footstep`,
-            // Loop on, pitch 0.9974 and the same rolloff (level54), so it
-            // plays through the resident Runner bank's loop voices.
+            // The Walker shares the Runner's zombie_five_footstep loop.
+            // The shield and lunge actions have their own one-shots.
             use hk_sim::zombie_shield::Action;
             match action {
                 Action::Play(a) => {
@@ -4695,13 +4692,17 @@ impl Actor {
                     shield.animation_tick = 0;
                     use crate::scene_sfx as sfx;
                     let at = [self.x, self.y];
-                    // `Shield *` raise or move it, and every lunge swings a sword, each at 0.9 to 1.1.
+                    // Shield and lunge sounds each draw a pitch from 0.9 to 1.1.
                     if a.clip == Clip::ShieldFront || a.clip == Clip::ShieldTop {
-                        let raised = was == Clip::ShieldFront || was == Clip::ShieldTop;
-                        sfx::play_at_pitch(if raised { sfx::ZOMBIE_SHIELD_MOVE } else { sfx::ZOMBIE_SHIELD_RAISE }, at, 3686, 4506);
+                        // Shield Start and its chosen aim state each have a
+                        // zero-delay one-shot. Only aim repeats on a turn.
+                        if !matches!(was, Clip::ShieldFront | Clip::ShieldTop) {
+                            sfx::play_at_pitch(sfx::ZOMBIE_SHIELD_RAISE, at, 3686, 4506);
+                        }
+                        sfx::play_at_pitch(sfx::ZOMBIE_SHIELD_MOVE, at, 3686, 4506);
                     }
                     if a.clip == Clip::A1Lunge || a.clip == Clip::A3Lunge1 || a.clip == Clip::A3Lunge2 || a.clip == Clip::A3Lunge3 {
-                        sfx::play_any_at(&[sfx::SWORD_1, sfx::SWORD_5], at);
+                        sfx::warrior_sword(at);
                         crate::hit_fx::throw(&grains::SHIELD_KICK, [self.x, self.y], -shield.controller.facing(), 0);
                     }
                 }
@@ -12777,6 +12778,8 @@ mod warrior_contacts {
         w.sync_region(&r);
         let mut parries = [0; 3];
         let mut live = [0; 3];
+        let mut lunges = 0;
+        crate::scene_sfx::SWORDS.with(|count| count.set(0));
         for tick in 0..260 {
             let a = w.actors.iter().flatten().next().unwrap();
             let fighting = matches!(a.zombie_shield().unwrap().controller.phase(), Phase::Attack { .. });
@@ -12794,7 +12797,14 @@ mod warrior_contacts {
             let events = w.tick(&r, &room, &mut crate::world::State, &mut p, &mut v,
                 &attacks, &mut NailResponse::new(), settings, [0, 0, -2496922], |_| {}, |_, _, _, _| None);
             let a = w.actors.iter().flatten().next().unwrap();
-            let shield = a.zombie_shield().unwrap().controller;
+            let state = a.zombie_shield().unwrap();
+            let shield = state.controller;
+            let lunge = state.animation_tick == 0 && matches!(
+                shield.clip(), Clip::A1Lunge | Clip::A3Lunge1 | Clip::A3Lunge2 | Clip::A3Lunge3
+            );
+            let swings = crate::scene_sfx::SWORDS.with(|count| count.take());
+            assert_eq!(swings, usize::from(lunge));
+            lunges += swings;
             if tick == 0 {
                 assert_eq!(events.blocked, u16::from(chain));
             }
@@ -12811,8 +12821,34 @@ mod warrior_contacts {
             live[slot] += 1;
             parries[slot] += u8::from(p.quake_invuln == 15);
         }
+        assert_eq!(lunges, if chain { 3 } else { 1 });
         assert_eq!(live, if chain { [5, 5, 5] } else { [5, 0, 0] });
         parries
+    }
+
+    #[test]
+    fn a_warrior_raises_then_aims_and_only_moves_when_retargeting() {
+        use crate::scene_sfx::{SHIELDS, ZOMBIE_SHIELD_MOVE as AIM, ZOMBIE_SHIELD_RAISE as RAISE};
+        let r = crate::world::Region { scene: 20, actors: &ACTORS, ..crate::region() };
+        let bytes = room();
+        let room = hk_format::Room::parse(&bytes).unwrap();
+        let mut w = EnemyWorld::new();
+        let mut v = Vitals::new(crate::VITAL_PARAMS);
+        let mut p = Player::spawn(-3 * ONE, ONE);
+        let mut tick = |x: i32, y: i32| {
+            p.x = x * ONE;
+            p.y = y * ONE;
+            SHIELDS.with(|log| log.borrow_mut().clear());
+            w.tick(&r, &room, &mut crate::world::State, &mut p, &mut v, &HeroAttacks::new(),
+                &mut NailResponse::new(), crate::cheats::Settings::new(), [0, 0, -2496922], |_| {}, |_, _, _, _| None);
+            SHIELDS.with(|log| log.take())
+        };
+        assert_eq!(tick(-3, 1), [(RAISE, 3686, 4506), (AIM, 3686, 4506)]);
+        assert!(tick(-3, 1).is_empty());
+        for (x, y) in [(-3, 4), (3, 4), (3, 1)] {
+            assert_eq!(tick(x, y), [(AIM, 3686, 4506)]);
+            assert!(tick(x, y).is_empty());
+        }
     }
 
     #[test]

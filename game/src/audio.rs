@@ -405,7 +405,7 @@ fn play_on(voice: u8, (address, rate, gain): (u32, u32, i16)) {
 }
 
 /// The pitch register that plays `rate` samples a second (4096 is 44,100).
-const fn pitch_of(rate: u32) -> u16 {
+pub(crate) const fn pitch_of(rate: u32) -> u16 {
     let pitch = (rate * 4096 + 22_050) / 44_100;
     if pitch > 0x3fff {
         0x3fff
@@ -517,6 +517,16 @@ pub fn land() {
 pub fn nail() {
     nail_kind(0);
 }
+/// Shared nail samples and their lengths in the contiguous resident bank.
+/// The Husk Warrior uses the same samples on separate pool voices.
+pub(crate) fn nail_sample(kind: u16) -> ((u32, u32, i16), u32) {
+    let (sample, next) = match kind {
+        1 => (EXTRA_SAMPLES[NAIL_ALT], EXTRA_SAMPLES[NAIL_ALT + 1].0),
+        3 => (EXTRA_SAMPLES[NAIL_DOWN], EXTRA_SAMPLES[NAIL_DOWN + 1].0),
+        _ => (SAMPLES[3], SAMPLES[4].0),
+    };
+    (sample, next - sample.0)
+}
 /// One nail swing in `hk_sim::Nail::kind` order (normal, alternate, up, down).
 /// The Knight's attack objects carry their own clips: Slash, UpSlash and
 /// WallSlash `sword_3`, AltSlash `sword_4`, DownSlash `sword_2`.
@@ -524,11 +534,7 @@ pub fn nail_kind(kind: u16) {
     if !ready() {
         return;
     }
-    let sample = match kind {
-        1 => EXTRA_SAMPLES[NAIL_ALT],
-        3 => EXTRA_SAMPLES[NAIL_DOWN],
-        _ => SAMPLES[3],
-    };
+    let (sample, _) = nail_sample(kind);
     play_on(VOICES[3], sample);
     unsafe {
         HK_SFX_EVENT_COUNTS[3] = HK_SFX_EVENT_COUNTS[3].saturating_add(1);

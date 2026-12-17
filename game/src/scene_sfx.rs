@@ -525,6 +525,24 @@ const SPLAT: [Sfx; 3] = [SPLAT_1, SPLAT_2, SPLAT_3];
 const WATER_DRIP: [Sfx; 4] = [WATER_DRIP_1, WATER_DRIP_2, WATER_DRIP_3, WATER_DRIP_4];
 /// The tables' own generator: audio never moves gameplay's random state.
 static mut TABLE_RANDOM: u32 = 0x5446_424c;
+fn table_draw(span: u32) -> u32 {
+    unsafe {
+        TABLE_RANDOM = NrLcg::step(TABLE_RANDOM);
+        psx_math::WideU::mul(TABLE_RANDOM, span).high()
+    }
+}
+fn source_level(at: [i32; 2], rolloff: hk_sim::fixed::Rolloff) -> i32 {
+    let (dx, dy) = unsafe { (at[0] - crate::camera::HK_CAMERA_X, at[1] - crate::camera::HK_CAMERA_Y) };
+    hk_sim::fixed::rolloff_at(dx, dy, rolloff)
+}
+fn play_pool_clip(weight: Weight, clip: (u32, u32, i16, u16, u32), level: i32, scale: u32) {
+    let (address, rate, gain, pitch, bytes) = clip;
+    let gain = (i32::from(gain) * level / 4096) as i16;
+    let pitch = (pitch as u32 * scale / 4096).min(0x3fff) as u16;
+    if let Some(claim) = audio::pool_play(weight, (address, rate, gain), Some(pitch), bytes) {
+        remember(claim);
+    }
+}
 /// One clip of `table` the resident bank holds, at random, at its gain scaled by what `rolloff`
 /// leaves of a source at `at` (Q16 world) from the camera. Silent beyond the rolloff, and when the
 /// bank holds none of them (the scene had no room: refused at cook time). The clip's pitch is
@@ -534,8 +552,7 @@ fn play_one_of(table: &[Sfx], at: [i32; 2], rolloff: hk_sim::fixed::Rolloff, sca
     if current == NONE {
         return;
     }
-    let (dx, dy) = unsafe { (at[0] - crate::camera::HK_CAMERA_X, at[1] - crate::camera::HK_CAMERA_Y) };
-    let level = hk_sim::fixed::rolloff_at(dx, dy, rolloff);
+    let level = source_level(at, rolloff);
     if level == 0 {
         return;
     }
@@ -547,19 +564,12 @@ fn play_one_of(table: &[Sfx], at: [i32; 2], rolloff: hk_sim::fixed::Rolloff, sca
         }
         return;
     }
-    let pick = unsafe {
-        TABLE_RANDOM = NrLcg::step(TABLE_RANDOM);
-        psx_math::WideU::mul(TABLE_RANDOM, count).high() as usize
-    };
+    let pick = table_draw(count) as usize;
     let Some(&event) = table.iter().filter(held).nth(pick) else {
         return;
     };
-    if let Some((address, rate, gain, pitch, bytes)) = lookup(event) {
-        let gain = (i32::from(gain) * level / 4096) as i16;
-        let pitch = (pitch as u32 * scale / 4096).min(0x3fff) as u16;
-        if let Some(claim) = audio::pool_play(weight(event), (address, rate, gain), Some(pitch), bytes) {
-            remember(claim);
-        }
+    if let Some(clip) = lookup(event) {
+        play_pool_clip(weight(event), clip, level, scale);
     }
 }
 /// The False Knight's `Hit` and `Hit 2` (the Head's cry) and `Voice?` and `Voice? 2` (an attack cry): each an
@@ -879,6 +889,31 @@ pub fn frame_loops(camera: (i32, i32), myla: Option<[i32; 2]>) {
 #[inline(never)]
 pub fn play_any_at(table: &[Sfx], at: [i32; 2]) {
     play_one_of(table, at, hk_sim::fixed::ACTOR_ROLLOFF, 4096);
+}
+/// ZombieShieldControl's four lunges use AudioPlayRandom with five equal
+/// weights. Swords 2, 3 and 4 already live in the Knight's resident bank.
+#[inline(never)]
+pub fn warrior_sword(at: [i32; 2]) {
+    if !audio::ready() || unsafe { CURRENT } == NONE {
+        return;
+    }
+    let level = source_level(at, hk_sim::fixed::ACTOR_ROLLOFF);
+    if level == 0 {
+        return;
+    }
+    let clip = match table_draw(5) {
+        0 => lookup(SWORD_1),
+        4 => lookup(SWORD_5),
+        index => {
+            let kind = match index { 1 => 3, 2 => 0, _ => 1 };
+            let ((address, rate, gain), bytes) = audio::nail_sample(kind);
+            Some((address, rate, gain, audio::pitch_of(rate), bytes))
+        }
+    };
+    if let Some(clip) = clip {
+        let scale = 3686 + table_draw(4506 - 3686 + 1);
+        play_pool_clip(weight(SWORD_1), clip, level, scale);
+    }
 }
 /// One clip from a source at `at`.
 pub fn play_at(event: Sfx, at: [i32; 2]) {
