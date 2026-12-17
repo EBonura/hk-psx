@@ -1816,7 +1816,8 @@ pub fn simulate(
         let cast_button =
             pad.is_held(input::bind::CAST) && !read_consumes && game.vitals.can_control();
         let cast_blocked =
-            !game.vitals.can_control() || game.door.pending() || read_consumes || thorns_holding();
+            !game.vitals.can_control() || game.door.pending() || read_consumes
+                || dialogue::prevents_cast() || thorns_holding();
         game.cast.has_fireball =
             game.settings.cheats.spell || persist::level(persist::FIREBALL_LEVEL) > 0;
         // Dive and Wraiths: a level above 1 plays as level 1 (host/spells.py).

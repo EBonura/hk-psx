@@ -339,6 +339,9 @@ pub fn restore_met(bits: u32) {
 }
 /// A panel owns the Knight: a tablet, a conversation, Cornifer's, or the quick
 /// map, which the source runs with control relinquished and pause disabled.
+pub fn prevents_cast() -> bool {
+    unsafe { CONVO.prevents_cast() }
+}
 // Out of line: called from a dozen sites a tick, inlined it was 2.9 KB of resident code (fit, 12-05).
 #[inline(never)]
 pub fn open() -> bool {

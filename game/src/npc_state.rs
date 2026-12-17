@@ -240,6 +240,7 @@ pub struct Convo {
     latches: u32,
     /// Each speaker owns a separate Conversation Control FSM.
     listen_pause: [u8; MAX_SLOTS],
+    cast_pause: u8,
     scene: usize,
     /// The conversation chosen when the panel opened. The source runs
     /// `Convo Choice` once, on CONVO START, and not again while the box is up,
@@ -263,6 +264,7 @@ impl Convo {
             latches: 0,
             scene: usize::MAX,
             listen_pause: [0; MAX_SLOTS],
+            cast_pause: 0,
             entry: 0,
             prompt: None,
             page: 0,
@@ -276,6 +278,9 @@ impl Convo {
     }
     pub fn consumes_actions(&self) -> bool {
         self.open() || self.release
+    }
+    pub fn prevents_cast(&self) -> bool {
+        self.cast_pause != 0
     }
     pub fn talk_age(&self) -> Option<u32> {
         self.talk_ticks.checked_sub(1)
@@ -338,6 +343,7 @@ impl Convo {
         position: impl FnOnce(usize) -> (i32, i32, i8),
     ) -> Event {
         let mut event = Event::default();
+        self.cast_pause = self.cast_pause.saturating_sub(1);
         if scene != self.scene {
             self.scene = scene;
             self.latches = 0;
@@ -367,6 +373,9 @@ impl Convo {
                 // Regain Control -> Pause (0.5 s). Count before input above,
                 // blocking the next 30 updates while the Knight can move.
                 self.listen_pause[lines[id].slot as usize] = 31;
+                // HeroController.PreventCastByDialogueEnd starts a separate
+                // 0.3 second CanCast lock on Regain Control, including now.
+                self.cast_pause = 18;
                 self.cancel();
                 event.closed = true;
                 event.shop = conversation.shop;
@@ -589,6 +598,26 @@ mod tests {
                     assert!(step(&mut convo, button).opened);
                 }
                 assert_eq!(convo.entry, 1);
+            }
+        }
+    }
+
+    #[test]
+    fn dialogue_end_only_locks_casting_until_three_tenths() {
+        for button in [CIRCLE, CROSS] {
+            let (mut convo, mut cursors, mut pd) = (Convo::new(), Cursors::new(), Plain::default());
+            let mut step = |c: &mut Convo, bits| c.step(&LINES, &mut cursors, &mut pd, 1, Some(1001), true, bits);
+            assert!(step(&mut convo, UP).opened);
+            assert!(step(&mut convo, CROSS).advanced);
+            assert!(!convo.prevents_cast());
+            step(&mut convo, 0);
+            assert!(step(&mut convo, button).closed);
+            assert!(convo.prevents_cast());
+            for tick in 1..=18 {
+                step(&mut convo, 0);
+                assert!(!convo.consumes_actions());
+                assert_eq!(convo.prevents_cast(), tick < 18);
+                assert!(convo.prompt.is_none());
             }
         }
     }
