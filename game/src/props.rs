@@ -239,7 +239,7 @@ pub struct Tick {
     /// Stalactites that started to fall (`startFallSound`).
     pub fell: u8,
     /// A stalactite that embedded: its slot in the scene, its STALACTITES
-    /// index and the point it hit.
+    /// index and the spawn point for its landing effects.
     pub landed: Option<(u8, u16, [i32; 2])>,
     /// A grub sound (GRUB_CRY, GRUB_ALERT, GRUB_SAD or GRUB_LEAVE) and where the grub stands: its
     /// own AudioSource, the actor rolloff.
@@ -336,6 +336,29 @@ fn segment_hits_terrain(
         !hk_sim::empty_edge(&e) && crosses(a, b, e)
     })
 }
+
+/// StalactiteControl.OnTriggerEnter2D positions the child first. Only the
+/// landing effects use this 10-unit world-down cast from the body, even
+/// when the nail turned the spike. A missed cast keeps the body position.
+fn landing_effect([x, y]: [i32; 2], count: usize, edge: &impl Fn(usize) -> [i32; 4]) -> [i32; 2] {
+    let mut nearest = y - 10 * ONE - 1;
+    for i in 0..count {
+        let [x0, y0, x1, y1] = edge(i);
+        if x0 == x1 || x < x0.min(x1) || x > x0.max(x1) {
+            continue;
+        }
+        let hit = if y0 == y1 {
+            y0
+        } else {
+            y0 + psx_math::int32::mul_div_i32(x - x0, y1 - y0, x1 - x0)
+        };
+        if hit <= y && hit > nearest {
+            nearest = hit;
+        }
+    }
+    [x, if nearest >= y - 10 * ONE { nearest } else { y }]
+}
+
 use psx_fx::NrLcg;
 // The guest links the enemies' own segment test once; the host tests,
 // which compile this module alone, keep this copy of it.
@@ -758,7 +781,7 @@ impl World {
                     s.y += s.vy / 60;
                     if segment_hits_terrain(tip(before.0, before.1), tip(s.x, s.y), count, &edge) {
                         s.phase = Fall::Embedded;
-                        out.landed = Some((slot as u8, s.index, tip(s.x, s.y)));
+                        out.landed = Some((slot as u8, s.index, landing_effect([s.x, s.y], count, &edge)));
                     } else if s.y < spec.position[1] - 256 * hk_sim::ONE
                         || (s.x - spec.position[0]).abs() > 256 * hk_sim::ONE
                     {
@@ -1264,6 +1287,22 @@ mod tests {
         assert!(left == GOAM_CLEAR || left <= u32::from(GOAM_DOWN_TICKS));
     }
     #[test]
+    fn landing_dust_uses_nearest_downward_terrain_and_falls_back_to_the_body() {
+        let at = [ONE, 12 * ONE];
+        let cast = |edges: &[[i32; 4]]| landing_effect(at, edges.len(), &|i| edges[i]);
+        let low = [0, 2 * ONE, 2 * ONE, 2 * ONE];
+        let slope = [0, 7 * ONE, 2 * ONE, 9 * ONE];
+        let reverse = [2 * ONE, 9 * ONE, 0, 7 * ONE];
+        let above = [0, 13 * ONE, 2 * ONE, 13 * ONE];
+        assert_eq!(cast(&[low, slope, above]), [ONE, 8 * ONE]);
+        assert_eq!(cast(&[above, reverse, low]), [ONE, 8 * ONE]);
+        assert_eq!(cast(&[low]), [ONE, 2 * ONE]);
+        let beyond = [0, 2 * ONE - 1, 2 * ONE, 2 * ONE - 1];
+        let wall = [ONE / 2, 10 * ONE, ONE / 2, 13 * ONE];
+        assert_eq!(cast(&[above, beyond, wall, [0; 4]]), at);
+    }
+
+    #[test]
     fn a_blocked_stalactite_rechecks_sight_only_on_a_fresh_entry() {
         let Some(&spec) = STALACTITES.first() else { return };
         let mut w = World::new();
@@ -1459,11 +1498,15 @@ mod tests {
             assert_eq!(w.fall(0), Fall::Embedded);
             let s = w.stalactites[0].unwrap();
             let (_, _, point) = landing.expect("terrain contact");
+            // The collider turns with the strike. The source's separate
+            // landEffectPrefabs ray still casts straight down from the body.
             let tip = if sign == 0 { spec.hurt[1] } else {
                 (spec.hurt[1] as f64 * std::f64::consts::FRAC_1_SQRT_2).round() as i32
             };
-            assert!((point[0] - s.x + sign * tip).abs() <= 1);
-            assert!((point[1] - s.y - tip).abs() <= 1);
+            let [tx, ty] = s.axis_offset(spec.hurt[1]);
+            assert!((tx + sign * tip).abs() <= 1 && (ty - tip).abs() <= 1);
+            assert!(s.y + ty <= floor && s.y + ty - s.vy / 60 >= floor);
+            assert_eq!(point, [s.x, floor]);
             // Straight lines at hitVelocity, 45 degrees below the horizontal
             // for a side slash: as far across as down.
             let (dx, dy) = (s.x - spec.position[0], spec.position[1] - s.y);
