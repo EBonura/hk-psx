@@ -5,7 +5,7 @@ wait until HK_WALK_READY == 1 timeout 300
 check under-eyes x between 47.1 48.1
 press up rest 20
 check meet HK_HUNTER_TALKS == 1 ; HK_HUNTER_CONVO == 1
-loop meet-pages until HK_HUNTER_CONVO == 0 max 12 timeout 1200
+loop meet-pages until HK_HUNTER_CONVO == 0 max 30 timeout 1200
 press cross rest 30
 end
 check spat HK_HUNTER_CONVO == 0 ; HK_HUNTER_TALKS == 1 ; HK_PICKUPS_TAKEN == 0
@@ -28,7 +28,7 @@ wait until HK_WALK_READY == 1 timeout 600
 wait 30                                        # Collect Normal 3, five frames at 12 Hz
 press up rest 20
 check convo-1 HK_HUNTER_TALKS == 2 ; HK_HUNTER_CONVO == 2
-loop convo-pages until HK_HUNTER_CONVO == 0 max 12 timeout 1200
+loop convo-pages until HK_HUNTER_CONVO == 0 max 30 timeout 1200
 press cross rest 30
 end
 hold select until HK_PAUSED == 1 timeout 60    # the inventory: the charm board

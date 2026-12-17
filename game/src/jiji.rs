@@ -493,6 +493,9 @@ mod live {
         let at_jiji = scene == JIJI_SCENE;
         let near = overlaps(if at_jiji { JIJI_BOUNDS } else { DOOR_BOUNDS }, body);
         let close = at_jiji && overlaps(JIJI_RANGE, body);
+        if convo.page().is_some() {
+            crate::dialogue::speech_input(&mut convo.previous, bits);
+        }
         let event = convo.step(&mut now, near, close, eligible, bits, player.x);
         if now != before {
             let store = pd::store();

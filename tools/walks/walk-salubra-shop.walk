@@ -24,11 +24,17 @@ walk 19.0
 wait 10
 press up rest 20
 check meet HK_SALUBRA_TALKS == 1 ; HK_SALUBRA_TALK == 1 ; HK_SALUBRA_PAGE == 1
+loop wake until HK_SALUBRA_PAGE == 2 max 5 timeout 450
 press cross rest 30
+end
 check meet-2 HK_SALUBRA_TALK == 2 ; HK_SALUBRA_PAGE == 2
+loop second until HK_SALUBRA_PAGE == 3 max 5 timeout 450
 press cross rest 30
+end
 check meet-3a HK_SALUBRA_TALK == 3 ; HK_SALUBRA_PAGE == 3
+loop finish until HK_SALUBRA_PAGE == 0 max 5 timeout 450
 press cross rest 30
+end
 check to-shop HK_SALUBRA_PAGE == 0 ; HK_SHOP_OPEN == 1 ; HK_SHOP_COUNTER == 3 ; HK_SHOP_OPENED == 1
 press cross rest 30
 check asked HK_SHOP_CONFIRM == 1 ; HK_SHOP_PURCHASES == 0
@@ -49,7 +55,7 @@ walk 21.5
 wait 10
 press up rest 20
 check combo HK_SALUBRA_TALKS == 2 ; HK_SALUBRA_TALK == 6
-loop combo-pages until HK_SALUBRA_PAGE == 0 max 6 timeout 1200
+loop combo-pages until HK_SALUBRA_PAGE == 0 max 18 timeout 1200
 press cross rest 30
 end
 hold left until HK_AMBIENCE_SCENE == 6 timeout 900                # out by left1: Crossroads_04 (scene 6); the door spot (144.06) is not in region 172, the card's slot

@@ -418,7 +418,11 @@ mod live {
     /// One tick.
     #[inline(never)]
     pub fn tick(slash: Option<[i32; 4]>, body: [i32; 4], eligible: bool, bits: u16) {
-        let event = station().step(&mut Store, slash, body, eligible, bits);
+        let st = station();
+        if matches!(st.panel, Some(Panel::Meet(_) | Panel::Line(..))) {
+            crate::dialogue::speech_input(&mut st.previous, bits);
+        }
+        let event = st.step(&mut Store, slash, body, eligible, bits);
         unsafe {
             HK_STAG_RINGS += u32::from(event.rang);
             HK_STAG_ARRIVALS += u32::from(event.arrived);

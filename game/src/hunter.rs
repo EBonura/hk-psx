@@ -226,6 +226,9 @@ mod live {
         let meeting = convo.meeting();
         let store = pd::store();
         let mut met = store.flag(MET_HUNTER);
+        if convo.up.is_some() {
+            crate::dialogue::speech_input(&mut convo.previous, bits);
+        }
         let opened = convo.step(&mut met, store.flag(HAS_JOURNAL), counts(store), scene, in_range, eligible, bits);
         store.put(MET_HUNTER, met);
         unsafe {

@@ -250,6 +250,9 @@ mod live {
             w[0] <= body[2] && w[2] >= body[0] && w[1] <= body[3] && w[3] >= body[1]
         };
         let charms_owned = crate::shop::charms_owned(crate::charms::state());
+        if convo.page().is_some() {
+            crate::dialogue::speech_input(&mut convo.previous, bits);
+        }
         let event = convo.step(&mut flags, charms_owned, scene, in_range, eligible, bits);
         store.put(MET_CHARM_SLUG, flags.met);
         for (i, &said) in flags.once.iter().enumerate() {

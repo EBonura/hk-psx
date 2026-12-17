@@ -19,13 +19,19 @@ walk 15.2
 wait 10
 press up rest 20
 check meet HK_SLY_TALKS == 1 ; HK_SLY_PAGE == 1 ; HK_SLY_RESCUED == 1
-repeat 5 press cross rest 30
-check meet-last-page HK_SLY_PAGE == 6 ; HK_SLY_TALKS == 1
+loop read-until-last until HK_SLY_PAGE == 6 max 20 timeout 1400
 press cross rest 30
+end
+check meet-last-page HK_SLY_PAGE == 6 ; HK_SLY_TALKS == 1
+loop close-rescue until HK_SLY_PAGE == 0 max 5 timeout 450
+press cross rest 30
+end
 check meet-closed HK_SLY_PAGE == 0 ; HK_SLY_RESCUED == 1
 press up rest 20
 check repeat HK_SLY_TALKS == 2 ; HK_SLY_PAGE == 7
-repeat 2 press cross rest 30
+loop read-repeat until HK_SLY_PAGE == 0 max 8 timeout 700
+press cross rest 30
+end
 check repeat-closed HK_SLY_PAGE == 0 ; HK_SLY_TALKS == 2
 hold left until HK_REGION_ID == 170 timeout 900
 wait until HK_GAME_MODE == 1 timeout 1800

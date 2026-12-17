@@ -576,6 +576,10 @@ pub fn tick(
         .map_or(true, |f| state().bool_set(f, crate::charms::state()));
     // `DO SHOP OPEN` from the counter's own NPC (Salubra's `To Shop`): only for this scene's counter.
     screen.request = take_request() && here == Some(screen.counter) && active;
+    #[cfg(not(test))]
+    if screen.talk.is_some() {
+        crate::dialogue::speech_input(&mut screen.previous, bits);
+    }
     let event = screen.step(
         active && here == Some(screen.counter) && in_region(&COUNTERS[screen.counter], body),
         eligible,

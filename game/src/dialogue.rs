@@ -217,6 +217,9 @@ static mut KIND: u8 = 0;
 static mut AGE: u8 = 255;
 /// The page being typed (the address of its lines) and its reveal clock.
 static mut PAGE: (usize, read_state::Reveal) = (0, read_state::Reveal::new(0));
+/// Rebuilt line slices live on the stack. Keep only the character count
+/// between the draw and input ticks. Zero means no speech page is ready.
+static mut DYNAMIC_LENGTH: u16 = 0;
 /// How far the part being drawn has faded in, 0 to 128 (128: as it is), applied to every glyph, art
 /// piece and coin drawn.
 static mut FADE: u8 = 128;
@@ -884,6 +887,25 @@ pub(crate) fn continue_page(lines: &[&str]) -> bool {
 /// every page of a caller whose line array is rebuilt each frame.
 pub(crate) fn panel_lines(lines: &[&str], more: bool) {
     ornate_keyed(lines, more, lines.first().map_or(0, |l| l.as_ptr() as usize));
+    unsafe { DYNAMIC_LENGTH = lines.iter().map(|l| l.len()).sum::<usize>() as u16 };
+}
+/// For a dynamic speech page only. Sample an early edge as already held
+/// so the conversation still updates but cannot spend it a second time.
+#[inline(never)]
+pub(crate) fn speech_input(previous: &mut u16, bits: u16) {
+    if bits & !*previous & npc_state::CONTINUE == 0 {
+        return;
+    }
+    unsafe {
+        let mut reveal = PAGE.1;
+        if DYNAMIC_LENGTH != 0 && reveal.continue_page(psx_rt::interrupts::vblank_count(), DYNAMIC_LENGTH as usize) {
+            DYNAMIC_LENGTH = 0;
+            PAGE.0 = 0;
+        } else {
+            PAGE.1 = reveal;
+            *previous |= bits & npc_state::CONTINUE;
+        }
+    }
 }
 pub(crate) fn panel_frame(x: i16, y: i16, w: u16, h: u16) {
     unsafe {
@@ -907,6 +929,7 @@ pub fn prepare(
 ) {
     unsafe {
         FRAME = FRAME.wrapping_add(1);
+        DYNAMIC_LENGTH = 0;
         USED = 0;
         BOX_COUNT = 0;
         BACKBOARD_COUNT = 0;

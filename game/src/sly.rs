@@ -192,6 +192,9 @@ mod live {
         let convo = unsafe { &mut *(&raw mut CONVO) };
         let mut rescued = pd::store().flag(SLY_RESCUED);
         let previous = convo.page();
+        if previous.is_some() {
+            crate::dialogue::speech_input(&mut convo.previous, bits);
+        }
         let event = convo.step(&mut rescued, scene, in_range, eligible, bits);
         pd::store().put(SLY_RESCUED, rescued);
         unsafe {

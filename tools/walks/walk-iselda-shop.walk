@@ -25,7 +25,7 @@ wait 10
 press up rest 20
 # `Shop Region`'s `Intro Msg`: metIselda is unset, so the counter speaks ISELDA_MEET under her title and writes it.
 check intro HK_SHOP_OPEN == 1 ; HK_SHOP_OPENED == 1 ; HK_SHOP_COUNTER == 2 ; HK_SHOP_TALK == 6 ; HK_NPC_TITLE == 68
-loop intro-pages until HK_SHOP_TALK == 0 max 8 timeout 1600
+loop intro-pages until HK_SHOP_TALK == 0 max 14 timeout 1600
 press cross rest 30
 end
 check shelf HK_SHOP_OPEN == 1 ; HK_SHOP_TALK == 0 ; HK_SHOP_COUNTER == 2
