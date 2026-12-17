@@ -237,6 +237,36 @@ fn camera_follows_clamps_locks_and_shakes_like_the_source() {
     }
     let settled = c.position();
     assert!((settled.0 - rest.0).abs() <= 16 && (settled.1 - rest.1).abs() <= 16, "the follow settles back after the shake: {settled:?} vs {rest:?}");
+    // The spell's RumblingMed loops at priority zero. It
+    // should not decay over the two seconds of its Rumble state.
+    for _ in 0..2 {
+        let mut peak = 0;
+        for _ in 0..60 {
+            camera::rumble_medium();
+            tick(&mut c, &h);
+            let dx = (c.position().0 - rest.0).abs();
+            let dy = (c.position().1 - rest.1).abs();
+            peak = peak.max(dx.max(dy));
+        }
+        assert!((q(0.11)..=q(0.3)).contains(&peak), "rumble peak {peak}");
+    }
+    // Any finite request can interrupt it. Reasserting the rumble must
+    // not overwrite the stronger effect.
+    camera::request(Shake::Small);
+    camera::rumble_medium();
+    let before = unsafe { camera::HK_CAMERA_SHAKES_REFUSED };
+    camera::request(Shake::Small);
+    assert_eq!(unsafe { camera::HK_CAMERA_SHAKES_REFUSED }, before + 1);
+    for _ in 0..120 {
+        tick(&mut c, &h);
+    }
+    camera::set_shake(false);
+    camera::rumble_medium();
+    tick(&mut c, &h);
+    assert!((c.position().0 - rest.0).abs() <= 16 && (c.position().1 - rest.1).abs() <= 16);
+    camera::set_shake(true);
+    tick(&mut c, &h);
+    assert!((c.position().0 - rest.0).abs() <= 16 && (c.position().1 - rest.1).abs() <= 16);
     // Priority: a weaker shake is swallowed while a stronger one runs.
     camera::request(Shake::Big);
     for _ in 0..5 {

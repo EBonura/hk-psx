@@ -12,8 +12,8 @@
 //! no linked RAM, no animation slot.
 //!
 //! The pickup is the source's sequence cut to what the port can show: the
-//! orb goes, the Knight is held while the camera rumbles for the 5 s the
-//! cutscene takes, the screen goes black, and on black the Knight is moved to
+//! orb goes, the Knight is held through the charge, rumble and fall. After the
+//! landing clip the screen goes black, and on black the Knight is moved to
 //! where he wakes with 100 SOUL. Two seconds later the spell and the two
 //! respawn points are set in memory. The get-item message waits for a fresh
 //! press. Fade Back takes 3.5 s including 3 s of easing. A direction (except
@@ -63,10 +63,39 @@ fn set_state(pd: &mut impl Player, value: u8) {
 pub const SUMMON_TICKS: u16 = 180; // Summon Anim: Wait 3
 pub const APPEAR_TICKS: u16 = 60; // Spell Appear: Wait 1
 pub const ABSORB_TICKS: u16 = 300; // Get Fireball: Start 3 + Rumble 2
+const GET_TICKS: u16 = 9 * 60 / 12; // Collect Magical 3
+const LAND_TICKS: u16 = 2 * 60 / 12; // Collect Magical Land
 pub const BLACK_TICKS: u16 = 120; // Check Fall: Black, Wait 2
 pub const FADE_TICKS: u16 = 180; // Fade Back: EaseColor 3
 const WAIT_FOR_INPUT_TICKS: u16 = 210; // Fade Back: Wait 3.5 runs alongside EaseColor
 const GET_UP_TICKS: u16 = 21 * 60 / 12; // resources.assets:20600 Prostrate Rise
+
+/// The pickup positions Fireball Getter at the hero, then releases its own
+/// Knight at the end of Collect Magical 3. Over the whole orb trigger the
+/// only layer-8 support is the flat y=7 floor. See test_spell_fall_source.
+fn spell_fall_ticks(body_top: i32) -> u16 {
+    #[cfg(not(test))]
+    use crate::PARAMS;
+    #[cfg(test)]
+    mod hero {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/params.rs"));
+    }
+    #[cfg(test)]
+    use hero::PARAMS;
+
+    // Child y=0.77 plus level76:9310 offset −0.5078125, half-height 0.76.
+    let floor_contact = (7 << 16) + 32625;
+    let mut gap = (body_top - PARAMS.top - floor_contact) * 1000;
+    // Fixed 50 Hz semi-implicit gravity, 60 × 0.75 / 50² = 0.018
+    // units per step squared. Use thousandths of Q16 to avoid drift.
+    let (mut drop, mut steps) = (0, 0);
+    while gap > 0 {
+        drop += 18 << 16;
+        gap -= drop;
+        steps += 1;
+    }
+    (steps * 6 + 2) / 5 // nearest 60 Hz tick
+}
 
 /// Which of the Mound's three Shamans stands (each `Check Active`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -159,6 +188,7 @@ pub struct Shaman {
     pub prompt: Option<Who>,
     scene: usize,
     orb: bool,
+    black_at: u16,
     previous: u16,
     release: bool,
     listen_pause: [u8; 3],
@@ -174,6 +204,7 @@ impl Shaman {
             prompt: None,
             scene: usize::MAX,
             orb: false,
+            black_at: 0,
             previous: 0,
             release: false,
             listen_pause: [0; 3],
@@ -206,6 +237,9 @@ impl Shaman {
     }
     pub fn orb(&self) -> bool {
         self.orb
+    }
+    pub fn rumbling(&self) -> bool {
+        matches!(self.phase, Some(Phase::Absorb(t)) if (180..ABSORB_TICKS).contains(&t))
     }
     /// Which Shaman stands in the Mound: the Meeting one before the spell, the
     /// Trapped one after it until `shaman` reaches 4, the Killed Blocker one at 4
@@ -300,6 +334,7 @@ impl Shaman {
                 // The orb's own trigger takes the hero whatever he is doing.
                 if self.orb && pd.fireball() == 0 && overlaps(ORB_TRIGGER) {
                     self.orb = false;
+                    self.black_at = ABSORB_TICKS + GET_TICKS + spell_fall_ticks(body[3]) + LAND_TICKS;
                     self.phase = Some(Phase::Absorb(0));
                     event.shake = true;
                     return event;
@@ -396,10 +431,8 @@ impl Shaman {
                 };
             }
             Some(Phase::Absorb(t)) => {
-                if t == 180 {
-                    event.big_shake = true;
-                }
-                self.phase = Some(if t + 1 >= ABSORB_TICKS {
+                event.big_shake = t + 1 == ABSORB_TICKS;
+                self.phase = Some(if t + 1 >= self.black_at {
                     Phase::Black(0)
                 } else {
                     Phase::Absorb(t + 1)
@@ -627,6 +660,9 @@ mod live {
         if event.shake {
             crate::camera::request(crate::camera::Shake::Kill);
         }
+        if me().rumbling() {
+            crate::camera::rumble_medium();
+        }
         if event.big_shake {
             crate::camera::request(crate::camera::Shake::Big);
         }
@@ -706,9 +742,11 @@ mod live {
     /// Once per rendered frame, whatever the dialogue panel draws.
     pub fn prepare_veil() {
         let shade = me().shade();
-        // The spell taken: the view whites out over the rumble's last fifth of a second, then goes black.
+        // The flash belongs to Get, before the fall, not to the later blackout.
         let flash = match me().phase {
-            Some(Phase::Absorb(t)) if t + FLASH_TICKS >= ABSORB_TICKS => ((t + FLASH_TICKS - ABSORB_TICKS) * 255 / FLASH_TICKS) as u8,
+            Some(Phase::Absorb(t)) if t <= ABSORB_TICKS && t + FLASH_TICKS >= ABSORB_TICKS => {
+                ((t + FLASH_TICKS - ABSORB_TICKS) * 255 / FLASH_TICKS) as u8
+            }
             _ => 0,
         };
         unsafe {
@@ -972,14 +1010,36 @@ mod tests {
         }
     }
     #[test]
+    fn the_spell_waits_for_the_cutscene_knight_to_reach_the_actual_floor() {
+        // HeroController body at the two extreme orb contacts. At 50 Hz
+        // these take 19 and 24 physics steps to hit the floor at y=7.
+        for (hero_y, fall) in [(696430, 23), (832701, 29)] {
+            let (mut s, mut pd) = (Shaman::new(), Pd(2, 0));
+            let body = [1260000, hero_y - 91136, 1292768, hero_y - 7168];
+            assert!(s.step(&mut pd, SHAMAN_SCENE, body, false, 0, |_| true).shake);
+            let black = 300 + 45 + fall + 10;
+            for t in 1..=black + 120 {
+                // Only the touch position matters, even if the real hero moves.
+                let e = s.step(&mut pd, SHAMAN_SCENE, [0; 4], false, 0, |_| true);
+                assert_eq!(e.big_shake, t == 300, "BigShake at {t}");
+                assert_eq!(s.rumbling(), (180..300).contains(&t), "RumblingMed at {t}");
+                assert_eq!(s.shade() == 255, t >= black, "Black at {t}");
+                assert_eq!(e.wake, t == black + 1, "SOUL at {t}");
+                assert_eq!(e.set_respawns, t == black + 120, "spell at {t}");
+                assert_eq!(pd.fireball(), u8::from(t == black + 120));
+            }
+        }
+    }
+    #[test]
     fn spell_message_rejects_early_and_held_input_then_closes_before_the_fade() {
         for button in [CROSS, CIRCLE, SQUARE] {
             let (mut s, mut pd) = (Shaman::new(), Pd(2, 0));
             let orb = at(ORB_TRIGGER);
             assert!(s.step(&mut pd, SHAMAN_SCENE, orb, false, 0, |_| true).shake);
-            for tick in 1..=420 {
+            // at(ORB_TRIGGER) takes 23 physics steps (28 simulated ticks).
+            for tick in 1..=503 {
                 let event = s.step(&mut pd, SHAMAN_SCENE, orb, false, 0, |_| true);
-                assert_eq!(event.set_respawns, tick == 420);
+                assert_eq!(event.set_respawns, tick == 503);
             }
             assert_eq!(pd.fireball(), 1);
             // The first tap and a press held across Detect must both be ignored.
@@ -1048,7 +1108,7 @@ mod tests {
         let e = s.step(&mut pd, SHAMAN_SCENE, at(ORB_TRIGGER), true, 0, |_| true);
         assert!(e.shake);
         assert!(!s.orb());
-        for _ in 0..ABSORB_TICKS {
+        for _ in 0..383 {
             assert!(!s.step(&mut pd, SHAMAN_SCENE, near, true, 0, |_| true).wake);
         }
         for tick in 0..BLACK_TICKS {
@@ -1103,7 +1163,7 @@ mod tests {
         for earned in [false, true] {
             let (mut s, mut pd) = (Shaman::new(), Pd(2, 0));
             assert!(s.step(&mut pd, SHAMAN_SCENE, orb, true, 0, |_| true).shake);
-            for _ in 0..ABSORB_TICKS + BLACK_TICKS - 1 {
+            for _ in 0..383 + BLACK_TICKS - 1 {
                 assert!(!s.step(&mut pd, SHAMAN_SCENE, orb, false, 0, |_| true).set_respawns);
             }
             s.cancel(); // Damage cancellation cannot dismiss a pickup in progress.

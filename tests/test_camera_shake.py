@@ -54,6 +54,18 @@ class CameraShakeTests(unittest.TestCase):
         self.assertEqual(fsm['name'], 'CameraShake')
         extents = {v['name']: v['value'] for v in fsm['variables']['vector3Variables']}
         states = {state['name']: state for state in fsm['states']}
+        # RumblingMed loops until StopRumble. Its extents are inline in
+        # ShakePositionV2 rather than referencing the AverageShake variable.
+        import struct
+        data = states['RumblingMed']['actionData']
+        actions = {n.rsplit('.', 1)[-1]: action_fields(data, i)
+                   for i, n in enumerate(data['actionNames']) if data['actionEnabled'][i]}
+        self.assertEqual(actions['SetFloatValue']['floatValue']['value'], 0)
+        self.assertTrue(actions['ShakePositionV2']['IsLooping']['value'])
+        self.assertEqual(actions['BoolTest']['isFalse'], 'StopRumble')
+        pos = data['paramDataPos'][data['paramName'].index('Extents')]
+        self.assertEqual(struct.unpack_from('<fff', bytes(data['byteData']), pos),
+                         tuple(extents['AverageShake'][axis] for axis in 'xyz'))
         # Every shake an enemy can send must still route through its own
         # To <name> Shake arbiter; a missing one would silently never fire.
         routes = {t['fsmEvent']['name']: t['toState'] for t in fsm['globalTransitions']}

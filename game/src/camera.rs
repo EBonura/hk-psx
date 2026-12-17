@@ -51,7 +51,7 @@ pub const fn shake_spec(kind: Shake) -> (i32, u16, u8) {
 const SHAKE_SEED: u32 = 0x53_48_4b_21;
 #[derive(Clone, Copy)]
 struct Shaker {
-    /// `Priority`, which only `Normal` clears, on `DoneShaking`.
+    /// `Priority`, zero in both Normal and the looping rumble states.
     priority: u8,
     /// `Duration` in ticks; zero is `Normal`, where nothing is displaced.
     ticks: u16,
@@ -126,13 +126,25 @@ pub fn request(kind: Shake) {
         HK_CAMERA_SHAKES = HK_CAMERA_SHAKES.wrapping_add(1);
     }
 }
-/// One 60 Hz sample, which is also the action's own `FpsLimit`. Costs a branch
-/// on a tick with no shake running, which is every tick outside a boss arena.
+/// CameraShake.RumblingMed loops at full Average amplitude, priority zero.
+/// The caller holds the flag each active tick. Releasing it restores the
+/// unshaken position on the next sample, even if the calling room unloaded.
+pub fn rumble_medium() {
+    unsafe {
+        let shaker = &mut *(&raw mut SHAKER);
+        if shaker.priority == 0 {
+            shaker.ticks = 2;
+            shaker.elapsed = 0;
+            shaker.extents = shake_spec(Shake::Average).0;
+        }
+    }
+}
 /// The pause Options page's Camera Shake (frame.rs sets it from the settings every tick).
 static mut SHAKE_ON: bool = true;
 pub fn set_shake(on: bool) {
     unsafe { SHAKE_ON = on };
 }
+/// One 60 Hz sample, which is also the action's own `FpsLimit`.
 fn advance_shake() {
     unsafe {
         let shaker = &mut *(&raw mut SHAKER);
@@ -147,8 +159,12 @@ fn advance_shake() {
             };
             return;
         }
-        // Clamp01(1 - timer / Duration), sampled after the timer advances.
-        let amount = ONE - (shaker.elapsed as i32 * ONE / shaker.ticks as i32);
+        // Only finite requests decay. A looping rumble holds its amplitude.
+        let amount = if shaker.priority == 0 {
+            ONE
+        } else {
+            ONE - (shaker.elapsed as i32 * ONE / shaker.ticks as i32)
+        };
         let extents = shaker.extents;
         shaker.offset = (
             shake_axis(&mut shaker.rng, extents, amount),

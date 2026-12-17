@@ -7,6 +7,92 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ShamanTests(unittest.TestCase):
     @unittest.skipUnless(Path(os.environ.get('HKD', ''), 'hollow_knight_Data').is_dir(), 'needs HKD')
+    def test_spell_fall_source(self):
+        """Independent timings for both extreme contacts in the native spell test."""
+        import sys
+        sys.path.insert(0, str(ROOT / 'host'))
+        import shaman
+        from world import entry_terrain_cooked
+        source = shaman.Source(Path(os.environ['HKD'], 'hollow_knight_Data'))
+        level = shaman.Catalog(source).files[shaman.SCENE]
+        sc = shaman.Scene(source, level)
+        getter = shaman._gid(sc, 'Knight Get Fireball')
+        owner = shaman._child(sc, getter, 'Knight Cutscene Animator')
+        orb = shaman._gid(sc, shaman.ORB)
+        pickup = shaman._fsm(sc, orb, 'Vengeful Spirit')
+        get = next(s for s in pickup['states'] if s['name'] == 'Get')
+        # Getter takes the Hero Pos variable at contact, not the placed
+        # prefab's position. Only the camera is moved by the later tweens.
+        from focus import action_fields
+        data = get['actionData']
+        for name, expected in [('GetPosition', 'Hero'), ('SetPosition', 'Fireball Getter')]:
+            idx, = [i for i, action in enumerate(data['actionNames'])
+                    if action.endswith(name) and data['actionEnabled'][i]]
+            self.assertEqual(action_fields(data, idx)['gameObject']['gameObject']['name'], expected)
+            first = data['actionStartIndex'][idx]
+            j = data['paramName'].index('vector', first, data['actionStartIndex'][idx + 1])
+            pos = data['paramDataPos'][j]
+            self.assertEqual(bytes(data['byteData'][pos + 12:pos + data['paramByteDataSize'][j]]), b'\x01Hero Pos')
+        states = {s['name']: s for s in shaman._fsm(sc, getter, 'Get Fireball')['states']}
+        for st in states.values():
+            for tween in shaman._action(st, 'iTweenMoveBy'):
+                self.assertEqual(tween['gameObject']['gameObject']['name'], 'Main Camera Obj')
+        fall = {s['name']: s for s in shaman._fsm(sc, owner, 'Check Fall')['states']}
+
+        def field(state, action, key):
+            row, = shaman._action(state, action)
+            return row[key]['value'] if isinstance(row[key], dict) else row[key]
+
+        self.assertEqual([field(states[s], 'Wait', 'time') for s in ('Start', 'Rumble')], [3, 2])
+        self.assertEqual(field(states['Rumble'], 'SetFsmBool', 'variableName'), 'RumblingMed')
+        self.assertTrue(field(states['Rumble'], 'SetFsmBool', 'setValue'))
+        self.assertFalse(field(states['Get'], 'SetFsmBool', 'setValue'))
+        self.assertEqual(field(states['Get'], 'SendEventByName', 'sendEvent'), 'BigShake')
+        self.assertEqual(field(fall['Fall'], 'Collision2dEventLayer', 'collideLayer'), 8)
+        self.assertEqual(field(fall['Fall'], 'Collision2dEvent', 'collideTag'), 'TileMap')
+        for state, next_state in [(states['Get'], 'Fall'), (fall['Fall'], 'Land'), (fall['Land'], 'Black')]:
+            self.assertIn(('FINISHED', next_state), [(t['fsmEvent']['name'], t['toState']) for t in state['transitions']])
+        # The dummy Knight, not the playable one, determines when Black can start.
+        def component(name):
+            value, = (t for k, t in sc.objects.values()
+                      if k == name and t['m_GameObject']['m_PathID'] == owner)
+            return value
+
+        box = component('BoxCollider2D')
+        offset = sc.point(owner)[1] - sc.point(getter)[1] + box['m_Offset']['y'] - box['m_Size']['y'] / 2
+        self.assertEqual(round(offset * 65536), -32625)
+        rigid = component('Rigidbody2D')
+        self.assertEqual((rigid['m_GravityScale'], rigid['m_LinearDamping']), (0, 0))
+        library = source.ref(sc.file, component('tk2dSpriteAnimator')['library'])
+        clips = {c['name']: c for c in source.read(library)['clips']}
+        for state, ticks in [(states['Get'], 45), (fall['Land'], 10)]:
+            clip = clips[field(state, 'Tk2dPlayAnimationWithEvents', 'clipName')]
+            self.assertEqual(field(state, 'Tk2dPlayAnimationWithEvents', 'animationCompleteEvent'), 'FINISHED')
+            self.assertEqual(len(clip['frames']) * 60 / clip['fps'], ticks)
+
+        # Include the maximum horizontal reach of both boxes around the trigger.
+        x0, y0, x1, y1 = shaman._box(sc, orb)
+        floors = [(a, b) for a, b in entry_terrain_cooked(source, level)
+                  if min(a[0], b[0]) <= x1 + 1 and max(a[0], b[0]) >= x0 - 1
+                  and min(a[1], b[1]) < 13 and max(a[1], b[1]) >= 7]
+        self.assertEqual(floors, [((32, 7, 0), (0, 7, 0))])
+        globals_file = source.file('globalgamemanagers')
+        step = source.read(globals_file.objects[8])['Fixed Timestep']
+        dt = step['m_Count'] * step['m_Rate']['m_Denominator'] / step['m_Rate']['m_Numerator']
+        gravity = source.read(globals_file.objects[15])['m_Gravity']['y']
+        gravity *= field(states['Fall'], 'SetGravity2dScale', 'gravityScale')
+        self.assertAlmostEqual(dt, 0.02)
+        self.assertEqual(gravity, -45)
+        for hero, steps, ticks in [(round(y0 * 65536) + 7168, 19, 23), (round(y1 * 65536) + 91136, 24, 29)]:
+            y, speed = hero / 65536 + offset, 0
+            for _ in range(steps):
+                self.assertGreater(y, 7)
+                speed += gravity * dt
+                y += speed * dt
+            self.assertLessEqual(y, 7)
+            self.assertEqual(round(steps * dt * 60), ticks)
+
+    @unittest.skipUnless(Path(os.environ.get('HKD', ''), 'hollow_knight_Data').is_dir(), 'needs HKD')
     def test_spell_checkpoints(self):
         import sys
         sys.path.insert(0, str(ROOT / 'host'))
