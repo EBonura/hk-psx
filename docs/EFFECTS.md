@@ -30,15 +30,20 @@ the break-effect particle pool (`game/src/particles.rs`, `break_effects.rs`) and
 | 0xD001 HIT_DUST | `Dust Hit Med` at the nail (half the puffs) | sharedassets6:500 |
 | 0xD010 DOOR_DUST | Great Door `Door_dust` on every hit, five soft puffs using the Hit action's offset and the source box, gravity and 42-tick lifetime | sharedassets6:486, system 901 |
 | 0xD011 DOOR_RUBBLE | `Rubble Fall Short`, door stages 4 and 8 | sharedassets6:465 |
-| 0xD012 DOOR_CHIPS | Six `Particle Rock Small Transient` chips over the door, repeated at stages 4 and 8 | resources:5223 |
+| 0xD012 DOOR_CHIPS | Six `Particle Rock Small Transient` chips over the door on each hit, approximating the source's 10–12 | resources:5223 |
 | 0xD013 HIT_CHIPS | Three `Particle Rock Small` chips at the nail (door, Geo rocks) | resources:4328 |
+| 0xD014 HIT_FLASH | A single nail flash anchored at each impact | resources:7281 (tk2d resources:21014 sprites 8 to 10) |
+| 0xD016 DOOR_FAST | Twelve extra chips at speed 25–30 when the door first changes pose (hit four) | resources:5223 |
+| 0xD017 DOOR_PIECES | Two fragments on the second pose change (hit eight), each with its own sprite, position and leftward speed | sharedassets6:505 and 482, sprites 374 and 223 |
 | 0xD020 COCOON | `Spatter Blue` x50 and `Blue Glob` x9 | resources:5399, sharedassets6:495 |
 | 0xD021, 0xD022 | the cocoon's cap, knocked right or left | scene cap sprite |
 | 0xD023 SCUTTLER_BLOOD | a struck Scuttler's blood x15 | resources:5399 sprites |
 | 0xD030 JAR_GLASS | a jar's glass | scene `Pt Glass L/S` |
 
-| 0xD014 HIT_FLASH | the nail's strike at every door hit: a white core, eighteen thin needles round it (the spark cluster of `Strike Nail R`), three thick streaks falling through the floor line, two long thin ones across the door and a lavender pool of light on the floor (anchor: the hit; twice on the hits that change the door's pose and the one that opens it) | resources:7281 (tk2d resources:21014 sprites 8 to 10) |
-| 0xD015 DOOR_PULSE | the pale light that runs up the door's face with every hit, gone in ten ticks (cooked in place) | the cook's own light |
+The Great Door's Hit state creates Strike Nail once. Break 1 and Break 2 add lintel dust and their respective
+debris. The last strike requests immediate blackout. The rigid fragments use the effect pool's circular
+contact and a fixed spin estimated from the launch torque. They shrink over the end of their 150-tick
+particle lifetime. The source uses rigid polygons and angular damping. The old synthetic pulse id 0xD015 stays unused.
 
 Round 4 (2026-10-29) read the original's own data for these (the tools were a git-excluded inspector over `hk-unity`,
 see NOTES): every nail strike on an object with `slashEffects` (the cocoon's list is `Slash Impact R` and `Strike Nail R`)
@@ -51,19 +56,17 @@ the burst; the jar's `Pt Glass L` and `S` draw four pale translucent glass piece
 such a sprite into a cell of light (its luminance times its alpha as the grey of the cell), so the soft additive path adds
 the original's own shapes at the style's tint: `strike_frames`, `splat_frames` (two of the six frames, 75 and 74, the widest,
 because the art has no room for six), and the glass sheet. A style whose additive byte has bit 2 shows the cells of its sheet
-in turn over the particle's life (the clips: the strike's three frames) instead of a random one. The effects' art in
-Tutorial_01 is nearly full (6,912 bytes of the 7,552 the four VRAM fragments hold; the Great Door's own debris takes three times its
-cells for the opacity levels), so the door's scene has no hit dust and the cocoon's flung cap is not cooked
-(`COCOON_CAP_ART`).
+in turn over the particle's life (the clips: the strike's three frames) instead of a random one. Tutorial_01
+uses the wide VRAM rectangles. The room holds both door fragments and the cocoon cap. Its generic nail contact
+dust is still omitted.
 
-The owners marked "the cook's own light", and the door's rising dust and falling dust are made by `host/hk-cook/src/break_effects/fx.rs` `Glow`: a soft
+The owners marked "the cook's own light" and the door's dust clouds use `host/hk-cook/src/break_effects/fx.rs` `Glow`, a soft
 additive style of a grey art cell (`disc`, `bar`, `lens`, `shard`, `chunk`, drawn by the cook) that the style's tint
 colours. A style may `stretch` (Style bytes 168..171): its quad is turned along the particle's velocity and is longer
-on each side by that many world units per unit of speed (a streak, a petal, the pulse's tall quad), and a style with
+on each side by that many world units per unit of speed (a streak or a petal), and a style with
 additive bit 1 is a front style, drawn after the Knight and his slash (`Pool::draw_front`) so a flash is not hidden by
-the slash. The art is cut for a few texels (`art_size`) and the quad is drawn larger, because the effects' VRAM is eight
-kilobytes. The Great Door's `Door_dust` and `Rubble Fall Short` prefabs are not cooked any more: their sprite art went
-to the screen as flat grey patches.
+the slash. The art is cut for a few texels (`art_size`) and the quad is drawn larger. The Great Door's
+`Door_dust` and `Rubble Fall Short` use soft cells because the source sprites produced flat grey patches.
 
 The soft styles need a copy of their palette in one of four rows (368, 236..239). A scene whose own uploads reached one
 lost every soft style and drew its smoke as dithered coverage (Tutorial_01's "web-like noise" on the door): the cook's
@@ -119,8 +122,8 @@ frame map's object index is found once per region.
 
 ## Not done
 
-The door's `Tute Door Piece A/B`, the jar's rigid glass pieces (the debris bank carries them now, docs/DEBRIS.md) and
-lid, `Dig Dust`, the grub's voices, the cocoon's cap, sweat idle and the other five frames of its `Splat` clip, Spatter's
+The door's exact rigid-body contacts, the jar's lid, `Dig Dust`, the grub's voices, the cocoon's
+sweat idle and the other five frames of its `Splat` clip, Spatter's
 stretch along its velocity, the Slash Impact clips as such (the streaks are the cook's `bar` cell, thick and long as the
 original's sprites, not their five sprites).
 

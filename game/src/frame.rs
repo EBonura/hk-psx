@@ -2638,33 +2638,30 @@ pub fn simulate(
                 [x - quarter, y - quarter, x + quarter, y + quarter],
                 game.player.x,
             );
-            camera::request(if door_hit.staged {
+            camera::request(if door_hit.damage.is_some() {
                 camera::Shake::Average
             } else {
                 camera::Shake::Kill
             });
             // `Hit`: Door_dust over the door and chips at the nail and door.
-            // Contact dust depends on the scene bank. Both damage stages still use extra
-            // chips in place of Break 1's faster burst and Break 2's two rigid door pieces.
+            // Contact dust depends on the scene bank.
             // Hits 4, 8 and 13 add `breakable_wall_death` to the hit's own sound.
-            if (door_hit.staged || door_hit.opened) && scene_sfx::resident(scene_sfx::BREAKABLE_WALL_DEATH) {
+            if (door_hit.damage.is_some() || door_hit.opened) && scene_sfx::resident(scene_sfx::BREAKABLE_WALL_DEATH) {
                 scene_sfx::play(scene_sfx::BREAKABLE_WALL_DEATH);
             }
             fx::raise(r.scene, fx::DOOR_DUST, [0, 0]);
             fx::raise(r.scene, fx::HIT_DUST, [x, y]);
             fx::raise(r.scene, fx::HIT_CHIPS, [x, y]);
             fx::raise(r.scene, fx::DOOR_CHIPS, [0, 0]);
-            // `Strike Nail R` and the light that runs up the door; the hits that change its pose
-            // and the one that opens it strike twice as hard.
+            // One Strike Nail for each Hit. The damage states add their own debris.
             fx::raise(r.scene, fx::HIT_FLASH, [x, y]);
-            fx::raise(r.scene, fx::DOOR_PULSE, [0, 0]);
-            if door_hit.staged || door_hit.opened {
-                fx::raise(r.scene, fx::HIT_FLASH, [x, y]);
-                fx::raise(r.scene, fx::DOOR_PULSE, [0, 0]);
-            }
-            if door_hit.staged {
+            if let Some(damage) = door_hit.damage {
                 fx::raise(r.scene, fx::DOOR_RUBBLE, [0, 0]);
-                fx::raise(r.scene, fx::DOOR_CHIPS, [0, 0]);
+                let owner = match damage {
+                    great_door::Damage::FastChips => fx::DOOR_FAST,
+                    great_door::Damage::DoorPieces => fx::DOOR_PIECES,
+                };
+                fx::raise(r.scene, owner, [0, 0]);
             }
         }
         if door_hit.opened {

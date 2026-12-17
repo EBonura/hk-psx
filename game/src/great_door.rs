@@ -29,6 +29,11 @@ include!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../data/great_door.rs"
 ));
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Damage {
+    FastChips,
+    DoorPieces,
+}
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Strike {
     pub hit: bool,
@@ -36,7 +41,7 @@ pub struct Strike {
     /// This hit moved the door to a more damaged pose (`Break 1`, `Break 2`),
     /// which the source answers with `AverageShake`; an ordinary `Hit` sends
     /// `EnemyKillShake`.
-    pub staged: bool,
+    pub damage: Option<Damage>,
 }
 pub struct World {
     hits: u8,
@@ -427,7 +432,11 @@ impl World {
         Strike {
             hit: true,
             opened,
-            staged: !opened && self.stage() != before,
+            damage: match (before, self.stage(), opened) {
+                (0, 1, false) => Some(Damage::FastChips),
+                (1, 2, false) => Some(Damage::DoorPieces),
+                _ => None,
+            },
         }
     }
     /// The door art's horizontal offset: it recoils away from the Knight for

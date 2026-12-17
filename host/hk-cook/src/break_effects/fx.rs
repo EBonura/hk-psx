@@ -35,8 +35,9 @@ pub const FX_DOOR_CHIPS: i64 = FX_OWNER | 0x12;
 pub const FX_HIT_CHIPS: i64 = FX_OWNER | 0x13;
 /// The nail's impact (`Strike Nail R`): a flash and spark streaks (anchor: the hit).
 pub const FX_HIT_FLASH: i64 = FX_OWNER | 0x14;
-/// The pale light that runs up the Great Door's face with every hit (cooked in place).
-pub const FX_DOOR_PULSE: i64 = FX_OWNER | 0x15;
+/// Break 1 rocks and Break 2's two individual door pieces. Keep the former pulse id retired.
+pub const FX_DOOR_FAST: i64 = FX_OWNER | 0x16;
+pub const FX_DOOR_PIECES: i64 = FX_OWNER | 0x17;
 /// The cocoon's spatters and globs (anchor: the cocoon), and its cap flown either way.
 pub const FX_COCOON: i64 = FX_OWNER | 0x20;
 pub const FX_COCOON_CAP_RIGHT: i64 = FX_OWNER | 0x21;
@@ -2326,6 +2327,46 @@ fn door_dust(source: &Source, sc: &Scene, door: i64) -> Result<([f64; 3], Glow)>
     }))
 }
 
+struct DoorLaunch {
+    offset: [f64; 3],
+    speed: [f64; 2],
+    angle: [f64; 2],
+    spread: [f64; 2],
+    count: i64,
+}
+
+/// SpawnRandomObjectsV2 in the two damage states adds its position to Self in world axes.
+fn door_launch(sc: &Scene, machine: &Value, name: &str, index: usize, target: &str)
+    -> Result<DoorLaunch>
+{
+    use crate::common::{field, scalar, state, states};
+    let stage = state(&states(machine, &[], "Great Door")?, name)?;
+    let data = get(stage, "actionData")?;
+    if !list_at(data, "actionEnabled", index)?.truthy()
+        || !list_at(data, "actionNames", index)?.str().unwrap_or_default().ends_with(".SpawnRandomObjectsV2")
+    {
+        return err(format!("Great Door {name} lacks its expected launch"));
+    }
+    let fields = hk_unity::playmaker::action_fields(data, index, true).map_err(|e| e.to_string())?;
+    let number = |key| num(&scalar(field(&fields, key)?));
+    let prefab = sc.deref(&scalar(field(&fields, "gameObject")?)).map_err(|e| e.to_string())?;
+    let owner = owner_variable(machine)?.ok_or("Great Door has no owner")?;
+    let count = number("spawnMin")?;
+    if prefab.sid() != target || scalar(field(&fields, "spawnPoint")?).str() != Some(owner)
+        || number("spawnMax")? != count || count < 1.0 || count.fract() != 0.0
+    {
+        return err(format!("unsupported Great Door {name} launch"));
+    }
+    let pos = slot(&action_slots(data, index)?, "position").ok_or("door launch position")?;
+    Ok(DoorLaunch {
+        offset: vector_parameter(data, pos)?.unwrap_or([0.0; 3]),
+        speed: [number("speedMin")?, number("speedMax")?],
+        angle: [number("angleMin")?, number("angleMax")?],
+        spread: [number("originVariationX")?, number("originVariationY")?],
+        count: count as i64,
+    })
+}
+
 fn collect_door(
     source: &Source,
     sc: &Scene,
@@ -2363,53 +2404,65 @@ fn collect_door(
     let rocks = rock_frames(source)?;
     // `Hit`: SpawnRandomObjectsV2 Particle Rock Small Transient 10..12 over the door's height,
     // speed 15..25, angle 100..140, origin spread (0.5, 4.5) about the door.
-    push_burst(
-        c,
-        scene_id,
-        FX_DOOR_CHIPS,
-        &Burst {
-            count: 6,
-            life: [90, 150],
-            speed: [15.0, 25.0],
-            angle: [100.0, 140.0],
-            spread: [0.5, 4.5],
+    let chips = Burst {
+        count: 6,
+        life: [90, 150],
+        speed: [15.0, 25.0],
+        angle: [100.0, 140.0],
+        spread: [0.5, 4.5],
+        gravity_scale: 1.0,
+        bounce: 0.0,
+        life_loss: 0.0,
+        spin: 300.0,
+        size: [2.4, 3.6],
+        radius: 0.45,
+        splash: None,
+        fade_from: 0.8,
+        zoom: 1.8,
+    };
+    push_burst(c, scene_id, FX_DOOR_CHIPS, &chips, &rocks, gravity, at, "rocks", "Great Door Hit")?;
+    let machine = crate::common::fsm(&component_records(sc, door), "Great Door")?;
+    let DoorLaunch { offset, speed, angle, spread, count } =
+        door_launch(sc, machine, "Break 1", 3, "resources.assets:5223")?;
+    let origin = |delta: [f64; 3]| std::array::from_fn(|k| at[k] + delta[k]);
+    push_burst(c, scene_id, FX_DOOR_FAST, &Burst { count, speed, angle, spread, ..chips },
+        &rocks, gravity, origin(offset), "rocks", "Great Door Break 1")?;
+
+    // The two rigid pieces are different sprites, each with its own start, speed and inertia.
+    // SpinSelf applies velocity.x * 10 torque for one 0.02s step. Approximate its initial
+    // angular speed from each unit-mass collider's polar moment; the pool has no torque solver.
+    let rigid = physics2d_gravity(source)?;
+    let file = "sharedassets6.assets";
+    for (index, prefab, sprite, name, key, inertia) in [
+        (3, "sharedassets6.assets:505", 374, "additional_destruction_0002_a", "door_piece_a", 0.361964),
+        (4, "sharedassets6.assets:482", 223, "additional_destruction_0000_a", "door_piece_b", 0.150027),
+    ] {
+        let DoorLaunch { offset, speed, angle, spread, count } =
+            door_launch(sc, machine, "Break 2", index, prefab)?;
+        if count != 1 || speed[0] != speed[1] || angle != [180.0; 2] || spread != [0.0; 2] {
+            return err("unsupported Great Door piece launch");
+        }
+        let spin = q((-speed[0] * 10.0 * 0.02 / inertia).to_degrees())?;
+        let frame = named_sprite(source, file, sprite, name)?;
+        let piece = Burst {
+            count, speed, angle, spread,
+            life: [150; 2],
             gravity_scale: 1.0,
-            bounce: 0.0,
+            bounce: 0.15,
             life_loss: 0.0,
-            spin: 300.0,
-            size: [2.4, 3.6],
-            radius: 0.45,
+            spin: 0.0,
+            size: [1.0; 2],
+            radius: 0.4,
             splash: None,
             fade_from: 0.8,
-            zoom: 1.8,
-        },
-        &rocks,
-        gravity,
-        at,
-        "rocks",
-        "Particle Rock Small Transient, 10..12 at the door",
-    )?;
-    // Every hit sends a pale light up the door's face.
-    push_glow(
-        c,
-        scene_id,
-        FX_DOOR_PULSE,
-        &Glow {
-            count: 1,
-            life: [10, 10],
-            velocity: [0.0, 9.0],
-            size: [2.2, 2.2],
-            cell: 0.6,
-            alpha: 0.36,
-            hold: 0.1,
-            tint: [190.0, 190.0, 255.0],
-            stretch: 0.4,
-            ..Glow::new("disc")
-        },
-        gravity,
-        [at[0] - 0.6, at[1] - 4.0, at[2] - 0.2],
-        "Great Door light pulse",
-    )?;
+            zoom: 1.0,
+        };
+        push_burst_with(c, scene_id, FX_DOOR_PIECES, &piece, &[frame], rigid, origin(offset),
+            key, name, |style| {
+                style.spin_speed = [spin; 2];
+                style.spin_range = [0, 65536];
+            })?;
+    }
     let (origin, dust) = door_dust(source, sc, door)?;
     push_glow(c, scene_id, FX_DOOR_DUST, &dust, gravity, origin, "Door dust")
 }
@@ -2748,7 +2801,54 @@ mod tests {
         assert_eq!(s.count, 5);
         assert_eq!(emitter(FX_DOOR_CHIPS).origin, [12483297, 4483973, 39977]);
         assert_eq!(emitter(FX_DOOR_RUBBLE).origin, [185 * 65536, 75 * 65536, 6554]);
-        assert_eq!((c.styles.len(), c.emitters.len()), (4, 4));
+        assert_eq!((c.styles.len(), c.emitters.len()), (6, 6));
+    }
+
+    #[test]
+    #[ignore = "requires the supplied Unity installation and region metadata"]
+    fn great_door_damage_stages_survive_the_tutorial_bank() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let source = Source::from_doctor(&root).unwrap();
+        let mut meta: J = serde_json::from_reader(std::io::BufReader::new(
+            std::fs::File::open(root.join("data/regions.json")).unwrap(),
+        )).unwrap();
+        for field in ["scenes", "regions"] {
+            meta[field].as_array_mut().unwrap().retain(|r| r["scene_id"] == 0);
+        }
+        let mut c = super::super::collect(&source, &meta).unwrap();
+        let mut images: HashMap<_, _> = c.synthetic.iter().cloned().collect();
+        let mut ignored = std::mem::take(&mut c.ignored);
+        let art = pack_scene_art(&source, 0, &c, &mut images, &mut ignored).unwrap();
+        refuse_dropped(&ignored).unwrap();
+        assert_eq!(over_capacity(&art, &FX_LIMITS), None);
+        let raw = pack_scene_effects(&art, &mut vec![]).unwrap();
+        eprintln!("Tutorial_01 HKFX {:?}, {} bytes, {} VRAM bytes",
+            raw[8..32].chunks_exact(4).map(|x| u32::from_le_bytes(x.try_into().unwrap())).collect::<Vec<_>>(),
+            raw.len(), art.bank.as_ref().unwrap().blob.len());
+        let by_owner = |owner| art.emitters.iter().filter(|e| e.owner == owner)
+            .map(|e| (e, &art.styles[e.style])).collect::<Vec<_>>();
+        let normal = by_owner(FX_DOOR_CHIPS);
+        let fast = by_owner(FX_DOOR_FAST);
+        let pieces = by_owner(FX_DOOR_PIECES);
+        assert_eq!((normal.len(), fast.len(), pieces.len()), (1, 1, 2));
+        assert_eq!(fast[0].1.count, 12);
+        assert_eq!(fast[0].1.texture, normal[0].1.texture);
+        assert_eq!(fast[0].0.origin, normal[0].0.origin);
+        assert_eq!(fast[0].1.shape_scale, [65536, 9 * 65536, 0]);
+        assert_eq!(fast[0].1.velocity[0], [q(30.0 * 140_f64.to_radians().cos()).unwrap(),
+            q(25.0 * 100_f64.to_radians().cos()).unwrap()]);
+        for ((e, s), (key, y, speed, pixels)) in pieces.iter().zip([
+            ("fx:door_piece_a", 5.3, 12, 159), ("fx:door_piece_b", 4.65, 8, 121),
+        ]) {
+            assert_eq!(s.texture, key);
+            assert_eq!(s.count, 1);
+            assert_eq!(s.velocity, [[-speed * 65536; 2], [0; 2], [0; 2]]);
+            assert_eq!(s.force[1], [q(physics2d_gravity(&source).unwrap()).unwrap(); 2]);
+            assert_eq!(s.bounce, q(0.15).unwrap());
+            assert!(s.collision && s.spin_speed[0] < 0 && s.spin_range[1] > 0);
+            assert_eq!(s.size, [pixels * 65536 / 64; 2]);
+            assert_eq!(e.origin, [q(190.48 - 1.2).unwrap(), q(68.42 + y).unwrap(), q(0.61 - 0.1).unwrap()]);
+        }
     }
 
     #[test]

@@ -3708,6 +3708,29 @@ fn with_geo_bank(root: &Path, scene: i64, mut raw: Vec<u8>) -> Result<Vec<u8>> {
     Ok(raw)
 }
 
+fn pack_scene_art(
+    source: &Source,
+    scene: i64,
+    c: &Collected,
+    images: &mut HashMap<String, Arc<Image>>,
+    ignored: &mut Vec<Json>,
+) -> Result<SceneArt> {
+    scene_art(scene, &c.styles, &c.emitters, ignored, &mut |styles, sids, split, wide| {
+        let mut textures = Vec::new();
+        for sid in sids {
+            if !images.contains_key(sid) {
+                let obj = &c.textures.iter().find(|t| &t.0 == sid).ok_or("texture")?.1;
+                let im = hk_unity::texture::texture_image(source, obj, true)
+                    .map_err(|e| e.to_string())?
+                    .to_rgba();
+                images.insert(sid.clone(), Arc::new(im));
+            }
+            textures.push((sid.clone(), images[sid].clone()));
+        }
+        art_bank_split(styles, &textures, split, wide)
+    })
+}
+
 pub fn cook(root: &Path, source: &Source) -> Result<String> {
     let metadata: J = serde_json::from_slice(
         &std::fs::read(root.join("data/regions.json")).map_err(|e| e.to_string())?,
@@ -3728,26 +3751,7 @@ pub fn cook(root: &Path, source: &Source) -> Result<String> {
     let mut arts: Vec<(i64, SceneArt)> = Vec::new();
     let mut images: HashMap<String, Arc<Image>> = c.synthetic.iter().cloned().collect();
     for scene in 0..scenes.len() as i64 {
-        let data = scene_art(
-            scene,
-            &c.styles,
-            &c.emitters,
-            &mut ignored,
-            &mut |styles, sids, split, wide| {
-                let mut textures = Vec::new();
-                for sid in sids {
-                    if !images.contains_key(sid) {
-                        let obj = &c.textures.iter().find(|t| &t.0 == sid).ok_or("texture")?.1;
-                        let im = hk_unity::texture::texture_image(source, obj, true)
-                            .map_err(|e| e.to_string())?
-                            .to_rgba();
-                        images.insert(sid.clone(), Arc::new(im));
-                    }
-                    textures.push((sid.clone(), images[sid].clone()));
-                }
-                art_bank_split(styles, &textures, split, wide)
-            },
-        )?;
+        let data = pack_scene_art(source, scene, &c, &mut images, &mut ignored)?;
         kept += data.emitters.len();
         total_vram = total_vram.max(data.bank.as_ref().map_or(0, |b| b.blob.len()));
         arts.push((scene, data));

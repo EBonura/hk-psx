@@ -48,8 +48,11 @@ fn main() {
  assert!(!w.strike(1,&polygon).hit);assert!(!w.strike(0,&[[0,0],[1,0],[0,1]]).hit);
  for hit in 1..=13 {
   let s=w.strike(0,&polygon);assert!(s.hit);assert_eq!(s.opened,hit==13);
+  assert_eq!(s.damage,match hit {
+   4=>Some(Damage::FastChips),8=>Some(Damage::DoorPieces),_=>None,
+  });
   if hit==13 {break;}
-  for _ in 0..8 {assert!(!w.strike(0,&polygon).hit);assert!(!w.tick(0));}
+  for _ in 0..8 {assert_eq!(w.strike(0,&polygon),Strike::default());assert!(!w.tick(0));}
   assert!(!w.strike(0,&polygon).hit);assert!(!w.tick(0));
   unsafe {assert_eq!(HK_GREAT_DOOR_HITS,hit);assert_eq!(HK_GREAT_DOOR_STAGE,if hit>=8{2}else if hit>=4{1}else{0});}
  }
