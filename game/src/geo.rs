@@ -775,7 +775,7 @@ impl World {
             // In the lower chamber the arc crosses the y=16 collision
             // apron. The six source banks certify this central pocket is
             // entirely open, including a swept box on entry and descent.
-            let in_flight = inside([c.x, c.y], [33 * ONE, 16 * ONE, 43 * ONE, 19 * ONE]);
+            let in_flight = grub_flight(c);
             if physics && c.scene as usize == scene && (in_flight || inside([c.x, c.y], coverage)) {
                 // 0.35 box at 1.5 scale, gravity -60 * 0.85, Geo Small material.
                 let spec = CoinSpec {
@@ -809,7 +809,7 @@ impl World {
                 if physics {
                     coin.attract(hero_at);
                 }
-            } else if physics && inside([coin.x, coin.y], coverage) {
+            } else if physics && (inside([coin.x, coin.y], coverage) || grub_flight(coin)) {
                 event.bounces += coin.step(spec, count, &edge, columns.as_ref()) as u32;
             }
             if coin.denomination & ROCK != 0 {
@@ -935,6 +935,16 @@ fn range(seed: &mut u32, b: [i32; 2]) -> i32 {
         None => r,
     };
     b[0] + draw as i32
+}
+// The level68 gifts crest above the lower view. Freezing the shower
+// there can fill the entire loose-Geo pool and block later rewards.
+fn grub_flight(c: &Coin) -> bool {
+    #[cfg(not(test))]
+    use crate::grubfather::GRUBFATHER_SCENE;
+    #[cfg(test)]
+    const GRUBFATHER_SCENE: usize = 30;
+    c.scene as usize == GRUBFATHER_SCENE
+        && inside([c.x, c.y], [33 * ONE, 16 * ONE, 43 * ONE, 19 * ONE])
 }
 fn inside(p: [i32; 2], b: [i32; 4]) -> bool {
     p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]

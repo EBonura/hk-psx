@@ -581,16 +581,57 @@ fn grubsong_clears_the_lower_views_roof_and_lands_on_the_cooked_floor() {
         bounce: ONE / 2, threshold: ONE, friction: 13107,
     };
     let params = geo::Params { coins: [coin; 3], pickup_ticks: 15, wallet_max: 99999 };
-    // Include 0.2625 half extent and at least 0.4 units of motion per
+    // Include up to 0.40 half extent and 0.50 units of motion per
     // step in each direction. No skipped roof, wall, slope or floor.
     for &[x, y, xx, yy] in &union {
-        let pad = 3 * ONE / 4;
+        let pad = 19 * ONE / 20;
         assert!(x.max(xx) < 33 * ONE - pad || x.min(xx) > 43 * ONE + pad
             || y.max(yy) < 16 * ONE - pad || y.min(yy) > 19 * ONE + pad,
             "Grubsong flight pocket intersects {:?}", [x, y, xx, yy]);
     }
     let apron = [20 * ONE, -10 * ONE, 50 * ONE, 16 * ONE];
     let all = [-4 * ONE, -10 * ONE, 74 * ONE, 31 * ONE];
+    // The Geo showers originate at two heights directly under the
+    // same opening. Compare their paths against the complete room.
+    // Use the level68 denomination sizes without requiring a cooked
+    // data/geo.rs when this target is compiled with the fixture table.
+    let coin_spec = |value, gravity, offset, half, bounce| geo::CoinSpec {
+        value, gravity, body_offset: offset, half, pickup_offset: offset, pickup_half: half,
+        bounce, threshold: ONE, friction: 13107,
+    };
+    let money = geo::Params { coins: [
+        coin_spec(1, -90 * ONE, [-768,-3840], [14592,14592], 45875),
+        coin_spec(5, -90 * ONE, [-768,0], [16128,26112], 39322),
+        coin_spec(25, -105 * ONE, [768,0], [22272,23040], 26214),
+    ], pickup_ticks: 15, wallet_max: 9999999 };
+    let fling = geo::Fling { speed: [20*ONE,25*ONE], angle: [80*ONE,100*ONE], spread: [0,0] };
+    for y in [955619,1017415] {
+        let mut a = geo::World::new();
+        let mut b = geo::World::new();
+        for w in [&mut a, &mut b] {
+            assert!(w.spawn_chest(30, 0x4000_0001, [2512650,y], fling, [21,21,21]));
+        }
+        for t in 0..300 {
+            let p = money;
+            a.tick(30, p, [0; 4], [0; 2], apron, lower.len(), |i| lower[i]);
+            b.tick(30, p, [0; 4], [0; 2], all, union.len(), |i| union[i]);
+            assert_eq!(a.active(), b.active());
+            for (c,d) in a.coins().zip(b.coins()) {
+                assert_eq!((c.x,c.y,c.vx,c.vy), (d.x,d.y,d.vx,d.vy), "Geo 467 vs full room, y={y} tick={t}");
+            }
+        }
+        assert_eq!(a.active(), 63);
+        assert!(a.coins().all(|c| c.landed && c.y < 3 * ONE));
+    }
+    // Identical coordinates in an unrelated room still freeze outside
+    // the certified local collider apron.
+    let mut other = geo::World::new();
+    assert!(other.spawn_chest(31, 1, [38*ONE,17*ONE], fling, [1,0,0]));
+    for _ in 0..60 {
+        other.tick(31, money, [0; 4], [0; 2], apron, 0, |_| unreachable!());
+    }
+    let held = other.coins().next().unwrap();
+    assert_eq!((held.x, held.y), (38*ONE,17*ONE));
     for seed in 1..=128 {
         let mut a = geo::World::new();
         let mut b = geo::World::new();
