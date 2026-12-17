@@ -238,6 +238,8 @@ pub struct Convo {
     /// `Pred::Latch` bits. FSM variables live as long as the scene, so a
     /// scene change clears them.
     latches: u32,
+    /// Each speaker owns a separate Conversation Control FSM.
+    listen_pause: [u8; MAX_SLOTS],
     scene: usize,
     /// The conversation chosen when the panel opened. The source runs
     /// `Convo Choice` once, on CONVO START, and not again while the box is up,
@@ -260,6 +262,7 @@ impl Convo {
             effected: false,
             latches: 0,
             scene: usize::MAX,
+            listen_pause: [0; MAX_SLOTS],
             entry: 0,
             prompt: None,
             page: 0,
@@ -338,12 +341,16 @@ impl Convo {
         if scene != self.scene {
             self.scene = scene;
             self.latches = 0;
+            self.listen_pause = [0; MAX_SLOTS];
             // Another room's table (its room module's) has other ids: what was open or walking there ends here.
             if self.open() {
                 event.closed = self.active.is_some();
                 self.cancel();
                 return event;
             }
+        }
+        for pause in &mut self.listen_pause {
+            *pause = pause.saturating_sub(1);
         }
         let pressed = bits & !self.previous;
         self.previous = bits;
@@ -357,6 +364,9 @@ impl Convo {
                 self.cancel();
                 event.closed = true;
             } else if pressed & CIRCLE != 0 || (pressed & CROSS != 0 && self.page + 1 >= pages) {
+                // Regain Control -> Pause (0.5 s). Count before input above,
+                // blocking the next 30 updates while the Knight can move.
+                self.listen_pause[lines[id].slot as usize] = 31;
                 self.cancel();
                 event.closed = true;
                 event.shop = conversation.shop;
@@ -387,7 +397,8 @@ impl Convo {
                 in_range.and_then(|source| {
                     lines
                         .iter()
-                        .position(|n| n.scene == scene && n.source_id == source)
+                        .position(|n| n.scene == scene && n.source_id == source
+                            && self.listen_pause[n.slot as usize] == 0)
                 })
             } else {
                 None
@@ -549,8 +560,58 @@ mod tests {
     }
 
     fn open(convo: &mut Convo, cursors: &mut Cursors, scene: usize, source: u32) -> Event {
-        convo.step(&LINES, cursors, &mut Plain::default(), scene, Some(source), true, 0);
+        for _ in 0..30 {
+            convo.step(&LINES, cursors, &mut Plain::default(), scene, Some(source), true, 0);
+        }
         convo.step(&LINES, cursors, &mut Plain::default(), scene, Some(source), true, UP)
+    }
+
+    #[test]
+    fn regain_control_pauses_the_speaker_and_does_not_queue_an_early_press() {
+        for button in [UP, DOWN] {
+            for at in [24, 27, 30, 31] {
+                let (mut convo, mut cursors, mut pd) = (Convo::new(), Cursors::new(), Plain::default());
+                let mut step = |c: &mut Convo, bits| c.step(&LINES, &mut cursors, &mut pd, 1, Some(1001), true, bits);
+                assert!(step(&mut convo, UP).opened);
+                assert!(step(&mut convo, CROSS).advanced);
+                step(&mut convo, 0);
+                assert!(step(&mut convo, CROSS).closed);
+                for _ in 1..at {
+                    step(&mut convo, 0);
+                    assert!(convo.prompt.is_none());
+                }
+                assert_eq!(step(&mut convo, button).opened, at > 30, "press on tick {at}");
+                if at <= 30 {
+                    for _ in at..34 {
+                        assert!(!step(&mut convo, button).opened);
+                    }
+                    step(&mut convo, 0);
+                    assert!(step(&mut convo, button).opened);
+                }
+                assert_eq!(convo.entry, 1);
+            }
+        }
+    }
+
+    #[test]
+    fn pause_belongs_to_one_speaker_for_this_scene_load() {
+        static TWO: [NpcLines; 2] = [
+            NpcLines { ..LINES[0] },
+            NpcLines { scene: 1, ..LINES[1] },
+        ];
+        let (mut convo, mut cursors, mut pd) = (Convo::new(), Cursors::new(), Plain::default());
+        let mut poll = |c: &mut Convo, id, bits| c.step(&TWO, &mut cursors, &mut pd, 1, Some(id), true, bits);
+        assert!(poll(&mut convo, 1001, UP).opened);
+        assert!(poll(&mut convo, 1001, CIRCLE).closed);
+        poll(&mut convo, 1001, 0);
+        assert!(convo.prompt.is_none());
+        assert!(poll(&mut convo, 177, DOWN).opened);
+        assert!(poll(&mut convo, 177, CIRCLE).closed);
+        poll(&mut convo, 1001, 0);
+        assert!(!poll(&mut convo, 1001, UP).opened);
+        convo.reload_scene();
+        poll(&mut convo, 1001, 0);
+        assert!(poll(&mut convo, 1001, UP).opened);
     }
 
     #[test]
@@ -567,7 +628,9 @@ mod tests {
             poll(true, 0);
             assert!(poll(true, button).opened, "fresh press {button:#x}");
             assert!(poll(true, button | CIRCLE).closed);
-            assert!(!poll(true, button).opened);
+            for _ in 0..32 {
+                assert!(!poll(true, button).opened);
+            }
             poll(true, 0);
             assert!(poll(true, button).opened);
         }
@@ -592,7 +655,9 @@ mod tests {
         assert_eq!(convo.talk_age(), Some(3));
         assert!(step(&mut convo, CIRCLE).closed);
         assert_eq!(convo.talk_age(), None);
-        step(&mut convo, 0);
+        for _ in 0..30 {
+            step(&mut convo, 0);
+        }
         assert_eq!(step(&mut convo, UP).voice, &[10]);
         assert_eq!((convo.entry, convo.talk_age()), (1, None));
     }
@@ -888,7 +953,9 @@ mod tests {
 
     /// Talk once in `scene` and read every page: the conversation heard.
     fn talk(convo: &mut Convo, cursors: &mut Cursors, pd: &mut Plain, scene: usize) -> usize {
-        convo.step(&ELDERBUG, cursors, pd, scene, Some(1001), true, 0);
+        for _ in 0..30 {
+            convo.step(&ELDERBUG, cursors, pd, scene, Some(1001), true, 0);
+        }
         assert!(convo.step(&ELDERBUG, cursors, pd, scene, Some(1001), true, UP).opened);
         let heard = convo.entry;
         while convo.open() {
