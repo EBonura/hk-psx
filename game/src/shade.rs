@@ -516,6 +516,9 @@ impl World {
         // Hollow Shade Death, Death Start: EndSoulLimiter, AddGeoQuietly,
         // clear geoPool and shadeScene. Only the corpse survives the hit.
         if live.control.phase() == Phase::DeathStart && self.record.present {
+            // Death Start sends AverageShake to CameraParent even if the
+            // wallet was empty. The camera handles priority and options.
+            shake();
             events.returned_geo = self.record.geo_pool;
             self.record = Record::default();
         }
@@ -658,13 +661,17 @@ fn pose_clip(pose: Pose) -> usize {
         Pose::Cast => CLIP_CAST,
     }
 }
-/// Cast's `AverageShake`.
+/// Cast and Death Start both request `AverageShake`.
 #[cfg(not(test))]
 fn shake() {
     crate::camera::request(crate::camera::Shake::Average);
 }
 #[cfg(test)]
-fn shake() {}
+std::thread_local! { static SHAKE_REQUESTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+#[cfg(test)]
+fn shake() {
+    SHAKE_REQUESTS.set(SHAKE_REQUESTS.get() + 1);
+}
 /// One Shade frame for the animation cache's upload closure: its packbits code, its texel bytes, width and height.
 pub fn coded(index: usize) -> Option<(&'static [u8], usize, u16, u16)> {
     let frame = SHADE_FRAMES.get(index)?;
@@ -875,6 +882,23 @@ mod tests {
         w.record_death(7, [0, 0], 10, 0);
         assert_eq!(w.record().geo_pool, 0, "the earlier pool is forfeit");
         assert_eq!(w.record().scene, 7);
+    }
+    #[test]
+    fn death_start_requests_one_average_shake_even_without_a_geo_pool() {
+        for geo in [0, 70] {
+            let mut world = World::new();
+            world.record_death(62, [0, 0], 10, geo);
+            world.enter_scene(62, Spells::default(), |_| false);
+            let nail = [[-ONE, 0], [ONE, 0], [0, ONE]];
+            let before = SHAKE_REQUESTS.get();
+            assert!(world.strike(&nail, 10));
+            assert!(!world.strike(&nail, 10));
+            for t in 0..=hk_sim::shade::DEATH_START_TICKS + hk_sim::shade::DEATH_TICKS {
+                let e = world.tick([0; 2], [0; 4], 0, |_| unreachable!());
+                assert_eq!(e.returned_geo, if t == 0 { geo } else { 0 });
+                assert_eq!(SHAKE_REQUESTS.get(), before + 1, "Death Start + {t}, Geo {geo}");
+            }
+        }
     }
     #[test]
     fn arena_shade_survives_continue_and_returns_geo_once() {
