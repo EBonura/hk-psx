@@ -323,6 +323,11 @@ impl Shaman {
         self.prompt = None;
         self.release = self.previous & ACTIONS != 0;
     }
+    /// ReadyForRespawn reloads the entire scene even if the death was in
+    /// the Mound itself. Keep the sampled pad but discard this visit's FSMs.
+    pub fn reload_scene(&mut self) {
+        *self = Self { previous: self.previous, ..Self::new() };
+    }
     /// One tick. `body` is the hero box, `eligible` whether he could talk.
     pub fn step(
         &mut self,
@@ -633,6 +638,9 @@ mod live {
     }
     pub fn cancel() {
         me().cancel()
+    }
+    pub fn reload_scene() {
+        me().reload_scene()
     }
     pub fn shade() -> u8 {
         me().shade()
@@ -1040,6 +1048,50 @@ mod tests {
             assert_eq!(s.present(&pd), None);
             assert_eq!(s.prompt, None);
         }
+    }
+    #[test]
+    fn same_mound_death_rechecks_the_current_speaker_and_summon() {
+        let mut s = Shaman::new();
+        let mut pd = Pd(4, 1);
+        let near = at(KILLED_TRIGGER);
+        assert!(run(&mut s, &mut pd, near, DOWN).opened);
+        for _ in 0..128 {
+            if !s.open() {
+                break;
+            }
+            run(&mut s, &mut pd, near, CROSS);
+        }
+        assert!(!s.open());
+        assert_eq!(state(&pd), 6);
+        // Ordinary damage and a bank change keep the same visit.
+        s.cancel();
+        s.step(&mut pd, SHAMAN_SCENE, near, true, 0, |_| true);
+        assert_eq!(s.present(&pd), Some(Who::Killed));
+        s.reload_scene();
+        s.step(&mut pd, SHAMAN_SCENE, near, true, UP, |_| true);
+        assert_eq!(s.present(&pd), None);
+        assert!(!s.open());
+        assert_eq!(state(&pd), 6);
+
+        // Dying before taking the orb must run Check Summoned again.
+        let (mut s, mut pd) = (Shaman::new(), Pd(0, 0));
+        let near = at(MEETING_TRIGGER);
+        assert!(run(&mut s, &mut pd, near, UP).opened);
+        for _ in 0..200 {
+            if !s.open() {
+                break;
+            }
+            run(&mut s, &mut pd, near, CROSS);
+        }
+        assert!(s.orb() && !s.open());
+        assert_eq!(state(&pd), 1);
+        s.step(&mut pd, SHAMAN_SCENE, near, false, DOWN, |_| true);
+        s.reload_scene();
+        assert!(!s.step(&mut pd, SHAMAN_SCENE, near, true, DOWN, |_| true).opened);
+        assert!(s.orb());
+        assert_eq!(state(&pd), 2);
+        assert!(run(&mut s, &mut pd, near, UP).opened);
+        assert_eq!(s.phase, Some(Phase::Talk(Talk::Summoned2, 0)));
     }
     #[test]
     fn a_shaman_at_6_on_entry_is_not_there() {

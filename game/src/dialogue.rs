@@ -290,6 +290,7 @@ static mut CONVO: Convo = Convo::new();
 /// The scene loads again where it was (a death respawn): the conversations' FSM-local latches start over.
 pub fn reload_scene() {
     unsafe { (*(&raw mut CONVO)).reload_scene() };
+    crate::shaman::reload_scene();
 }
 /// Every cooked NPC's conversation cursor. `save.rs` carries the word so it
 /// survives a quit, the way the source's own metElderbug does.
