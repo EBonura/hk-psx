@@ -231,6 +231,7 @@ impl Shaman {
         body: [i32; 4],
         eligible: bool,
         bits: u16,
+        continue_page: impl FnOnce(&[&str]) -> bool,
     ) -> Event {
         let pressed = bits & !self.previous;
         self.previous = bits;
@@ -318,8 +319,9 @@ impl Shaman {
                 }
             }
             Some(Phase::Talk(talk, page)) => {
-                // Only CONVO_FINISH on the final page reaches Box Down.
-                if pressed & page_buttons::CONTINUE != 0 {
+                // Early presses speed up the typewriter. Only CONVO_FINISH
+                // on the last complete page may summon or send OPEN.
+                if pressed & page_buttons::CONTINUE != 0 && continue_page(talk.pages()[page]) {
                     self.phase = if page + 1 < talk.pages().len() {
                         Some(Phase::Talk(talk, page + 1))
                     } else {
@@ -527,7 +529,7 @@ mod live {
         world: &mut crate::world::State,
     ) -> Event {
         let before = me().phase;
-        let event = me().step(&mut Store, scene, body, eligible, bits);
+        let event = me().step(&mut Store, scene, body, eligible, bits, crate::dialogue::continue_page);
         // `Open gate`'s OPEN: the Bone Gate plays its opening and its bit is set after it (BONE_GATE_WAIT), the
         // terrain and the drawn gate bound to the bit going with it.
         if event.open_gate && BONE_GATE_ID != usize::MAX && world.open_scripted_gate(BONE_GATE_ID, BONE_GATE_WAIT) {
@@ -766,8 +768,8 @@ mod tests {
         [x - 19000, y - 5000, x + 19000, y + 80000]
     }
     fn run(s: &mut Shaman, pd: &mut Pd, body: [i32; 4], bits: u16) -> Event {
-        let e = s.step(pd, SHAMAN_SCENE, body, true, bits);
-        let f = s.step(pd, SHAMAN_SCENE, body, true, 0);
+        let e = s.step(pd, SHAMAN_SCENE, body, true, bits, |_| true);
+        let f = s.step(pd, SHAMAN_SCENE, body, true, 0, |_| true);
         Event {
             opened: e.opened || f.opened,
             shake: e.shake || f.shake,
@@ -789,9 +791,9 @@ mod tests {
             let mut shaft = near;
             shaft[0] = 44 << 16;
             shaft[2] = 45 << 16;
-            s.step(&mut pd, SHAMAN_SCENE, shaft, true, 0);
+            s.step(&mut pd, SHAMAN_SCENE, shaft, true, 0, |_| true);
             assert_eq!(s.prompt, Some(Who::Killed));
-            s.step(&mut pd, SHAMAN_SCENE, near, true, 0);
+            s.step(&mut pd, SHAMAN_SCENE, near, true, 0, |_| true);
             assert_eq!(s.prompt, Some(Who::Killed));
             assert!(run(&mut s, &mut pd, near, UP).opened);
             assert_eq!(s.phase, Some(Phase::Talk(first, 0)));
@@ -803,7 +805,7 @@ mod tests {
             assert!(e.open_gate);
             assert_eq!(s.phase, Some(Phase::Gate(1)));
             for _ in 1..GATE_TICKS {
-                assert!(!s.step(&mut pd, SHAMAN_SCENE, near, true, 0).open_gate);
+                assert!(!s.step(&mut pd, SHAMAN_SCENE, near, true, 0, |_| true).open_gate);
             }
             assert_eq!(s.phase, Some(Phase::Talk(Talk::OpenGate, 0)));
             assert_eq!(state(&pd), 6);
@@ -820,7 +822,7 @@ mod tests {
                 let mut edge = near;
                 edge[0] = x - if x < KILLED_AT[0] { 38000 } else { 0 };
                 edge[2] = edge[0] + 38000;
-                s.step(&mut pd, SHAMAN_SCENE, edge, true, 0);
+                s.step(&mut pd, SHAMAN_SCENE, edge, true, 0, |_| true);
                 assert_eq!(s.prompt.is_some(), expected);
             }
             run(&mut s, &mut pd, near, UP);
@@ -828,13 +830,13 @@ mod tests {
             for _ in 1..Talk::OpenedGate.pages().len() {
                 run(&mut s, &mut pd, near, CIRCLE);
             }
-            s.step(&mut pd, SHAMAN_SCENE, near, true, SQUARE);
+            s.step(&mut pd, SHAMAN_SCENE, near, true, SQUARE, |_| true);
             assert!(!s.open());
             assert!(s.consumes_actions());
-            s.step(&mut pd, SHAMAN_SCENE, near, true, 0);
+            s.step(&mut pd, SHAMAN_SCENE, near, true, 0, |_| true);
             assert!(!s.consumes_actions());
-            s.step(&mut pd, SHAMAN_SCENE + 1, near, true, 0);
-            s.step(&mut pd, SHAMAN_SCENE, near, true, 0);
+            s.step(&mut pd, SHAMAN_SCENE + 1, near, true, 0, |_| true);
+            s.step(&mut pd, SHAMAN_SCENE, near, true, 0, |_| true);
             assert_eq!(s.present(&pd), None);
             assert_eq!(s.prompt, None);
         }
@@ -842,7 +844,7 @@ mod tests {
     #[test]
     fn a_shaman_at_6_on_entry_is_not_there() {
         let (mut s, mut pd) = (Shaman::new(), Pd(6, 1));
-        s.step(&mut pd, SHAMAN_SCENE, at(KILLED_TRIGGER), true, 0);
+        s.step(&mut pd, SHAMAN_SCENE, at(KILLED_TRIGGER), true, 0, |_| true);
         assert_eq!(s.present(&pd), None);
         assert_eq!(s.prompt, None);
     }
@@ -855,12 +857,12 @@ mod tests {
             assert!(Talk::Meet.pages().len() > 1);
             for page in 0..Talk::Meet.pages().len() {
                 assert_eq!(s.phase, Some(Phase::Talk(Talk::Meet, page)));
-                s.step(&mut pd, SHAMAN_SCENE, near, true, key);
+                s.step(&mut pd, SHAMAN_SCENE, near, true, key, |_| true);
                 if page + 1 < Talk::Meet.pages().len() {
                     for _ in 0..4 {
-                        s.step(&mut pd, SHAMAN_SCENE, near, true, key);
+                        s.step(&mut pd, SHAMAN_SCENE, near, true, key, |_| true);
                     }
-                    s.step(&mut pd, SHAMAN_SCENE, near, true, 0);
+                    s.step(&mut pd, SHAMAN_SCENE, near, true, 0, |_| true);
                 }
                 assert!(!s.orb());
                 assert_eq!(state(&pd), 0);
@@ -873,40 +875,40 @@ mod tests {
         for button in [CROSS, CIRCLE, SQUARE] {
             let (mut s, mut pd) = (Shaman::new(), Pd(2, 0));
             let orb = at(ORB_TRIGGER);
-            assert!(s.step(&mut pd, SHAMAN_SCENE, orb, false, 0).shake);
+            assert!(s.step(&mut pd, SHAMAN_SCENE, orb, false, 0, |_| true).shake);
             for tick in 1..=420 {
-                let event = s.step(&mut pd, SHAMAN_SCENE, orb, false, 0);
+                let event = s.step(&mut pd, SHAMAN_SCENE, orb, false, 0, |_| true);
                 assert_eq!(event.set_respawns, tick == 420);
             }
             assert_eq!(pd.fireball(), 1);
             // The first tap and a press held across Detect must both be ignored.
             for tick in 1..=350 {
                 let bits = if tick == 1 || tick >= 344 { button } else { 0 };
-                assert_eq!(s.step(&mut pd, SHAMAN_SCENE, orb, false, bits), Event::default());
+                assert_eq!(s.step(&mut pd, SHAMAN_SCENE, orb, false, bits, |_| true), Event::default());
                 assert_eq!(s.shade(), 255, "message tick {tick}");
             }
             s.cancel();
             for bits in [0, RIGHT, UP, 0x1000, 0x0008, 0, button] {
-                assert_eq!(s.step(&mut pd, SHAMAN_SCENE, orb, false, bits), Event::default());
+                assert_eq!(s.step(&mut pd, SHAMAN_SCENE, orb, false, bits, |_| true), Event::default());
                 assert_eq!(s.shade(), 255);
             }
             for tick in 1..=60 {
-                s.step(&mut pd, SHAMAN_SCENE, orb, false, button);
+                s.step(&mut pd, SHAMAN_SCENE, orb, false, button, |_| true);
                 assert_eq!(s.shade(), 255);
                 assert_eq!(s.phase == Some(Phase::Fade(0)), tick == 60);
             }
             for tick in 1..=210 {
                 let bits = if tick >= 181 { RIGHT } else { 0 };
-                assert_eq!(s.step(&mut pd, SHAMAN_SCENE, orb, false, bits), Event::default());
+                assert_eq!(s.step(&mut pd, SHAMAN_SCENE, orb, false, bits, |_| true), Event::default());
                 assert_eq!(s.shade() == 0, tick >= 180);
                 assert_eq!(s.phase == Some(Phase::Prostrate), tick == 210);
             }
-            assert!(!s.step(&mut pd, SHAMAN_SCENE, orb, false, RIGHT).risen);
-            s.step(&mut pd, SHAMAN_SCENE, orb, false, 0);
-            assert!(!s.step(&mut pd, SHAMAN_SCENE, orb, false, RIGHT).risen);
+            assert!(!s.step(&mut pd, SHAMAN_SCENE, orb, false, RIGHT, |_| true).risen);
+            s.step(&mut pd, SHAMAN_SCENE, orb, false, 0, |_| true);
+            assert!(!s.step(&mut pd, SHAMAN_SCENE, orb, false, RIGHT, |_| true).risen);
             for tick in 1..=105 {
                 assert!(s.consumes_actions());
-                let event = s.step(&mut pd, SHAMAN_SCENE, orb, false, button);
+                let event = s.step(&mut pd, SHAMAN_SCENE, orb, false, button, |_| true);
                 assert_eq!(event.risen, tick == 105, "rise tick {tick}");
             }
             assert!(!s.open());
@@ -916,7 +918,7 @@ mod tests {
     fn the_spell_is_met_summoned_taken_and_woken_from() {
         let (mut s, mut pd) = (Shaman::new(), Pd(0, 0));
         let near = at(MEETING_TRIGGER);
-        s.step(&mut pd, SHAMAN_SCENE, near, true, 0);
+        s.step(&mut pd, SHAMAN_SCENE, near, true, 0, |_| true);
         assert_eq!(s.prompt, Some(Who::Meeting));
         assert!(!s.orb());
         assert!(run(&mut s, &mut pd, near, UP).opened);
@@ -926,7 +928,7 @@ mod tests {
         }
         let mut big = false;
         while s.open() {
-            big |= s.step(&mut pd, SHAMAN_SCENE, near, true, 0).big_shake;
+            big |= s.step(&mut pd, SHAMAN_SCENE, near, true, 0, |_| true).big_shake;
         }
         assert!(big);
         assert!(s.orb());
@@ -938,40 +940,40 @@ mod tests {
             run(&mut s, &mut pd, near, CROSS);
         }
         // Into the orb.
-        let e = s.step(&mut pd, SHAMAN_SCENE, at(ORB_TRIGGER), true, 0);
+        let e = s.step(&mut pd, SHAMAN_SCENE, at(ORB_TRIGGER), true, 0, |_| true);
         assert!(e.shake);
         assert!(!s.orb());
         for _ in 0..ABSORB_TICKS {
-            assert!(!s.step(&mut pd, SHAMAN_SCENE, near, true, 0).wake);
+            assert!(!s.step(&mut pd, SHAMAN_SCENE, near, true, 0, |_| true).wake);
         }
         for tick in 0..BLACK_TICKS {
-            let event = s.step(&mut pd, SHAMAN_SCENE, near, true, CROSS);
+            let event = s.step(&mut pd, SHAMAN_SCENE, near, true, CROSS, |_| true);
             assert_eq!(event.wake, tick == 0);
             assert_eq!(event.set_respawns, tick + 1 == BLACK_TICKS);
             assert_eq!(pd.fireball(), u8::from(tick + 1 == BLACK_TICKS), "black tick {tick}");
         }
-        assert_eq!(s.step(&mut pd, SHAMAN_SCENE, near, true, 0), Event::default());
+        assert_eq!(s.step(&mut pd, SHAMAN_SCENE, near, true, 0, |_| true), Event::default());
         assert_eq!(pd.fireball(), 1);
         assert_eq!(s.phase, Some(Phase::Message(344)));
         assert_eq!(s.shade(), 255);
         for _ in 0..343 {
-            s.step(&mut pd, SHAMAN_SCENE, near, true, 0);
+            s.step(&mut pd, SHAMAN_SCENE, near, true, 0, |_| true);
         }
         assert_eq!(s.phase, Some(Phase::Message(1)));
-        s.step(&mut pd, SHAMAN_SCENE, near, true, CROSS);
+        s.step(&mut pd, SHAMAN_SCENE, near, true, CROSS, |_| true);
         assert_eq!(s.phase, Some(Phase::Closing(60)));
         for _ in 0..60 + 210 {
-            s.step(&mut pd, SHAMAN_SCENE, near, true, 0);
+            s.step(&mut pd, SHAMAN_SCENE, near, true, 0, |_| true);
         }
         assert_eq!(s.phase, Some(Phase::Prostrate));
         for key in [DOWN, CIRCLE, 0] {
-            assert!(!s.step(&mut pd, SHAMAN_SCENE, near, true, key).risen);
+            assert!(!s.step(&mut pd, SHAMAN_SCENE, near, true, key, |_| true).risen);
             assert_eq!(s.phase, Some(Phase::Prostrate));
         }
-        assert!(!s.step(&mut pd, SHAMAN_SCENE, near, true, RIGHT).risen);
+        assert!(!s.step(&mut pd, SHAMAN_SCENE, near, true, RIGHT, |_| true).risen);
         for tick in 1..=105 {
             assert_eq!(state(&pd), 1, "shaman set before animation finished at {tick}");
-            assert_eq!(s.step(&mut pd, SHAMAN_SCENE, near, true, 0).risen, tick == 105);
+            assert_eq!(s.step(&mut pd, SHAMAN_SCENE, near, true, 0, |_| true).risen, tick == 105);
         }
         assert_eq!(state(&pd), 2);
         assert!(!s.open());
@@ -992,26 +994,26 @@ mod tests {
         let orb = at(ORB_TRIGGER);
         for earned in [false, true] {
             let (mut s, mut pd) = (Shaman::new(), Pd(2, 0));
-            assert!(s.step(&mut pd, SHAMAN_SCENE, orb, true, 0).shake);
+            assert!(s.step(&mut pd, SHAMAN_SCENE, orb, true, 0, |_| true).shake);
             for _ in 0..ABSORB_TICKS + BLACK_TICKS - 1 {
-                assert!(!s.step(&mut pd, SHAMAN_SCENE, orb, false, 0).set_respawns);
+                assert!(!s.step(&mut pd, SHAMAN_SCENE, orb, false, 0, |_| true).set_respawns);
             }
             s.cancel(); // Damage cancellation cannot dismiss a pickup in progress.
             assert_eq!(s.phase, Some(Phase::Black(BLACK_TICKS - 1)));
             if earned {
-                assert!(s.step(&mut pd, SHAMAN_SCENE, orb, false, 0).set_respawns);
+                assert!(s.step(&mut pd, SHAMAN_SCENE, orb, false, 0, |_| true).set_respawns);
             }
             s.idle(SHAMAN_SCENE + 1, 0);
-            s.step(&mut pd, SHAMAN_SCENE, [0; 4], true, 0);
+            s.step(&mut pd, SHAMAN_SCENE, [0; 4], true, 0, |_| true);
             assert_eq!(s.orb(), !earned);
-            assert_eq!(s.step(&mut pd, SHAMAN_SCENE, orb, true, 0).shake, !earned);
+            assert_eq!(s.step(&mut pd, SHAMAN_SCENE, orb, true, 0, |_| true).shake, !earned);
         }
     }
     #[test]
     fn leaving_after_the_summon_brings_the_orb_back_and_summoned_2() {
         let (mut s, mut pd) = (Shaman::new(), Pd(0, 0));
         set_state(&mut pd, 1);
-        s.step(&mut pd, SHAMAN_SCENE, [0; 4], true, 0);
+        s.step(&mut pd, SHAMAN_SCENE, [0; 4], true, 0, |_| true);
         assert_eq!(state(&pd), 2);
         assert!(s.orb());
         run(&mut s, &mut pd, at(MEETING_TRIGGER), UP);

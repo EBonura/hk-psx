@@ -17,6 +17,8 @@ mod roller;
 mod save_items;
 #[path = "../game/src/shaman.rs"]
 pub mod shaman;
+#[path = "../game/src/read_state.rs"]
+mod read_state;
 #[path = "../game/src/blocker_terrain.rs"]
 mod terrain;
 
@@ -94,12 +96,33 @@ fn body(p: &Player) -> [i32; 4] {
     ]
 }
 
+// Like the guest, require at least one draw of the current page. The host
+// fixture advances its reveal clock once per simulation tick.
+struct Panel(usize, read_state::Reveal);
+impl Panel {
+    fn draw(&mut self, s: &shaman::Shaman, tick: u32) {
+        if let Some(shaman::Phase::Talk(talk, page)) = s.phase {
+            let key = talk.pages()[page].as_ptr() as usize;
+            if self.0 != key {
+                *self = Self(key, read_state::Reveal::new(tick));
+            }
+        } else {
+            self.0 = 0;
+        }
+    }
+    fn next(&mut self, lines: &[&str], tick: u32) -> bool {
+        self.0 == lines.as_ptr() as usize
+            && self.1.continue_page(tick, lines.iter().map(|l| l.len()).sum())
+    }
+}
+
 // Drive the meeting and orb triggers to obtain the actual spell, state
 // change and SOUL award. Movement starts at the wake point.
 fn earn_spell(vitals: &mut Vitals) -> shaman::Shaman {
     let mut s = shaman::Shaman::new();
     let mut pd = player_data::store();
     let mut orb = false;
+    let mut panel = Panel(0, read_state::Reveal::new(0));
     // Meeting + summon + orb, including the shared Get Item waits and Fade Back.
     for tick in 0..1800 {
         let body = if orb {
@@ -112,7 +135,8 @@ fn earn_spell(vitals: &mut Vitals) -> shaman::Shaman {
             _ if tick % 2 == 0 => 0x4000,
             _ => 0,
         };
-        let event = s.step(&mut pd, shaman::SHAMAN_SCENE, body, true, pad);
+        let event = s.step(&mut pd, shaman::SHAMAN_SCENE, body, true, pad, |lines| panel.next(lines, tick));
+        panel.draw(&s, tick);
         orb |= s.orb();
         if event.wake {
             vitals.add_soul(VITAL_PARAMS, hk_sim::SoulReserve::NONE, shaman::WAKE_SOUL);
@@ -446,7 +470,7 @@ fn mound_elder_combat() {
             );
         }
         let eligible = p.grounded && !p.hard_landing() && v.can_control() && !nail.active;
-        assert!(!shaman.step(&mut pd, scene, body, eligible, 0).open_gate);
+        assert!(!shaman.step(&mut pd, scene, body, eligible, 0, |_| unreachable!()).open_gate);
     }
     assert!(p.x < bounds[0] && p.x > 43 * ONE && p.grounded);
     for i in [26, 31, 24] {
@@ -454,15 +478,17 @@ fn mound_elder_combat() {
     }
     assert_eq!(shaman.prompt, Some(shaman::Who::Killed));
     let body = body(&p);
-    assert!(shaman.step(&mut pd, scene, body, true, 0x10).opened);
+    assert!(shaman.step(&mut pd, scene, body, true, 0x10, |_| unreachable!()).opened);
     assert_eq!(
         shaman.phase,
         Some(shaman::Phase::Talk(shaman::Talk::KilledBlocker2, 0))
     );
     let mut opens = 0;
-    for t in 0..160 {
-        let pad = if t % 2 == 0 { 0 } else { 0x4000 };
-        let event = shaman.step(&mut pd, scene, body, true, pad);
+    let mut panel = Panel(0, read_state::Reveal::new(0));
+    for t in 0..960 {
+        let pad = if t % 21 == 1 { 0x2000 } else { 0 };
+        let event = shaman.step(&mut pd, scene, body, true, pad, |lines| panel.next(lines, t));
+        panel.draw(&shaman, t);
         opens += u32::from(event.open_gate);
         if event.open_gate {
             if let Some(path) = std::env::var_os("HK_TEST_MOUND_GATE") {
@@ -477,6 +503,7 @@ fn mound_elder_combat() {
         }
     }
     assert_eq!(opens, 1);
+    assert!(!shaman.open(), "including the second conversation after OPEN");
     assert_eq!(pd.get(player_data::SHAMAN), 6);
     eprintln!("Mound death bit {:#x}, Shaman 2→5→6, {opens} OPEN", 1 << index);
 }
