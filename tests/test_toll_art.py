@@ -1,7 +1,7 @@
 """Every scene with a Toll Machine is listed in quality.TOLL_ART, so its regions are cooked with the machines' art; and
 the two gates host/world_links.py reads without a Switch Control (Crossroads_03's toll switch and Toll Gates, the
 Ancestral Mound's Bone Gate) come out of the source the way the original runs them."""
-import json, sys, unittest
+import json, os, subprocess, sys, tempfile, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'host'))
@@ -91,6 +91,44 @@ class GateRecordTests(unittest.TestCase):
         levers, bindings = W.bindings_for(report, region, ['level76:13919'], ['level76:9288'])
         self.assertEqual([(lever['toll'], lever['open_ticks']) for lever in levers], [(True, 62)])
         self.assertEqual([(b['off_draws'], b['edge_indices']) for b in bindings], [([0], [0])])
+
+    @unittest.skipUnless(os.environ.get('HK_WORLD_TEST_BINARY'), 'provide the native world_runtime test executable')
+    def test_bone_gate_receiver_after_the_earned_shaman_event(self):
+        """Test-only metadata for the source slab. Never change admission or write a cooked output."""
+        import world_links as W
+        from shaman import bone_gate
+        sys.path.insert(0, str(ROOT / 'tools'))
+        from world_metadata import encode_scene
+        catalogue = json.loads((ROOT / 'data/regions.json').read_text())
+        scene, = [s for s in catalogue['scenes'] if s['scene_name'] == 'Crossroads_ShamanTemple']
+        sid = scene['scene_id']
+        record, = W.scripted_gate_records(self.mound)
+        record['scene_id'] = record['gates'][0]['scene_id'] = sid
+        prior = [l for l in catalogue['links'] if l['scene_id'] == sid and l['family'] != W.BONE_GATE_FSM]
+        record['state_index'] = W._free_states(catalogue, sid)[len(prior)]
+        report = {'links': [record], 'link_observers': []}
+        _, wait = bone_gate(report, sid)
+        self.assertEqual(wait, 62)
+        x, y, right, top = record['box']
+        self.assertEqual(record['hit_polygons'], [[(x,y), (right,y), (right,top), (x,top)]])
+        row, = [r for r in catalogue['regions'] if r['scene_id'] == sid
+                and r['activation_bounds'][0] < x < r['activation_bounds'][2]
+                and r['activation_bounds'][1] < y < r['activation_bounds'][3]]
+        levers, bindings = W.bindings_for(report, row, ['level76:13919'], ['level76:9288'] * 4)
+        self.assertEqual([(b['off_draws'], b['edge_indices']) for b in bindings], [([0], [0,1,2,3])])
+        fixture = {key: row[key] for key in ('chunk_id', 'scene_id', 'activation_bounds', 'camera_bounds')}
+        fixture["statics"] = dict(packet_budget=0, particle_bank=-1, grass_impact=-1)
+        fixture.update(draws=1, edges=4, levers=levers, breakables=[], remote_art_bindings=bindings)
+        payload, _ = encode_scene(scene, [fixture])
+        with tempfile.TemporaryDirectory(prefix='mound-gate-test-') as folder:
+            bank = Path(folder) / 'receiver.hkwm'
+            bank.write_bytes(payload)
+            result = subprocess.run([os.environ['HK_WORLD_TEST_BINARY'], '--ignored', '--exact',
+                                     'mound_combat::mound_elder_combat', '--nocapture'],
+                                    env=dict(os.environ, HK_TEST_MOUND_GATE=str(bank)),
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('Bone Gate receiver: opened at 62, persisted on reload', result.stderr)
 
 
 if __name__ == '__main__':

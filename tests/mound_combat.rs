@@ -72,7 +72,7 @@ pub mod player_data {
 pub mod persist {
     pub use super::save_items::{Kind, FIREBALL_LEVEL};
     use super::{player_data, save_items::Store};
-    thread_local! { static ITEMS: std::cell::RefCell<Store> = const { std::cell::RefCell::new(Store::new()) }; }
+    thread_local! { pub(super) static ITEMS: std::cell::RefCell<Store> = const { std::cell::RefCell::new(Store::new()) }; }
     pub fn publish() {}
     pub fn get(k: Kind, s: usize, i: usize) -> Option<u8> {
         ITEMS.with_borrow(|r| r.get(k, s, i))
@@ -450,6 +450,14 @@ fn mound_elder_combat() {
         let pad = if t % 2 == 0 { 0 } else { 0x4000 };
         let event = shaman.step(&mut pd, scene, body, true, pad);
         opens += u32::from(event.open_gate);
+        if event.open_gate {
+            if let Some(path) = std::env::var_os("HK_TEST_MOUND_GATE") {
+                // test_toll_art.py supplies a source-derived receiver fixture,
+                // never enabled in the actual scene or passed to the publisher.
+                let (r, pack) = packs.iter().find(|(r, _)| r.global_id == current + 1).unwrap();
+                check_gate_receiver(&path, r, pack, &mut state, p);
+            }
+        }
         if !shaman.open() {
             break;
         }
@@ -457,5 +465,101 @@ fn mound_elder_combat() {
     assert_eq!(opens, 1);
     assert_eq!(pd.get(player_data::SHAMAN), 6);
     eprintln!("Mound death bit {:#x}, Shaman 2→5→6, {opens} OPEN", 1 << index);
-    // Only the sender was exercised. The Bone Gate receiver is not admitted.
+}
+
+/// Isolate the gate on the same room terrain, at the instant the earned
+/// dialogue sends OPEN. Advance its clock independently of the dialogue.
+fn check_gate_receiver(
+    path: &std::ffi::OsStr,
+    original: &world::Region,
+    pack: &[u8],
+    state: &mut world::State,
+    knight: Player,
+) {
+    use super::render;
+    use save_items::Kind;
+    let _lock = render::TEST_LOCK.lock().unwrap();
+    let saved = world::TEST_BANK.with(|bank| bank.get());
+    super::use_bank(Box::leak(std::fs::read(path).unwrap().into_boxed_slice()));
+    let r = world::resident(original.global_id - 1).unwrap();
+    let gate = world::breakables(world::bank_region(&r).unwrap()).next().unwrap();
+    let (id, ticks) = (gate.id(), gate.fade_ticks());
+    assert!(gate.persistent() && !state.broken(id));
+    assert_eq!(ticks, 62);
+    let [x, y, right, top] = gate.bounds();
+    let mut edges = vec![
+        [x, y, x, top],
+        [x, top, right, top],
+        [right, top, right, y],
+        [right, y, x, y],
+    ];
+    let current = hk_format::Room::parse(pack).unwrap();
+    edges.extend((0..current.counts[5]).map(|i| current.edge(i)));
+    let bytes = super::room_with_edges(&edges);
+    let room = hk_format::Room::parse(&bytes).unwrap();
+    state.begin_world_admission();
+    state.refresh_edges(&r, &room);
+    let cross = |s: &world::State| {
+        let mut p = knight;
+        for _ in 0..36 {
+            p.step(PARAMS, -1, false, room.counts[5], |i| s.edge(&r, &room, i));
+        }
+        p.x
+    };
+    // Nail contact is real but cannot trigger this gate.
+    let mut slash = hk_sim::Nail::new();
+    let mut p = knight;
+    let mut touched = false;
+    for tick in 0..26 {
+        slash.tick(ATTACK_PARAMS, tick == 0, 0, &mut p);
+        if let Some(h) = HeroHit::nail(&slash, ATTACK_PARAMS, NAIL_POLYGONS, &p, VITAL_PARAMS.nail_damage) {
+            touched |= gate.hit_by(h.points());
+            state.strike(&r, &h, p.x, 1, body(&p), super::AttackType::Nail);
+        }
+        state.tick();
+    }
+    assert!(touched);
+    assert!(cross(state) >= right + PARAMS.half_width);
+    render::reset_visibility();
+    state.apply(&r);
+    assert!(render::VISIBLE.lock().unwrap().contains(&(0, true)));
+    assert!(state.open_scripted_gate(id, ticks));
+    assert!(!state.open_scripted_gate(id, ticks));
+    for _ in 0..ticks {
+        assert!(!state.broken(id));
+        state.tick();
+    }
+    assert!(state.broken(id));
+    state.refresh_edges(&r, &room);
+    for i in 0..4 {
+        assert_eq!(state.edge(&r, &room, i), [0; 4]);
+    }
+    assert!(cross(state) < x - PARAMS.half_width);
+    render::reset_visibility();
+    state.apply(&r);
+    assert!(render::VISIBLE.lock().unwrap().contains(&(0, false)));
+    // Same world/snapshot join as persist::snapshot/apply, in memory only.
+    let per = world::BREAKABLES_PER_SCENE;
+    state.for_each_persistent_broken(r.scene, |key| {
+        persist::set(Kind::Breakable, key / per, key % per, 1);
+    });
+    persist::ITEMS.with_borrow_mut(|items| items.reset_semi_persistent());
+    assert!(terrain::dead(r.scene, 14853));
+    assert_eq!(persist::get(Kind::Breakable, id / per, id % per), Some(1));
+    let mut reloaded = world::State::new();
+    persist::ITEMS.with_borrow(|items| {
+        for (scene, local, _) in items.all(Kind::Breakable) {
+            reloaded.restore_broken(scene * per + local);
+        }
+    });
+    reloaded.refresh_edges(&r, &room);
+    assert!(cross(&reloaded) < x - PARAMS.half_width);
+    // Scene reset during the delay must flush, never lose, the original OPEN.
+    let mut interrupted = world::State::new();
+    assert!(interrupted.open_scripted_gate(id, ticks));
+    interrupted.tick();
+    interrupted.reset_scene(r.scene);
+    assert!(interrupted.broken(id));
+    super::use_bank(saved);
+    eprintln!("Bone Gate receiver: opened at 62, persisted on reload");
 }
