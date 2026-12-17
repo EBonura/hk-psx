@@ -153,6 +153,28 @@ class HeroAlignmentTests(unittest.TestCase):
             self.assertEqual(toggle['gameObject']['gameObject']['name'], 'Ranges Folder')
             self.assertEqual(toggle['activate']['value'], active)
 
+    def test_damaged_and_completed_pages_both_restore_control_before_the_pause(self):
+        from npc_dialogue import _enabled, action_parameters
+        from source import Source
+
+        source = Source()
+        template = source.read(source.file('sharedassets6.assets').objects[1071])['fsm']
+        states = {st['name']: st for st in template['states']}
+        for state, event, target in [
+                ('Convo Start', 'HERO DAMAGED', 'Reset Convo'),
+                ('Reset Convo', 'FINISHED', 'Convo End'),
+                ('Convo Start', 'CONVO END', 'Convo End'),
+                ('Convo End', 'FINISHED', 'Regain Control'),
+                ('Regain Control', 'FINISHED', 'Pause'),
+                ('Turn Back', 'FINISHED', 'Pause'),
+                ('Pause', 'FINISHED', 'Idle')]:
+            self.assertIn((event, target), [(e['fsmEvent']['name'], e['toState'])
+                                            for e in states[state]['transitions']], state)
+        regain = states['Regain Control']
+        calls = [dict(action_parameters(regain['actionData'], i))['methodName']['value']
+                 for i, name in _enabled(regain) if name == 'CallMethodProper']
+        self.assertIn('PreventCastByDialogueEnd', calls)
+
     def test_shared_npc_control_listens_for_both_directions_on_press(self):
         from npc_dialogue import _enabled, action_parameters
         from source import Source

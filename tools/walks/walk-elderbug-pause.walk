@@ -1,0 +1,26 @@
+name walk-elderbug-pause
+title Elderbug ignores a second press during Pause and tells the news on a later fresh press
+max_ticks 16000
+sync poll
+# Reuse the seeded Sly rescue from walk-elderbug-news. This checks the gap
+# between conversations, not the rescue. Compare HK_SIM_TICKS on a new disc.
+card town-elderbug-news.mcd
+include title-continue.walk
+check start HK_REGION_ID == 100 ; HK_NPC_MET == 0 ; HK_DEATHS == 0
+walk 127.0
+wait 40
+press up rest 20
+wait until HK_NPC_SOURCE == 1001 timeout 240
+loop first until HK_NPC_SOURCE == 0 max 14 timeout 900
+press cross rest 6
+end
+check closed HK_NPC_SOURCE == 0 ; HK_NPC_OPENED == 1 ; HK_MET_ELDERBUG == 1
+# On r15 the edge landed 24 simulation updates after close. Hero movement
+# was already available, but Conversation Control still owed six updates.
+wait 15
+press up rest 18
+check early HK_NPC_SOURCE == 0 ; HK_NPC_OPENED == 1
+wait 30
+press up rest 20
+wait until HK_NPC_SOURCE == 1001 timeout 240
+check legal HK_NPC_SOURCE == 1001 ; HK_NPC_OPENED == 2 ; HK_NPC_CONVERSATION == 4
