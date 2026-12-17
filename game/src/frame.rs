@@ -962,20 +962,21 @@ pub fn interact(
         // CanInteract and CanQuickMap want cState.onGround, which a hard landing leaves false.
         && !game.player.hard_landing()
         && game.vitals.can_control()
-        && !game.nail.active
         && !spell_locked;
     // `Map Control`: the map button held opens the quick map when nothing else
     // owns the Knight (`CanQuickMap`, no panel, no shop), or from a bench's `Resting` (`Open Map`).
     game_map::tick(
         pad.bits(),
         can_inspect
+            // CanQuickMap allows the rest of the swing after ATTACK_RECOVERY_TIME.
+            && (!game.nail.active || !game.player.attack_recovering)
             && (!game.bench.locks_control() || game.bench.resting())
             && !game.shop_screen.open
             && !dialogue::open()
             && !game.save_ui.modal(),
         game.player.grounded,
     );
-    let can_inspect = can_inspect && !game_map::open();
+    let can_inspect = can_inspect && !game.nail.active && !game_map::open();
     // `Check Proximity`: a prompt's object walks the Knight to his place first, and its module sees UP once he is there.
     let presses = pad;
     let pad = ButtonState::from_bits(dialogue::approach(
