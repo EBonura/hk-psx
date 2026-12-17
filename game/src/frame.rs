@@ -946,6 +946,10 @@ pub fn interact(
     pad: ButtonState,
     crossing: bool,
 ) -> bool {
+    // Spell Control relinquishes input from the antic through Spell End,
+    // or from Focus Start through Regain Control. A tap is still undecided
+    // during Button Down Time, when inventory and interaction remain legal.
+    let spell_locked = game.focus.locks_control() || game.cast.locks_control() || game.player.casting();
     let can_inspect = !crossing
         && !game.pickups.inspecting_cloak()
         && !game.paused
@@ -959,7 +963,7 @@ pub fn interact(
         && !game.player.hard_landing()
         && game.vitals.can_control()
         && !game.nail.active
-        && !game.focus.locks_control();
+        && !spell_locked;
     // `Map Control`: the map button held opens the quick map when nothing else
     // owns the Knight (`CanQuickMap`, no panel, no shop), or from a bench's `Resting` (`Open Map`).
     game_map::tick(
@@ -1184,6 +1188,7 @@ pub fn interact(
     // transitioning or dashing, or while something else holds the Knight, unless he sits at a bench; closing always
     // works. (Asleep, waking or getting off, the bench holds control and he is not seated.)
     let can_open = game.vitals.can_control()
+        && !spell_locked
         && !game.pickups.inspecting_cloak()
         && !game.vitals.needs_death_respawn()
         && game.player.dash_left == 0
