@@ -192,6 +192,7 @@ impl World {
         }
     }
     #[inline(never)]
+    #[cfg_attr(not(test), optimize(size))]
     pub fn strike_with(&mut self, spec: Spec, scene: usize, polygon: &[[i32; 2]]) -> Strike {
         if scene != spec.scene || !(3..=16).contains(&polygon.len()) {
             return Strike::default();
