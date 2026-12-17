@@ -927,9 +927,9 @@ impl Screen {
         if !self.open {
             self.age = 0;
             self.prompt = in_region && eligible && !self.release;
-            // `In Range` listens for UP alone, exactly as npc_control does. `DO SHOP OPEN` needs neither.
+            // `In Range` listens for either vertical press, like npc_control. `DO SHOP OPEN` needs neither.
             let requested = core::mem::take(&mut self.request);
-            if requested || (self.prompt && pressed & UP != 0) {
+            if requested || (self.prompt && pressed & (UP | DOWN) != 0) {
                 self.anchored = requested;
                 self.open = true;
                 self.row = 0;
@@ -1669,7 +1669,7 @@ mod tests {
     }
 
     #[test]
-    fn the_counter_trigger_raises_the_prompt_and_up_opens_the_shelf() {
+    fn the_counter_trigger_raises_the_prompt_and_down_opens_the_shelf() {
         let (mut geo, mut state, mut charms) = rich();
         let mut screen = Screen::new();
         // Out of the trigger there is no prompt, and UP there opens nothing.
@@ -1685,7 +1685,7 @@ mod tests {
         assert!(!screen.prompt);
         screen.step(true, true, 0, &mut geo, &mut state, &mut charms);
         assert!(screen.prompt && !screen.open);
-        assert!(tick(&mut screen, UP, &mut geo, &mut state, &mut charms).opened);
+        assert!(tick(&mut screen, DOWN, &mut geo, &mut state, &mut charms).opened);
         assert!(screen.open && !screen.prompt && screen.consumes_actions());
     }
 

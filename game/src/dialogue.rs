@@ -558,7 +558,7 @@ static mut WALK_BITS: u16 = 0;
 #[no_mangle]
 pub static mut HK_APPROACHES: u32 = 0;
 
-/// `Take Control`, `Check Proximity`: a fresh UP on a prompt whose object walks the Knight starts the walk, and the prompt's
+/// `Take Control`, `Check Proximity`: a fresh Up or Down on a prompt whose object walks the Knight starts the walk, and the prompt's
 /// own module sees UP go down once he stands there. Returns the pad the modules read this tick. `counter` is whether the
 /// prompt up is a shop's.
 #[inline(never)]
@@ -573,7 +573,7 @@ pub fn approach(scene: usize, player: &hk_sim::Player, eligible: bool, counter: 
         unsafe { WALK = None };
         return if eligible { npc_state::UP } else { 0 };
     }
-    if !eligible || pressed & npc_state::UP == 0 || !(counter || module_prompting()) {
+    if !eligible || pressed & (npc_state::UP | npc_state::DOWN) == 0 || !(counter || module_prompting()) {
         return bits;
     }
     let distance = |s: &Spot| {
