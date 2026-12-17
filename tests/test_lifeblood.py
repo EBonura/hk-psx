@@ -7,6 +7,20 @@ from lifeblood import dense_positions,pack_art,LIFE_RECTS
 from hk_externs import psx_fx_args
 
 class LifebloodTests(unittest.TestCase):
+ def test_airborne_clip_starts_once_then_loops_its_last_three_frames(self):
+  from lifeblood import scuttler_clips
+  from source import Source
+  source=Source()
+  prefab=source.file('sharedassets6.assets')
+  animator=source.read(prefab.objects[1121])
+  library=source.read(source.ref(prefab,animator['library']))
+  spawn,land,run=scuttler_clips(animator,library)
+  self.assertEqual([f['spriteId'] for f in spawn['frames']],[87,88,89,86])
+  self.assertEqual((spawn['loopStart'],land['wrapMode'],run['wrapMode']),(1,2,0))
+  for key,bad in [('loopStart',0),('wrapMode',2),('fps',15)]:
+   with self.subTest(key=key),self.assertRaises(ValueError):
+    scuttler_clips(animator,dict(library,clips=[dict(c,**{key:bad}) if c is spawn else c for c in library['clips']]))
+
  def test_dense_packing_is_deterministic_complete_disjoint_and_bounded(self):
   items=[('pal',16,1,16)]+[(i,3+i%6,3+i%11,1)for i in range(18)]
   a=dense_positions(items,LIFE_RECTS);self.assertEqual(a,dense_positions(items,LIFE_RECTS));self.assertEqual(len(a),len(items));used=set()

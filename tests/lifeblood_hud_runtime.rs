@@ -56,8 +56,12 @@ mod world{
 }
 mod render {
  pub static HIDDEN:std::sync::Mutex<Vec<u16>>=std::sync::Mutex::new(Vec::new());
+ pub static UV:std::sync::Mutex<Vec<(u8,u8)>>=std::sync::Mutex::new(Vec::new());
  pub fn set_visible(id:usize,show:bool){assert!(!show);HIDDEN.lock().unwrap().push(id as u16);}
- pub fn resident_quad(_:&crate::prim::QuadTextured,points:[(i16,i16);4]){assert!(points.iter().all(|p|p.0.abs()<1000&&p.1.abs()<1000));}
+ pub fn resident_quad(q:&crate::prim::QuadTextured,points:[(i16,i16);4]){
+  assert!(points.iter().all(|p|p.0.abs()<1000&&p.1.abs()<1000));
+  UV.lock().unwrap().push(q.uv[0]);
+ }
 }
 #[path="../game/src/sine.rs"]mod sine;
 #[path="../game/src/lifeblood.rs"]mod lifeblood;
@@ -120,6 +124,13 @@ fn main(){
   // A fresh world's ordinary two-bug fling, with no position changes.
   let mut free=lifeblood::World::new();
   assert!(free.strike(scene,&poly).opened);
+  let clips=lifeblood::LIFE_CLIPS;
+  // Health Scuttler Spawn plays frame 0 once. Its LoopSection then
+  // repeats 1,2,3 even after a wall contact. Each step lasts 5 ticks.
+  let spawn=[0,1,2,3,1,2,3,1,2,3,1,2,3,1,2,3,1,2,3];
+  for bug in free.bugs.iter().flatten() {
+   assert_eq!(bug.frame(clips),clips[0].start);
+  }
   let mut impacts=[None;2];
   let mut walls=[None;2];
   for tick in 1..=90 {
@@ -128,6 +139,22 @@ fn main(){
    for (i,entry) in impacts.iter_mut().enumerate() {
     let bug=free.bugs[i].unwrap();
     let old=prev[i].unwrap();
+    let frame=bug.frame(clips);
+    match bug.phase {
+     lifeblood::Phase::Air => {
+      assert_eq!(frame,clips[0].start+spawn[tick/5],"Spawn scene {scene} bug {i} tick {tick}");
+      if i==0 && tick>=20 {
+       // Past the cocoon splash, the first bug emits the first resident quad.
+       render::UV.lock().unwrap().clear();
+       lifeblood::draw(&free,scene,(bug.body.x,bug.body.y));
+       let part=lifeblood::LIFE_FRAMES[frame].parts[0];
+       assert_eq!(render::UV.lock().unwrap()[0],(part.u,part.v));
+      }
+     }
+     lifeblood::Phase::Land => assert_eq!(frame,clips[1].start+(bug.animation_age as usize/5).min(2)),
+     lifeblood::Phase::Run|lifeblood::Phase::Bounce => assert_eq!(frame,clips[2].start+(bug.animation_age as usize/5)%4),
+     lifeblood::Phase::Healing => panic!("unearned heal in scene {scene}"),
+    }
     if old.phase==lifeblood::Phase::Air && old.body.x+old.vx/60!=bug.body.x && walls[i].is_none() {
      walls[i]=Some((tick,bug.body.x,bug.body.y,old.vx,bug.vx));
     }

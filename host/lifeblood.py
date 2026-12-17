@@ -185,6 +185,19 @@ def cocoon_sites(source, regions):
     return sites, template
 
 
+def scuttler_clips(animator, library):
+    """The guest's single LoopSection is the airborne Spawn, starting at frame 1."""
+    if not animator['playAutomatically'] or library['clips'][animator['defaultClipId']]['name'] != 'Spawn':
+        raise ValueError('Health Scuttler no longer starts with Spawn')
+    clips = []
+    for name, count, mode, start in [('Spawn', 4, 1, 1), ('Scuttler Land', 3, 2, 0), ('Scuttler Run', 4, 0, 0)]:
+        clip, = [c for c in library['clips'] if c['name'] == name]
+        if (clip['fps'], len(clip['frames']), clip['wrapMode'], clip['loopStart']) != (12, count, mode, start):
+            raise ValueError(f'changed Scuttler clip timing or loop: {name}')
+        clips.append(clip)
+    return clips
+
+
 def cook():
     source=Source();cil=source_contract(source)
     metadata=json.loads((ROOT/'data/regions.json').read_text())
@@ -211,10 +224,9 @@ def cook():
         images.append(im.resize(dims,Image.Resampling.LANCZOS));boxes.append(box);art_sources.append(f'{source.sid(obj)}:{index}');return len(images)-1
     owner=comps['tk2dSprite'][1];intact=sprite(f,owner['collection'],owner['_spriteId'])
     libobj=source.ref(prefab,bug['tk2dSpriteAnimator'][1]['library']);lib=source.read(libobj)
-    for name in ['Spawn','Scuttler Land','Scuttler Run']:
-        clip=next(c for c in lib['clips']if c['name']==name);start=len(images)
+    for clip in scuttler_clips(bug['tk2dSpriteAnimator'][1],lib):
+        name=clip['name'];start=len(images)
         for fr in clip['frames']:sprite(libobj.assets_file,fr['spriteCollection'],fr['spriteId'],1.5)
-        if clip['fps']!=12.:raise ValueError('changed Scuttler animation FPS')
         clips.append(dict(name=name,start=start,count=len(clip['frames']),fps=12,wrap=clip['wrapMode']))
     splat_obj=next((i,t)for i,k,t in _components(sc,child)if k=='tk2dSprite')
     splat=sprite(f,splat_obj[1]['collection'],splat_obj[1]['_spriteId'],tint=splat_obj[1]['_color'])

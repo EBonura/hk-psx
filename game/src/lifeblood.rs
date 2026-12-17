@@ -471,12 +471,13 @@ impl Bug {
         };
         let c = clips[index];
         let frame = hk_sim::fixed::mul_div_floor(u32::from(self.animation_age), u32::from(c.fps), 60) as usize;
-        c.start
-            + if c.wrap == 0 {
-                frame % c.count
-            } else {
-                frame.min(c.count - 1)
-            }
+        c.start + match c.wrap {
+            0 => frame % c.count,
+            // Spawn's LoopSection starts at 1. Only the initial pose plays
+            // once. The cooker verifies this is the sole four-frame section.
+            1 if frame > 0 => 1 + (frame - 1) % 3,
+            _ => frame.min(c.count - 1),
+        }
     }
 }
 #[cfg(not(test))]
