@@ -219,8 +219,8 @@ struct GrubState {
     /// Ticks to the next `Cry` (`Idle`'s WaitRandom), counted only while the Knight is away.
     cry: u16,
     close: bool,
-    /// The Knight walked away and `Sad Sound` is still to play.
-    sad: bool,
+    /// Remaining Sad Wait + Idle Wait ticks after the Knight walks away.
+    wait: u8,
     facing: i8,
 }
 /// What a grub's `Grub Control` played this tick (`Tick::grub`), in `frame::GRUB_SOUNDS` order.
@@ -228,6 +228,7 @@ pub const GRUB_CRY: u8 = 0;
 pub const GRUB_ALERT: u8 = 1;
 pub const GRUB_SAD: u8 = 2;
 pub const GRUB_LEAVE: u8 = 3;
+pub const GRUB_DIG: u8 = 4;
 /// `Sad Wait` and `Idle Wait`: 0.5 s each after the Knight walks away.
 const GRUB_SAD_TICKS: u32 = 30;
 
@@ -241,7 +242,7 @@ pub struct Tick {
     /// A stalactite that embedded: its slot in the scene, its STALACTITES
     /// index and the spawn point for its landing effects.
     pub landed: Option<(u8, u16, [i32; 2])>,
-    /// A grub sound (GRUB_CRY, GRUB_ALERT, GRUB_SAD or GRUB_LEAVE) and where the grub stands: its
+    /// A grub sound and where the grub stands: its
     /// own AudioSource, the actor rolloff.
     pub grub: Option<(u8, [i32; 2])>,
 }
@@ -533,7 +534,7 @@ impl World {
                 ticks: 0,
                 cry,
                 close: false,
-                sad: false,
+                wait: 0,
                 facing: g.mirror,
             });
             n += 1;
@@ -554,26 +555,25 @@ impl World {
         match g.phase {
             GrubPhase::Jarred => {
                 let close = overlap(spec.close, body);
-                if close != g.close {
-                    g.close = close;
+                let waiting = g.wait != 0;
+                g.wait = g.wait.saturating_sub(1);
+                if g.wait == GRUB_SAD_TICKS as u8 {
+                    // Sad Sound starts Idle, then Idle Wait delays the next ENTER listener.
+                    sound = Some((GRUB_SAD, spec.grub));
                     g.ticks = 0;
-                    g.sad = !close;
-                    if close {
-                        // Idle's ENTER: `Hero Close` plays grub_alert or a look.
+                } else if g.wait == 0 && close {
+                    if !g.close {
+                        g.close = true;
+                        g.ticks = 0;
                         sound = Some((GRUB_ALERT, spec.grub));
-                    } else {
-                        // EXIT: Sad Wait, Sad Sound, Idle Wait, then Idle's WaitRandom anew.
-                        g.cry = 2 * GRUB_SAD_TICKS as u16 + self.cry_wait();
                     }
-                }
-                if close {
                     // FaceObject: the grub's art faces left unmirrored.
                     g.facing = if centre[0] < spec.grub[0] { 1 } else { -1 };
-                } else {
-                    if g.sad && g.ticks == GRUB_SAD_TICKS {
-                        g.sad = false;
-                        sound = Some((GRUB_SAD, spec.grub));
-                    }
+                } else if g.close {
+                    g.close = false;
+                    g.wait = 2 * GRUB_SAD_TICKS as u8;
+                    g.cry = self.cry_wait();
+                } else if !waiting {
                     g.cry -= 1;
                     if g.cry == 0 {
                         // `Cry`: one of Grub_sad_idle_01 to 04, then Idle waits 3 to 6 s again.
@@ -592,6 +592,10 @@ impl World {
                 };
             }
             GrubPhase::Leaving(_) => {
+                if g.ticks == u32::from(GRUB_LEAVE_TICKS) {
+                    // Dig watches the rest of Freed rather than replacing its animation.
+                    sound = Some((GRUB_DIG, spec.grub));
+                }
                 if g.ticks
                     >= clip_ticks(GRUB_CLIPS[2] as usize).max(u32::from(GRUB_LEAVE_TICKS))
                 {
@@ -882,10 +886,11 @@ impl World {
                 && overlap(spec.reach, body)
             {
                 g.phase = GrubPhase::Freed(GRUB_FREE_TICKS);
-                g.ticks = 0;
                 out.freed += 1;
                 out.jar = Some(spec.jar);
                 freed_local(spec.local as usize);
+                // Host worlds can shatter jars concurrently. Only the guest exports the running count.
+                #[cfg(not(test))]
                 unsafe {
                     HK_GRUBS_FREED = HK_GRUBS_FREED.wrapping_add(1);
                 }
@@ -926,21 +931,18 @@ impl World {
             let spec = GRUBS[g.index as usize];
             let scale = i32::from(g.facing) * hk_sim::ONE;
             match g.phase {
-                GrubPhase::Jarred => {
-                    let clip = if g.close {
+                GrubPhase::Jarred | GrubPhase::Freed(_) => {
+                    // Neither Sad Wait nor Free changes or restarts the active animation.
+                    let clip = if g.close || g.wait > GRUB_SAD_TICKS as u8 {
                         GRUB_CLIPS[1]
                     } else {
                         GRUB_CLIPS[0]
                     } as usize;
                     f(clip_frame(clip, g.ticks), spec.grub, 0, scale);
-                    f(spec.glass as usize, spec.jar, 0, hk_sim::ONE);
+                    if g.phase == GrubPhase::Jarred {
+                        f(spec.glass as usize, spec.jar, 0, hk_sim::ONE);
+                    }
                 }
-                GrubPhase::Freed(_) => f(
-                    clip_frame(GRUB_CLIPS[0] as usize, g.ticks),
-                    spec.grub,
-                    0,
-                    scale,
-                ),
                 GrubPhase::Leaving(_) => f(
                     clip_frame(GRUB_CLIPS[2] as usize, g.ticks),
                     spec.grub,
@@ -1579,6 +1581,86 @@ mod tests {
         w.enter_scene(scene, |l| l == spec.local as usize);
         assert_eq!(w.grub_phase(0), GrubPhase::Gone);
     }
+    #[test]
+    fn grub_finishes_sad_and_idle_waits_before_greeting_again() {
+        for &spec in GRUBS {
+            let mut w = World::new();
+            w.enter_scene(spec.scene as usize, |_| false);
+            let near = spec.close;
+            let tick = |w: &mut World, body| w.tick(body, spec.grub, 0, |_| [0; 4]).grub;
+            assert_eq!(tick(&mut w, near), Some((GRUB_ALERT, spec.grub)));
+            for _ in 0..9 {
+                assert_eq!(tick(&mut w, near), None);
+            }
+            assert_eq!(tick(&mut w, FAR), None);
+            for t in 0..60 {
+                if t > 0 {
+                    assert_eq!(tick(&mut w, near), (t == 30).then_some((GRUB_SAD, spec.grub)));
+                }
+                let expected = if t < 30 {
+                    clip_frame(GRUB_CLIPS[1] as usize, t + 10)
+                } else {
+                    clip_frame(GRUB_CLIPS[0] as usize, t - 30)
+                };
+                let mut shown = None;
+                w.visible(|frame, at, _, _| {
+                    if at == spec.grub {
+                        shown = Some(frame);
+                    }
+                });
+                assert_eq!(shown, Some(expected), "scene {} at tick {t}", spec.scene);
+            }
+            assert_eq!(tick(&mut w, near), Some((GRUB_ALERT, spec.grub)));
+        }
+    }
+
+    #[test]
+    fn a_shattered_grub_keeps_its_pose_until_leave_then_digs_once() {
+        for &spec in GRUBS {
+            let poly = [
+                [spec.body[0], spec.body[1]],
+                [spec.body[2], spec.body[1]],
+                [spec.body[2], spec.body[3]],
+            ];
+            // FREE is global. It must interrupt even Sad Wait and Idle Wait.
+            for (body, away, before) in [(spec.close, 0, 1), (FAR, 0, 0), (spec.close, 8, 1), (spec.close, 42, 0)] {
+                let mut w = World::new();
+                w.enter_scene(spec.scene as usize, |_| false);
+                for _ in 0..11 {
+                    w.tick(body, spec.grub, 0, |_| [0; 4]);
+                }
+                for _ in 0..away {
+                    w.tick(FAR, spec.grub, 0, |_| [0; 4]);
+                }
+                let age = w.grubs[0].unwrap().ticks;
+                assert_eq!(w.strike(&poly, spec.reach, NailDirection::Right, |_| {}).freed, 1);
+                // frame.rs strikes before advancing props, so tick zero is the hit itself.
+                for t in 0..=180 {
+                    let sound = w.tick(FAR, spec.grub, 0, |_| [0; 4]).grub;
+                    let expected = match t {
+                        60 => Some((GRUB_LEAVE, spec.grub)),
+                        150 => Some((GRUB_DIG, spec.grub)),
+                        _ => None,
+                    };
+                    assert_eq!(sound, expected, "scene {} at tick {t}", spec.scene);
+                    let mut shown = None;
+                    w.visible(|frame, at, _, _| {
+                        if at == spec.grub {
+                            shown = Some(frame);
+                        }
+                        assert_ne!(at, spec.jar);
+                    });
+                    let expected = match t {
+                        0..60 => Some(clip_frame(GRUB_CLIPS[before] as usize, age + t + 1)),
+                        60..180 => Some(clip_frame(GRUB_CLIPS[2] as usize, t - 60)),
+                        _ => None,
+                    };
+                    assert_eq!(shown, expected, "scene {} at tick {t}", spec.scene);
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_jarred_grub_cries_greets_and_sulks_as_grub_control_does() {
         let scene = GRUBS[0].scene as usize;

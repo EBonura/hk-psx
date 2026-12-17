@@ -1710,8 +1710,8 @@ fn hazard_respawn(game: &mut Game, target: &mut Option<usize>) {
 }
 
 /// `Grub Control`'s AudioPlayRandom tables (level39 FSM 4852), by `props::GRUB_CRY`, `GRUB_ALERT`,
-/// `GRUB_SAD` and `GRUB_LEAVE`: `Cry`, `Hero Close`, `Sad Sound` and `Leave`.
-static GRUB_SOUNDS: [&[scene_sfx::Sfx]; 4] = [
+/// `GRUB_SAD` and `GRUB_LEAVE`, followed by Dig's one-shot (sharedassets39.assets:18).
+static GRUB_SOUNDS: [&[scene_sfx::Sfx]; 5] = [
     &[
         scene_sfx::GRUB_SAD_IDLE_01,
         scene_sfx::GRUB_SAD_IDLE_02,
@@ -1721,6 +1721,7 @@ static GRUB_SOUNDS: [&[scene_sfx::Sfx]; 4] = [
     &[scene_sfx::GRUB_ALERT, scene_sfx::GRUB_IDLE_OR_LOOK_1, scene_sfx::GRUB_IDLE_OR_LOOK_2],
     &[scene_sfx::GRUB_SAD_1, scene_sfx::GRUB_SAD_2, scene_sfx::GRUB_SAD_3],
     &[scene_sfx::GRUB_FREE_1, scene_sfx::GRUB_FREE_2],
+    &[scene_sfx::GRUB_BURROW],
 ];
 
 #[inline(never)]
