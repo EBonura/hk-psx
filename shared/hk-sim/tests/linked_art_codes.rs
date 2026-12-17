@@ -63,6 +63,14 @@ fn guest_uploads_a_linked_table_only_with_its_own_code() {
     }
     // The per-coder decoders are reached only through linked_code.rs, and the packbits upload only by the two
     // packbits sources: the Shade's frames and the streamed ability frames past the linked ones.
+    // The Shade now sends one or more packbits layers through a callback. Bind
+    // both sides instead of accepting any upload near a mention of the Shade.
+    let shade = guest_source("shade.rs").split_whitespace().collect::<String>();
+    assert!(shade.contains(concat!(
+        "for(layer,row)inlayers(index){let(src,len,width,height)=coded(layer)?;",
+        "ifwidth>64||height>64||row>64-height||len>2048{returnNone;}",
+        "bytes+=send(row,width,height,src,len);}"
+    )), "the Shade callback must receive the bounded bytes from coded(layer)");
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../game/src");
     for entry in std::fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
@@ -74,16 +82,26 @@ fn guest_uploads_a_linked_table_only_with_its_own_code() {
         for decoder in ["row_code::decode_words", "nibble_code::decode_words", "upload_rows", "upload_nibbles"] {
             assert!(!text.contains(decoder), "{file} calls {decoder}: linked tiles go through upload_coded");
         }
-        let lines: Vec<&str> = text.lines().collect();
-        for (i, line) in lines.iter().enumerate() {
-            if line.contains("linked_art::upload(") {
-                let before = lines[i.saturating_sub(8)..i].join("\n");
-                assert!(
-                    before.contains("shade::coded") || before.contains("index < ABILITY_FRAMES.len()"),
-                    "{file}:{}: the packbits upload outside the Shade and the streamed ability frames",
-                    i + 1
-                );
-            }
+        let compact = text.split_whitespace().collect::<String>();
+        let expected = match file.as_str() {
+            "animation_cache.rs" => Some(concat!(
+                "returncrate::shade::upload_frame(index,|row,width,height,src,len|{",
+                "letmutrect=dest(slot,width,height);rect.y+=row;",
+                "crate::linked_art::upload(rect,src,len)});"
+            )),
+            "ability_art.rs" => Some(concat!(
+                "letsrc=coded(index)?;ifindex<ABILITY_FRAMES.len(){",
+                "returnSome(crate::linked_art::upload_coded(rect,crate::linked_art::ABILITY_CODE,src,len));}",
+                "Some(crate::linked_art::upload(rect,src,len))"
+            )),
+            _ => None,
+        };
+        assert_eq!(
+            compact.matches("linked_art::upload(").count(), usize::from(expected.is_some()),
+            "{file}: only the Shade and streamed abilities use the packbits upload"
+        );
+        if let Some(call) = expected {
+            assert!(compact.contains(call), "{file}: packbits data must come from its own frame source");
         }
     }
 }
