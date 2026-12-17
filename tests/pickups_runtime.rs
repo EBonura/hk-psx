@@ -92,6 +92,30 @@ fn city_crest_requires_a_fresh_direction_after_false_knight() {
 }
 
 #[test]
+fn journal_waits_for_big_get_flash_like_the_cloak() {
+    let Some(spec) = pickups::PICKUPS.iter().find(|p| p.after_hunter) else { return };
+    assert_eq!(spec.grant, pickups::Grant::Journal);
+    let mut w = pickups::World::new();
+    w.enter_scene(spec.scene as usize, &|_| false);
+    w.hunter_met = true;
+    let x = spec.position[0] + 32768;
+    for abort in [true, false] {
+        for _ in 0..40 {
+            w.collect(spec.reach, false, false, false, |_| unreachable!());
+        }
+        w.collect(spec.reach, true, false, false, |_| unreachable!());
+        assert!(w.kneeling());
+        assert!(!w.inspecting_cloak());
+        for tick in 1..105 {
+            assert!(w.inspect_tick(x, -1, tick == 60, false).is_none(), "early grant at {tick}");
+            assert!(w.kneeling(), "Big Get Flash cannot abort on a nonfatal hit");
+        }
+        let grant = w.inspect_tick(x, -1, false, abort);
+        assert_eq!(grant.map(|p| p.grant), (!abort).then_some(spec.grant));
+    }
+}
+
+#[test]
 fn every_inspectable_shiny_uses_the_same_approach_across_view_changes() {
     for spec in pickups::PICKUPS.iter().filter(|p| !p.touch) {
         for side in [-1, 1] {

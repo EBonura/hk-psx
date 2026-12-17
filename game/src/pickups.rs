@@ -127,7 +127,7 @@ const FLASH_END: u16 = KNEEL_DOWN + KNEEL_FLASH;
 #[derive(Clone, Copy)]
 struct Kneel {
     slot: u8,
-    cloak: bool,
+    big_item: bool,
     ticks: u16,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -389,10 +389,10 @@ impl World {
                     prompt = Some([spec.position[0], spec.position[1] + PROMPT_RISE]);
                 }
                 if !spec.touch && can_inspect && pressed && self.kneel.is_none() && kneel.is_none() {
-                    // `START INSPECT`: the Cloak takes the big-item branch.
+                    // Shiny Control's Big Item? includes the Journal (level137:4374).
                     kneel = Some(Kneel {
                         slot: slot as u8,
-                        cloak: spec.after_hornet,
+                        big_item: matches!(spec.grant, Grant::Ability(..) | Grant::Journal),
                         ticks: 0,
                     });
                 }
@@ -418,11 +418,11 @@ impl World {
         let mut k = self.kneel?;
         let p = self.pickups[usize::from(k.slot)].as_mut()?;
         let spec = &PICKUPS[p.index as usize];
-        // level132:5138 listens in Hero Down and Hero Up, but neither Big Get
-        // Flash nor Dash. The inspect region's own damage reset cannot cancel those.
-        if abort || (hurt && !(k.cloak && (KNEEL_DOWN..=FLASH_END).contains(&k.ticks))) {
-            if k.cloak && k.ticks < FLASH_END {
-                // Never lose an interrupted, ungranted ability.
+        // level132:5138 and level137:4374 listen in Hero Down and Hero Up,
+        // but neither Big Get Flash nor Dash / Journal.
+        if abort || (hurt && !(k.big_item && (KNEEL_DOWN..=FLASH_END).contains(&k.ticks))) {
+            if k.big_item && k.ticks < FLASH_END {
+                // Never lose an interrupted, ungranted item.
                 p.phase = Held::Ready;
             }
             self.kneel = None;
@@ -448,13 +448,13 @@ impl World {
         }
         // Shiny Control's Dash waits for GET ITEM MSG END. Hold the last
         // Collect Normal 2 pose through the card's Down state.
-        if k.cloak && k.ticks == FLASH_END && crate::dialogue::card_modal() {
+        if k.big_item && k.ticks == FLASH_END && crate::dialogue::card_modal() {
             return None;
         }
         k.ticks += 1;
         let up =
             (KNEEL_CLIPS[2].0.len() as u32 * 60 * 256).div_ceil(KNEEL_CLIPS[2].1.max(1)) as u16;
-        self.kneel = if k.ticks >= FLASH_END + u16::from(k.cloak) + up {
+        self.kneel = if k.ticks >= FLASH_END + u16::from(k.big_item) + up {
             None
         } else {
             Some(k)
@@ -462,9 +462,9 @@ impl World {
         if k.ticks == KNEEL_DOWN {
             p.phase = Held::Taken;
         }
-        // Big Get Flash hides the shiny but doesn't grant Dash until
+        // Big Get Flash hides the shiny but doesn't grant Dash or Journal until
         // Item Choice, one second later.
-        let grant_at = if k.cloak { FLASH_END } else { KNEEL_DOWN };
+        let grant_at = if k.big_item { FLASH_END } else { KNEEL_DOWN };
         if k.ticks == grant_at {
             unsafe {
                 HK_PICKUPS_TAKEN = HK_PICKUPS_TAKEN.wrapping_add(1);
@@ -479,7 +479,10 @@ impl World {
     }
     #[cfg(test)]
     pub fn inspecting_cloak(&self) -> bool {
-        self.kneel.is_some_and(|k| k.cloak)
+        self.kneel.is_some_and(|k| {
+            let index = self.pickups[usize::from(k.slot)].unwrap().index;
+            PICKUPS[usize::from(index)].after_hornet
+        })
     }
     /// The kneel's frame, relative to the pickup frames: (block first, index).
     fn kneel_pose(&self) -> Option<u16> {
@@ -491,7 +494,7 @@ impl World {
         if held {
             return Some(first);
         }
-        let up_start = FLASH_END + u16::from(k.cloak);
+        let up_start = FLASH_END + u16::from(k.big_item);
         let (clip, age) = if k.ticks < KNEEL_DOWN {
             (0, k.ticks)
         } else if k.ticks < up_start {
