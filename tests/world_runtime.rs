@@ -996,13 +996,13 @@ fn mound_planks_yield_to_the_starting_nail() {
     }
 }
 
-/// Every non-secret breakable of every cooked disc bank answers a nail swing
-/// from some place the Knight can stand: a sweep of Knight positions and facings
-/// around the object, with each of the four swing shapes, finds one that breaks
-/// it. A breakable that no swing reaches is a cook or runtime fault, and the
-/// reachable-from-the-front cases are the ones a player notices.
+/// Sweep positions, facings and all four swing shapes. Real nail receivers must
+/// answer. A toll or scripted gate shares the same bank records but must refuse
+/// every swing, then open only after its own sender and the full authored wait.
 #[test]
 fn every_breakable_on_every_disc_bank_can_be_struck_open() {
+    mod toll { include!("../data/toll.rs"); }
+    mod shaman { include!("../data/shaman.rs"); }
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.hkpsx/world-metadata-packed");
     let mut banks: Vec<_> = std::fs::read_dir(&dir).expect("cooked disc banks").flatten()
         .map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "hkwm")).collect();
@@ -1049,11 +1049,34 @@ fn every_breakable_on_every_disc_bank_can_be_struck_open() {
                         x += step;
                     }
                 }
-                if !found { unreachable.push((path.file_name().unwrap().to_string_lossy().into_owned(), global, b.id(), bounds)); }
+                // Identify external senders by their own cooked destinations, never
+                // by a failure to hit or by the very receiver flags under test.
+                let paid = toll::MACHINES.iter().any(|m| m.scene == scene && m.id == b.id() && m.id < toll::STATION_IDS);
+                let scripted = b.id() == shaman::BONE_GATE_ID;
+                if paid || scripted {
+                    assert_ne!(paid, scripted);
+                    assert!(!found, "a nail bypassed gate {}", b.id());
+                    for _ in 0..1024 { state.tick(); }
+                    assert!(!state.broken(b.id()), "a nail queued gate {}", b.id());
+                    let wait = if paid {
+                        assert!(state.toll_paid(b.id(), toll::TOLL_WAIT));
+                        toll::TOLL_WAIT
+                    } else {
+                        assert!(state.open_scripted_gate(b.id(), shaman::BONE_GATE_WAIT));
+                        shaman::BONE_GATE_WAIT
+                    };
+                    for _ in 0..wait {
+                        assert!(!state.broken(b.id()), "early gate {}", b.id());
+                        state.tick();
+                    }
+                    assert!(state.broken(b.id()), "gate {} still closed after {wait} ticks", b.id());
+                } else if !found {
+                    unreachable.push((path.file_name().unwrap().to_string_lossy().into_owned(), global, b.id(), bounds));
+                }
             }
         }
     }
-    eprintln!("{objects} breakables over {} banks, {} that no swing breaks", banks.len(), unreachable.len());
+    eprintln!("{objects} records over {} banks, {} unreachable nail receivers", banks.len(), unreachable.len());
     for u in &unreachable { eprintln!("  never breaks: {u:?}"); }
     assert!(objects > 0);
     assert!(unreachable.is_empty(), "{unreachable:?}");
