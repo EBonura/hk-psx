@@ -9,13 +9,13 @@ pub(super) static mut CARD_PIECES: (u8, u8) = (0, 0);
 #[derive(Clone, Copy)]
 enum CardPhase {
     Standard,
-    Cloak,
+    GetItem,
     Closing,
 }
 static mut CARD_PHASE: CardPhase = CardPhase::Standard;
 #[no_mangle]
 pub static mut HK_CARD_HELD: u32 = 0;
-/// Ticks before the next input or the end of the Cloak's closing state.
+/// Ticks before the next input or the end of the big item closing state.
 #[no_mangle]
 pub static mut HK_CARD_WAIT: u16 = 0;
 
@@ -37,15 +37,15 @@ pub fn card_hold(
     }
 }
 
-const CLOAK_TOP_TICKS: u16 = 150;
-const CLOAK_BOT_AND_STOP_TICKS: u16 = 180 + 15;
+const ITEM_TOP_TICKS: u16 = 150;
+const ITEM_BOT_AND_STOP_TICKS: u16 = 180 + 15;
 
 /// Msg Control sends UP to the name in Top Up. Press, Msg 1, Msg 2 and
 /// Button first receive UP in Bot Up. Keep the full panel height throughout.
 #[inline]
 pub(super) fn visible_lines() -> &'static [&'static str] {
     unsafe {
-        if matches!(CARD_PHASE, CardPhase::Cloak) && HK_CARD_WAIT > CLOAK_BOT_AND_STOP_TICKS {
+        if matches!(CARD_PHASE, CardPhase::GetItem) && HK_CARD_WAIT > ITEM_BOT_AND_STOP_TICKS {
             &[]
         } else {
             CARD_LINES
@@ -53,15 +53,15 @@ pub(super) fn visible_lines() -> &'static [&'static str] {
     }
 }
 
-/// Shiny Control's Dash state waits for GET ITEM MSG END. At 60 Hz, Msg Control
+/// Shiny Control waits for GET ITEM MSG END. At 60 Hz, Msg Control
 /// (sharedassets6.assets:1180) waits 2.5 s in Top Up, 3 s in Bot Up and 0.25 s
 /// in Stop Up before Detect listens for a new cast, jump or attack.
-pub fn cloak_card(lines: &'static [&'static str]) {
+pub fn get_item_card(lines: &'static [&'static str]) {
     let Some((name, body)) = lines.split_first() else {
         return;
     };
-    card_hold(name, body, CLOAK_TOP_TICKS + CLOAK_BOT_AND_STOP_TICKS, (0, 0));
-    unsafe { CARD_PHASE = CardPhase::Cloak };
+    card_hold(name, body, ITEM_TOP_TICKS + ITEM_BOT_AND_STOP_TICKS, (0, 0));
+    unsafe { CARD_PHASE = CardPhase::GetItem };
 }
 
 const CARD_SQUARE: u16 = 0x8000;
@@ -92,7 +92,7 @@ pub fn card_tick(bits: u16) {
             if pressed & (npc_state::CROSS | npc_state::CIRCLE | CARD_SQUARE) == 0 {
                 return;
             }
-            if matches!(CARD_PHASE, CardPhase::Cloak) {
+            if matches!(CARD_PHASE, CardPhase::GetItem) {
                 // Down waits one second before Done sends GET ITEM MSG END.
                 CARD_PHASE = CardPhase::Closing;
                 HK_CARD_WAIT = 60;
@@ -110,7 +110,7 @@ mod item_card_tests {
     #[test]
     fn cloak_waits_for_a_fresh_press_and_holds_until_done() {
         for button in [npc_state::CROSS, npc_state::CIRCLE, CARD_SQUARE] {
-            cloak_card(&["Cloak", "Dash"]);
+            get_item_card(&["Cloak", "Dash"]);
             assert!(visible_lines().is_empty());
             card_tick(0);
             for _ in 1..149 {
@@ -139,14 +139,14 @@ mod item_card_tests {
             assert!(!card_modal());
         }
         // A new session must release the pad even during the indefinite wait.
-        cloak_card(&["Cloak", "Dash"]);
+        get_item_card(&["Cloak", "Dash"]);
         for _ in 0..345 {
             card_tick(0);
         }
         assert!(card_modal());
         reset();
         assert!(!card_modal());
-        cloak_card(&["Cloak", "Dash"]);
+        get_item_card(&["Cloak", "Dash"]);
         reset();
         assert_eq!(unsafe { HK_CARD_WAIT }, 0);
         card_hold("Charm", &["Description"], 345, (0, 0));

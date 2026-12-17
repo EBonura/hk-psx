@@ -267,7 +267,7 @@ fn cloak_grant_follows_big_get_flash_and_hero_up_waits_for_the_panel() {
         assert!(w.kneel_tick(false).is_none(), "grant at {tick}");
     }
     assert_eq!(w.kneel_tick(false).unwrap().grant, spec.grant);
-    dialogue::cloak_card(&["Cloak", "Dash"]);
+    dialogue::get_item_card(&["Cloak", "Dash"]);
     // interact() updates the card before the kneeling animation.
     for tick in 1..=560 {
         dialogue::card_tick(if tick == 501 { npc_state::CROSS } else { 0 });

@@ -190,7 +190,7 @@ pub fn tick<'a>(
         s.cloak_seen = true;
         // black_box: the compiler would otherwise fold the lines into immediate string addresses (docs/SCENE-SPECS.md,
         // hk-resident 11-03).
-        crate::dialogue::cloak_card(core::hint::black_box(HORNET_ITEM));
+        crate::dialogue::get_item_card(core::hint::black_box(HORNET_ITEM));
     }
     // With the Cloak taken she has nothing left to do: her fight code (half of the room's pool) is given back, so the Knight's
     // ability art is read into it while the item panel is still up and the first dash draws its effect (modules.rs `retire_boss`).

@@ -12,7 +12,7 @@ use psx_hw::gpu::{gp0, packet};
 use psx_vram::{upload_bytes, Clut, TextureDepth, TexturePage, VramRect};
 #[path = "item_card.rs"]
 mod item_card_state;
-pub use item_card_state::{card_hold, card_modal, card_tick, cloak_card};
+pub use item_card_state::{card_hold, card_modal, card_tick, get_item_card};
 use item_card_state::{CARD_LINES, CARD_NAME, CARD_PIECES};
 #[path = "npc_state.rs"]
 mod npc_state;
