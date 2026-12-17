@@ -935,7 +935,8 @@ fn mound_planks_yield_to_the_starting_nail() {
         (99., 40.65, 0, -1, &[28, 30]),
         (69., 33.66, 0, -1, &[29]),
         (51.5, 34.39, -1, 0, &[38, 8, 36, 11, 6]),
-        (45.8, 28.10, 0, -1, &[27, 26, 31, 24]),
+        (45.8, 20.52, 0, -1, &[26, 31, 24]), // Big Baldur's corridor, not the cavity above it.
+        (45.8, 20.52, 0, 1, &[27]),          // Optional overhead plank.
     ] {
         let mut state = State::new();
         let mut player = Player::spawn(q(x), q(y + 0.25));
@@ -990,6 +991,8 @@ fn mound_planks_yield_to_the_starting_nail() {
             }
         }
         assert!(sides.iter().all(|s| s.len() == 4), "missing plank sides from {x}");
+        state.reset_scene(scene);
+        assert!(owners.iter().all(|&n| !state.broken(id(n))), "temporary planks stayed broken at {x}");
     }
 }
 
