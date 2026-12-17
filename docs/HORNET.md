@@ -6,6 +6,15 @@ corpse's `HORNET LEAVE`. `HK_HORNET_ART=off` leaves her out of a build.
 
 ## What the original does
 
+The two horizontal nail swings share the same recoil direction. The guest
+now translates Hornet separately from her ordinary movement, on the 50 Hz
+fixed clock. The sweep takes the collider at impact, including its offset
+and facing, and clips against terrain using the same three rays as the
+Shade. The first obstruction stops the translation. Her upward suppression
+leaves horizontal movement intact. Vertical displacement on downward hits
+is still unimplemented. The fixed clock and exact collision order need a
+fresh disc comparison.
+
 - `Fungus1_04` (level132) is the arena room. Its `BossLoader` (`SceneAdditiveLoadConditional`) additively loads
   `Fungus1_04_boss` (level133) while `hornet1Defeated` is false. Hornet herself is in that second scene, so the port reads the two
   as one room exactly as it does for `Crossroads_10` and `Crossroads_10_boss`.

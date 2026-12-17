@@ -9,6 +9,50 @@
 use crate::{AttackParams, Nail, Player};
 use core::mem::MaybeUninit;
 
+/// The distance a hit can translate a target's collider before its leading
+/// face reaches terrain. Cardinal directions are right, up, left, down.
+/// Callers keep the captured collider and the fixed-step clock.
+#[inline(never)]
+pub fn recoil_distance(
+    body: [i32; 4], direction: u8, requested: i32, count: usize, edge: &dyn Fn(usize) -> [i32; 4],
+) -> i32 {
+    use crate::ONE;
+    use psx_math::Wide;
+    // Sweep.Check casts three rays from the leading face, starting
+    // .1 inside. Express terrain in signed distance along the sweep
+    // and world coordinates across it. Parallel edges cannot cross.
+    const SKIN: i32 = (ONE + 5) / 10;
+    let axis = (direction & 1) as usize;
+    let across = axis ^ 1;
+    let positive = direction < 2;
+    let sign = if positive { 1 } else { -1 };
+    let front = body[axis + if positive { 2 } else { 0 }];
+    let (a, b) = (body[across], body[across + 2]);
+    let mut distance = requested;
+    for i in 0..count {
+        let e = edge(i);
+        let (u, v) = (e[across], e[across + 2]);
+        if u == v || u.max(v) < a || u.min(v) > b {
+            continue;
+        }
+        let x = sign * (e[axis] - front);
+        let y = sign * (e[axis + 2] - front);
+        if x.max(y) < -SKIN || x.min(y) >= distance {
+            continue;
+        }
+        for ray in [a, a + (b - a) / 2, b] {
+            if ray < u.min(v) || ray > u.max(v) {
+                continue;
+            }
+            let d = x + Wide::mul(y - x, ray - u).div_i32_wrap(v - u, psx_math::Rounding::Floor);
+            if d >= -SKIN {
+                distance = distance.min(d.max(0));
+            }
+        }
+    }
+    distance
+}
+
 /// How a receiver answers a hit. Receivers branch on this, never on `Source`,
 /// so a new attack of an existing class needs no receiver change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

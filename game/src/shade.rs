@@ -196,40 +196,11 @@ impl Recoil {
         if self.distance == 0 {
             return;
         }
-        // Sweep.Check casts three rays from the leading face, starting
-        // .1 inside. Express terrain in signed distance along the sweep
-        // and world coordinates across it. Parallel edges cannot cross.
-        const SKIN: i32 = (ONE + 5) / 10;
+        let distance = hk_sim::hero_attack::recoil_distance(
+            World::body(*position), self.direction, self.distance, count, edge,
+        );
         let axis = (self.direction & 1) as usize;
-        let across = axis ^ 1;
-        let positive = self.direction < 2;
-        let sign = if positive { 1 } else { -1 };
-        let body = World::body(*position);
-        let front = body[axis + if positive { 2 } else { 0 }];
-        let (a, b) = (body[across], body[across + 2]);
-        let mut distance = self.distance;
-        for i in 0..count {
-            let e = edge(i);
-            let (u, v) = (e[across], e[across + 2]);
-            if u == v || u.max(v) < a || u.min(v) > b {
-                continue;
-            }
-            let x = sign * (e[axis] - front);
-            let y = sign * (e[axis + 2] - front);
-            if x.max(y) < -SKIN || x.min(y) >= distance {
-                continue;
-            }
-            for ray in [a, a + (b - a) / 2, b] {
-                if ray < u.min(v) || ray > u.max(v) {
-                    continue;
-                }
-                let d = x + Wide::mul(y - x, ray - u).div_i32_wrap(v - u, psx_math::Rounding::Floor);
-                if d >= -SKIN {
-                    distance = distance.min(d.max(0));
-                }
-            }
-        }
-        position[axis] += sign * distance;
+        position[axis] += if self.direction < 2 { distance } else { -distance };
         if distance < self.distance {
             self.distance = 0; // isRecoilSweeping clears on the first obstruction.
         }

@@ -98,7 +98,7 @@ pub mod field {
 /// with it as the window one slash struck her on every tick it overlapped her, up to four hits a swing.
 pub const INVULNERABLE_TICKS: u16 = 12;
 
-/// A strike this tick: the hit's polygon and the direction (0 horizontal, 2 up, 3 down), with the damage it deals and
+/// A strike this tick: the hit's polygon and the direction (0 and 1 horizontal, 2 up, 3 down), with the damage it deals and
 /// its `damages_enemy` `magnitudeMult` (Q16; `Recoil.RecoilByDirection` scales the recoil speed by it).
 #[derive(Clone, Copy)]
 pub struct Strike<'a> {
@@ -145,6 +145,8 @@ pub struct Fight {
     fixed: u32,
     recoil_left: u16,
     recoil_vx: i32,
+    /// Sweep captures collider offset and extents when the hit lands.
+    recoil_box: [i32; 4],
     recoil_speed: i32,
     invincible: bool,
     /// Simulation ticks since `begin`.
@@ -172,6 +174,7 @@ impl Fight {
             fixed: 0,
             recoil_left: 0,
             recoil_vx: 0,
+            recoil_box: [0; 4],
             recoil_speed: 0,
             invincible: false,
             tick: 0,
@@ -232,7 +235,7 @@ impl Fight {
         b.env.camera = input.camera;
         b.env.dt_scaled = input.dt_scaled;
         b.env.dt_real = input.dt_real;
-        // Unity's fixed step is 50 Hz: three of these in every five ticks owe two.
+        // Unity's fixed step is 50 Hz: five steps in every six ticks.
         self.fixed += 50;
         let mut steps = 0;
         while self.fixed >= 60 {
@@ -255,7 +258,7 @@ impl Fight {
             self.boss.tree().event(fight::FSM_ENCOUNTER, fight::EV_CONVO_FINISH);
         }
         // Physics (the body), then the contacts it reports, then the scripts.
-        let contacts = self.move_body(count, edge);
+        let contacts = self.move_body(steps != 0, count, edge);
         self.report_contacts(contacts);
         self.boss.step(steps);
         self.constrain();
@@ -303,15 +306,24 @@ impl Fight {
 
     #[cfg_attr(target_arch = "mips", optimize(size))]
     /// The boss's Rigidbody2D against the terrain; returns the contact sides (bit 0 up, 1 right, 2 down, 3 left).
-    fn move_body(&mut self, count: usize, edge: &dyn Fn(usize) -> [i32; 4]) -> u8 {
-        // A recoil sweeps a separate displacement over its few ticks; it is the Recoil component's, not the FSM's.
-        let recoil = if self.recoil_left != 0 {
+    fn move_body(&mut self, fixed_step: bool, count: usize, edge: &dyn Fn(usize) -> [i32; 4]) -> u8 {
+        // Recoil.FixedUpdate translates the transform. The Rigidbody keeps
+        // its own velocity, and a blocked sweep never resumes on later steps.
+        if fixed_step && self.recoil_left != 0 {
             self.recoil_left -= 1;
-            Some(self.recoil_vx)
-        } else {
-            None
-        };
-        body_step(&mut self.boss.world, self.contacts, recoil, count, edge)
+            if self.recoil_vx != 0 {
+                let pos = &mut self.boss.world.ent[0].pos;
+                let body = core::array::from_fn(|i| self.recoil_box[i] + pos[i & 1]);
+                let direction = if self.recoil_vx > 0 { 0 } else { 2 };
+                let step = (self.recoil_vx.abs() + 25) / 50;
+                let d = crate::hero_attack::recoil_distance(body, direction, step, count, edge);
+                pos[0] += self.recoil_vx.signum() * d;
+                if d < step {
+                    self.recoil_vx = 0;
+                }
+            }
+        }
+        body_step(&mut self.boss.world, self.contacts, count, edge)
     }
 
     #[cfg_attr(target_arch = "mips", optimize(size))]
@@ -375,7 +387,7 @@ impl Fight {
             return;
         }
         self.reached = true;
-        let away = if s.kind == 0 { s.facing } else { 0 };
+        let away = if s.kind <= 1 { s.facing } else { 0 };
         self.hit(s.damage, away * s.magnitude, AttackType::Nail, sink);
     }
 
@@ -427,8 +439,14 @@ impl Fight {
         match self.health.strike(p, damage.clamp(0, 255) as u16) {
             Hit::Damaged | Hit::Killed => {
                 self.phase = Phase::Fighting;
-                self.recoil_left = psx_math::int32::mul_shr_i32(fight::RECOIL_TIME, 60, 16) as u16 + 1;
-                self.recoil_vx = psx_math::int32::mul_shr_i32(away, self.recoil_speed, 16);
+                if away != 0 && self.recoil_left == 0 {
+                    // Time is subtracted after each 50 Hz translation.
+                    self.recoil_left = ((fight::RECOIL_TIME * 50 + ONE - 1) / ONE) as u16;
+                    self.recoil_vx = psx_math::int32::mul_shr_i32(away, self.recoil_speed, 16);
+                    let b = world_box(&self.boss.world, 0);
+                    let pos = self.boss.world.ent[0].pos;
+                    self.recoil_box = core::array::from_fn(|i| b[i] - pos[i & 1]);
+                }
                 sink(Effect::Struck { hp: self.health.hp as i32, attack });
                 // HealthManager.TakeDamage: `TOOK DAMAGE` to every FSM on the boss object, then, if she lives, `STUN DAMAGE`
                 // to her `Stun Control` (the FSM HealthManager.Start found by that name), which counts toward her stagger.
@@ -499,7 +517,7 @@ impl Fight {
             steps += 1;
         }
         animate(&mut self.boss.world);
-        let now = body_step(&mut self.boss.world, self.corpse_contacts, None, count, edge);
+        let now = body_step(&mut self.boss.world, self.corpse_contacts, count, edge);
         let entered = now & !self.corpse_contacts;
         self.corpse_contacts = now;
         if entered != 0 {
@@ -626,7 +644,7 @@ impl Fight {
 /// A sweep of its own rather than `Player::step`: the Knight's solver is a four-kilobyte instantiation per terrain closure,
 /// which the resident image has no room for, and a boss only needs the walls, the floor and the ceiling. The rules are
 /// the Knight's: vertical edges are walls, any other edge holds from above and from below, with the same lip.
-fn body_step(w: &mut crate::fsm3_world::World, was: u8, recoil: Option<i32>, count: usize, edge: &dyn Fn(usize) -> [i32; 4]) -> u8 {
+fn body_step(w: &mut crate::fsm3_world::World, was: u8, count: usize, edge: &dyn Fn(usize) -> [i32; 4]) -> u8 {
     let e: Ent = w.ent[0];
     if !e.on(flag::ACTIVE) {
         return 0;
@@ -643,7 +661,7 @@ fn body_step(w: &mut crate::fsm3_world::World, was: u8, recoil: Option<i32>, cou
     let (cx, cy) = (e.box_offset[0], e.box_offset[1]);
     let (half, bottom, top) = (bw / 2, cy - bh / 2, cy + bh / 2);
     let (ox, oy) = (e.pos[0] + cx, e.pos[1]);
-    let vx = recoil.unwrap_or(e.vel[0]);
+    let vx = e.vel[0];
     let gravity = psx_math::int32::mul_shr_i32(e.gravity, 60 * ONE, 16);
     let vy = (e.vel[1] - gravity / 60).max(-100 * ONE);
     let mut nx = ox + vx / 60;
@@ -709,7 +727,7 @@ fn body_step(w: &mut crate::fsm3_world::World, was: u8, recoil: Option<i32>, cou
     ent.pos[0] = nx - cx;
     ent.pos[1] = ny;
     ent.vel[1] = vy;
-    if contacts & 10 != 0 && recoil.is_none() {
+    if contacts & 10 != 0 {
         ent.vel[0] = 0;
     }
     contacts
@@ -879,6 +897,79 @@ mod collider_tests {
         touches(&world(mirrored), h, fight::DATA.polys, body)
     }
 
+    fn struck_hornet(kind: u8, facing: i32) -> Fight {
+        let mut f = Fight::blank();
+        f.begin(1, false, [0; 8]);
+        let e = &mut f.boss.world.ent[0];
+        e.flags = (e.flags | flag::ACTIVE | flag::BODY | flag::COLLIDER) & !flag::KINEMATIC;
+        e.pos = [AT, AT, 0];
+        e.gravity = 0;
+        e.vel = [6 * ONE, 0];
+        e.scale = [ONE, ONE];
+        e.box_size = [ONE, 2 * ONE];
+        e.box_offset = [0, 0];
+        let polygon = [[AT - ONE, AT - ONE], [AT + ONE, AT - ONE], [AT, AT + ONE]];
+        let hit = Strike { polygon: &polygon, kind, damage: 5, facing, magnitude: ONE };
+        f.strike(&hit, &mut |_| {});
+        assert_eq!(f.health.hp, 220);
+        f
+    }
+
+    #[test]
+    fn a_horizontal_hit_keeps_the_boss_velocity_and_uses_each_fixed_step() {
+        for facing in [-1, 1] {
+            let mut f = struck_hornet(0, facing);
+            assert_eq!(f.recoil_left, 8);
+            let mut x = AT;
+            for tick in 0..12 {
+                let fixed = tick % 6 != 0;
+                f.move_body(fixed, 0, &|_| unreachable!());
+                x += 6 * ONE / 60;
+                if fixed && tick < 10 {
+                    x += facing * 19661;
+                }
+                assert_eq!(f.boss.world.ent[0].pos[0], x);
+                assert_eq!(f.boss.world.ent[0].vel[0], 6 * ONE);
+            }
+            assert_eq!(f.recoil_left, 0);
+        }
+    }
+
+    #[test]
+    fn a_wall_stops_recoil_using_the_collider_captured_on_hit() {
+        let mut f = struck_hornet(1, -1);
+        let e = &mut f.boss.world.ent[0];
+        e.vel[0] = 0;
+        e.box_size[0] = ONE / 4;
+        let wall = AT - ONE / 2 - ONE / 8;
+        f.move_body(true, 1, &|_| [wall, AT - ONE, wall, AT + ONE]);
+        assert_eq!(f.boss.world.ent[0].pos[0], AT - ONE / 8);
+        f.move_body(true, 0, &|_| unreachable!());
+        assert_eq!(f.boss.world.ent[0].pos[0], AT - ONE / 8);
+        f.begin(2, false, [0; 8]);
+        assert_eq!(f.recoil_left, 0);
+        assert_eq!(f.health.hp, 225);
+    }
+
+    #[test]
+    fn an_up_slash_does_not_arrest_horizontal_motion() {
+        assert!(fight::PREVENT_RECOIL_UP);
+        let mut f = struck_hornet(2, 1);
+        f.move_body(true, 0, &|_| unreachable!());
+        assert_eq!(f.boss.world.ent[0].pos[0], AT + 6 * ONE / 60);
+        assert_eq!(f.recoil_left, 0);
+    }
+
+    #[test]
+    fn alternate_nail_recoils_like_the_first_horizontal_slash() {
+        for facing in [-1, 1] {
+            let primary = struck_hornet(0, facing);
+            let alternate = struck_hornet(1, facing);
+            assert_ne!(primary.recoil_vx, 0);
+            assert_eq!(alternate.recoil_vx, primary.recoil_vx);
+        }
+    }
+
     /// Land Y puts her pivot at Floor Y (27.55), where the A Dash box rests; Hard Land then sets the Idle box, whose bottom
     /// is 0.98 inside Fungus1_04's floor (26.984: her standing pivot 28.531 less the Idle box's 1.547). The floor has to
     /// lift her to the Idle standing height, not let her fall to the floor collider's lower edge.
@@ -893,14 +984,14 @@ mod collider_tests {
         e.box_size = [58635, 168078]; // Box Size Idle
         e.box_offset = [7868, -17337]; // Box Off Idle
         e.vel = [0, 0];
-        let c = body_step(&mut w, 4, None, 1, &floor);
+        let c = body_step(&mut w, 4, 1, &floor);
         assert!(c & 4 != 0, "contacts {c}");
         let standing = FLOOR - (-17337 - 168078 / 2);
         assert!((w.ent[0].pos[1] - standing).abs() < ONE / 64, "y {} want {standing}", w.ent[0].pos[1]);
         assert!((w.ent[0].pos[1] - 1869803).abs() < ONE / 32);
         // And she stays there on the following ticks (Idle, at rest).
         for _ in 0..30 {
-            body_step(&mut w, 4, None, 1, &floor);
+            body_step(&mut w, 4, 1, &floor);
         }
         assert!((w.ent[0].pos[1] - standing).abs() < ONE / 64, "y {} after 30 ticks", w.ent[0].pos[1]);
     }
