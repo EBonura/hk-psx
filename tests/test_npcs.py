@@ -114,6 +114,24 @@ DEFAULTS = {'metFixture': False, 'historyFixture': False}
 @unittest.skipUnless((Path(__file__).resolve().parents[1] / '.hkpsx/doctor.json').is_file(),
                      'needs the installed game')
 class HeroAlignmentTests(unittest.TestCase):
+    def test_continue_uses_the_same_button_listener_for_paging_and_closing(self):
+        from npc_dialogue import _enabled, action_parameters
+        from source import Source
+
+        source = Source()
+        control = source.read(source.file('resources.assets').objects[20640])['fsm']
+        self.assertEqual(control['name'], 'Dialogue Page Control')
+        states = {s['name']: s for s in control['states']}
+        for name, event, destination in [('Idle', 'SPEEDUP', 'Text Speedup'),
+                                         ('Page End', 'NEXT', 'Show Next Page'),
+                                         ('Conversation End', 'NEXT', 'SFX')]:
+            state = states[name]
+            listeners = [(action, dict(action_parameters(state['actionData'], i))['ContinuePressed'])
+                         for i, action in _enabled(state) if action.startswith('ListenFor')]
+            self.assertEqual(listeners, [('ListenForPromptContinue', event)])
+            self.assertIn((event, destination),
+                          [(e['fsmEvent']['name'], e['toState']) for e in state['transitions']])
+
     def test_rescued_zote_has_separate_look_range_and_listen_pauses(self):
         from npc_dialogue import _enabled, action_parameters
         from npc_sources import _child, _trigger
