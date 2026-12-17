@@ -5,7 +5,7 @@
 //! - Fungus1_21's `Battle Scene` (the ambush owner, role 1): gate 15 is shut from load (`Start
 //!   Closed`); the knight's death makes `Complete` write `Activated` and send `BG OPEN` 1.5 s later.
 //!   A won arena deactivates the knight (`Activate`) and quick-opens the gate.
-//! - Fungus1_32's `Battle Scene v2` (B, role 2): the Knight crossing its trigger, or a nail on B's
+//! - Fungus1_32's `Battle Scene v2` (B, role 2): the Knight crossing its trigger, or a hit on B's
 //!   Wake Box (`BATTLE EARLY START`), sends `BATTLE START` (B wakes) and `BG CLOSE` (both bone
 //!   gates; `battle_gates::close` also arms the battle camera lock). Two seconds after B dies,
 //!   `End` writes `Activated` and sends `BG OPEN`. A won arena destroys B and leaves C (role 3),
@@ -330,37 +330,121 @@ pub(super) fn hurt_box(actor: &Actor, k: &Knight, spec: &ActorSpec) -> [i32; 4] 
     world(frame_box(k, spec), [actor.x, actor.y], k.controller.facing())
 }
 
-/// A dormant knight: his collider is off, so the nail meets only the `Wake Box`, whose `Detect
-/// Hit` wakes him (within 8 units) or, on Fungus1_32's knights, starts the battle. Returns
-/// whether a slash reached it (the swing answers it like any other target).
-/// A knight whose collider is off (dormant, or removed by its arena) answers the nail here and
-/// nowhere else: true when it was one (the caller then skips the body's strike).
+/// A dormant knight has only his Wake Box. Returning true skips the body's strike,
+/// including while waking and when the arena has already removed this knight.
 #[inline(never)]
 pub(super) fn strike_asleep(actor: &mut Actor, attacks: &hk_sim::HeroAttacks, hero_x: i32) -> bool {
     let Runtime::MossKnight(mut k) = actor.runtime else { return false };
     if !(k.controller.dormant() || k.gone()) {
         return false;
     }
-    strike_dormant(actor, &mut k, attacks, hero_x);
+    strike_dormant(actor.scene, [actor.x, actor.y], &mut k, attacks, hero_x);
     actor.runtime = Runtime::MossKnight(k);
     true
 }
-fn strike_dormant(actor: &Actor, k: &mut Knight, attacks: &hk_sim::HeroAttacks, hero_x: i32) -> bool {
-    if !k.controller.asleep() {
-        return false;
+fn strike_dormant(scene: usize, at: [i32; 2], k: &mut Knight, attacks: &hk_sim::HeroAttacks, hero_x: i32) {
+    use hk_sim::hero_attack::{Class, Source};
+    // Both Detect Hit variants check GetXDistance to the hero before Battle?.
+    if k.gone || !k.controller.asleep() || (hero_x - at[0]).abs() > WAKE_DISTANCE {
+        return;
     }
-    let Some(slash) = attacks.slash() else { return false };
-    if !slash.hits(world(MK_WAKE_BOX, [actor.x, actor.y], k.controller.facing())) {
-        return false;
+    // Spirit's damages_enemy template (resources.assets:20529) also sends TAKE DAMAGE
+    // to the layer-11 trigger. It wakes the knight without damaging the dormant body.
+    let target = world(MK_WAKE_BOX, at, k.controller.facing());
+    if !attacks.iter().any(|hit| {
+        (hit.class == Class::Slash || (hit.source == Source::Fireball && hit.damage > 0)) && hit.hits(target)
+    }) {
+        return;
     }
     if k.flags & FLAG_WAKE_BATTLE != 0 {
         if k.arena == ARENA_WAITING {
-            start_lock(actor.scene, k);
+            start_lock(scene, k);
         }
-    } else if (hero_x - actor.x).abs() <= WAKE_DISTANCE {
+    } else {
         k.struck = true;
     }
-    true
+}
+
+#[cfg(test)]
+mod wake_tests {
+    use super::*;
+    use hk_sim::{hero_attack::Source, Cast, FireballParams, HeroAttacks, HeroHit, Player, ONE};
+
+    // Vanilla Spirit parameters. Fly the actual projectile up to the first Wake Box contact.
+    fn fire_at(scene: usize, k: &mut Knight, dx: i32) {
+        let p = FireballParams {
+            tap_ticks: 15, cost: 33, speed: 2621440, life_ticks: 27,
+            damage: 15, magnitude: 98304, bounds: [-50538, -70792, 120586, 68444],
+        };
+        let at = [35 * ONE, 4 * ONE];
+        let mut player = Player::spawn(at[0] + dx, at[1] - ONE);
+        player.facing = -dx.signum();
+        let mut cast = Cast::new();
+        cast.has_fireball = true;
+        let mut soul = 33;
+        assert!(cast.quick(p, true, &mut soul, &player, false));
+        assert_eq!(soul, 0);
+        for _ in 0..40 {
+            cast.tick(p, 6, 18, false, &mut soul, &player, false);
+            let Some(bounds) = cast.ball_bounds(p) else { continue };
+            let mut attacks = HeroAttacks::new();
+            let hit = HeroHit::spell_box(Source::Fireball, bounds, p.damage, player.facing);
+            attacks.push(hit);
+            strike_dormant(scene, at, k, &attacks, player.x);
+            if hit.hits(world(MK_WAKE_BOX, at, k.controller.facing())) {
+                return;
+            }
+            assert!(k.controller.asleep() && !k.struck, "a miss must not wake the knight");
+        }
+        panic!("the projectile never reached the target");
+    }
+
+    #[test]
+    fn spirit_can_wake_a_sleeping_knight_from_outside_the_proximity_box() {
+        for side in [-1, 1] {
+            let mut k = seat(61, side, FLAG_DORMANT | FLAG_WAKE_RANGE, 1);
+            fire_at(61, &mut k, side * (8 * ONE + 1));
+            assert!(!k.struck);
+            fire_at(61, &mut k, side * 8 * ONE);
+            assert!(k.struck);
+            k.controller.tick(Senses { wake: k.struck, ..Senses::default() });
+            assert_eq!(k.controller.phase(), Phase::Shake);
+        }
+    }
+
+    #[test]
+    fn wake_box_ignores_dream_and_empty_spirit_but_still_takes_the_nail() {
+        use hk_sim::hero_attack::Class;
+        let at = [32 * ONE, 4 * ONE];
+        let mut k = seat(61, -1, FLAG_DORMANT | FLAG_WAKE_RANGE, 1);
+        let mut attacks = HeroAttacks::new();
+        let local = [[-ONE, -ONE], [ONE, -ONE], [0, 0]];
+        attacks.push(HeroHit::spell_box(Source::Fireball, world(MK_WAKE_BOX, at, -1), 0, 1));
+        attacks.push(HeroHit::polygon(Source::DreamNail, Class::Dream, &local, at, 1));
+        strike_dormant(61, at, &mut k, &attacks, at[0] - ONE);
+        assert!(!k.struck);
+        let mut nail = HeroHit::polygon(Source::Nail, Class::Slash, &local, at, 1);
+        nail.damage = 5;
+        attacks.push(nail);
+        strike_dormant(61, at, &mut k, &attacks, at[0] - ONE);
+        assert!(k.struck);
+    }
+
+    #[test]
+    fn spirit_starts_the_moss_knight_battle_once_and_only_within_eight_units() {
+        crate::battle_gates::EVENTS.with(|log| log.borrow_mut().clear());
+        let mut k = seat(64, -1, FLAG_DORMANT | FLAG_WAKE_BATTLE | (ROLE_LOCK << 4), 1);
+        fire_at(64, &mut k, -8 * ONE - 1);
+        assert_eq!(k.arena, ARENA_WAITING);
+        fire_at(64, &mut k, -8 * ONE);
+        assert_eq!(k.arena, ARENA_FIGHTING);
+        assert_eq!(k.controller.phase(), Phase::Shake);
+        let at = [35 * ONE, 4 * ONE];
+        let mut attacks = HeroAttacks::new();
+        attacks.push(HeroHit::spell_box(Source::Fireball, world(MK_WAKE_BOX, at, -1), 15, 1));
+        strike_dormant(64, at, &mut k, &attacks, at[0] - ONE);
+        crate::battle_gates::EVENTS.with(|log| assert_eq!(&*log.borrow(), &[("placement", 64), ("close", 64)]));
+    }
 }
 
 /// `Slash Hitbox` / `Slash2 Hitbox` against the hero's body while the FSM has one switched on.
