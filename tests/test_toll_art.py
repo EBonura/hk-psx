@@ -37,7 +37,7 @@ class GateRecordTests(unittest.TestCase):
     def setUpClass(cls):
         from source import Source
         from scene import Scene
-        source = Source()
+        cls.source = source = Source()
         cls.c03 = Scene(source, 'level39')
         cls.mound = Scene(source, 'level76')
 
@@ -82,10 +82,9 @@ class GateRecordTests(unittest.TestCase):
         # `Open Audio` waits 0.7 s and `Open Anim` waits out `Bone Gate Open` (4 frames at 12 fps).
         self.assertEqual(gate['delay_ticks'], 62)
         self.assertEqual(record['hit_delay_ticks'], 0)
-        # Read but not admitted until the Mound's way out past the Elder Baldur is walkable (SCRIPTED_GATES_ADMITTED).
-        admitted = W.SCRIPTED_GATES_ADMITTED
-        self.assertEqual(W.scripted_gate_gids(self.mound), {2144} if admitted else set())
-        self.assertEqual('level76:13919' in W.tk2d_art(self.mound), admitted)
+        self.assertFalse(W.SCRIPTED_GATES_ADMITTED)
+        self.assertEqual(W.scripted_gate_gids(self.mound), {2144})
+        self.assertIn('level76:13919', W.tk2d_art(self.mound))
         # A bit the nail leaves alone, waiting the gate's own opening.
         report = {'links': [dict(record, scene_id=44, state_index=119)], 'link_observers': []}
         record['gates'][0]['scene_id'] = 44
@@ -94,29 +93,70 @@ class GateRecordTests(unittest.TestCase):
         self.assertEqual([(lever['toll'], lever['open_ticks']) for lever in levers], [(True, 62)])
         self.assertEqual([(b['off_draws'], b['edge_indices']) for b in bindings], [([0], [0])])
 
+    def test_only_the_checked_mound_sender_can_open_the_slab(self):
+        from unittest.mock import patch
+        import world_links as W, shaman
+        record, = W.scripted_gate_records(self.mound)
+        record['opener']['game_object'] = 'level76:2144'
+        with patch.object(W, 'scripted_gate_records', return_value=[record]):
+            self.assertEqual(W.scripted_gate_gids(self.c03), set())
+            with self.assertRaises(ValueError):
+                W.scripted_gate_gids(self.mound)
+            with self.assertRaises(ValueError):
+                W.tk2d_art(self.mound)
+        with self.assertRaises(ValueError):
+            shaman.bone_gate({'links': []}, 44)
+
+    def projected_mound(self):
+        import world_links as W, shaman, world, cook
+        report = json.loads((ROOT / 'data/regions.json').read_text())
+        scene, = [s for s in report['scenes'] if s['scene_name'] == shaman.SCENE]
+        sid = scene['scene_id']
+        report['scenes'] = [scene]
+        rows = report['regions'] = [r for r in report['regions'] if r['scene_id'] == sid]
+        W.postpack_links(report, self.source, {sid: self.mound})
+        link, = [l for l in report['links'] if l['family'] == W.BONE_GATE_FSM]
+        polygon, = link['hit_polygons']
+        draws = {}
+        # Project just the original slab into an in-memory copy of the current layout.
+        # No region files or gameplay state edits.
+        for row in rows:
+            row['edge_sources'] = ['level76:9288' for a, b in zip(polygon, polygon[1:] + polygon[:1])
+                                   if cook.cooked_edge(a, b, row)[0] is not None]
+            art = cook.tk2d_wall_draw(self.source, self.mound, {'renderer_source': 'level76:13919'},
+                                      cook.Atlas(), {}, {}, cook.SCENERY_TEXEL_CAP, (row['camera_x'], row['camera_y']))
+            draws[row['chunk_id']] = [art['source']] if art else []
+        world.postpack_remote_art(report, draws)
+        self.assertEqual(shaman.check_gate_views(report, sid, self.source, self.mound),
+                         (sid * 128 + link['state_index'], 62))
+        return report, scene, link, [r for r in rows if draws[r['chunk_id']]]
+
+    @unittest.skipUnless((ROOT / 'data/regions.json').is_file(), 'needs the cooked region layout')
+    def test_every_projected_mound_view_has_the_same_gate_bit(self):
+        import shaman
+        report, scene, _, views = self.projected_mound()
+        self.assertEqual(sorted(len(r['edge_sources']) for r in views), [0, 0, 4, 4])
+        for key in ('edge_indices', 'off_draws', 'state_index'):
+            binding, = next(r['remote_art_bindings'] for r in views if r['edge_sources'])
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                old = binding[key]
+                binding[key] = [] if isinstance(old, list) else old + 1
+                try:
+                    shaman.check_gate_views(report, scene['scene_id'], self.source, self.mound)
+                finally:
+                    binding[key] = old
+
     @unittest.skipUnless(os.environ.get('HK_WORLD_TEST_BINARY'), 'provide the native world_runtime test executable')
     def test_bone_gate_receiver_after_the_earned_shaman_event(self):
         """Test-only metadata for the source slab. Never change admission or write a cooked output."""
-        import world_links as W
-        from shaman import bone_gate
         sys.path.insert(0, str(ROOT / 'tools'))
         from world_metadata import encode_scene
-        catalogue = json.loads((ROOT / 'data/regions.json').read_text())
-        scene, = [s for s in catalogue['scenes'] if s['scene_name'] == 'Crossroads_ShamanTemple']
-        sid = scene['scene_id']
-        record, = W.scripted_gate_records(self.mound)
-        record['scene_id'] = record['gates'][0]['scene_id'] = sid
-        prior = [l for l in catalogue['links'] if l['scene_id'] == sid and l['family'] != W.BONE_GATE_FSM]
-        record['state_index'] = W._free_states(catalogue, sid)[len(prior)]
-        report = {'links': [record], 'link_observers': []}
-        _, wait = bone_gate(report, sid)
-        self.assertEqual(wait, 62)
+        _, scene, record, views = self.projected_mound()
         x, y, right, top = record['box']
         self.assertEqual(record['hit_polygons'], [[(x,y), (right,y), (right,top), (x,top)]])
-        row, = [r for r in catalogue['regions'] if r['scene_id'] == sid
-                and r['activation_bounds'][0] < x < r['activation_bounds'][2]
+        row, = [r for r in views if r['activation_bounds'][0] < x < r['activation_bounds'][2]
                 and r['activation_bounds'][1] < y < r['activation_bounds'][3]]
-        levers, bindings = W.bindings_for(report, row, ['level76:13919'], ['level76:9288'] * 4)
+        levers, bindings = row['levers'], row['remote_art_bindings']
         self.assertEqual([(b['off_draws'], b['edge_indices']) for b in bindings], [([0], [0,1,2,3])])
         fixture = {key: row[key] for key in ('chunk_id', 'scene_id', 'activation_bounds', 'camera_bounds')}
         fixture["statics"] = dict(packet_budget=0, particle_bank=-1, grass_impact=-1)

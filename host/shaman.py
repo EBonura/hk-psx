@@ -71,7 +71,6 @@ STATE_KEYS = {(MEETING, 'Meet'): 'SHAMAN_MEET', (MEETING, 'Summoned 1'): 'SHAMAN
               (KILLED, 'Opened'): 'SHAMAN_OPENED_GATE'}
 # The gate `Shaman Killed Blocker` opens (host/world_links.py BONE_GATE_FSM) and the state that sends it OPEN.
 GATE = 'Bone Gate'
-GATE_SENDER = (KILLED, 'Conversation Control', 'Open gate')
 BLOCKER = 'Blocker'
 OUTPUT_RS = ROOT / 'data/shaman.rs'
 REPORT = ROOT / '.hkpsx/shaman.json'
@@ -268,17 +267,44 @@ def _check_corpse(source, sc):
 def bone_gate(regions, scene_id):
     """(state id, ticks) of the Mound's Bone Gate link: the bit shaman.rs sets and the gate's own opening before it."""
     links = [l for l in regions['links'] if l['scene_id'] == scene_id and l.get('family') == GATE]
-    from world_links import SCRIPTED_GATES_ADMITTED
-    if not SCRIPTED_GATES_ADMITTED and not links:
-        # Not admitted yet (host/world_links.py SCRIPTED_GATES_ADMITTED): no bit, and the talk opens nothing.
-        return None, 0
+    from world_links import check_mound_gate
     if len(links) != 1:
         raise ValueError(f'{SCENE} holds {len(links)} {GATE} links (host/world_links.py scripted_gate_records)')
     link = links[0]
-    opener = link['opener']
-    if (opener['name'], opener['fsm'], opener['state']) != GATE_SENDER:
-        raise ValueError(f'the {GATE} is opened by {opener}, not the Shaman this module plays')
+    check_mound_gate(link)
+    if link['gates'][0]['scene_id'] != scene_id:
+        raise ValueError('the Mound Bone Gate targets another scene')
     return scene_id * 128 + link['state_index'], link['hit_delay_ticks'] + max(g['delay_ticks'] for g in link['gates'])
+
+
+def check_gate_views(regions, scene_id, source, sc):
+    """Refuse a stale region or partial join before generating the Shaman's OPEN target."""
+    from cook import Atlas, SCENERY_TEXEL_CAP, cooked_edge, tk2d_wall_draw
+    from world_links import admitted_scripted_gates
+    gate_id, wait = bone_gate(regions, scene_id)
+    record, = admitted_scripted_gates(sc)
+    polygon, = record['hit_polygons']
+    found = False
+    for row in regions['regions']:
+        if row['scene_id'] != scene_id:
+            continue
+        edges = sum(cooked_edge(a, b, row)[0] is not None for a, b in zip(polygon, polygon[1:] + polygon[:1]))
+        draw = tk2d_wall_draw(source, sc, {'renderer_source': 'level76:13919'}, Atlas(), {}, {},
+                              SCENERY_TEXEL_CAP, (row['camera_x'], row['camera_y']))
+        bindings = [b for b in row['remote_art_bindings'] if b['owner_source'] == record['source']]
+        expected = [i for i, edge in enumerate(row['edge_sources'])
+                    if (edge if isinstance(edge, str) else edge['source']) == 'level76:9288']
+        if not (edges or draw or bindings or expected):
+            continue
+        found |= edges == 4 and draw is not None
+        if (len(bindings) != 1 or bindings[0]['state_scene'] != scene_id
+                or bindings[0]['state_index'] != gate_id % 128
+                or len(bindings[0]['off_draws']) != int(draw is not None)
+                or len(expected) != edges or bindings[0]['edge_indices'] != expected):
+            raise ValueError(f"region {row['chunk_id']} has stale or incomplete Bone Gate bindings")
+    if not found:
+        raise ValueError('no Mound view carries the Bone Gate with its slab')
+    return gate_id, wait
 
 
 def _frames(source, sc, gid):
@@ -345,7 +371,7 @@ def cook():
     killed = _gid(sc, KILLED)
     gate_wait = _check_killed(sc, killed)
     _check_corpse(source, sc)
-    gate_id, gate_ticks = bone_gate(regions, scene['scene_id'])
+    gate_id, gate_ticks = check_gate_views(regions, scene['scene_id'], source, sc)
     words = language.sheet(source, 'Shaman')
     prompts = language.sheet(source, 'Prompts')
     advances = font_advances(source)
@@ -402,7 +428,7 @@ def cook():
              '/// `Open gate`: OPEN to the Bone Gate, then this wait before `Open Gate Dial`.',
              f'pub const GATE_TICKS:u16={round(gate_wait * 60)};',
              '/// The Bone Gate\'s bit (`scene * 128 + state`, host/world_links.py) and the gate\'s own opening before it.',
-             f'pub const BONE_GATE_ID:usize={"usize::MAX" if gate_id is None else gate_id};',
+             f'pub const BONE_GATE_ID:usize={gate_id};',
              f'pub const BONE_GATE_WAIT:u16={gate_ticks};',
              ]
     for name in KEYS:

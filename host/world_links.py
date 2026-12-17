@@ -56,9 +56,8 @@ lifts, bells, stompers) is not opened: it is counted in the report by family so
 what is left for later areas is known. The cook never guesses: a target is bound
 only after its `ACTIVATE` path is walked and found to remove its own collider.
 
-Run by `host/regions.py` as a postpass over the finished report; it reads source
-scenes but changes no region's cooked bytes, so it is below the divider in
-`cook_inputs.txt`.
+The region cook reads gate art and soft terrain here. The postpass in
+`host/regions.py` assigns state indices and binds views to those same gates.
 """
 import heapq
 from collections import Counter
@@ -74,11 +73,8 @@ SWITCH_FSMS = (SWITCH_FSM, 'toll switch')
 TOLL_MACHINE_FSM = 'Toll Machine'
 TOLL_GATE_FSM = 'Toll Gate'
 BONE_GATE_FSM = 'Bone Gate'
-# Scripted gates are read and checked (`scripted_gate_records`) but not admitted to the world yet. The Mound's Bone
-# Gate shuts the floor the Knight wakes on after the spell (x 46) off from the exit; the original's way out runs east
-# through the plank barricade, up the east side and back past the Elder Baldur, and hk-walkplan finds no such path on
-# the port's collision (12-05: from (46.28, 8.39) nothing above y 27, even with every plank and the Baldur's box open),
-# so admitting the gate would trap the Knight. Admit it once that climb is walkable.
+# No family-wide admission. Only the Mound route has an earned receiver test
+# and controller traversal past the planks, east climb and Elder Baldur.
 SCRIPTED_GATES_ADMITTED = False
 GATE_FAMILIES = ('Pillar Control', 'Gate', 'Gate Control', 'Mantis Gate', 'Toll Gate', BONE_GATE_FSM)
 # A switch whose reload state destroys its gates sends them no event: this stands in the reload
@@ -424,11 +420,7 @@ def tk2d_art(sc):
         for under in [gid, *gates]:
             found.extend(sc.sid(i) for i, k, t in _components(sc, under) if k == 'tk2dSprite')
     found.extend(toll_art(sc))
-    try:
-        scripted = scripted_gate_records(sc) if SCRIPTED_GATES_ADMITTED else []
-    except Refused:
-        scripted = []
-    for record in scripted:
+    for record in admitted_scripted_gates(sc):
         gid = int(record['game_object'].split(':')[1])
         found.extend(sc.sid(i) for i, k, t in _components(sc, gid) if k == 'tk2dSprite')
     return sorted(set(found))
@@ -767,15 +759,34 @@ def scripted_gate_records(sc):
     return records
 
 
+def check_mound_gate(record):
+    """A different sender, slab or reset policy needs its own traversal proof."""
+    gate, = record['gates']
+    if (record['source'] != 'level76:14163' or record['game_object'] != 'level76:2144'
+            or gate['game_object'] != record['game_object'] or gate['name'] != BONE_GATE_FSM
+            or record['opener'] != {'game_object': 'level76:2861', 'name': 'Shaman Killed Blocker',
+                                    'fsm': 'Conversation Control', 'state': 'Open gate'}
+            or record['persistence'] != [{'dont_save': False, 'semi_persistent': False}]
+            or record['hit_delay_ticks'] != 0 or gate['delay_ticks'] != 62
+            or gate['collider_sources'] != ['level76:9288']
+            or gate['renderer_sources'] != ['level76:8707', 'level76:13919']
+            or [round(x, 4) for x in record['box']] != [41.9693, 6.8598, 42.8042, 10.9878]):
+        raise ValueError('the Mound Bone Gate no longer matches its checked sender, slab or opening')
+
+
+def admitted_scripted_gates(sc):
+    """Use the identical source decision for the idle art, soft terrain and persistent link."""
+    if _file(sc) != 'level76':
+        return []
+    record, = scripted_gate_records(sc)
+    check_mound_gate(record)
+    return [record]
+
+
 def scripted_gate_gids(sc):
     """GameObjects of the scene's scripted gates. A `Bone Gate` is on the Soft Terrain layer (25), which the cook
     bakes only for the gates it is told about (host/cook.py `soft_gates`); its edges are then bound to its bit."""
-    if not SCRIPTED_GATES_ADMITTED:
-        return set()
-    try:
-        return {int(record['game_object'].split(':')[1]) for record in scripted_gate_records(sc)}
-    except Refused:
-        return set()
+    return {int(record['game_object'].split(':')[1]) for record in admitted_scripted_gates(sc)}
 
 
 def bit_enabled(sc):
@@ -872,12 +883,7 @@ def postpack_links(report, source, scenes=None):
             record.update(scene_id=sid, scene_name=info['scene_name'])
             record['gates'][0]['scene_id'] = sid
             pending.append(record)
-        try:
-            scripted = scripted_gate_records(sc) if SCRIPTED_GATES_ADMITTED else []
-        except Refused as error:
-            scripted = []
-            refusals.append({'switch': f'{_file(sc)}:scripted', 'scene': info['scene_name'], 'reason': str(error)})
-        for record in scripted:
+        for record in admitted_scripted_gates(sc):
             record.update(scene_id=sid, scene_name=info['scene_name'])
             record['gates'][0]['scene_id'] = sid
             pending.append(record)
@@ -922,7 +928,7 @@ def postpack_links(report, source, scenes=None):
         'refused_switches': [r for r in refusals if 'target' not in r],
         'observers_without_a_cooked_setter': dict(sorted(unbound.items())),
         'scope': 'Switch Control and toll switch + collider gates (Pillar Control, Gate, Gate Control, Mantis Gate, '
-                 'Toll Gate), Bone Gates opened by one named sender, and DeactivateIfPlayerdataTrue colliders whose '
+                 'Toll Gate), the Mound Bone Gate opened by the Shaman, and DeactivateIfPlayerdataTrue colliders whose '
                  'bool one switch sets',
     }
 
