@@ -11,7 +11,7 @@ walk 127.0
 wait 40
 press up rest 20
 wait until HK_NPC_SOURCE == 1001 timeout 240
-loop first until HK_NPC_SOURCE == 0 max 14 timeout 900
+loop first until HK_NPC_SOURCE == 0 max 100 timeout 900
 press cross rest 6
 end
 check closed HK_NPC_SOURCE == 0 ; HK_NPC_OPENED == 1 ; HK_MET_ELDERBUG == 1

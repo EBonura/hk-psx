@@ -339,7 +339,7 @@ impl Convo {
         &mut self, lines: &[NpcLines], cursors: &mut Cursors, progress: &mut impl Progress,
         scene: usize, in_range: Option<u32>, eligible: bool, bits: u16,
     ) -> Event {
-        self.step_at(lines, cursors, progress, scene, in_range, eligible, bits, 0, -1, |_| (0, 0, 0))
+        self.step_at(lines, cursors, progress, scene, in_range, eligible, bits, 0, -1, |_| (0, 0, 0), |_| true)
     }
 
     /// The scene loads again (a death respawn into the room it was lost in): FSM-local state such as Elderbug's
@@ -359,6 +359,7 @@ impl Convo {
         x: i32,
         facing: i32,
         position: impl FnOnce(usize) -> (i32, i32, i8),
+        continue_page: impl FnOnce(&[&str]) -> bool,
     ) -> Event {
         let mut event = Event::default();
         self.cast_pause = self.cast_pause.saturating_sub(1);
@@ -387,14 +388,16 @@ impl Convo {
             if lines[id].scene != scene {
                 self.cancel();
                 event.closed = true;
-            } else if pressed & CONTINUE != 0 && self.page + 1 >= pages {
-                self.regain_control(lines);
-                self.cancel();
-                event.closed = true;
-                event.shop = conversation.shop;
-            } else if pressed & CONTINUE != 0 {
-                self.page += 1;
-                event.advanced = true;
+            } else if pressed & CONTINUE != 0 && continue_page(conversation.pages[self.page]) {
+                if self.page + 1 >= pages {
+                    self.regain_control(lines);
+                    self.cancel();
+                    event.closed = true;
+                    event.shop = conversation.shop;
+                } else {
+                    self.page += 1;
+                    event.advanced = true;
+                }
             }
         } else {
             // After Take Control the original trigger may be behind the Knight.
@@ -586,6 +589,28 @@ mod tests {
             convo.step(&LINES, cursors, &mut Plain::default(), scene, Some(source), true, 0);
         }
         convo.step(&LINES, cursors, &mut Plain::default(), scene, Some(source), true, UP)
+    }
+
+    #[test]
+    fn a_speedup_edge_cannot_turn_the_page_or_dismiss_the_last_line() {
+        let (mut convo, mut cursors, mut pd) = (Convo::new(), Cursors::new(), Plain::default());
+        assert!(open(&mut convo, &mut cursors, 1, 1001).opened);
+        for page in 0..2 {
+            let mut step = |bits, ready| convo.step_at(
+                &LINES, &mut cursors, &mut pd, 1, Some(1001), true, bits, 0, -1, |_| (0, 0, 0),
+                |lines| {
+                    assert_eq!(lines, LINES[0].conversations[0].pages[page]);
+                    ready
+                },
+            );
+            for (bits, ready) in [(CROSS, false), (CROSS, true), (0, true)] {
+                let event = step(bits, ready);
+                assert!(!event.advanced && !event.closed && event.voice.is_empty());
+            }
+            let event = step(CIRCLE, true);
+            assert_eq!(event.advanced, page == 0);
+            assert_eq!(event.closed, page == 1);
+        }
     }
 
     #[test]
@@ -781,7 +806,7 @@ mod tests {
         loop {
             let start = ticks == 0;
             let event = convo.step_at(&LINES, &mut cursors, &mut pd, 35, start.then_some(177),
-                true, if start { UP } else { CROSS }, x, -1, |_| (10 * unit, 2 * unit, -1));
+                true, if start { UP } else { CROSS }, x, -1, |_| (10 * unit, 2 * unit, -1), |_| true);
             if event.opened {
                 break;
             }
@@ -830,7 +855,7 @@ mod tests {
             let mut convo = Convo::new();
             let mut cursors = Cursors::new();
             let mut pd = Plain::default();
-            convo.step_at(&LINES, &mut cursors, &mut pd, 35, Some(177), true, UP, 0, 1, |_| (0, 1, 0));
+            convo.step_at(&LINES, &mut cursors, &mut pd, 35, Some(177), true, UP, 0, 1, |_| (0, 1, 0), |_| true);
             assert!(convo.open());
             assert_eq!(convo.step(&LINES, &mut cursors, &mut pd, scene, None, eligible, UP), Event::default());
             assert!(!convo.open());

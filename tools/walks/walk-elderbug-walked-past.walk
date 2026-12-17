@@ -26,7 +26,7 @@ wait until HK_NPC_SOURCE == 1001 timeout 240
 check walkedby-open HK_NPC_SOURCE == 1001 ; HK_NPC_CONVERSATION == 13
 wait 60
 check looks-up expr u32(HK_LOOK_UP_TICKS) >= 40
-loop pages until HK_NPC_SOURCE == 0 max 12 timeout 900
+loop pages until HK_NPC_SOURCE == 0 max 32 timeout 900
 press cross rest 30
 end
 wait 30

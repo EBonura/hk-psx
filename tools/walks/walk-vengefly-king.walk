@@ -49,9 +49,13 @@ press up rest 20
 wait until HK_NPC_SOURCE == 35 timeout 240
 check zote-first HK_NPC_SOURCE == 35 ; HK_NPC_CONVERSATION == 1 ; HK_NPC_PAGE == 0 ; HK_NPC_TITLE == 0
 check first-voice expr u32(HK_SCENE_SFX + 860) == 1 && u32(HK_SCENE_SFX + 864) == 0
+loop first-zote until HK_NPC_PAGE == 1 max 10 timeout 600
 press cross rest 30
+end
 check zote-intro HK_NPC_SOURCE == 35 ; HK_NPC_PAGE == 1 ; HK_NPC_TITLE == 66
+loop finish-zote until HK_NPC_SOURCE == 0 max 20 timeout 600
 press cross rest 8
+end
 check zote-close HK_NPC_SOURCE == 0 ; HK_NPC_TITLE == 0
 # An early repeat during Regain Control's half-second pause must not queue another conversation.
 press up rest 45
@@ -60,6 +64,7 @@ press up rest 20
 wait until HK_NPC_SOURCE == 35 timeout 240
 check zote-repeat HK_NPC_SOURCE == 35 ; HK_NPC_CONVERSATION == 2 ; HK_NPC_PAGE == 0 ; HK_NPC_OPENED == 2 ; HK_NPC_TITLE == 66
 check repeat-voice expr u32(HK_SCENE_SFX + 860) == 1 && u32(HK_SCENE_SFX + 864) == 1
+loop repeat-zote until HK_NPC_SOURCE == 0 max 16 timeout 900
 press cross rest 30
-press cross rest 30
+end
 check rescued HK_NPC_SOURCE == 0 ; HK_NPC_TITLE == 0 ; HK_VK_RESCUED == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0

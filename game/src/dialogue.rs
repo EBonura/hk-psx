@@ -720,6 +720,7 @@ pub fn npc_tick(
                 };
                 (x, offset, side)
             },
+            continue_page,
         );
         if let Some(zote) = &mut *(&raw mut ZOTE) {
             zote.animate(body, convo.open(), event.opened, event.closed);
