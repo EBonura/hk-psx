@@ -171,10 +171,6 @@ fn advance_knight(
     let ActorController::MossKnight { alert, .. } = spec.controller else {
         return 0;
     };
-    // The Battle Control this knight carries: the trigger, then BATTLE START.
-    if k.arena == ARENA_WAITING && k.role() == ROLE_LOCK && overlap(MK_LOCK_TRIGGER, hero) {
-        start_lock(actor.scene, k);
-    }
     let mut senses = Senses { position: pos, hero: context.hero, ..Senses::default() };
     if k.controller.dormant() {
         // `Wake Range` / C's trigger `Wake Box`: OnTriggerEnter2D sends WAKE.
@@ -204,10 +200,16 @@ fn advance_knight(
         senses.wall_left = segment_hits_terrain(pos, [pos[0] - mk::EVADE_RAY, pos[1]], count, edge);
         senses.camera_in_start_range = hk_sim::runner::camera_in_start_range(context.camera, [actor.x, actor.y, 66]);
     }
-    let before = k.controller.phase();
-    k.controller.tick(senses);
-    if k.controller.phase() != before {
-        voice(k.controller.phase(), pos);
+    // Enter Shake on this tick, just like a normal WAKE. Its one-second
+    // wait and animation clock advance starting on the following tick.
+    if k.arena == ARENA_WAITING && k.role() == ROLE_LOCK && overlap(MK_LOCK_TRIGGER, hero) {
+        start_lock(actor.scene, pos, k);
+    } else {
+        let before = k.controller.phase();
+        k.controller.tick(senses);
+        if k.controller.phase() != before {
+            voice(k.controller.phase(), pos);
+        }
     }
     grow_grass(k, pos);
     if k.controller.take_shake() {
@@ -281,9 +283,11 @@ fn grow_grass(k: &Knight, at: [i32; 2]) {
 }
 
 /// `Start`: `BATTLE START` wakes B and `BG CLOSE` seals the room (and arms its battle camera lock).
-fn start_lock(scene: usize, k: &mut Knight) {
+fn start_lock(scene: usize, at: [i32; 2], k: &mut Knight) {
     k.arena = ARENA_FIGHTING;
     k.controller.wake();
+    // BATTLE START changes phase outside the normal tick's voice dispatch.
+    voice(k.controller.phase(), at);
     crate::battle_gates::close(scene);
 }
 
@@ -358,7 +362,7 @@ fn strike_dormant(scene: usize, at: [i32; 2], k: &mut Knight, attacks: &hk_sim::
     }
     if k.flags & FLAG_WAKE_BATTLE != 0 {
         if k.arena == ARENA_WAITING {
-            start_lock(scene, k);
+            start_lock(scene, at, k);
         }
     } else {
         k.struck = true;
@@ -431,7 +435,37 @@ mod wake_tests {
     }
 
     #[test]
+    fn battle_trigger_warns_once_then_leaves_a_full_second_before_contact() {
+        use crate::scene_sfx::RUSTLES;
+        RUSTLES.with(|log| log.borrow_mut().clear());
+        let flags = FLAG_DORMANT | FLAG_WAKE_BATTLE | (ROLE_LOCK << 4);
+        let spec = ActorSpec {
+            controller: ActorController::MossKnight { flags, alert: [0; 4] },
+            ..crate::SPEC
+        };
+        let placement = hk_sim::ActorPlacement {
+            source_id: 955, x: 2334373, y: 295639, ..crate::PLACEMENT
+        };
+        let mut actor = Actor::new(64, &placement, &spec);
+        let context = RunnerContext {
+            camera: [0; 3],
+            hero: [47 * ONE, 4 * ONE],
+            hero_body: [47 * ONE, 3 * ONE, 47 * ONE + ONE / 2, 4 * ONE],
+            cage_children: 0,
+            spell_cast: false,
+        };
+        for age in 0..=60 {
+            advance(&mut actor, &spec, 0, &|_| unreachable!(), context, &mut |_| unreachable!());
+            let Runtime::MossKnight(k) = actor.runtime else { unreachable!() };
+            RUSTLES.with(|log| assert_eq!(&*log.borrow(), &[([placement.x, placement.y], 4096, 4096)]));
+            assert_eq!(k.controller.dormant(), age < 60);
+            assert_eq!(k.controller.clip_tick(), age % 60);
+        }
+    }
+
+    #[test]
     fn spirit_starts_the_moss_knight_battle_once_and_only_within_eight_units() {
+        crate::scene_sfx::RUSTLES.with(|log| log.borrow_mut().clear());
         crate::battle_gates::EVENTS.with(|log| log.borrow_mut().clear());
         let mut k = seat(64, -1, FLAG_DORMANT | FLAG_WAKE_BATTLE | (ROLE_LOCK << 4), 1);
         fire_at(64, &mut k, -8 * ONE - 1);
@@ -444,6 +478,7 @@ mod wake_tests {
         attacks.push(HeroHit::spell_box(Source::Fireball, world(MK_WAKE_BOX, at, -1), 15, 1));
         strike_dormant(64, at, &mut k, &attacks, at[0] - ONE);
         crate::battle_gates::EVENTS.with(|log| assert_eq!(&*log.borrow(), &[("placement", 64), ("close", 64)]));
+        crate::scene_sfx::RUSTLES.with(|log| assert_eq!(&*log.borrow(), &[(at, 4096, 4096)]));
     }
 }
 

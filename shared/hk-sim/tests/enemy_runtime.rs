@@ -813,7 +813,15 @@ mod scene_sfx {
     pub fn fight_begin() {}
     pub fn fight_end() {}
     pub fn play_at(_event: Sfx, _at: [i32; 2]) {}
-    pub fn play_at_pitch(_event: Sfx, _at: [i32; 2], _low: u32, _high: u32) {}
+    std::thread_local! {
+        pub static RUSTLES: std::cell::RefCell<Vec<([i32; 2], u32, u32)>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+    pub fn play_at_pitch(event: Sfx, at: [i32; 2], low: u32, high: u32) {
+        if event == MOSS_KNIGHT_RUSTLE {
+            RUSTLES.with(|log| log.borrow_mut().push((at, low, high)));
+        }
+    }
     pub fn play_any_at(_table: &[Sfx], _at: [i32; 2]) {}
     pub fn loop_stop(_event: Sfx) {}
     pub fn corpse_smash(_at: [i32; 2]) {}
