@@ -98,6 +98,13 @@ pub enum Talk {
     OpenedGate,
 }
 impl Talk {
+    fn speaker(self) -> Who {
+        match self {
+            Talk::Meet | Talk::Summoned1 | Talk::Summoned2 => Who::Meeting,
+            Talk::Trapped1 | Talk::Trapped2 => Who::Trapped,
+            Talk::KilledBlocker1 | Talk::KilledBlocker2 | Talk::OpenGate | Talk::OpenedGate => Who::Killed,
+        }
+    }
     pub fn pages(self) -> &'static [&'static [&'static str]] {
         match self {
             Talk::Meet => MEET,
@@ -154,6 +161,8 @@ pub struct Shaman {
     orb: bool,
     previous: u16,
     release: bool,
+    listen_pause: [u8; 3],
+    cast_pause: u8,
     /// `Shaman Killed Blocker` has stood this visit: his `Check Active` does not run again before the next entry,
     /// so he stays after his own `Open Gate Dial` sets 6, and a talk then says `Opened`.
     killed_here: bool,
@@ -167,6 +176,8 @@ impl Shaman {
             orb: false,
             previous: 0,
             release: false,
+            listen_pause: [0; 3],
+            cast_pause: 0,
             killed_here: false,
         }
     }
@@ -182,6 +193,16 @@ impl Shaman {
     }
     pub fn consumes_actions(&self) -> bool {
         self.open() || self.release
+    }
+    pub fn prevents_cast(&self) -> bool {
+        self.cast_pause != 0
+    }
+    // level76:14119,14151,14223 npc_control. Convo End (also reached
+    // via HERO DAMAGED) returns control. Only this speaker waits 0.5 s,
+    // while PreventCastByDialogueEnd lasts 0.3 s including this tick.
+    fn regain_control(&mut self, who: Who) {
+        self.listen_pause[who as usize] = 31;
+        self.cast_pause = 18;
     }
     pub fn orb(&self) -> bool {
         self.orb
@@ -200,24 +221,30 @@ impl Shaman {
             }
         }
     }
-    /// The tick in a scene whose rooms do not carry the `shaman` module: what `step` does away from the Mound
-    /// (the scene is noted, so entering the Mound again runs `Check Summoned`; nothing is open).
-    pub fn idle(&mut self, scene: usize, bits: u16) {
+    /// Sample the controller while paused without running the orb or the NPC clocks.
+    pub fn paused(&mut self, bits: u16) {
         self.previous = bits;
         if bits & ACTIONS == 0 {
             self.release = false;
         }
+        self.prompt = None;
+    }
+    /// Outside the Mound only the hero's cast lock travels to the next room.
+    pub fn idle(&mut self, scene: usize, bits: u16) {
+        self.paused(bits);
+        self.cast_pause = self.cast_pause.saturating_sub(1);
         if scene != self.scene {
             self.scene = scene;
             self.phase = None;
             self.orb = false;
             self.killed_here = false;
+            self.listen_pause = [0; 3];
         }
-        self.prompt = None;
     }
     pub fn cancel(&mut self) {
         // A hit only closes a conversation; the pickup has taken control.
-        if matches!(self.phase, Some(Phase::Talk(..))) {
+        if let Some(Phase::Talk(talk, _)) = self.phase {
+            self.regain_control(talk.speaker());
             self.phase = None;
         }
         self.prompt = None;
@@ -239,8 +266,13 @@ impl Shaman {
             self.release = false;
         }
         let mut event = Event::default();
+        self.cast_pause = self.cast_pause.saturating_sub(1);
+        for pause in &mut self.listen_pause {
+            *pause = pause.saturating_sub(1);
+        }
         if scene != self.scene {
             self.scene = scene;
+            self.listen_pause = [0; 3];
             self.phase = None;
             self.killed_here = false;
             // Check Summoned, on the Mound's entry.
@@ -288,7 +320,7 @@ impl Shaman {
                     ],
                     Who::Killed => KILLED_TRIGGER,
                 };
-                if eligible && !self.release && overlaps(trigger) {
+                if eligible && !self.release && self.listen_pause[who as usize] == 0 && overlaps(trigger) {
                     self.prompt = Some(who);
                     if pressed & (UP | DOWN) != 0 {
                         event.opened = true;
@@ -328,6 +360,7 @@ impl Shaman {
                         talk.after()
                     };
                     if self.phase.is_none() {
+                        self.regain_control(talk.speaker());
                         self.release = true;
                     }
                 }
@@ -356,6 +389,7 @@ impl Shaman {
             }
             Some(Phase::Appear(t)) => {
                 self.phase = if t + 1 >= APPEAR_TICKS {
+                    self.regain_control(Who::Meeting);
                     None
                 } else {
                     Some(Phase::Appear(t + 1))
@@ -502,6 +536,12 @@ mod live {
     }
     pub fn consumes_actions() -> bool {
         me().consumes_actions()
+    }
+    pub fn prevents_cast() -> bool {
+        me().prevents_cast()
+    }
+    pub fn paused(bits: u16) {
+        me().paused(bits)
     }
     pub fn cancel() {
         me().cancel()
@@ -781,6 +821,63 @@ mod tests {
         }
     }
     #[test]
+    fn shaman_cannot_immediately_restart_after_close_or_hero_damage() {
+        for damage in [false, true] {
+            let (mut s, mut pd) = (Shaman::new(), Pd(2, 1));
+            let near = at(TRAPPED_TRIGGER);
+            assert!(run(&mut s, &mut pd, near, UP).opened);
+            if damage {
+                s.cancel();
+            } else {
+                while s.open() {
+                    s.step(&mut pd, SHAMAN_SCENE, near, true, CROSS, |_| true);
+                    if s.open() {
+                        s.step(&mut pd, SHAMAN_SCENE, near, true, 0, |_| true);
+                    }
+                }
+            }
+            assert!(!s.open());
+            assert!(s.prevents_cast());
+            for _ in 0..60 {
+                s.paused(UP);
+            }
+            assert!(s.prevents_cast());
+            for tick in 1..=30 {
+                let bits = if tick % 2 == 0 { DOWN } else { 0 };
+                assert!(!s.step(&mut pd, SHAMAN_SCENE, near, true, bits, |_| true).opened);
+                assert!(!s.consumes_actions());
+                assert_eq!(s.prevents_cast(), tick < 18);
+                assert_eq!(s.prompt, None, "early prompt after {tick} ticks, damage={damage}");
+            }
+            assert!(s.step(&mut pd, SHAMAN_SCENE, near, true, UP, |_| true).opened);
+            assert_eq!(s.phase, Some(Phase::Talk(Talk::Trapped2, 0)));
+        }
+    }
+    #[test]
+    fn another_speaker_and_the_orb_do_not_wait_for_the_last_speaker() {
+        let (mut s, mut pd) = (Shaman::new(), Pd(2, 1));
+        assert!(run(&mut s, &mut pd, at(TRAPPED_TRIGGER), UP).opened);
+        s.cancel();
+        pd.set_shaman(4);
+        s.paused(DOWN);
+        let near = at(KILLED_TRIGGER);
+        assert!(!s.step(&mut pd, SHAMAN_SCENE, near, true, DOWN, |_| true).opened);
+        assert_eq!(s.prompt, Some(Who::Killed));
+        assert!(s.step(&mut pd, SHAMAN_SCENE, near, true, UP, |_| true).opened);
+        s.cancel();
+        for tick in 1..=18 {
+            s.idle(SHAMAN_SCENE + 1, 0);
+            assert_eq!(s.prevents_cast(), tick < 18);
+        }
+
+        let (mut s, mut pd) = (Shaman::new(), Pd(1, 0));
+        assert!(run(&mut s, &mut pd, at(MEETING_TRIGGER), UP).opened);
+        s.cancel();
+        s.paused(UP);
+        assert!(s.orb());
+        assert!(s.step(&mut pd, SHAMAN_SCENE, at(ORB_TRIGGER), false, UP, |_| true).shake);
+    }
+    #[test]
     fn the_killed_blocker_shaman_opens_the_gate_and_then_says_opened() {
         for (start, first) in [(4, Talk::KilledBlocker1), (5, Talk::KilledBlocker2)] {
             let (mut s, mut pd) = (Shaman::new(), Pd(start, 1));
@@ -815,6 +912,10 @@ mod tests {
             // Gone from the next entry, still here this visit: a talk now is `Opened`.
             assert_eq!(Shaman::standing(&pd), None);
             assert_eq!(s.present(&pd), Some(Who::Killed));
+            for _ in 1..=30 {
+                s.step(&mut pd, SHAMAN_SCENE, near, true, 0, |_| true);
+            }
+            assert_eq!(s.prompt, Some(Who::Killed));
             assert!(!run(&mut s, &mut pd, shaft, UP).opened);
             assert_eq!(s.prompt, None);
             // Both sides of the original resized collider in Q16.
@@ -934,6 +1035,10 @@ mod tests {
         assert!(s.orb());
         assert_eq!(state(&pd), 1);
         // Talking again this visit: Summoned 1.
+        for _ in 0..30 {
+            s.step(&mut pd, SHAMAN_SCENE, near, true, 0, |_| true);
+            assert_eq!(s.prompt, None);
+        }
         run(&mut s, &mut pd, near, UP);
         assert_eq!(s.phase, Some(Phase::Talk(Talk::Summoned1, 0)));
         while s.open() {
@@ -985,6 +1090,9 @@ mod tests {
         assert_eq!(state(&pd), 3);
         while s.open() {
             run(&mut s, &mut pd, trapped, CROSS);
+        }
+        for _ in 1..30 {
+            s.step(&mut pd, SHAMAN_SCENE, trapped, true, 0, |_| true);
         }
         run(&mut s, &mut pd, trapped, UP);
         assert_eq!(s.phase, Some(Phase::Talk(Talk::Trapped2, 0)));

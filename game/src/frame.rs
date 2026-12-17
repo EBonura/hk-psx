@@ -1035,7 +1035,9 @@ pub fn interact(
         scene_sfx::play(scene_sfx::SPELL_INFORMATION_SCREEN);
     }
     // The Shaman's conversation and pickup are room logic in the `shaman` module his rooms carry.
-    if crate::modules::loaded(crate::modules::SHAMAN) {
+    if game.paused {
+        shaman::paused(pad.bits());
+    } else if crate::modules::loaded(crate::modules::SHAMAN) {
         let event = shaman::tick(r.scene, body, can_inspect && !dialogue::open(), pad.bits(), &mut game.state);
         if event.wake {
             game.wake = true;
@@ -1843,7 +1845,7 @@ pub fn simulate(
             pad.is_held(input::bind::CAST) && !read_consumes && game.vitals.can_control();
         let cast_blocked =
             !game.vitals.can_control() || game.door.pending() || read_consumes
-                || dialogue::prevents_cast() || thorns_holding();
+                || dialogue::prevents_cast() || shaman::prevents_cast() || thorns_holding();
         game.cast.has_fireball =
             game.settings.cheats.spell || persist::level(persist::FIREBALL_LEVEL) > 0;
         // Dive and Wraiths: a level above 1 plays as level 1 (host/spells.py).
