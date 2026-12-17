@@ -393,7 +393,7 @@ fn grubfather_issues_the_fifth_piece_before_the_separate_touch() {
     }
     world.enter_scene(4, &|_| false);
     world.enter_scene(30, &|_| false);
-    for _ in 0..300 {
+    for _ in 0..342 {
         assert!(world.grub_piece_tick(true, false, far).is_none());
     }
     for (b, blocked) in [(floor, false), (corner, false), (touch, true), (touch, false), (far, false)] {
@@ -417,5 +417,59 @@ fn grubfather_issues_the_fifth_piece_before_the_separate_touch() {
     for _ in 0..350 {
         assert!(world.grub_piece_tick(true, false, touch).is_none());
         assert_eq!(visible(&world), 0);
+    }
+}
+
+#[test]
+fn grub_piece_idle_subscribes_to_enter_without_replaying_an_existing_contact() {
+    use pickups::{World, PICKUPS};
+    let Some(piece) = PICKUPS.iter().find(|p| p.grub_piece) else { return };
+    let x = (piece.reach[0] + piece.reach[2]) / 2;
+    let y = (piece.reach[1] + piece.reach[3]) / 2;
+    let touch = [x - 16384, y - 32768, x + 16384, y + 32768];
+    let far = [0, 0, 65536, 65536];
+    for (revisit, visible_at) in [(false, 244), (true, 311)] {
+        let mut w = World::new();
+        w.enter_scene(30, &|_| false);
+        assert!(w.grub_piece_tick(false, false, far).is_none());
+        if revisit {
+            assert!(w.grub_piece_tick(true, false, far).is_none());
+            w.enter_scene(4, &|_| false);
+            w.enter_scene(30, &|_| false);
+        }
+        for tick in 1..=visible_at + 36 {
+            let body = if tick < visible_at + 30 { far } else { touch };
+            assert!(w.grub_piece_tick(true, false, body).is_none());
+            assert!(!w.kneeling(), "existing contact replayed at {tick}");
+            let mut visible = false;
+            w.visible(|_, _, _| visible = true);
+            assert_eq!(visible, tick >= visible_at, "revisit={revisit}, tick={tick}");
+        }
+        assert!(w.grub_piece_tick(true, false, far).is_none());
+        assert!(w.grub_piece_tick(true, false, touch).is_none());
+        assert!(w.kneeling());
+    }
+}
+
+#[test]
+fn grub_piece_accepts_a_fresh_contact_on_the_first_idle_tick() {
+    use pickups::{World, PICKUPS};
+    let Some(piece) = PICKUPS.iter().find(|p| p.grub_piece) else { return };
+    let x = (piece.reach[0] + piece.reach[2]) / 2;
+    let y = (piece.reach[1] + piece.reach[3]) / 2;
+    let touch = [x - 16384, y - 32768, x + 16384, y + 32768];
+    let far = [0, 0, 65536, 65536];
+    for (issued_on_entry, idle_at) in [(false, 275), (true, 342)] {
+        let mut w = World::new();
+        w.enter_scene(30, &|_| false);
+        if !issued_on_entry {
+            assert!(w.grub_piece_tick(false, false, far).is_none());
+        }
+        for _ in 1..idle_at {
+            assert!(w.grub_piece_tick(true, false, far).is_none());
+        }
+        assert!(!w.kneeling());
+        assert!(w.grub_piece_tick(true, false, touch).is_none());
+        assert!(w.kneeling());
     }
 }

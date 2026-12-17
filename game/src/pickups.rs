@@ -192,6 +192,7 @@ pub struct World {
     pub hunter_met: bool,
     grub_get: u8,
     grub_inside: bool,
+    grub_given_here: bool,
 }
 fn overlap(a: [i32; 4], b: [i32; 4]) -> bool {
     a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
@@ -217,6 +218,7 @@ impl World {
             hunter_met: false,
             grub_get: 0,
             grub_inside: false,
+            grub_given_here: false,
         }
     }
     /// A scene entered: chests shut and pickups waiting, except what the save
@@ -351,6 +353,9 @@ impl World {
     /// Reward 5's persistent Activated state (grubRewards >= 5).
     pub fn grub_piece_tick(&mut self, issued: bool, blocked: bool, body: [i32; 4]) -> Option<&'static Pickup> {
         if !issued {
+            // King Control pays after this step. On a later visit the
+            // persistent reward is already issued on the first step.
+            self.grub_given_here = true;
             return None;
         }
         let p = self.pickups.iter_mut().flatten().find(|p| PICKUPS[p.index as usize].grub_piece)?;
@@ -368,12 +373,17 @@ impl World {
         }
         // Pause, Appear Cloud (1 s + 1.5 s), Trail (12 units/s), Appear
         // and Appear Pause. The sprite is visible for the last half second.
-        const APPEAR: u32 = 1 + 60 + 90 + 93;
+        // Reward 5 Give sets Appear Source to level68:677. Activated only
+        // re-enables the piece, so GetPosition leaves Appear Pos at (0,0,0).
+        // At 60 Hz ceil(distance to 381 * 60 / 12) is 93 or 160 ticks.
+        let appear = 1 + 60 + 90 + if self.grub_given_here { 93 } else { 160 };
         p.ticks = p.ticks.saturating_add(1);
-        if p.ticks >= APPEAR {
+        if p.ticks >= appear {
             p.phase = Held::Ready;
         }
-        if p.ticks < APPEAR + 1 + 30 {
+        // Idle subscribes to Trigger2dEventLayer Enter, not Stay. Remember
+        // an overlap already present on the last tick of Appear Pause.
+        if p.ticks < appear + 30 {
             return None;
         }
         // The source uses a radius 0.5 CircleCollider2D, not its square bounds.
@@ -385,7 +395,7 @@ impl World {
             let dy = y.abs_diff(y.clamp(body[1], body[3]));
             dx * dx + dy * dy <= 32768 * 32768
         };
-        if inside && !self.grub_inside && !blocked {
+        if p.ticks > appear + 30 && inside && !self.grub_inside && !blocked {
             // Get relinquishes control and hides the sprite. UI actually
             // increments heartPieces after Wait(0.6).
             p.phase = Held::Taken;
