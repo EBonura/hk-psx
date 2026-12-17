@@ -484,6 +484,7 @@ fn mound_elder_combat() {
         Some(shaman::Phase::Talk(shaman::Talk::KilledBlocker2, 0))
     );
     let mut opens = 0;
+    let mut through = p;
     let mut panel = Panel(0, read_state::Reveal::new(0));
     for t in 0..960 {
         let pad = if t % 21 == 1 { 0x2000 } else { 0 };
@@ -495,7 +496,7 @@ fn mound_elder_combat() {
                 // test_toll_art.py supplies a source-derived receiver fixture,
                 // never enabled in the actual scene or passed to the publisher.
                 let (r, pack) = packs.iter().find(|(r, _)| r.global_id == current + 1).unwrap();
-                check_gate_receiver(&path, r, pack, &mut state, p);
+                through = check_gate_receiver(&path, r, pack, &mut state, p);
             }
         }
         if !shaman.open() {
@@ -506,6 +507,84 @@ fn mound_elder_combat() {
     assert!(!shaman.open(), "including the second conversation after OPEN");
     assert_eq!(pd.get(player_data::SHAMAN), 6);
     eprintln!("Mound death bit {:#x}, Shaman 2→5→6, {opens} OPEN", 1 << index);
+    verify_west_exit(through, &mut state, &packs);
+}
+
+/// Follow the no-rest walk from the opened slab across both lower views.
+/// Only terrain and triggers are exercised here. The optional gate fixture
+/// supplies the first 36 walking ticks on its own copy of the room's edges.
+fn verify_west_exit(mut p: Player, state: &mut world::State, packs: &[(world::Region, Vec<u8>)]) {
+    state.begin_world_admission();
+    // The exit script's defensive macros have no placed enemies here.
+    for (region, _) in packs {
+        assert!(world::region_actors(region).all(|(a, _)| a.x > 46 * ONE || a.y > 18 * ONE));
+    }
+    let mut ticks = 0;
+    let mut step = |p: &mut Player, dir, jump| {
+        ticks += 1;
+        assert!(ticks <= 900, "could not leave the Mound at {},{}", p.x, p.y);
+        let (r, bytes) = packs.iter().find(|(r, _)| world::contains(r.bounds, p.x, p.y)).unwrap();
+        let room = hk_format::Room::parse(bytes).unwrap();
+        let (n, edges) = state.knight_reader(r, &room, &[]);
+        p.step(PARAMS, dir, jump, n, edges);
+        assert!(world::hazard_contact(world::bank_region(r).unwrap(), p, PARAMS).is_none());
+        state.gate(r.scene, p, body(p), false, false, 10_000)
+    };
+    for goal in [37.0, 15.35] {
+        while p.x > (goal * ONE as f64) as i32 {
+            assert!(step(&mut p, -1, false).is_none());
+        }
+    }
+    for _ in 0..30 {
+        assert!(step(&mut p, 0, false).is_none());
+    }
+    assert!(p.grounded);
+    let (r, _) = packs.iter().find(|(r, _)| world::contains(r.bounds, p.x, p.y)).unwrap();
+    let bench = world::benches(r).next().unwrap();
+    let b = body(&p);
+    assert!(b[0] <= bench.bounds[2] && b[2] >= bench.bounds[0] && b[1] <= bench.bounds[3] && b[3] >= bench.bounds[1]);
+    eprintln!("Passed bench at {},{}", p.x, p.y);
+    for row in include_str!("../tools/walks/mound-exit.walk").lines() {
+        let words = row.split('#').next().unwrap().split_whitespace().collect::<Vec<_>>();
+        match words.as_slice() {
+            ["walk", to] => {
+                let target = to.parse::<f64>().unwrap();
+                for dir in [1, -1] {
+                    let limit = ((target - dir as f64 * 0.1) * ONE as f64).round() as i32;
+                    while p.x * dir < limit * dir {
+                        assert!(step(&mut p, dir, false).is_none());
+                    }
+                }
+            }
+            ["hold", key @ ("left" | "left+cross"), "for", n] => {
+                for _ in 0..n.parse::<usize>().unwrap() {
+                    assert!(step(&mut p, -1, *key == "left+cross").is_none());
+                }
+            }
+            ["wait", n] => {
+                for _ in 0..n.parse::<usize>().unwrap() {
+                    assert!(step(&mut p, 0, false).is_none());
+                }
+            }
+            ["wait", "until", "HK_WALK_READY", ..] => {
+                while !p.grounded || p.hard_landing() {
+                    assert!(step(&mut p, 0, false).is_none());
+                }
+            }
+            ["hold", "left", "until", "expr", ..] => {
+                let gate = loop {
+                    if let Some(gate) = step(&mut p, -1, false) { break gate; }
+                };
+                assert!(gate.enters_door && gate.side == 1);
+                assert_eq!(gate.spawn, [1861878, 1992335], "Crossroads_06 door1");
+                eprintln!("Reached Mound west exit in {ticks} ticks, destination scene {} at {:?}", gate.target_scene, gate.spawn);
+                return;
+            }
+            [] | ["fight" | "snipe" | "guard" | "retreat" | "heal", ..] => {}
+            _ => panic!("unhandled exit action {row}"),
+        }
+    }
+    panic!("missing west exit");
 }
 
 /// Isolate the gate on the same room terrain, at the instant the earned
@@ -516,7 +595,7 @@ fn check_gate_receiver(
     pack: &[u8],
     state: &mut world::State,
     knight: Player,
-) {
+) -> Player {
     use super::render;
     use save_items::Kind;
     let _lock = render::TEST_LOCK.lock().unwrap();
@@ -545,7 +624,7 @@ fn check_gate_receiver(
         for _ in 0..36 {
             p.step(PARAMS, -1, false, room.counts[5], |i| s.edge(&r, &room, i));
         }
-        p.x
+        p
     };
     // Nail contact is real but cannot trigger this gate.
     let mut slash = hk_sim::Nail::new();
@@ -560,7 +639,7 @@ fn check_gate_receiver(
         state.tick();
     }
     assert!(touched);
-    assert!(cross(state) >= right + PARAMS.half_width);
+    assert!(cross(state).x >= right + PARAMS.half_width);
     // The test-only metadata supplies the actual generated ID before a full disc cook.
     let expect_frame = |s: &world::State, expected: Option<usize>| {
         s.apply(&r, id);
@@ -584,7 +663,7 @@ fn check_gate_receiver(
             _ => unreachable!(),
         };
         expect_frame(state, Some(index));
-        assert!(cross(state) >= right + PARAMS.half_width);
+        assert!(cross(state).x >= right + PARAMS.half_width);
         state.tick();
     }
     assert!(state.broken(id));
@@ -592,7 +671,8 @@ fn check_gate_receiver(
     for i in 0..4 {
         assert_eq!(state.edge(&r, &room, i), [0; 4]);
     }
-    assert!(cross(state) < x - PARAMS.half_width);
+    let through = cross(state);
+    assert!(through.x < x - PARAMS.half_width);
     expect_frame(state, None);
     // Same world/snapshot join as persist::snapshot/apply, in memory only.
     let per = world::BREAKABLES_PER_SCENE;
@@ -610,7 +690,7 @@ fn check_gate_receiver(
     });
     reloaded.refresh_edges(&r, &room);
     expect_frame(&reloaded, None);
-    assert!(cross(&reloaded) < x - PARAMS.half_width);
+    assert!(cross(&reloaded).x < x - PARAMS.half_width);
     // Scene reset during the delay must flush, never lose, the original OPEN.
     let mut interrupted = world::State::new();
     assert!(interrupted.open_scripted_gate(id, ticks));
@@ -620,4 +700,5 @@ fn check_gate_receiver(
     expect_frame(&interrupted, None);
     super::use_bank(saved);
     eprintln!("Bone Gate receiver: opened at 62, persisted on reload");
+    through
 }
