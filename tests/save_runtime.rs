@@ -1281,3 +1281,29 @@ fn pause_and_inventory_cannot_cover_a_card_prompt_or_write_warning() {
         }
     }
 }
+
+/// Use the card snapshot after accepting the bench save on walk-mound-reload.
+/// The same seeded image can still contain an older profile or journal slot.
+#[test]
+#[ignore = "requires HK_MOUND_CARD from a live Mound victory"]
+fn earned_mound_card() {
+    let image = std::fs::read(std::env::var_os("HK_MOUND_CARD").unwrap()).unwrap();
+    let bank = bank();
+    let mut found = false;
+    for (name, bytes) in card_records(&image) {
+        if !name.starts_with("BASLUS-00000HKPSX") || name.ends_with("MS") { continue; }
+        let (save, pd, mut world, _) = load(&bytes, &bank).unwrap();
+        eprintln!("{name} sequence {} scene {} Geo {} shaman {} enemies {:?}",
+                  save.sequence, save.scene, save.geo, pd.get(player_data::SHAMAN),
+                  world.all(Kind::Enemy).collect::<Vec<_>>());
+        if pd.get(player_data::SHAMAN) != 6 { continue; }
+        assert_eq!(save.scene, 44);
+        assert_eq!(pd.get(player_data::FIREBALL_LEVEL), 1);
+        assert_eq!(world.get(Kind::Enemy, 44, 1), Some(1));
+        assert_eq!(world.get(Kind::Enemy, 19, 0), None);
+        world.reset_semi_persistent();
+        assert_eq!(world.get(Kind::Enemy, 44, 1), Some(1));
+        found = true;
+    }
+    assert!(found, "missing post-Elder record");
+}

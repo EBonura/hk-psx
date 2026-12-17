@@ -19,6 +19,19 @@ const _: () = assert!(BLOCKERS <= 8, "the dead set is one u8");
 #[no_mangle]
 pub static mut HK_BLOCKERS_DEAD: u32 = 0;
 
+/// Rebuild after a kill or a store replacement. A loaded bench need not
+/// share any terrain with a defeated Elder, so applying view edges is too late.
+#[inline(never)]
+pub fn publish_deaths() {
+    let mut mask = 0;
+    for i in 0..BLOCKERS {
+        if dead_index(i) {
+            mask |= 1 << i;
+        }
+    }
+    unsafe { HK_BLOCKERS_DEAD = mask }
+}
+
 fn index(scene: usize, source_id: u32) -> Option<usize> {
     SOURCES
         .iter()
@@ -63,9 +76,7 @@ pub fn killed(scene: usize, source_id: u32) {
     }
     if let Some(i) = index(scene, source_id) {
         persist::set(Kind::Enemy, scene, i, 1);
-        unsafe {
-            HK_BLOCKERS_DEAD |= 1 << i;
-        }
+        publish_deaths();
         crate::world::scripted_terrain_changed();
     }
 }
@@ -80,9 +91,6 @@ pub fn apply(state: &mut crate::world::State, region: usize) {
         }
         if dead_index(blocker as usize) {
             state.append_script_edges(edges);
-            unsafe {
-                HK_BLOCKERS_DEAD |= 1 << blocker;
-            }
         }
     }
 }

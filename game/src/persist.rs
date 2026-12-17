@@ -375,6 +375,7 @@ pub fn reset() {
     *store() = Store::new();
     crate::player_data::store().reset();
     unsafe { HK_WORLD_RESTORED = 0 }
+    crate::blocker_terrain::publish_deaths();
     publish();
 }
 
@@ -401,6 +402,7 @@ pub fn load(save: &crate::save::Save, profile: usize) -> bool {
         store(),
     );
     unsafe { HK_WORLD_RESTORED = restored.items as u32 }
+    crate::blocker_terrain::publish_deaths();
     publish();
     restored.scripts
 }

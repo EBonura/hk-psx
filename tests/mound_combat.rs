@@ -350,6 +350,19 @@ fn mound_elder_combat() {
         .position(|&(s, i)| (s as usize, i) == (scene, at.source_id))
         .unwrap();
     assert_eq!(unsafe { terrain::HK_BLOCKERS_DEAD }, 1 << index);
+    // A cold boot on the bench restores the whole store before first visiting
+    // the Elder's region. Neither the previous session nor the bench's edge
+    // list may decide which Elder the controller test sees as dead.
+    let earned = persist::ITEMS.replace(save_items::Store::new());
+    terrain::publish_deaths();
+    assert_eq!(unsafe { terrain::HK_BLOCKERS_DEAD }, 0);
+    let (other_scene, _) = terrain::SOURCES[0];
+    persist::set(persist::Kind::Enemy, other_scene as usize, 0, 1);
+    terrain::publish_deaths();
+    assert_eq!(unsafe { terrain::HK_BLOCKERS_DEAD }, 1);
+    persist::ITEMS.replace(earned);
+    terrain::publish_deaths();
+    assert_eq!(unsafe { terrain::HK_BLOCKERS_DEAD }, 1 << index);
     let slot = region.global_id - 1;
 
     state.refresh_edges(region, &room);
