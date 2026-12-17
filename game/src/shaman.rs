@@ -44,7 +44,9 @@ const LEFT: u16 = 0x80;
 const CROSS: u16 = 0x4000;
 const CIRCLE: u16 = 0x2000;
 const SQUARE: u16 = 0x8000;
-const ACTIONS: u16 = UP | DOWN | CROSS | CIRCLE | SQUARE;
+#[path = "page_buttons.rs"]
+mod page_buttons;
+const ACTIONS: u16 = UP | DOWN | page_buttons::CONTINUE;
 /// PlayerData `shaman`.
 pub fn state(pd: &impl Player) -> u8 {
     pd.shaman()
@@ -308,15 +310,16 @@ impl Shaman {
                 }
             }
             Some(Phase::Talk(talk, page)) => {
-                // Closing early still ends where Box Down leads (the summon, the gate).
-                if pressed & CROSS != 0 {
+                // Only CONVO_FINISH on the final page reaches Box Down.
+                if pressed & page_buttons::CONTINUE != 0 {
                     self.phase = if page + 1 < talk.pages().len() {
                         Some(Phase::Talk(talk, page + 1))
                     } else {
                         talk.after()
                     };
-                } else if pressed & CIRCLE != 0 {
-                    self.phase = talk.after();
+                    if self.phase.is_none() {
+                        self.release = true;
+                    }
                 }
                 // `Open gate`: FindGameObject("Bone Gate"), OPEN to it, then its wait.
                 event.open_gate = self.phase == Some(Phase::Gate(0));
@@ -753,7 +756,10 @@ mod tests {
             assert_eq!(s.prompt, Some(Who::Killed));
             assert!(run(&mut s, &mut pd, near, UP).opened);
             assert_eq!(s.phase, Some(Phase::Talk(first, 0)));
-            // Closing the box early still runs `Open gate`.
+            for page in 1..first.pages().len() {
+                assert!(!run(&mut s, &mut pd, near, CIRCLE).open_gate);
+                assert_eq!(s.phase, Some(Phase::Talk(first, page)));
+            }
             let e = run(&mut s, &mut pd, near, CIRCLE);
             assert!(e.open_gate);
             assert_eq!(s.phase, Some(Phase::Gate(1)));
@@ -780,8 +786,14 @@ mod tests {
             }
             run(&mut s, &mut pd, near, UP);
             assert_eq!(s.phase, Some(Phase::Talk(Talk::OpenedGate, 0)));
-            run(&mut s, &mut pd, near, CIRCLE);
+            for _ in 1..Talk::OpenedGate.pages().len() {
+                run(&mut s, &mut pd, near, CIRCLE);
+            }
+            s.step(&mut pd, SHAMAN_SCENE, near, true, SQUARE);
             assert!(!s.open());
+            assert!(s.consumes_actions());
+            s.step(&mut pd, SHAMAN_SCENE, near, true, 0);
+            assert!(!s.consumes_actions());
             s.step(&mut pd, SHAMAN_SCENE + 1, near, true, 0);
             s.step(&mut pd, SHAMAN_SCENE, near, true, 0);
             assert_eq!(s.present(&pd), None);
@@ -794,6 +806,28 @@ mod tests {
         s.step(&mut pd, SHAMAN_SCENE, at(KILLED_TRIGGER), true, 0);
         assert_eq!(s.present(&pd), None);
         assert_eq!(s.prompt, None);
+    }
+    #[test]
+    fn held_continue_cannot_summon_the_spell_from_page_one() {
+        for key in [CIRCLE, SQUARE, CROSS, 0x1000, 0x800, 0x400, 0x200, 0x100, 8, 1] {
+            let (mut s, mut pd) = (Shaman::new(), Pd(0, 0));
+            let near = at(MEETING_TRIGGER);
+            run(&mut s, &mut pd, near, UP);
+            assert!(Talk::Meet.pages().len() > 1);
+            for page in 0..Talk::Meet.pages().len() {
+                assert_eq!(s.phase, Some(Phase::Talk(Talk::Meet, page)));
+                s.step(&mut pd, SHAMAN_SCENE, near, true, key);
+                if page + 1 < Talk::Meet.pages().len() {
+                    for _ in 0..4 {
+                        s.step(&mut pd, SHAMAN_SCENE, near, true, key);
+                    }
+                    s.step(&mut pd, SHAMAN_SCENE, near, true, 0);
+                }
+                assert!(!s.orb());
+                assert_eq!(state(&pd), 0);
+            }
+            assert_eq!(s.phase, Some(Phase::Summon(0)));
+        }
     }
     #[test]
     fn the_spell_is_met_summoned_taken_and_woken_from() {
