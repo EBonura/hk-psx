@@ -1,0 +1,12 @@
+# Crossroads_ShamanTemple east climb. Start grounded at x 129.5, y 27.39 after breaking the east ceiling plank.
+# Rise beside the first shelf before steering left. Holding left from takeoff hits its underside.
+at 129.5 27.39
+hold cross for 23
+hold left+cross for 16
+wait 21
+hold right+cross for 32
+wait 28
+hold left+cross for 31
+wait 29
+hold left+cross for 38
+wait 22

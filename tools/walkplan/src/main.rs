@@ -26,6 +26,8 @@ use std::collections::{BinaryHeap, HashMap};
 use std::path::{Path, PathBuf};
 
 mod hop;
+#[cfg(test)]
+mod mound;
 mod recover;
 mod room;
 
