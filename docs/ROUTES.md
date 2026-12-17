@@ -402,3 +402,20 @@ rightward travel once the Knight gets up. A burst alone cannot show direction.
 For the other save boundary, use `walk-cloak-continue` with a copy of the
 same bench card. It quits after the first dash, checks both flags on reload
 and tests another dash from the bench.
+
+### Vengefly King and Zote on an earned save
+
+Use the Greenpath bench card from the same build. This route follows the
+normal approach through Moss Knight, then climbs to the hanging King.
+
+```sh
+bash tools/arena-retry/stage.sh rescue "$bench_card" "$scratch/rescue"
+cargo hk-build walk-realtime "$scratch/rescue/arena.walk" "$library" "$scratch/rescue.toml"
+```
+
+Play the generated journey on a temporary copy of the card. It checks Zote's
+fall, landing, first conversation, voice events and repeat conversation.
+The player explicitly confirms Quit. After a cold Continue the route climbs
+to the same block, waits beyond the conversation spawn time and checks that
+neither the King nor the rescue conversation has returned. The checks read
+sound event counters. They cannot confirm audible playback.

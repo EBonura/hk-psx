@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Stage a diagnostic against a real bench or death save without changing the shared walks.
 set -euo pipefail
-if [[ $# != 3 || ( $1 != death && $1 != return && $1 != before-cloak ) || ! -f $2 ]]; then
-    echo "usage: bash $0 death|return|before-cloak CARD NEW_DIRECTORY" >&2
+if [[ $# != 3 || ( $1 != death && $1 != return && $1 != before-cloak && $1 != rescue ) || ! -f $2 ]]; then
+    echo "usage: bash $0 death|return|before-cloak|rescue CARD NEW_DIRECTORY" >&2
     exit 2
 fi
 here=$(cd "$(dirname "$0")" && pwd)
@@ -25,8 +25,13 @@ section() {
 }
 if [[ $1 == death ]]; then
     title="Lose an arena life with Geo, accept the bench save, reboot and Continue"
-elif [[ $1 == before-cloak ]]; then
+elif [[ $1 == before-cloak || $1 == rescue ]]; then
     title="Quit after defeating Hornet, then return for the unclaimed Cloak"
+    if [[ $1 == rescue ]]; then
+        title="Climb to the Vengefly King from the Greenpath bench, rescue Zote and check the room after Continue"
+        # Stop at the floor under the King before the through route heads west.
+        section '' 'clear d20-h019-arc ' fungus1-20v02-chain.walk | sed '$d' > approach.walk
+    fi
     # The second visit starts at the same bench with no Shade. Moss Knight's
     # gate is already cleared. Keep the first visit's walk intact.
     mkdir revisit
@@ -55,6 +60,17 @@ fi
         section '' 'hold left until x le 25.6 timeout 200 ' |
             sed 's/^hold left until x le 25\.6 /hold left until x le 28.8 /'
         cat "$here/death.walk"
+    elif [[ $1 == rescue ]]; then
+        section 'check bench-loaded ' 'include fungus1-32-chain.walk'
+        echo 'include approach.walk'
+        echo 'check ready HK_CHEATS == 0 ; HK_DEATHS == 0 ; HK_VK_PHASE == 0 ; HK_VK_RESCUED == 0'
+        section 'include vk-climb.walk' '' walk-vengefly-king.walk
+        section 'hold start until HK_PAUSED ' 'include continue-reload.walk' walk-cloak-continue.walk
+        echo 'check restored HK_SAVE_LOADED == 1 ; HK_SAVE_ERRORS == 0 ; HK_CHEATS == 0 ; HK_DEATHS == 0'
+        echo 'include fungus1-31b-chain.walk'
+        echo 'include revisit/fungus1-32-chain.walk'
+        echo 'include approach.walk'
+        section 'include vk-climb.walk' '' walk-vengefly-king-rescued.walk
     elif [[ $1 == before-cloak ]]; then
         section '' 'check card-and-kill-stop '
         echo 'check only-hornet expr (u32(HK_WORLD_PLAYER) & 67108868) == 67108864 ; HK_DEATHS == 0 ; HK_CHEATS == 0'
