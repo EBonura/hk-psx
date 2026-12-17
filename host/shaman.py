@@ -223,6 +223,20 @@ def _check_killed(sc, killed):
     writes = [(_plain(a['intName']), _plain(a['value'])) for a in _action(states['Open Gate Dial'], 'SetPlayerDataInt')]
     if writes != [('shaman', 6)]:
         raise ValueError(f'{KILLED} Open Gate Dial writes {writes}')
+    # shaman.rs uses KILLED_AT.x +/- 3 for repeat talks during this visit.
+    # Check both the local change and its world-space extent.
+    resize, = _action(states['Open Gate Dial'], 'SetBoxCollider2DSize')
+    width = resize['width']
+    if (resize['gameObject1']['ownerOption'] != 0 or width['useVariable'] or _plain(width) != 6.0
+            or not all(resize[k]['useVariable'] and not resize[k]['name']
+                       for k in ('height', 'offsetX', 'offsetY'))):
+        raise ValueError(f'{KILLED} unexpected repeat talk resize {resize}')
+    x = sc.point(killed)[0]
+    left, _, right, _ = _box(sc, killed)
+    if (abs((left + right) / 2 - x) > 1e-6
+            or abs(abs(sc.point(killed, 3)[0] - x) - 3) > 1e-6
+            or abs(sc.point(killed, 3)[1] - sc.point(killed)[1]) > 1e-6):
+        raise ValueError(f'{KILLED} repeat talk no longer centered on the Shaman with unit horizontal scale')
     # `Check Active`: off below 4 and from 6 on.
     compares = [(_plain(a['integer2']), _plain(a['equal']), _plain(a['lessThan']), _plain(a['greaterThan']))
                 for a in _action(states['Check Active'], 'IntCompare')]

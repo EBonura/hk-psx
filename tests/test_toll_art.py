@@ -70,6 +70,8 @@ class GateRecordTests(unittest.TestCase):
 
     def test_the_bone_gate_is_opened_by_the_killed_blocker_shaman(self):
         import world_links as W
+        import shaman
+        self.assertEqual(shaman._check_killed(self.mound, shaman._gid(self.mound, shaman.KILLED)), 1.0)
         records = W.scripted_gate_records(self.mound)
         self.assertEqual(len(records), 1)
         record = records[0]

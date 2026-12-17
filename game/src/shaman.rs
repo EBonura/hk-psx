@@ -6,7 +6,7 @@
 //! (blocker_terrain.rs `shaman_update`); then `Shaman Killed Blocker` stands
 //! behind the Bone Gate, and talking to him opens it (its bit is a link,
 //! host/world_links.py, set through `world::State::open_scripted_gate`) and
-//! moves `shaman` to 6, which removes him. The Shaman's frames and the spell's orb are in the
+//! moves `shaman` to 6, which removes him on reentry. The Shaman's frames and the spell's orb are in the
 //! quick map's texture page (host/game_map.py packs them, with their two
 //! palettes in the page's last row), streamed before the title with the map:
 //! no linked RAM, no animation slot.
@@ -267,6 +267,14 @@ impl Shaman {
                 let trigger = match who {
                     Who::Meeting => MEETING_TRIGGER,
                     Who::Trapped => TRAPPED_TRIGGER,
+                    // Open Gate Dial resizes only the width, leaving the
+                    // initial talk reachable from behind the gate.
+                    Who::Killed if state(pd) == 6 => [
+                        KILLED_AT[0] - (3 << 16),
+                        KILLED_TRIGGER[1],
+                        KILLED_AT[0] + (3 << 16),
+                        KILLED_TRIGGER[3],
+                    ],
                     Who::Killed => KILLED_TRIGGER,
                 };
                 if eligible && !self.release && overlaps(trigger) {
@@ -734,6 +742,13 @@ mod tests {
             let (mut s, mut pd) = (Shaman::new(), Pd(start, 1));
             assert_eq!(Shaman::standing(&pd), Some(Who::Killed));
             let near = at(KILLED_TRIGGER);
+            // The return shaft drops us east of the shrunken trigger. Before OPEN
+            // that position must still be able to talk through the closed gate.
+            let mut shaft = near;
+            shaft[0] = 44 << 16;
+            shaft[2] = 45 << 16;
+            s.step(&mut pd, SHAMAN_SCENE, shaft, true, 0);
+            assert_eq!(s.prompt, Some(Who::Killed));
             s.step(&mut pd, SHAMAN_SCENE, near, true, 0);
             assert_eq!(s.prompt, Some(Who::Killed));
             assert!(run(&mut s, &mut pd, near, UP).opened);
@@ -753,6 +768,16 @@ mod tests {
             // Gone from the next entry, still here this visit: a talk now is `Opened`.
             assert_eq!(Shaman::standing(&pd), None);
             assert_eq!(s.present(&pd), Some(Who::Killed));
+            assert!(!run(&mut s, &mut pd, shaft, UP).opened);
+            assert_eq!(s.prompt, None);
+            // Both sides of the original resized collider in Q16.
+            for (x, expected) in [(2376990, false), (2376991, true), (2770207, true), (2770208, false)] {
+                let mut edge = near;
+                edge[0] = x - if x < KILLED_AT[0] { 38000 } else { 0 };
+                edge[2] = edge[0] + 38000;
+                s.step(&mut pd, SHAMAN_SCENE, edge, true, 0);
+                assert_eq!(s.prompt.is_some(), expected);
+            }
             run(&mut s, &mut pd, near, UP);
             assert_eq!(s.phase, Some(Phase::Talk(Talk::OpenedGate, 0)));
             run(&mut s, &mut pd, near, CIRCLE);
