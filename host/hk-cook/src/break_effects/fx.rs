@@ -44,6 +44,8 @@ pub const FX_COCOON_CAP_RIGHT: i64 = FX_OWNER | 0x21;
 pub const FX_COCOON_CAP_LEFT: i64 = FX_OWNER | 0x22;
 /// A struck Health Scuttler's blood (`SpawnBlood`, colour (0.145, 0.656, 0.860)).
 pub const FX_SCUTTLER_BLOOD: i64 = FX_OWNER | 0x23;
+/// HealthCocoon.slashEffects, never raised for a spell opening.
+pub const FX_COCOON_SLASH: i64 = FX_OWNER | 0x24;
 /// A grub jar's `Pt Glass L` and `Pt Glass S` (anchor: the jar).
 pub const FX_JAR_GLASS: i64 = FX_OWNER | 0x30;
 /// The False Knight's landing and slam dust, and the mist along his arena's floor.
@@ -2572,13 +2574,16 @@ fn collect_cocoon(
         COCOON_BODY,
         "Splat Effect leaves",
     )?;
-    // The nail's own strike: `slashEffects` are `Slash Impact R` and `Strike Nail R`.
+    // HealthCocoon places slashEffects at effectOrigin, independently of
+    // the Splat Sprite. Spell openings only share the burst and flying cap.
+    let shell = sc.objects.iter().find(|o| o.typename == "HealthCocoon").ok_or("missing HealthCocoon")?;
+    let origin = get(&shell.tree, "effectOrigin")?;
     push_nail_strike(
         c,
         scene_id,
-        FX_COCOON,
+        FX_COCOON_SLASH,
         gravity,
-        COCOON_BODY,
+        [f(origin, "x")?, f(origin, "y")?, f(origin, "z")?],
         10,
         &[Streaks { count: 3, fan: [18.0, 42.0], speed: [26.0, 34.0], width: [0.18, 0.24], stretch: 0.11, life: [8, 12] }],
         "Cocoon slashEffects",
@@ -2630,8 +2635,8 @@ fn collect_cocoon(
     // The cap: the Cocoon Cap's SpriteRenderer sprite, knocked away from the Knight. Tutorial_01's
     // effect art has no room for it beside the splat and the globs (the cook drops the costliest
     // style first, and it was always dropped there), so it is not cooked while `COCOON_CAP` is off.
-    for o in sc.objects.iter().filter(|o| COCOON_CAP_ART && o.typename == "HealthCocoon") {
-        let cap = get(&o.tree, "cap")?;
+    if COCOON_CAP_ART {
+        let cap = get(&shell.tree, "cap")?;
         let body = sc.object(i(cap, "m_PathID")?).ok_or("cap body")?;
         let go = i(get(&body.tree, "m_GameObject")?, "m_PathID")?;
         let renderer = component_records(sc, go)
@@ -2671,7 +2676,6 @@ fn collect_cocoon(
                 "Cocoon Cap, capHitForce 10",
             )?;
         }
-        break;
     }
     Ok(())
 }
@@ -2774,6 +2778,32 @@ mod tests {
             splash: Some((1, 12, 4)),
             fade_from: 0.8,
             zoom: 1.0,
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the supplied Unity installation"]
+    fn cocoon_slash_effects_are_separate_from_the_shared_burst() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let source = Source::from_doctor(&root).unwrap();
+        let gravity = scene_gravity(&source).unwrap();
+        for (id, level) in [(0, "level6"), (44, "level76"), (64, "level159")] {
+            let sc = Scene::new(&source, level).unwrap();
+            let mut c = Collected {
+                styles: vec![], emitters: vec![], textures: vec![],
+                synthetic: vec![], records: vec![], ignored: vec![],
+            };
+            collect_cocoon(&source, &sc, id, gravity, &mut c).unwrap();
+            let counts = |owner| c.emitters.iter().filter(|e| e.owner == owner)
+                .map(|e| c.styles[e.style].count).collect::<Vec<_>>();
+            assert_eq!(counts(FX_COCOON), [36, 8, 9], "{level}: only spatter, leaves and globs on a spell");
+            assert_eq!(counts(0xd024), [1, 10, 3]);
+            for e in c.emitters.iter().filter(|e| e.owner == 0xd024) {
+                assert_eq!(e.origin, [0, 52429, 0]);
+            }
+            assert_eq!(counts(FX_SCUTTLER_BLOOD), [15]);
+            assert_eq!(counts(FX_COCOON_CAP_RIGHT), [1]);
+            assert_eq!(counts(FX_COCOON_CAP_LEFT), [1]);
         }
     }
 

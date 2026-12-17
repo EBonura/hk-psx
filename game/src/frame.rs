@@ -2612,18 +2612,8 @@ pub fn simulate(
                     game.player.x,
                 );
             }
-            let from_x = spell_opened.map_or(game.player.x, |ball| ball[0]);
             camera::request(camera::Shake::Kill);
-            fx::raise(r.scene, fx::COCOON, at);
-            fx::raise(
-                r.scene,
-                if at[0] >= from_x {
-                    fx::COCOON_CAP_RIGHT
-                } else {
-                    fx::COCOON_CAP_LEFT
-                },
-                at,
-            );
+            fx::cocoon(r.scene, at, game.player.x, spell_opened);
             persist::set(persist::Kind::Cocoon, r.scene, 0, 1);
             lifeblood::apply(game.life, &mut game.state, game.region_id, game.view);
             great_door::apply(&game.door, &mut game.state, game.region_id);

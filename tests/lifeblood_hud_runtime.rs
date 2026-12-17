@@ -50,6 +50,17 @@ mod input{pub fn checkpoint(){}}
 /// The cocoon's code is a room module on the disc; the harness has it resident.
 mod modules{pub const LIFEBLOOD:usize=0;pub fn loaded(_:usize)->bool{true}}
 mod world{
+ pub mod particles {
+  pub const HIT_DUST_OWNER:usize=0xd001;
+  pub static RAISED:std::sync::Mutex<Vec<(usize,usize,[i32;2])>>=std::sync::Mutex::new(Vec::new());
+  pub struct Pool;
+  pub fn pool()->Pool{Pool}
+  impl Pool {
+   pub fn spawn_break_salted(&mut self,scene:usize,owner:usize,at:[i32;2]){
+    RAISED.lock().unwrap().push((scene,owner,at));
+   }
+  }
+ }
  pub fn scene_of(region:usize)->usize {region}
  pub struct State{pub edges:Vec<u16>}
  impl State{pub fn set_lifeblood_edges(&mut self,edges:&[u16]){self.edges=edges.to_vec();}}
@@ -65,6 +76,7 @@ mod render {
 }
 #[path="../game/src/sine.rs"]mod sine;
 #[path="../game/src/lifeblood.rs"]mod lifeblood;
+#[path="../game/src/fx.rs"]mod fx;
 /// The boot art chunk carries the cocoon art at `LIFE_ART`; this harness
 /// hands the real bank over as a chunk of its own.
 mod boot_art{pub const LIFE_ART:(usize,usize)=(0,include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../data/lifeblood.hk")).len());}
@@ -226,6 +238,14 @@ fn attack_routing(spec: lifeblood::Spec) {
     mixed.push(HeroHit::spell_box(Source::Fireball,
         [second[0]-ONE,y-ONE,second[0]+ONE,y+ONE], 15, 1));
     mixed.push(HeroHit::polygon(Source::Nail, Class::Slash, &square, first, 1));
+    for (attacks, expected) in [(&ball,vec![0xd020,0xd022]), (&mixed,vec![0xd020,0xd024,0xd021])] {
+        let mut shell = lifeblood::World::new();
+        let (hit, by_spell, _) = strike_lifeblood(&mut shell,spec.scene,attacks);
+        assert!(hit.opened);
+        fx::cocoon(spec.scene, first, x - ONE, by_spell);
+        let actual = std::mem::take(&mut *world::particles::RAISED.lock().unwrap());
+        assert_eq!(actual, expected.into_iter().map(|owner| (spec.scene,owner,first)).collect::<Vec<_>>());
+    }
     let mut results = Vec::new();
     for hits in [&generic, &mixed] {
         let mut life = lifeblood::World::new();

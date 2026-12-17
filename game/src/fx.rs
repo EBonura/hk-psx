@@ -19,6 +19,7 @@ pub const COCOON_CAP_RIGHT: usize = 0xD021;
 pub const COCOON_CAP_LEFT: usize = 0xD022;
 pub const JAR_GLASS: usize = 0xD030;
 pub const SCUTTLER_BLOOD: usize = 0xD023;
+pub const COCOON_SLASH: usize = 0xD024;
 pub const FK_DUST: usize = 0xD040;
 pub const FK_MIST: usize = 0xD041;
 pub const FK_FIRE: usize = 0xD042;
@@ -67,4 +68,16 @@ pub const HARD_LAND: usize = 0xFFFA;
 #[inline(never)]
 pub fn raise(scene: usize, owner: usize, at: [i32; 2]) {
     crate::world::particles::pool().spawn_break_salted(scene, owner, at);
+}
+
+/// HealthCocoon always releases the burst and cap. Only a nail starts
+/// slashEffects. The spell's separate Fireball Hit art is not resident.
+#[cfg(not(test))]
+pub fn cocoon(scene: usize, at: [i32; 2], hero_x: i32, spell: Option<[i32; 2]>) {
+    let from_x = spell.map_or(hero_x, |ball| ball[0]);
+    raise(scene, COCOON, at);
+    if spell.is_none() {
+        raise(scene, COCOON_SLASH, at);
+    }
+    raise(scene, if at[0] >= from_x { COCOON_CAP_RIGHT } else { COCOON_CAP_LEFT }, at);
 }
