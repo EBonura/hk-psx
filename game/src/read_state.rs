@@ -15,7 +15,9 @@ pub const UP: u16 = 0x10;
 pub const DOWN: u16 = 0x40;
 pub const CROSS: u16 = 0x4000;
 pub const CIRCLE: u16 = 0x2000;
-const ACTIONS: u16 = UP | DOWN | CROSS | CIRCLE | 0x8000;
+#[path = "page_buttons.rs"]
+mod page_buttons;
+const ACTIONS: u16 = UP | DOWN | page_buttons::CONTINUE;
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct Event {
     pub opened: bool,
@@ -78,10 +80,7 @@ impl State {
                 event.closed = true;
                 return event;
             }
-            if pressed & CIRCLE != 0 {
-                self.cancel();
-                event.closed = true;
-            } else if pressed & CROSS != 0 {
+            if pressed & page_buttons::CONTINUE != 0 {
                 if self.page + 1 < points[id].pages.len() {
                     self.page += 1;
                     event.advanced = true;
@@ -169,6 +168,8 @@ mod tests {
         let mut s = State::new();
         s.step(&POINTS, 0, BODY, true, DOWN);
         assert!(s.open());
+        assert!(s.step(&POINTS, 0, BODY, true, CIRCLE).advanced);
+        s.step(&POINTS, 0, BODY, true, 0);
         assert!(s.step(&POINTS, 0, BODY, true, CIRCLE).closed);
         s.step(&POINTS, 0, BODY, true, 0);
         s.step(&POINTS, 0, BODY, true, UP);
@@ -177,6 +178,21 @@ mod tests {
         assert_eq!(s.active, Some(1));
         s.cancel();
         assert!(!s.open());
+    }
+    #[test]
+    fn tutorial_second_page_requires_a_fresh_input() {
+        for key in [CROSS, CIRCLE, 0x1000, 0x8000, 0x100, 0x200, 0x400, 0x800, 8, 1] {
+            let mut s = State::new();
+            assert!(s.step(&POINTS, 0, BODY, true, UP).opened);
+            assert!(s.step(&POINTS, 0, BODY, true, key).advanced);
+            assert!(!s.step(&POINTS, 0, BODY, true, key).closed);
+            assert_eq!(s.page, 1);
+            s.step(&POINTS, 0, BODY, true, 0);
+            assert!(s.step(&POINTS, 0, BODY, true, key).closed);
+            assert!(s.consumes_actions());
+            s.step(&POINTS, 0, BODY, true, 0);
+            assert!(!s.consumes_actions());
+        }
     }
     #[test]
     fn attack_held_during_close_is_consumed_until_release() {
