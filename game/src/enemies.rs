@@ -3407,6 +3407,15 @@ impl Actor {
             None
         }
     }
+    fn zombie_shield_mut(&mut self) -> Option<&mut ZombieShieldRuntime> {
+        // Only the shield runtime can call sword_box. An eager tuple
+        // condition reports a missing HUSKS module for every other actor.
+        if let Runtime::ZombieShield(z) = &mut self.runtime {
+            crate::modules::require(crate::modules::HUSKS).then_some(z)
+        } else {
+            None
+        }
+    }
     fn blocker(&self) -> Option<BlockerRuntime> {
         if let Runtime::Blocker(b) = self.runtime {
             crate::modules::require(crate::modules::BALDUR).then_some(b)
@@ -10116,9 +10125,7 @@ impl EnemyWorld {
             }
             // The Husk Warrior's sword: the nail meets it (`nail_clash_tink`) before it can hurt.
             let at = [actor.x, actor.y];
-            if let (Runtime::ZombieShield(shield), true) =
-                (&mut actor.runtime, crate::modules::require(crate::modules::HUSKS))
-            {
+            if let Some(shield) = actor.zombie_shield_mut() {
                 let mut points = [[0; 2]; 7];
                 if let Some(blade) = shield.controller.sword_box(at, &mut points) {
                     let (hurt, parry) = blade_contact(
@@ -12746,6 +12753,21 @@ mod warrior_contacts {
             (5, 12, 2), (1, 10, 2), (1, 12, 2), (2, 10, 2), (1, 12, 2), (3, 10, 2),
             (1, 10, 2), (1, 12, 2), (4, 10, 2),
         ])
+    }
+
+    #[test]
+    fn missing_husks_blocks_real_warrior_sword_access() {
+        let r = crate::world::Region { scene: 20, actors: &ACTORS, ..crate::region() };
+        let mut w = EnemyWorld::new();
+        w.sync_region(&r);
+        let warrior = w.actors.iter_mut().flatten().next().unwrap();
+        assert!(warrior.zombie_shield_mut().is_some());
+        crate::modules::HUSKS_MISSING.with(|missing| {
+            missing.set(Some(0));
+            assert!(warrior.zombie_shield_mut().is_none());
+            assert_eq!(missing.take(), Some(1));
+        });
+        assert!(warrior.zombie_shield_mut().is_some());
     }
 
     fn fight(side: i32, chain: bool, dx: i32, dy: i32) -> [u8; 3] {

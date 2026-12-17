@@ -956,7 +956,19 @@ mod modules {
     pub const FAT_FLY: usize = 19;
     pub const MOSS_KNIGHT: usize = 20;
     pub const MEGA_MOSS_CHARGER: usize = 21;
-    pub fn require(_k: usize) -> bool {
+    std::thread_local! {
+        pub static HUSKS_MISSING: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+    pub fn require(k: usize) -> bool {
+        if k == HUSKS {
+            return HUSKS_MISSING.with(|missing| match missing.get() {
+                None => true,
+                Some(n) => {
+                    missing.set(Some(n + 1));
+                    false
+                }
+            });
+        }
         true
     }
     pub fn require_all(_m: psx_math::Mask64) -> bool {
@@ -1449,6 +1461,15 @@ fn spawn_overlap_waits_for_resident_terrain_and_never_repeats_on_grid_swap() {
     w.sync_region(&r);
     tick(&mut w, &r, &changed, &mut p, &mut v, &n);
     assert!(w.actor_state(0, PLACEMENT.source_id).unwrap().1 < ONE);
+}
+
+#[test]
+fn crawler_only_scene_never_requires_the_husks_module() {
+    modules::HUSKS_MISSING.with(|missing| {
+        missing.set(Some(0));
+        falling_crawler_keeps_contact_clearance_while_patrolling_a_level_floor();
+        assert_eq!(missing.take(), Some(0));
+    });
 }
 
 #[test]
