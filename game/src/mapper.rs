@@ -10,8 +10,8 @@
 //! whose mapper was encountered into a left one, and `Check Active` removes
 //! this scene's Cornifer once his own `Left Bool` is set (`enter`).
 //!
-//! The panel is the dialogue panel's: same box, same pages, same X to page on
-//! and O to close. The yes/no box is the source's `Text YN` with its `Toll
+//! The dialogue panel uses the same fresh continue presses as other NPCs.
+//! The yes/no box is the source’s `Text YN` with its `Toll
 //! Cost`: the price shows beside the question, `Yes` is not selectable while
 //! the wallet is short, and Yes takes the Geo before the map is handed over.
 //! The first map ever raises the source's first-map prompt (`Get F Map` to
@@ -76,7 +76,9 @@ const CROSS: u16 = 0x4000;
 const CIRCLE: u16 = 0x2000;
 const SQUARE: u16 = 0x8000;
 /// The buttons the conversation owns while it is up.
-const ACTIONS: u16 = UP | DOWN | CROSS | CIRCLE | SQUARE;
+#[path = "page_buttons.rs"]
+mod page_buttons;
+const ACTIONS: u16 = UP | DOWN | page_buttons::CONTINUE;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Talk {
@@ -231,7 +233,7 @@ impl Convo {
         let site = &SITES[self.site];
         let affordable = geo >= site.price;
         self.step = match step {
-            Step::Pages(talk, page) if pressed & CROSS != 0 => {
+            Step::Pages(talk, page) if pressed & page_buttons::CONTINUE != 0 => {
                 if page + 1 < talk.pages(site).len() {
                     Some(Step::Pages(talk, page + 1))
                 } else {
@@ -245,7 +247,6 @@ impl Convo {
                     }
                 }
             }
-            Step::Pages(..) if pressed & CIRCLE != 0 => None,
             Step::YesNo(row) => {
                 if pressed & (UP | DOWN) != 0 && affordable {
                     Some(Step::YesNo(1 - row))
@@ -569,6 +570,26 @@ mod tests {
         assert!(c.consumes_actions());
         c.idle(0);
         assert!(!c.consumes_actions());
+    }
+    #[test]
+    fn page_buttons_do_not_skip_the_offer_or_buy_a_map() {
+        for key in [CIRCLE, SQUARE, CROSS, 0x1000, 0x800, 0x400, 0x200, 0x100, 8, 1] {
+            let (mut c, mut pd) = (Convo::new(), Pd(0));
+            let scene = SITES[CROSSROADS].scene;
+            press(&mut c, &mut pd, UP, 100);
+            for page in 0..MEET.len() {
+                assert_eq!(c.step, Some(Step::Pages(Talk::Meet, page)));
+                for _ in 0..3 {
+                    let e = c.step(&mut pd, scene, true, true, key, 100, 0x100);
+                    assert!(!e.bought && e.paid == 0);
+                }
+                c.step(&mut pd, scene, true, true, 0, 100, 0x100);
+            }
+            assert_eq!(c.step, Some(Step::YesNo(0)), "key {key:x}");
+            assert!(!press(&mut c, &mut pd, CIRCLE, 100).bought);
+            assert_eq!(c.step, Some(Step::Pages(Talk::Refuse, 0)));
+            assert!(!pd.get(persist::HAS_MAP));
+        }
     }
     #[test]
     fn first_talk_meets_sells_and_mentions_iselda() {

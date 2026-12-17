@@ -94,9 +94,9 @@ pub const UP: u16 = 0x10;
 pub const DOWN: u16 = 0x40;
 pub const CROSS: u16 = 0x4000;
 pub const CIRCLE: u16 = 0x2000;
-/// Dialogue Page Control uses InputHandler.WasSkipButtonPressed.
-/// Face buttons, both bumpers and triggers, Select and Start.
-pub const CONTINUE: u16 = 0xff09;
+#[path = "page_buttons.rs"]
+mod page_buttons;
+pub use page_buttons::CONTINUE;
 pub const ACTIONS: u16 = UP | DOWN | CONTINUE;
 /// Bits per NPC in the persistent word. host/npc_dialogue.py refuses a chain
 /// longer than this can count, so a cursor always names a real conversation.
