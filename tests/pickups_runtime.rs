@@ -189,6 +189,9 @@ fn every_inspectable_shiny_uses_the_same_approach_across_view_changes() {
             }
             w.hornet_defeated = true;
             w.hunter_met = true;
+            // Supply the Land state for the static approach fixture. The
+            // separate trajectory test exercises moving reach on real flings.
+            w.grubsong_tick(true, false, |at| (at, true));
             let sample = |w: &mut pickups::World, free, press| {
                 w.collect_pad(spec.reach, free, press && side < 0, press && side > 0, true, true, |_| unreachable!());
             };
@@ -471,5 +474,83 @@ fn grub_piece_accepts_a_fresh_contact_on_the_first_idle_tick() {
         assert!(!w.kneeling());
         assert!(w.grub_piece_tick(true, false, touch).is_none());
         assert!(w.kneeling());
+    }
+}
+
+#[path = "../game/src/sine.rs"]
+mod sine;
+#[path = "../game/src/geo.rs"]
+mod geo;
+
+#[test]
+fn grubsong_flies_only_when_issued_and_waits_for_a_fresh_inspect_after_landing() {
+    use hk_sim::ONE;
+    use pickups::{Grant, World, PICKUPS};
+    let Some(song) = PICKUPS.iter().find(|p| p.grant == Grant::Charm(3)) else { return };
+    assert_eq!((song.scene, song.local), (30, 1));
+    let coin = geo::CoinSpec {
+        value: 1, gravity: -90 * ONE, half: [ONE / 4; 2], body_offset: [0; 2],
+        pickup_offset: [0; 2], pickup_half: [ONE / 4; 2],
+        bounce: ONE / 2, threshold: ONE, friction: 13107,
+    };
+    let params = geo::Params { coins: [coin; 3], pickup_ticks: 15, wallet_max: 99999 };
+    let far = [0; 4];
+    let coverage = [0, 0, 70 * ONE, 40 * ONE];
+    let body = |x| [x - ONE / 4, 2 * ONE, x + ONE / 4, 3 * ONE];
+    let mut w = World::new();
+    let mut g = geo::World::new();
+    w.enter_scene(30, &|_| false);
+    w.grubsong_tick(false, false, |_| unreachable!());
+    w.collect_pad(song.reach, true, true, false, true, true, |_| unreachable!());
+    w.visible(|_, _, _| panic!("visible before reward 10"));
+    assert!(!w.kneeling());
+    for seed in 1..=64 {
+        let mut at = song.position;
+        for step in 0..300 {
+            w.grubsong_tick(true, false, |origin| {
+                let result = g.grubsong(30, origin, seed + step);
+                at = result.0;
+                if step == 0 {
+                    assert_eq!(result, (origin, false));
+                }
+                if step == 299 {
+                    assert!(result.1);
+                    assert_eq!(at[1], 2 * ONE + 17203);
+                }
+                result
+            });
+            w.collect_pad(body(at[0]), true, true, false, true, true, |_| unreachable!());
+            assert!(!w.kneeling(), "held UP");
+            let mut visible = None;
+            w.visible(|_, pos, _| visible = Some(pos));
+            assert_eq!(visible, Some(at));
+            g.tick(30, params, far, [0; 2], coverage, 1, |_| [0, 2 * ONE, 70 * ONE, 2 * ONE]);
+        }
+        assert_eq!((g.wallet(), g.active()), (0, 0));
+        w.collect_pad(body(at[0]), true, false, false, true, true, |_| unreachable!());
+        w.collect_pad(body(at[0]), true, false, true, true, true, |_| unreachable!());
+        assert!(w.kneeling());
+        let x = at[0] + ONE / 2;
+        let abort = seed < 64;
+        for _ in 0..44 {
+            assert!(w.inspect_tick(x, -1, false, false).is_none());
+        }
+        let got = w.inspect_tick(x, -1, abort, false);
+        if abort {
+            assert!(got.is_none());
+            assert!(!w.kneeling());
+            w.enter_scene(4, &|_| false);
+            g.leave_scene(30, params);
+            w.enter_scene(30, &|_| false);
+        } else {
+            assert_eq!(got.unwrap().grant, Grant::Charm(3));
+        }
+    }
+    for owned in [false, true] {
+        w.enter_scene(4, &|_| false);
+        w.enter_scene(30, &|local| !owned && local == 1);
+        w.grubsong_tick(true, owned, |_| panic!("flung after claim"));
+        w.collect_pad(far, true, false, false, true, true, |_| unreachable!());
+        w.visible(|_, _, _| panic!("visible after claim"));
     }
 }

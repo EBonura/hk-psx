@@ -12,7 +12,8 @@
 //! A Geo reward flings its Geo as single coins through the coin pool, each a
 //! weighted draw of 1, 5 or 25 that falls back to the smaller coin when what is
 //! left cannot pay it (`Remaining?`). Reward 5 activates a separate Heart Piece
-//! in Loose Rewards, collected on touch. Later shinies still grant directly.
+//! in Loose Rewards, collected on touch. Reward 10 activates Grubsong, flung
+//! and inspected. Later shinies outside the admitted jars still grant directly.
 //!
 //! He is drawn as a talk-less NPC of his view (host/npc_sources.py `DRAWN`):
 //! his room bank holds `Cry`, `Idle`, `Beckon`, `Cheer` and `Gift`, and `pose`
@@ -434,6 +435,7 @@ mod live {
                 // Reward 5 issues the loose Heart Piece. Its own persistent
                 // activation and grant belong to the pickup, not King Control.
                 Reward::Item(Grant::MaskShard, _) if n == 5 => {}
+                Reward::Item(Grant::Charm(3), _) if n == 10 => {}
                 Reward::Item(grant, name) => crate::grant_item(grant, name, grant == Grant::MaskShard),
             }
             crate::persist::publish();

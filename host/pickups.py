@@ -233,6 +233,8 @@ def collect(sc, ui):
             chest = in_chest.get(gid)
             # A fresh save activates only these: the rest belong to an NPC's
             # or an event's reward and wait on systems the port does not run.
+            if sc.sid(gid) == 'level68:104':
+                waits = 'grubsong'
             if chest is None and waits is None and not sc.active(gid):
                 continue
             grant = _grant(fsm)
@@ -318,6 +320,8 @@ def collect(sc, ui):
     if sum(p.get('after_arena', False) for p in pickups) > 1:
         raise ValueError('Battle Control hides one Heart Piece by tag; this scene has more')
     # Last, so a scene's other pickups keep the local ids their saves use.
+    if any(p['source'] == 'level68:104' for p in pickups):
+        pickups.sort(key=lambda p: p['source'] == 'level68:104')
     pickups += _corpse_shinies(sc, ui)
     return chests, pickups, refused
 
@@ -746,9 +750,24 @@ def check_grub_piece(metadata):
             raise ValueError('missing Grubfather Heart Piece in a view')
 
 
+def check_grubsong(metadata):
+    # Shiny Control is a separate pickup. Never ship a paid but uncollectable gift.
+    for view in metadata['regions']:
+        record = view.get('pickups') or {}
+        items = record.get('pickups', ())
+        if view['scene_name'] == 'Crossroads_38':
+            if (len(items) != 2 or items[1]['source'] != 'level68:104' or items[1]['touch']
+                    or tuple(items[1]['grant']) != ('charm', 3) or items[1]['chest'] is not None
+                    or not items[1]['frames'] or not record.get('kneel')):
+                raise ValueError('missing Grubfather Grubsong in a view')
+        elif any(tuple(item['grant']) == ('charm', 3) for item in items):
+            raise ValueError('unexpected Grubsong outside Crossroads_38')
+
+
 def main():
     metadata = json.loads((ROOT / 'data/regions.json').read_text())
     check_grub_piece(metadata)
+    check_grubsong(metadata)
     text = rust(metadata)
     (ROOT / 'data/pickups.rs').write_text(text)
     report = {r['scene_name']: {k: r['pickups'][k] for k in ('chests', 'pickups', 'refused', 'level')}

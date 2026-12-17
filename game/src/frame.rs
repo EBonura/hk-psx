@@ -1138,7 +1138,13 @@ pub fn interact(
         game.pickups.hornet_defeated = persist::player(persist::HORNET_1_DEFEATED) && !crate::enemies::cloak_waiting();
         game.pickups.hunter_met = crate::hunter::spat();
         if r.scene == grubfather::GRUBFATHER_SCENE {
-            let issued = persist::int(crate::player_data::GRUB_REWARDS) >= 5;
+            let paid = persist::int(crate::player_data::GRUB_REWARDS);
+            let issued = paid >= 5;
+            if paid >= 10 {
+                game.pickups.grubsong_tick(true, charms::state().owns(3), |at| {
+                    game.geo.grubsong(r.scene, at, unsafe { HK_SIM_TICKS })
+                });
+            }
             let blocked = !game.vitals.can_control()
                 || matches!(game.player.super_dash, hk_sim::SuperDash::Travelling(_));
             if let Some(piece) = game.pickups.grub_piece_tick(issued, blocked, body) {

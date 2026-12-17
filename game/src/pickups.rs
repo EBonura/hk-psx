@@ -193,6 +193,8 @@ pub struct World {
     grub_get: u8,
     grub_inside: bool,
     grub_given_here: bool,
+    /// Position of level68:104 and whether In Air has reached Land.
+    grubsong: Option<([i32; 2], bool)>,
 }
 fn overlap(a: [i32; 4], b: [i32; 4]) -> bool {
     a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
@@ -219,6 +221,7 @@ impl World {
             grub_get: 0,
             grub_inside: false,
             grub_given_here: false,
+            grubsong: None,
         }
     }
     /// A scene entered: chests shut and pickups waiting, except what the save
@@ -404,6 +407,23 @@ impl World {
         self.grub_inside = inside;
         None
     }
+    /// Reward 10 activates the shiny independently of the heart and coins.
+    /// The charm's own PD bool and PersistentBoolItem also suppress it on load.
+    pub fn grubsong_tick(
+        &mut self, issued: bool, owned: bool, fling: impl FnOnce([i32; 2]) -> ([i32; 2], bool),
+    ) {
+        if !issued || owned {
+            self.grubsong = None;
+            return;
+        }
+        for p in self.pickups.iter().flatten() {
+            let spec = &PICKUPS[p.index as usize];
+            if spec.grant == Grant::Charm(3) && p.phase != Held::Taken {
+                self.grubsong = Some(fling(spec.position));
+                return;
+            }
+        }
+    }
     /// One tick of pickups. Pass both directions even while inspection is blocked.
     #[inline(never)]
     #[cfg_attr(not(test), optimize(size))]
@@ -430,6 +450,18 @@ impl World {
             if spec.grub_piece {
                 continue;
             }
+            // Shiny Control moves together with its Inspect Region.
+            let mut at = spec.position;
+            let mut reach = spec.reach;
+            let mut inspectable = true;
+            if spec.grant == Grant::Charm(3) {
+                let Some((pos, ready)) = self.grubsong else { continue };
+                for i in 0..4 {
+                    reach[i] += pos[i % 2] - at[i % 2];
+                }
+                at = pos;
+                inspectable = ready;
+            }
             if spec.chest != NO_CHEST {
                 if p.phase == Held::Waiting {
                     continue;
@@ -450,7 +482,7 @@ impl World {
             }
             // A flung item is taken once it has landed.
             let landed = spec.fling.is_none() || p.ticks >= FLING_TICKS;
-            if p.phase == Held::Ready && landed && overlap(spec.reach, body) {
+            if p.phase == Held::Ready && landed && inspectable && overlap(reach, body) {
                 if spec.touch {
                     p.phase = Held::Taken;
                     taken(spec);
@@ -458,7 +490,7 @@ impl World {
                         HK_PICKUPS_TAKEN = HK_PICKUPS_TAKEN.wrapping_add(1);
                     }
                 } else if self.kneel.is_none() {
-                    prompt = Some([spec.position[0], spec.position[1] + PROMPT_RISE]);
+                    prompt = Some([at[0], at[1] + PROMPT_RISE]);
                 }
                 if !spec.touch && can_inspect && pressed && self.kneel.is_none() && kneel.is_none() {
                     // Shiny Control's Big Item? includes the Journal (level137:4374).
@@ -512,7 +544,12 @@ impl World {
                 }
                 self.approach = None;
             } else {
-                self.approach = Approach::start(0, x, facing, spec.position[0], 1 << 14, 0);
+                let target = if spec.grant == Grant::Charm(3) {
+                    self.grubsong?.0[0]
+                } else {
+                    spec.position[0]
+                };
+                self.approach = Approach::start(0, x, facing, target, 1 << 14, 0);
                 if self.approach.is_some() {
                     return None;
                 }
@@ -611,6 +648,10 @@ impl World {
             let frame = hk_sim::fixed::mul_div_floor(u32::from(p.ticks), u32::from(spec.fps), (60 * 256)) as u32
                 % u32::from(spec.count);
             let mut at = spec.position;
+            if spec.grant == Grant::Charm(3) {
+                let Some((pos, _)) = self.grubsong else { continue };
+                at = pos;
+            }
             if let Some(from) = spec.fling.filter(|_| p.ticks < FLING_TICKS) {
                 // Out of the chest on a parabola: linear across, an arc up.
                 let t = p.ticks as i32;

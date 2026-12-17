@@ -242,6 +242,10 @@ pub struct World {
     rocks: [Option<Rock>; MAX_ROCK_STATES],
     enemies: [Option<Enemy>; MAX_ENEMIES],
     loose: [Option<Coin>; MAX_COINS],
+    // level68:104 has its own Rigidbody2D and ObjectBounce. Never put
+    // the charm in the wallet pool or make its existence depend on space there.
+    grubsong: Option<Coin>,
+    grub_inspectable: bool,
     pending: [Option<Pending>; MAX_PENDING],
     swing: u32,
     /// The token of the last ball strike (`strike_ball`), high bit set so it never meets a swing's.
@@ -280,6 +284,8 @@ impl World {
             rocks: [None; MAX_ROCK_STATES],
             enemies: [None; MAX_ENEMIES],
             loose: [None; MAX_COINS],
+            grubsong: None,
+            grub_inspectable: false,
             pending: [None; MAX_PENDING],
             swing: 0,
             ball_token: 0,
@@ -293,6 +299,15 @@ impl World {
             discarded_value: 0,
             deferred_events: 0,
         }
+    }
+    /// Fling Grub. Return the same body across room views until scene unload.
+    pub fn grubsong(&mut self, scene: usize, at: [i32; 2], seed: u32) -> ([i32; 2], bool) {
+        let c = self.grubsong.get_or_insert_with(|| {
+            let mut rng = seed ^ 0x6810_4000;
+            let angle = range(&mut rng, [75 * ONE, 110 * ONE]);
+            Coin::flung(scene as u8, at, angle, 20 * ONE, 0, rng)
+        });
+        ([c.x, c.y], self.grub_inspectable)
     }
     pub fn wallet(&self) -> u32 {
         self.wallet
@@ -756,6 +771,24 @@ impl World {
         } else {
             None
         };
+        if let Some(c) = &mut self.grubsong {
+            if physics && c.scene as usize == scene && inside([c.x, c.y], coverage) {
+                // 0.35 box at 1.5 scale, gravity -60 * 0.85, Geo Small material.
+                let spec = CoinSpec {
+                    value: 0, gravity: -51 * ONE, half: [17203; 2], body_offset: [0; 2],
+                    pickup_offset: [0; 2], pickup_half: [0; 2],
+                    bounce: ONE / 2, threshold: ONE, friction: 13107,
+                };
+                c.step(spec, count, &edge, columns.as_ref());
+                // In Air tests speed, not ground contact. Land's gravity
+                // action is disabled. Even a near-vertical apex keeps falling.
+                if !self.grub_inspectable && length([c.vx, c.vy]) < ONE {
+                    self.grub_inspectable = true;
+                    c.vx = 0;
+                    c.vy = 0;
+                }
+            }
+        }
         for slot in &mut self.loose {
             let Some(coin) = slot.as_mut() else {
                 continue;
@@ -815,6 +848,10 @@ impl World {
     /// Actual Unity scene unload destroys loose coin objects. Never call on a
     /// spatial room-view change. Pending emissions also belong to that scene.
     pub fn leave_scene(&mut self, scene: usize, params: Params) {
+        if self.grubsong.is_some_and(|c| c.scene as usize == scene) {
+            self.grubsong = None;
+            self.grub_inspectable = false;
+        }
         for coin in &mut self.loose {
             if coin.is_some_and(|c| c.scene as usize == scene) {
                 self.discarded_value = self

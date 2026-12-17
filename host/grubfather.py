@@ -242,6 +242,48 @@ def _geo_reward(fsm):
             'speed': list(shape[2:4]), 'angle': list(shape[4:6])}
 
 
+def _grubsong(sc, gid, reward):
+    """Reward 10 re-enables the same flung shiny on an unclaimed return."""
+    from actors import _component_records
+    states = {s['name']: s for s in reward['states']}
+    if (sc.sid(gid) != 'level68:104' or sc.active(gid) or
+            not all(_value(_one(states[name], 'ActivateGameObject')['activate']) for name in ('Give', 'Activated'))):
+        raise ValueError('Grubsong activation changed')
+    shiny = _fsm_of(sc, gid, 'Shiny Control')
+    variables = _variables(shiny)
+    states = {s['name']: s for s in shiny['states']}
+    _check(states, {'Fling Grub': [('FINISHED', 'In Air')], 'In Air': [('STOPPED', 'Land')],
+                    'Land': [('FINISHED', 'Idle')], 'Idle': [('START INSPECT', 'Hero Down')]}, 'Grubsong')
+    source = sc.source
+    settings = source.file('globalgamemanagers').objects.values()
+    tags = source.read(next(o for o in settings if o.type.name == 'TagManager'))['tags']
+    gravity = source.read(next(o for o in settings if o.type.name == 'Physics2DSettings'))['m_Gravity']
+    tag = sc.gos[gid]['m_Tag'] - 20000
+    checks = _actions(states['Fling?'], 'StringCompare')
+    if (not variables['Fling On Start'] or variables['PD Bool Name'] != 'gotCharm_3'
+            or not 0 <= tag < len(tags) or tags[tag] != 'Extra Tag'
+            or not any(_value(c['compareTo']) == tags[tag] and c['equalEvent'] == 'GRUB' for c in checks)):
+        raise ValueError('Grubsong no longer chooses Fling Grub')
+    fling = _one(states['Fling Grub'], 'FlingObject')
+    scale = _value(_one(states['Fling?'], 'SetGravity2dScale')['gravityScale'])
+    stop = _one(states['In Air'], 'FloatCompare')
+    data = states['Land']['actionData']
+    actions = [n.split('.')[-1] for n, on in zip(data['actionNames'], data['actionEnabled']) if on]
+    if ([_value(fling[k]) for k in ('speedMin', 'speedMax', 'angleMin', 'angleMax')] != [20, 20, 75, 110]
+            or abs(gravity['y'] * scale + 51) > 1e-5 or gravity['x'] or _value(stop['float2']) != 1
+            or stop['lessThan'] != 'STOPPED' or actions != ['SetVelocity2d', 'StopParticleEmitter']):
+        raise ValueError('Grubsong flight changed')
+    parts = {t: v for _, t, v in _component_records(sc, gid)}
+    box, bounce = parts['BoxCollider2D'], parts['ObjectBounce']
+    m = source.read(source.ref(sc.file, box['m_Material']))
+    matrix = sc.world(sc.go_transform[gid])
+    if (box['m_IsTrigger'] or any(box['m_Offset'].values()) or parts['Rigidbody2D']['m_LinearDamping']
+            or [round(abs(matrix[i][i]) * box['m_Size'][k] * 32768) for i, k in enumerate('xy')] != [17203] * 2
+            or m['bounciness'] or round(m['friction'] * 65536) != 13107
+            or (bounce['m_Enabled'], bounce['bounceFactor'], bounce['speedThreshold']) != (1, 0.5, 1)):
+        raise ValueError('Grubsong contact changed')
+
+
 def _item_grant(sc, item_name, loose):
     """A reward's item under `Loose Rewards`: its Grant and its message line."""
     from items import _shiny_grant
@@ -512,6 +554,8 @@ def cook():
                 if (item != 'Heart Piece' or sc.sid(piece) != 'level68:381'
                         or math.ceil(math.dist(sc.point(kid), sc.point(piece)) * 60 / 12) != 93):
                     raise ValueError('Grubfather Reward 5 changed')
+            if number == 10:
+                _grubsong(sc, _kids(sc, loose[0])[item], f)
             rewards[number] = ('item',) + _item_grant(sc, item, loose[0])
         else:
             raise ValueError(f'{name} runs {f["name"]}')
@@ -520,6 +564,8 @@ def cook():
 
     if rewards[5] != ('item', ('mask_shard', 0), ''):
         raise ValueError('Grubfather Reward 5 is not the Heart Piece')
+    if rewards[10][0:2] != ('item', ('charm', 3)):
+        raise ValueError('Grubfather Reward 10 is not Grubsong')
     def rust_reward(r):
         if r[0] == 'geo':
             return f'Reward::Geo({r[1]},{q16(r[2])})'

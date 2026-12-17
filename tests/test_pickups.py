@@ -45,6 +45,20 @@ class TableTests(unittest.TestCase):
             with self.subTest(pickups=invalid), self.assertRaisesRegex(ValueError, 'missing Grubfather Heart Piece'):
                 pickups.check_grub_piece(dict(regions=[row, bad]))
 
+    def test_every_grubfather_view_also_needs_the_separate_inspectable_grubsong(self):
+        shard = dict(source='level68:381', frames=[0], grant=['mask_shard', 0], touch=True, chest=None)
+        song = dict(source='level68:104', frames=[1], grant=['charm', 3], touch=False, chest=None)
+        def view(*items, kneel=True):
+            return dict(scene_name='Crossroads_38', pickups=dict(chests=[], pickups=items, kneel=kneel))
+        good = view(shard, song)
+        pickups.check_grubsong(dict(regions=[good, good]))
+        for bad in (view(shard), view(song, shard), view(shard, song, song), view(shard, song, kneel=False),
+                    view(shard, dict(song, grant=['charm', 4])), view(shard, dict(song, touch=True)),
+                    view(shard, dict(song, frames=[])), view(shard, dict(song, chest=0)),
+                    view(shard, dict(song, source='level68:381')), dict(good, scene_name='Tutorial_01')):
+            with self.subTest(view=bad), self.assertRaisesRegex(ValueError, 'Grubsong'):
+                pickups.check_grubsong(dict(regions=[good, bad]))
+
     def test_the_egg_sac_frees_the_rancid_egg(self):
         path = ROOT / 'data/pickups.rs'
         if not path.is_file() or 'released_by' not in path.read_text():
