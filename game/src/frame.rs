@@ -952,6 +952,9 @@ pub fn interact(
         && !game.door.pending()
         && !game.vitals.dead
         && game.player.grounded
+        // Slopes can keep the Knight grounded during a Cloak dash.
+        // CanTalk, CanInteract and CanQuickMap also require !dashing.
+        && game.player.dash_left == 0
         // CanInteract and CanQuickMap want cState.onGround, which a hard landing leaves false.
         && !game.player.hard_landing()
         && game.vitals.can_control()
