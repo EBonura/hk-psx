@@ -710,16 +710,18 @@ mod live {
         {
             use crate::scene_sfx as sfx;
             let now = me().phase;
-            // `Conversation Control`: `Meet` speaks one of four, `Summoned 1` and the later talks `Shaman_04`,
-            // `Summoned 2` `Shaman_03`; `Summon Anim` charges the spell and `Spell Appear` brings it.
+            // level76 Conversation Control. The gate's follow-up page
+            // has no voice action. A later visit to Opened does.
             if event.opened {
                 if let Some(Phase::Talk(talk, _)) = now {
-                    if talk == Talk::Meet {
-                        sfx::voice(&[sfx::SHAMAN_01, sfx::SHAMAN_02, sfx::SHAMAN_03, sfx::SHAMAN_04]);
-                    } else if talk == Talk::Summoned2 {
-                        sfx::voice_one(sfx::SHAMAN_03);
-                    } else {
-                        sfx::voice_one(sfx::SHAMAN_04);
+                    match talk {
+                        Talk::Meet | Talk::Trapped1 | Talk::KilledBlocker1 | Talk::KilledBlocker2 => {
+                            sfx::voice(&[sfx::SHAMAN_01, sfx::SHAMAN_02, sfx::SHAMAN_03, sfx::SHAMAN_04]);
+                        }
+                        Talk::Trapped2 => sfx::voice_one(sfx::SHAMAN_01),
+                        Talk::Summoned2 => sfx::voice_one(sfx::SHAMAN_03),
+                        Talk::Summoned1 | Talk::OpenedGate => sfx::voice_one(sfx::SHAMAN_04),
+                        Talk::OpenGate => {}
                     }
                 }
             }

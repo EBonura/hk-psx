@@ -7,6 +7,36 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ShamanTests(unittest.TestCase):
     @unittest.skipUnless(Path(os.environ.get('HKD', ''), 'hollow_knight_Data').is_dir(), 'needs HKD')
+    def test_shaman_voice_tables(self):
+        import sys
+        sys.path.insert(0, str(ROOT / 'host'))
+        import shaman
+        from npc_dialogue import state_extras
+        source = shaman.Source(Path(os.environ['HKD'], 'hollow_knight_Data'))
+        sc = shaman.Scene(source, shaman.Catalog(source).files[shaman.SCENE])
+        four = ['Shaman_01', 'Shaman_02', 'Shaman_03', 'Shaman_04']
+        tables = {
+            'Meet': four, 'Summoned 1': ['Shaman_04'], 'Summoned 2': ['Shaman_03'],
+            'Trapped 1': four, 'Trapped 2': ['Shaman_01'],
+            'Killed Blocker 1': four, 'Killed Blocker 2': four,
+            'Open Gate Dial': [], 'Opened': ['Shaman_04'],
+        }
+        for name, line in shaman.STATE_KEYS:
+            owner = shaman._gid(sc, name)
+            clips, _ = state_extras(source, sc, owner, [line])
+            self.assertEqual(clips, tables[line], line)
+            control = shaman._fsm(sc, owner, 'Conversation Control')
+            state = next(s for s in control['states'] if s['name'] == line)
+            plays = shaman._action(state, 'AudioPlayerOneShot')
+            self.assertEqual(len(plays), int(bool(clips)), line)
+            for play in plays:
+                self.assertEqual([play[k]['value'] for k in ('pitchMin', 'pitchMax', 'volume', 'delay')],
+                                 [1, 1, 1, 0], line)
+                weights = [v['value'] for k, v in play.items() if k.isdecimal()
+                           and isinstance(v, dict) and isinstance(v.get('value'), float)]
+                self.assertEqual(weights, [1] * len(clips), line)
+
+    @unittest.skipUnless(Path(os.environ.get('HKD', ''), 'hollow_knight_Data').is_dir(), 'needs HKD')
     def test_shaman_speaker_and_hero_facing(self):
         import sys
         sys.path.insert(0, str(ROOT / 'host'))
