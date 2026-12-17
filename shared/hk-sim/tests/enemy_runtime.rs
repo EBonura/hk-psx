@@ -2216,9 +2216,35 @@ fn the_body_staggers_at_zero_instead_of_dying_and_opens_its_armour() {
 }
 #[test]
 fn three_conversions_take_it_through_the_death_sequence() {
+    complete_false_knight(false);
+}
+
+#[test]
+fn crossing_views_during_all_three_conversions_never_rearms_the_gates() {
+    complete_false_knight(true);
+}
+
+fn complete_false_knight(cross_views: bool) {
     let bytes = boss_room();
     let room = hk_format::Room::parse(&bytes).unwrap();
-    let r = boss_region();
+    let mut r = boss_region();
+    // Two banks carry the same source placement. The fixture's view key
+    // includes the list address. Keep them in one array so an optimized
+    // build cannot coalesce the two identical constants.
+    static BANKS: [[(hk_sim::ActorPlacement, &ActorSpec); 1]; 2] = [[(FALSE_KNIGHT_AT, &FALSE_KNIGHT)]; 2];
+    if cross_views {
+        r.actors = &BANKS[0];
+    }
+    let cross = |step: usize, r: &mut world::Region, w: &mut enemies::EnemyWorld| {
+        if cross_views && step % 47 == 0 {
+            let key = world::actors_key(r);
+            let before = w.actor_state(0, FALSE_KNIGHT_AT.source_id);
+            r.actors = if std::ptr::eq(&BANKS[0][..], r.actors) { &BANKS[1] } else { &BANKS[0] };
+            assert_ne!(world::actors_key(r), key);
+            w.sync_region(r);
+            assert_eq!(w.actor_state(0, FALSE_KNIGHT_AT.source_id), before);
+        }
+    };
     let mut w = enemies::EnemyWorld::new();
     let mut p = Player::spawn(0, ONE);
     let mut v = Vitals::new(VITAL_PARAMS);
@@ -2238,7 +2264,8 @@ fn three_conversions_take_it_through_the_death_sequence() {
     let mut died = false;
     let mut was_open = false;
     let mut hold = 0u32;
-    for _ in 0..30000 {
+    for step in 0..30000 {
+        cross(step, &mut r, &mut w);
         let (x, y, _) = w.actor_state(0, FALSE_KNIGHT_AT.source_id).unwrap();
         // The camera follows the boss so the open-armour clip is never culled.
         render::QUADS.with(|q| q.borrow_mut().clear());
@@ -2303,7 +2330,8 @@ fn three_conversions_take_it_through_the_death_sequence() {
     }
     // `End Wait` writes `Activated` before its two-second wait and then sends
     // BG OPEN. Both have to have happened by the time the gates reopen.
-    for _ in 0..hk_sim::boss::END_WAIT_TICKS + 2 {
+    for step in 0..hk_sim::boss::END_WAIT_TICKS + 2 {
+        cross(step as usize, &mut r, &mut w);
         tick(
             &mut w,
             &r,
@@ -2326,6 +2354,9 @@ fn three_conversions_take_it_through_the_death_sequence() {
     assert_eq!(events.first(), Some(&("placement", 0)));
     assert!(events.contains(&("close", 0)), "the trigger shuts the room");
     assert_eq!(events.last(), Some(&("open", 0)), "and the win reopens it");
+    // Floor Crack? on the final slam and Floor Break on the death jump
+    // belong to this gate log too. Neither transition may be repeated.
+    assert_eq!(events, [("placement", 0), ("close", 0), ("crack", 0), ("break", 0), ("open", 0)]);
 }
 
 /// The reload the whole of `Battle Control`'s `Init` branch exists for: the same
