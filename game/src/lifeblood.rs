@@ -491,6 +491,9 @@ pub fn origin(scene: usize) -> [i32; 2] {
 }
 #[cfg(not(test))]
 impl World {
+    // Forward from the loaded-only wrapper directly to the module's
+    // strike_with entry, even when the caller is compiled for size.
+    #[inline(always)]
     pub fn strike(&mut self, scene: usize, polygon: &[[i32; 2]]) -> Strike {
         let Some((spec, _)) = site(scene) else { return Strike::default() };
         self.strike_with(*spec, scene, polygon)
