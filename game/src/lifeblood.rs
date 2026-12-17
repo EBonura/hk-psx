@@ -329,11 +329,20 @@ impl Bug {
             self.timer = spec.land_ticks;
             self.animation_age = 0;
         }
-        // Source horizontal ray hits terrain while running: speed5, angle
-        // 50..70 or110..130, then0.5s before Run resumes. Swept contact is the
-        // bounded approximation to its width/2+0.1 raycast and ObjectBounce.
-        let dx = self.vx / 60;
-        if self.phase == Phase::Run && dx != 0 && self.body.x != old.x + dx {
+        // ScuttlerControl.Start caches the centre offset and half-width plus 0.1.
+        // Update tests along velocity, even during a change of facing.
+        if self.phase == Phase::Run {
+            let x = self.body.x;
+            let y = self.body.y + (p.bottom + p.top) / 2;
+            let reach = p.half_width + 6554;
+            let end = if self.vx < 0 { x - reach } else { x + reach };
+            let ray = [x.min(end), y, x.max(end), y];
+            if !(0..count).any(|i| {
+                let e = edge(i);
+                (e[0] != e[2] || e[1] != e[3]) && hk_sim::axis_ray_hits(ray, e)
+            }) {
+                return;
+            }
             let angles = if self.vx > 0 {
                 [110 * ONE, 130 * ONE]
             } else {

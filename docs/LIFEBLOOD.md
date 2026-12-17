@@ -26,10 +26,13 @@ provenance remain under ignored `.hkpsx/lifeblood/` and
   spread. ScuttlerControl randomizes scale 1.35–1.5 and maximum speed 6–9. Its
   Rigidbody gravity scale 0.6 combines with source gravity 60 to give 36.
 - Scuttlers grant health when struck, not by touching the Knight. Their first
-  0.25 seconds reject hits. After landing, the three-frame12 fps land animation
-  finishes before running. Run accelerates away from the Knight by 0.3 per
-  Update. Its wall response launches at speed 5, angle 50–70 or110–130 degrees,
-  and resumes running after0.5 seconds.
+  0.25 seconds reject hits. The three-frame landing animation plays at 12 fps.
+  Run immediately accelerates away from the Knight by 0.3 per update. At a
+  crossing it holds the previous facing and speed for one update, then reads
+  the Knight's position again. The horizontal terrain ray follows velocity
+  from the box centre to 0.1 units beyond its leading side. A wall launches
+  the Scuttler at speed 5, angle 50–70 or 110–130 degrees. Running resumes
+  after 0.5 seconds.
 - ScuttlerControl.Heal waits 1.2 seconds, then sends `ADD BLUE HEALTH`. A registered
   Unity scene-unload callback performs a pending grant early and unregisters
   itself, preventing duplicate grants. `resources.assets:20959` adds exactly
@@ -94,10 +97,12 @@ two visible bugs plus the splat use at most six parts in the admitted states.
 
 ## Approximations and remaining work
 
-- Existing 60 Hz swept boxes replace Unity's 50 Hz Box2D contacts. The original
-  floor ObjectBounce response, horizontal ray lookahead and collision ordering
-  are not exact. Bugs outside the current collision apron retain state and
-  pause their movement rather than falling through missing geometry.
+- Existing 60 Hz swept boxes replace Unity's 50 Hz Box2D contacts. The ray
+  tests the current cooked terrain after a movement step. Floor ObjectBounce
+  and collision ordering remain approximate. Bugs outside the current collision
+  apron retain state and pause movement until the terrain is available.
+- ScuttlerControl.Start reverses the flee direction when charm 27 is equipped.
+  The port does not yet implement Joni's Blessing.
 - Source variation uses a separate deterministic PRNG, not Unity's RNG sequence.
 - Art shares a 15-color source RGB palette with the established ordered
   transparent/half/full alpha approximation. Intact cocoon and bug frames use

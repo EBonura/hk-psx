@@ -613,11 +613,12 @@ fn spawn_separation(b: [i32; 4], e: [i32; 4]) -> Option<[i32; 2]> {
     options.into_iter().min_by_key(|d| d[0].abs() + d[1].abs())
 }
 
-/// Exact segment test for a horizontal/vertical closed ray. Bounds overlap
+/// Exact segment test for a horizontal/vertical closed ray in min/max order.
+/// Callers skip disabled/zero-length terrain before testing. Bounds overlap
 /// already proves the edge crosses the ray's supporting axis; only the edge's
 /// two orientation signs remain. Q16.16 world coordinates are within ±512, so
 /// differences fit i32 and signed32×32 products fit i64.
-fn axis_ray_hits(ray: [i32; 4], edge: [i32; 4]) -> bool {
+pub fn axis_ray_hits(ray: [i32; 4], edge: [i32; 4]) -> bool {
     let [left, bottom, right, top] = ray;
     let [x0, y0, x1, y1] = edge;
     debug_assert!(left == right || bottom == top);

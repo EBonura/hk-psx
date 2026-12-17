@@ -103,6 +103,7 @@ pub mod hero_attack;
 pub use hero_attack::{HeroAttacks, HeroHit};
 pub mod persistent;
 pub use actors::{
+    axis_ray_hits,
     persistent_actor, places_false_knight, resolve_actor_spawn, runner_audio_family, walker_senses, ActorController, ActorHealth, ActorPlacement, ActorSpec,
     EnemyParams, Hit, PersistentActor, WalkParams, WalkState, MAX_ACTORS, NO_JOURNAL, SEMI_PERSISTENT,
 };

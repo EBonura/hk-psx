@@ -161,6 +161,32 @@ fn a_running_scuttler_holds_its_pose_for_one_update_then_rechecks_the_side() {
 }
 
 #[test]
+fn scuttler_wall_ray_reaches_ahead_and_ignores_feet_only_contact() {
+    for side in [-1, 1] {
+        let step = |wall_x, height| {
+            let mut w = World::new();
+            w.strike_with(SPEC, 0, &POLY);
+            let b = w.bugs[0].as_mut().unwrap();
+            b.body.y = ONE / 2;
+            b.body.grounded = true;
+            b.direction = -side;
+            b.vx = side * ONE;
+            b.phase = Phase::Run;
+            let x = side * wall_x;
+            let edges = [[-100 * ONE, 0, 100 * ONE, 0], [x, 0, x, height], [0; 4]];
+            w.tick_with(SPEC, 0, -side * 10 * ONE, COVER, edges.len(), |i| edges[i]);
+            w.bugs[0].unwrap()
+        };
+        let near = step(ONE / 2 + ONE / 12, ONE);
+        assert_eq!(near.phase, Phase::Bounce, "a wall within the 0.1-unit probe");
+        assert_eq!(near.vx.signum(), -side);
+        assert_eq!(near.timer, SPEC.bounce_ticks);
+        assert_eq!(step(ONE / 2 + ONE / 6, ONE).phase, Phase::Run);
+        assert_eq!(step(ONE / 2 + ONE / 80, ONE / 3).phase, Phase::Run);
+    }
+}
+
+#[test]
 fn wall_contact_launches_source_bounce_then_resumes_run() {
     let mut w = World::new();
     w.strike_with(SPEC, 0, &POLY);
