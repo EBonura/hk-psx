@@ -114,6 +114,25 @@ DEFAULTS = {'metFixture': False, 'historyFixture': False}
 @unittest.skipUnless((Path(__file__).resolve().parents[1] / '.hkpsx/doctor.json').is_file(),
                      'needs the installed game')
 class HeroAlignmentTests(unittest.TestCase):
+    def test_shared_npc_control_listens_for_both_directions_on_press(self):
+        from npc_dialogue import _enabled, action_parameters
+        from source import Source
+
+        source = Source()
+        template = source.read(source.file('sharedassets6.assets').objects[1071])['fsm']
+        states = {st['name']: st for st in template['states']}
+        for state in ('In Range', 'In Range Turns'):
+            step = states[state]
+            listeners = [(name, dict(action_parameters(step['actionData'], i)))
+                         for i, name in _enabled(step) if name.startswith('ListenFor')]
+            self.assertCountEqual([name for name, _ in listeners], ['ListenForUp', 'ListenForDown'])
+            for _, params in listeners:
+                self.assertEqual(params['wasPressed'], 'UP PRESSED')
+                self.assertFalse(params['isPressed'])
+                self.assertFalse(params['stateEntryOnly'])
+            self.assertIn(('UP PRESSED', 'Can Talk?'),
+                          [(e['fsmEvent']['name'], e['toState']) for e in step['transitions']])
+
     def test_voice_choices_follow_wrapped_conversation_pages(self):
         import npc_dialogue as dialogue
         from npc_sources import ADMITTED

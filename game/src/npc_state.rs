@@ -288,7 +288,7 @@ impl Convo {
         self.release = self.previous & ACTIONS != 0;
     }
     /// One tick. `in_range` is the cooked NPC whose talk trigger the hero body
-    /// is inside; UP there is npc_control's own CONVO START. Paging and closing
+    /// is inside. Up or Down starts a conversation. Paging and closing
     /// follow the tablet panel exactly, including holding the closing press
     /// until it is released so it cannot also swing the nail.
     /// Whether one test holds now.
@@ -366,7 +366,7 @@ impl Convo {
             }
         } else {
             // After Take Control the original trigger may be behind the Knight.
-            // Keep the chosen speaker until Convo Start, even if UP was released.
+            // Keep the chosen speaker until Convo Start, even after release.
             let ready = if let Some(walk) = &mut self.approach {
                 if !eligible || lines[walk.id].scene != scene {
                     self.cancel();
@@ -392,8 +392,8 @@ impl Convo {
             } else {
                 None
             };
-            // npc_control listens for UP alone, unlike the tablet reader.
-            if ready.is_some() || pressed & UP != 0 {
+            // sharedassets6:1071 sends UP PRESSED from both direction listeners.
+            if ready.is_some() || pressed & (UP | DOWN) != 0 {
                 if let Some(id) = self.prompt {
                     if ready.is_none() {
                         let (origin, offset, forced) = position(id);
@@ -551,6 +551,26 @@ mod tests {
     fn open(convo: &mut Convo, cursors: &mut Cursors, scene: usize, source: u32) -> Event {
         convo.step(&LINES, cursors, &mut Plain::default(), scene, Some(source), true, 0);
         convo.step(&LINES, cursors, &mut Plain::default(), scene, Some(source), true, UP)
+    }
+
+    #[test]
+    fn either_direction_can_start_a_conversation_but_a_held_one_cannot() {
+        for button in [DOWN, UP] {
+            let mut convo = Convo::new();
+            let mut cursors = Cursors::new();
+            let mut pd = Plain::default();
+            let mut poll = |eligible, bits| {
+                convo.step(&LINES, &mut cursors, &mut pd, 1, Some(1001), eligible, bits)
+            };
+            assert!(!poll(false, button).opened);
+            assert!(!poll(true, button).opened);
+            poll(true, 0);
+            assert!(poll(true, button).opened, "fresh press {button:#x}");
+            assert!(poll(true, button | CIRCLE).closed);
+            assert!(!poll(true, button).opened);
+            poll(true, 0);
+            assert!(poll(true, button).opened);
+        }
     }
 
     #[test]
