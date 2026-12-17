@@ -282,6 +282,15 @@ impl Convo {
     pub fn prevents_cast(&self) -> bool {
         self.cast_pause != 0
     }
+    /// Pause uses scaled time. Sample menu input so a direction held
+    /// through resume cannot become a fresh Listen press.
+    pub fn paused_input(&mut self, bits: u16) {
+        self.previous = bits;
+        self.prompt = None;
+        if bits & ACTIONS == 0 {
+            self.release = false;
+        }
+    }
     pub fn talk_age(&self) -> Option<u32> {
         self.talk_ticks.checked_sub(1)
     }
@@ -606,6 +615,26 @@ mod tests {
                 assert_eq!(convo.entry, 1);
             }
         }
+    }
+
+    #[test]
+    fn paused_input_is_sampled_without_spending_the_recovery_timers() {
+        let (mut convo, mut cursors, mut pd) = (Convo::new(), Cursors::new(), Plain::default());
+        assert!(open(&mut convo, &mut cursors, 1, 1001).opened);
+        assert!(convo.step(&LINES, &mut cursors, &mut pd, 1, None, true, CIRCLE).closed);
+        for _ in 0..90 {
+            convo.paused_input(0);
+        }
+        assert!(convo.prevents_cast());
+        for tick in 1..=30 {
+            convo.step(&LINES, &mut cursors, &mut pd, 1, Some(1001), true, 0);
+            assert_eq!(convo.prevents_cast(), tick < 18);
+            assert!(convo.prompt.is_none());
+        }
+        convo.paused_input(DOWN);
+        assert!(!convo.step(&LINES, &mut cursors, &mut pd, 1, Some(1001), true, DOWN).opened);
+        convo.step(&LINES, &mut cursors, &mut pd, 1, Some(1001), true, 0);
+        assert!(convo.step(&LINES, &mut cursors, &mut pd, 1, Some(1001), true, DOWN).opened);
     }
 
     #[test]

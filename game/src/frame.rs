@@ -1007,6 +1007,7 @@ pub fn interact(
         npc_in_range,
         // `Inert` while the first-visit area title is up (title_card::npcs_inert).
         can_inspect && !title_card::npcs_inert(),
+        game.paused,
         pad.bits(),
         game.geo.wallet(),
     );

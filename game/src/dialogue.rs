@@ -626,6 +626,7 @@ pub fn npc_tick(
     facing: i32,
     in_range: Option<u32>,
     eligible: bool,
+    paused: bool,
     bits: u16,
     geo: u32,
 ) -> u32 {
@@ -689,6 +690,10 @@ pub fn npc_tick(
             && !crate::salubra::open()
             && !crate::hunter::open();
         let convo = &mut *(&raw mut CONVO);
+        if paused {
+            convo.paused_input(bits);
+            return paid;
+        }
         let in_range = if ZOTE.is_some_and(|z| z.touches(body, ZOTE_TRIGGER)) { Some(ZOTE_SOURCE) } else { in_range };
         let lines = npc_lines();
         let event = convo.step_at(
