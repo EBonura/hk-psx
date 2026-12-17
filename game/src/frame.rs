@@ -987,6 +987,8 @@ pub fn interact(
         game.shop_screen.prompt,
         pad.bits(),
     ));
+    // Latch before either tablets or speakers can consume a final Start or Select.
+    let owned_by_panel = dialogue::open();
     dialogue::tick(r.scene, &game.player, PARAMS, can_inspect, pad.bits());
     // npc_control's own range trigger, cooked into the bank of the view that
     // holds the NPC's art: the hero body inside it is what UP answers.
@@ -1009,9 +1011,6 @@ pub fn interact(
         .map(|n| n.source_id)
         .next();
     // Cornifer's map is paid for here, like Sly's stock below.
-    // Start and Select can advance the last NPC page. That press belongs
-    // to the conversation even after the panel closes on this update.
-    let owned_by_panel = dialogue::open();
     let paid = dialogue::npc_tick(
         r.scene,
         body,
