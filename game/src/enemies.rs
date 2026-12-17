@@ -536,6 +536,23 @@ impl MawlekRuntime {
     fn sprite(&self, slot: usize) -> Option<usize> {
         crate::mawlek_art::BANK.frame(self.clips[slot] as usize, self.ticks[slot] as u32)
     }
+    /// level45:166/165 PolygonCollider2D, in the body's Q16 frame.
+    /// The left arm has a distinct offset. The cooked MW_ARM_HITBOX
+    /// extents include empty corners and serve only to reject misses.
+    fn swipe(arm: usize, x: i32, y: i32) -> [[i32; 2]; 7] {
+        const ARMS: [[[i32; 2]; 7]; 2] = [
+            [[184123, 143593], [87663, 135709], [87663, -156029], [224674, -144765],
+             [314376, -55779], [334037, 25321], [283656, 109801]],
+            [[-192774, 143593], [-96313, 135709], [-96313, -156029], [-233325, -144765],
+             [-323027, -55779], [-342688, 25321], [-292307, 109801]],
+        ];
+        let mut blade = ARMS[arm];
+        for point in &mut blade {
+            point[0] += x;
+            point[1] += y;
+        }
+        blade
+    }
     fn relative(b: [i32; 4], x: i32, y: i32) -> [i32; 4] {
         [x + b[0], y + b[1], x + b[2], y + b[3]]
     }
@@ -7946,6 +7963,47 @@ fn block_hit(actor: &Actor, spec: &ActorSpec, cardinal: u8, player: &Player) {
     crate::scene_sfx::nail_reject([actor.x, actor.y]);
     crate::fx::raise(actor.scene, crate::fx::TINK | usize::from(cardinal), at);
 }
+/// NailSlash.Awake's layer-16 Clash Tink child. Only the vertical triggers
+/// coincide with the damage polygon. The lateral triggers inherit the same
+/// pivot, scale and facing as Slash / AltSlash (resources.assets children
+/// 6555 and 6494, Q16). Like HeroHit, a wall attack uses mirrored Slash.
+fn blade_clash(blade: &[[i32; 2]], hit: &hk_sim::HeroHit, player: &hk_sim::Player, scale: i32) -> bool {
+    const SIDE_TINK: [[[i32; 2]; 6]; 2] = [
+        [[-134010, 53067], [-201635, 9815], [-214901, -45742], [-184019, -79381], [-17050, -111949], [21478, 82638]],
+        [[-83043, 67297], [-184750, 24618], [-211877, -33413], [-166791, -83707], [-27076, -110685], [14369, 64592]],
+    ];
+    let kind = hit.kind as usize;
+    if kind >= 2 {
+        return crate::world::polygons_overlap(blade, hit.points());
+    }
+    let pivot = crate::charms::NAIL_PIVOTS[kind];
+    let mut tink = SIDE_TINK[kind];
+    for p in &mut tink {
+        let [x, y] = hk_sim::hero_attack::scaled(*p, pivot, scale);
+        *p = [player.x - hit.facing * x, player.y + y];
+    }
+    crate::world::polygons_overlap(blade, &tink)
+}
+
+/// Shared by the level45 Mawlek and the Greenpath knights. Spike Hit
+/// Effect (resources.assets:20550) and DamageHero use the same blade.
+#[inline(never)]
+fn blade_contact(
+    blade: &[[i32; 2]],
+    body: [i32; 4],
+    slash: Option<&hk_sim::HeroHit>,
+    player: &mut Player,
+    scale: i32,
+    parried: &mut bool,
+) -> (bool, bool) {
+    let parry = !*parried && slash.is_some_and(|hit| blade_clash(blade, hit, player, scale));
+    if parry {
+        *parried = true;
+        crate::nail_parry(player);
+    }
+    (hk_sim::polygon_hits_box(blade, body), parry)
+}
+
 fn nail_answer(vitals: &Vitals, response: &mut hk_sim::NailResponse, attacks: &HeroAttacks, player: &mut Player) {
     if let (true, Some(hit)) = (vitals.can_control(), attacks.slash()) {
         response.contact(crate::hero_params::nail_response(), hit.kind, hit.facing, player);
@@ -9523,48 +9581,34 @@ impl EnemyWorld {
                         }
                     }
                 }
-                if let Some(slash) = attacks.slash() {
-                    // `nail_clash_tink`: the slash entering a live swipe
-                    // collider parries it once, with the recoil a wall gives.
-                    for arm in 0..2 {
-                        let arm_box = MawlekRuntime::relative(
-                            crate::mawlek_art::MW_ARM_HITBOX[arm],
-                            actor.x,
-                            actor.y,
-                        );
-                        if boss.arm_hitbox[arm]
-                            && !boss.parried[arm]
-                            && slash.hits(arm_box)
-                        {
-                            boss.parried[arm] = true;
-                            reached = true;
-                            crate::nail_parry(player);
-                            unsafe { HK_MW_PARRIES = HK_MW_PARRIES.saturating_add(1) }
-                        }
+                let mut damage = if overlap(body, bounds) { spec.health.contact_damage } else { 0 };
+                for arm in 0..2 {
+                    if !boss.arm_hitbox[arm] {
+                        continue;
+                    }
+                    let slash = attacks.slash();
+                    let arm_box = MawlekRuntime::relative(crate::mawlek_art::MW_ARM_HITBOX[arm], actor.x, actor.y);
+                    if slash.is_none() && !overlap(body, arm_box) {
+                        continue;
+                    }
+                    let blade = MawlekRuntime::swipe(arm, actor.x, actor.y);
+                    let (hurt, parry) = blade_contact(
+                        &blade, body, slash, player, crate::hero_params::get(cheats).slash_scale, &mut boss.parried[arm],
+                    );
+                    if parry {
+                        reached = true;
+                        unsafe { HK_MW_PARRIES = HK_MW_PARRIES.saturating_add(1) }
+                    }
+                    if hurt {
+                        damage = hk_sim::mawlek::CONTACT_DAMAGE;
                     }
                 }
                 if reached {
                     nail_answer(vitals, response, attacks, player);
                 }
                 events.dream_reaction(&mut actor.dream_taken, spec.dream_soul, attacks, bounds);
-                if !actor.health.dead {
-                    let mut damage = 0;
-                    if overlap(body, bounds) {
-                        damage = spec.health.contact_damage;
-                    }
-                    for arm in 0..2 {
-                        let arm_box = MawlekRuntime::relative(
-                            crate::mawlek_art::MW_ARM_HITBOX[arm],
-                            actor.x,
-                            actor.y,
-                        );
-                        if boss.arm_hitbox[arm] && overlap(body, arm_box) {
-                            damage = hk_sim::mawlek::CONTACT_DAMAGE;
-                        }
-                    }
-                    if damage != 0 {
-                        events.damage_hero(vitals, cheats, player, actor.x, damage);
-                    }
+                if !actor.health.dead && damage != 0 {
+                    events.damage_hero(vitals, cheats, player, actor.x, damage);
                 }
                 actor.seat_mawlek(boss);
                 continue;
@@ -12602,5 +12646,94 @@ mod climber_ray_tests {
             climber_ray_hit(ray, reversed.len(), &|i| reversed[i]),
             Some(top)
         );
+    }
+}
+
+#[cfg(test)]
+mod mawlek_contacts {
+    use super::*;
+    use hk_sim::{mawlek::{Action, Phase, Senses}, Nail, NailResponse, ONE};
+
+    fn contact(arm: usize, dx: i32, dy: i32, armed: bool) -> (u16, u16) {
+        const SPEC: ActorSpec = ActorSpec {
+            controller: hk_sim::ActorController::Mawlek { wake: [-ONE, -ONE, ONE, ONE] },
+            ..crate::SPEC
+        };
+        const ACTORS: [(hk_sim::ActorPlacement, &ActorSpec); 1] = [(crate::PLACEMENT, &SPEC)];
+        let r = crate::world::Region { scene: crate::mawlek_art::MW_SCENE, actors: &ACTORS, ..crate::region() };
+        let bytes = crate::room();
+        let room = hk_format::Room::parse(&bytes).unwrap();
+        let mut w = EnemyWorld::new();
+        w.sync_region(&r);
+        let actor = w.actors.iter_mut().flatten().next().unwrap();
+        let mut boss = actor.mawlek().unwrap();
+        let side = if arm == 0 { 1 } else { -1 };
+        // Hold the actor's transform fixed while the actual intro and selected
+        // arm's anticipation run. Enter the world tick during a live swipe.
+        for _ in 0..500 {
+            let actions = boss.controller.tick(Senses {
+                hero_in_wake: boss.controller.phase() == Phase::Dormant,
+                grounded: true, floor_ahead: true,
+                hero_x: side * 4 * ONE, hero_in_arm: [arm == 0, arm == 1],
+                ..Senses::default()
+            });
+            let active = actions.contains(Action::ArmHitbox(arm as u8, true));
+            actor.apply_mawlek(&mut boss, actions, &mut |_| {});
+            if active { break; }
+        }
+        assert_eq!(boss.arm_hitbox, [arm == 0, arm == 1]);
+        // Grounded was supplied directly above instead of stepping the
+        // intro jump. Clear its launch velocity at the fixture floor.
+        actor.vy = 0;
+        actor.grounded = true;
+        actor.seat_mawlek(boss);
+        let mut p = Player::spawn(actor.x + side * dx, actor.y + dy);
+        p.facing = -side;
+        let mut v = Vitals::new(crate::VITAL_PARAMS);
+        let mut nail = Nail::new();
+        nail.active = armed;
+        nail.age = 2;
+        let settings = crate::cheats::Settings::new();
+        let attacks = crate::slash(&nail, crate::NAIL_POLYGONS, &p, settings);
+        w.tick(&r, &room, &mut crate::world::State, &mut p, &mut v,
+            &attacks, &mut NailResponse::new(), settings, [0, 0, -2496922], |_| {}, |_, _, _, _| None);
+        let actor = w.actors.iter().flatten().next().unwrap();
+        assert!(actor.mawlek().unwrap().arm_hitbox[arm]);
+        let bounds = MawlekRuntime::relative(crate::mawlek_art::MW_ARM_HITBOX[arm], actor.x, actor.y);
+        if let Some(slash) = attacks.slash() {
+            assert!(slash.hits(bounds), "the old rectangle would have parried");
+            if dy == 7 * ONE / 2 {
+                let blade = MawlekRuntime::swipe(arm, actor.x, actor.y);
+                assert!(!crate::world::polygons_overlap(&blade, slash.points()));
+            }
+        } else {
+            assert!(overlap(bounds, [p.x - ONE / 4, p.y - ONE, p.x + ONE / 4, p.y]));
+            // The runtime harness is shorter than data/params.rs. Check the
+            // cooked hero shape against the same moving blade as well.
+            let body = [p.x - 16384, p.y - 91136, p.x + 16384, p.y - 7168];
+            assert!(overlap(bounds, body));
+            let blade = MawlekRuntime::swipe(arm, actor.x, actor.y);
+            assert_eq!(hk_sim::polygon_hits_box(&blade, body), v.health < crate::VITAL_PARAMS.max_health);
+        }
+        (crate::VITAL_PARAMS.max_health - v.health, p.quake_invuln)
+    }
+
+    #[test]
+    fn swipe_does_not_hurt_in_empty_corners() {
+        for arm in 0..2 {
+            assert_eq!(contact(arm, 4 * ONE, 0, false), (1, 0));
+            assert_eq!(contact(arm, 5 * ONE, -2 * ONE, false), (0, 0));
+            assert_eq!(contact(arm, 41 * ONE / 8, 3 * ONE, false), (0, 0));
+        }
+    }
+
+    #[test]
+    fn parry_requires_tink_to_reach_the_swipe() {
+        for arm in 0..2 {
+            assert_eq!(contact(arm, 7 * ONE, 0, true), (0, 15));
+            assert_eq!(contact(arm, 15 * ONE / 2, -2 * ONE, true), (0, 0));
+            assert_eq!(contact(arm, 8 * ONE, 5 * ONE / 2, true), (0, 0));
+            assert_eq!(contact(arm, 5 * ONE, 7 * ONE / 2, true), (0, 15));
+        }
     }
 }

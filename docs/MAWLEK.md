@@ -44,8 +44,15 @@ What the source does, and so what runs:
     never does.
 - **Arms.** Each arm swipes whenever the hero is inside its own `Attack
   Range`: 49 ticks of antic, a 4-tick swipe with its DamageHero collider live,
-  cooldown and a 0.15 s pause. The nail meeting a live swipe parries it once
-  (`nail_clash_tink`): recoil, the clash sound and a shake.
+  cooldown and a 0.15 s pause. Each arm uses its own seven-point swipe
+  polygon for contact damage and parries. The Knight's layer-16 Clash Tink
+  trigger can parry each swipe once, with recoil, a sound and a shake.
+  The lateral triggers differ from the damage outlines near the edges.
+  `MawlekRuntime::swipe` holds the Q16 points from level45 objects 166
+  and 165. The cook still supplies their bounds for early rejection.
+  The native `mawlek_contacts` tests exercise both swipes through the
+  encounter controller and the enemy tick. The disc replay below predates
+  these contact changes.
 - **Head.** Spits one shot at 27 units a second every 0.3 to 0.6 s plus its
   antic while awake; its box is a second nail target on the body's 300 hp.
 - **Death.** The corpse spawns flung at 10 units a second away from the
@@ -96,8 +103,8 @@ mirrored.
 
 - The blood, dust, rocks, jump trail and roar waves, and the corpse's flung
   chunks and orange globs.
-- The Walker's Sweeps are two terrain segments rather than three-ray Sweeps,
-  the swipe colliders are their polygons' bounding boxes, and the corpse stops
-  sliding when it lands instead of running Box2D friction down.
+- The Walker's Sweeps use two terrain segments. The original uses three rays.
+  The corpse stops sliding on landing. It still needs the original Box2D
+  friction response.
 - The boss camera lock: the authored `CameraLockArea`s stay as cooked; the
   `Boss Camera Lock` and `CamLock NB` swap is not reproduced.

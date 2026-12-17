@@ -380,13 +380,8 @@ mod wake_tests {
     use super::*;
     use hk_sim::{hero_attack::Source, Cast, FireballParams, HeroAttacks, HeroHit, Player, ONE};
 
-    // Main damage polygons from data/params.rs. Tink is a child of each nail.
-    const POLYS: [&[[i32; 2]]; 4] = [
-        &[[-134010, 53067], [-201635, 9815], [-214901, -45742], [-176280, -74695], [-8494, -96083], [170, 77543]],
-        &[[-95027, 62842], [-191630, 24618], [-212760, -35961], [-169699, -78717], [-25009, -93190], [-14810, 73048]],
-        &[[-35461, 177569], [35539, 179486], [81530, 107043], [86556, -36474], [-96875, -34235], [-80812, 102004]],
-        &[[104733, -53318], [92992, -177737], [53804, -240240], [-22486, -242287], [-68375, -165546], [-91410, -50758]],
-    ];
+    use crate::NAIL_POLYGONS as POLYS;
+    use super::super::blade_clash;
 
     #[test]
     fn parry_uses_tink_shape_not_damage_or_bounding_box() {
@@ -581,28 +576,6 @@ mod wake_tests {
     }
 }
 
-/// NailSlash.Awake's layer-16 Clash Tink child. Only the vertical triggers
-/// coincide with the damage polygon. The lateral triggers inherit the same
-/// pivot, scale and facing as Slash / AltSlash (resources.assets children
-/// 6555 and 6494, Q16). Like HeroHit, a wall attack uses mirrored Slash.
-fn blade_clash(blade: &[[i32; 2]], hit: &hk_sim::HeroHit, player: &hk_sim::Player, scale: i32) -> bool {
-    const SIDE_TINK: [[[i32; 2]; 6]; 2] = [
-        [[-134010, 53067], [-201635, 9815], [-214901, -45742], [-184019, -79381], [-17050, -111949], [21478, 82638]],
-        [[-83043, 67297], [-184750, 24618], [-211877, -33413], [-166791, -83707], [-27076, -110685], [14369, 64592]],
-    ];
-    let kind = hit.kind as usize;
-    if kind >= 2 {
-        return crate::world::polygons_overlap(blade, hit.points());
-    }
-    let pivot = crate::charms::NAIL_PIVOTS[kind];
-    let mut tink = SIDE_TINK[kind];
-    for p in &mut tink {
-        let [x, y] = hk_sim::hero_attack::scaled(*p, pivot, scale);
-        *p = [player.x - hit.facing * x, player.y + y];
-    }
-    crate::world::polygons_overlap(blade, &tink)
-}
-
 /// Both blades carry independent DamageHero and Spike Hit Effect triggers
 /// (resources.assets:20550 on all ten children in level149 and level159).
 /// Resolve the latter first so the former sees parry immunity this tick.
@@ -625,13 +598,7 @@ pub(super) fn slash_contact(
     for (p, q) in points.iter_mut().zip(polygon.iter()) {
         *p = [actor.x - q[0] * facing, actor.y + q[1]];
     }
-    let blade = &points[..polygon.len()];
-    let parry = !k.parried && slash.is_some_and(|hit| blade_clash(blade, hit, player, scale));
-    if parry {
-        k.parried = true;
-        crate::nail_parry(player);
-    }
-    (hk_sim::polygon_hits_box(blade, body), parry)
+    super::blade_contact(&points[..polygon.len()], body, slash, player, scale, &mut k.parried)
 }
 
 /// The body, and the slash effect child over it while one plays.

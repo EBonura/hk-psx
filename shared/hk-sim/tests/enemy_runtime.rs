@@ -992,6 +992,13 @@ mod disc {
 #[path = "../../../game/src/enemies.rs"]
 mod enemies;
 /// The one placement every fixture that does not need its own stands at.
+// Main damage polygons from data/params.rs. Tink is a child of each nail.
+const NAIL_POLYGONS: [&[[i32; 2]]; 4] = [
+    &[[-134010, 53067], [-201635, 9815], [-214901, -45742], [-176280, -74695], [-8494, -96083], [170, 77543]],
+    &[[-95027, 62842], [-191630, 24618], [-212760, -35961], [-169699, -78717], [-25009, -93190], [-14810, 73048]],
+    &[[-35461, 177569], [35539, 179486], [81530, 107043], [86556, -36474], [-96875, -34235], [-80812, 102004]],
+    &[[104733, -53318], [92992, -177737], [53804, -240240], [-22486, -242287], [-68375, -165546], [-91410, -50758]],
+];
 const PLACEMENT: hk_sim::ActorPlacement = hk_sim::ActorPlacement {
     source_id: 12546,
     x: 0,
