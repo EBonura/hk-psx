@@ -975,6 +975,7 @@ pub fn interact(
             && !dialogue::other_panel_open()
             && !game.save_ui.modal(),
         game.player.grounded,
+        game.bench.seated(),
     );
     let can_inspect = can_inspect && !game.nail.active && !game_map::open();
     // `Check Proximity`: a prompt's object walks the Knight to his place first, and its module sees UP once he is there.

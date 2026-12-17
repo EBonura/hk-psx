@@ -175,19 +175,39 @@ fn without_the_respawn_pack_he_keeps_sitting_and_is_not_asked_again_that_rest() 
     assert!(step(&mut bench, &mut player, false, true, 0).got_up);
 }
 
+#[path = "../game/src/quick_map.rs"]
+mod quick_map;
+
 #[test]
-fn the_quick_map_holds_the_bench_and_input_waits_a_second_after_it_closes() {
-    let mut player = hk_sim::Player::spawn(45, 50);
-    let mut bench = State::new();
-    seated(&mut bench, &mut player);
-    for _ in 0..30 {
-        assert!(!step_map(&mut bench, &mut player, false, true, 0, true).got_up, "the map owns the buttons");
+fn seated_map_owns_the_buttons_through_sit_map_close() {
+    for held in [1, 5, 6, 8, 15, 16, 40] {
+        let mut player = hk_sim::Player::spawn(45, 50);
+        let mut bench = State::new();
+        seated(&mut bench, &mut player);
+        let mut map = quick_map::Quick::NEW;
+        // Wait 0.25 s to show the map. Close Map takes one frame, then
+        // Sit Map Close (5/12 s) finishes ahead of the 1 s fallback.
+        let leave = held.max(15) + 1 + 26;
+        for t in 1..=leave {
+            let down = t <= held;
+            assert_eq!(map.seated(down, || bench.resting()), t == 16 && down);
+            assert_eq!(map.open, t >= 16 && down);
+            let event = step_map(&mut bench, &mut player, false, t > 1, 0, map.locks_control());
+            assert_eq!(event.got_up, t == leave, "held {held} tick {t}");
+        }
     }
-    // `Close Anim`: 1 s before `Resting` listens again (60 ticks after the map's last).
-    for _ in 0..59 {
-        assert!(!bench.resting());
-        step(&mut bench, &mut player, false, true, 0);
-        assert!(bench.seated());
+}
+
+#[test]
+fn second_bench_press_requests_the_map_pane_during_open_only() {
+    for gap in 1..=16 {
+        let mut map = quick_map::Quick::NEW;
+        assert!(!map.seated(true, || true));
+        for _ in 0..gap {
+            assert!(!map.seated(false, || unreachable!()));
+        }
+        assert_eq!(map.seated(true, || true), gap <= 14);
+        assert!(!map.open);
+        assert!(!map.seated(true, || unreachable!()));
     }
-    assert!(step(&mut bench, &mut player, false, true, 0).got_up);
 }

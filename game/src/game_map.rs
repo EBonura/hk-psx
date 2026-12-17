@@ -397,11 +397,11 @@ pub fn publish() {
 /// One tick of `Map Control`. `can_open` is `CanQuickMap` and everything else
 /// that owns the Knight (a bench, a panel, the shop); `grounded` closes it
 /// (`LEFT GROUND`). Return true only for OPEN INVENTORY MAP.
-pub fn tick(bits: u16, can_open: bool, grounded: bool) -> bool {
+pub fn tick(bits: u16, can_open: bool, grounded: bool, seated: bool) -> bool {
     let q = unsafe { &mut *(&raw mut QUICK) };
-    let opened = q.tick(bits & MAP_BUTTON != 0, grounded, || {
-        can_open && ready() && persist::player(persist::HAS_MAP)
-    });
+    let down = bits & MAP_BUTTON != 0;
+    let allowed = || can_open && ready() && persist::player(persist::HAS_MAP);
+    let opened = if seated { q.seated(down, allowed) } else { q.tick(down, grounded, allowed) };
     unsafe {
         if opened && q.open {
             HK_MAP_OPENS = HK_MAP_OPENS.wrapping_add(1);

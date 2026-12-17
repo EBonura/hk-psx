@@ -16,6 +16,10 @@ enum Button {
     Close,
     LongClose,
     DoubleFail,
+    SitDown,
+    SitReleased,
+    SitView,
+    SitClose,
 }
 
 pub struct Quick {
@@ -38,12 +42,12 @@ impl Quick {
     }
 
     pub fn locks_control(&self) -> bool {
-        self.open || self.closing()
+        self.open || self.closing() || matches!(self.button, Button::SitDown | Button::SitReleased | Button::SitClose)
     }
 
     pub fn cancel(&mut self) {
         let down = self.open
-            || matches!(self.button, Button::Spent | Button::DoubleFail)
+            || matches!(self.button, Button::Spent | Button::DoubleFail | Button::SitDown)
             || (self.button == Button::Ready && self.ticks != 0);
         self.reset(down);
     }
@@ -53,6 +57,58 @@ impl Quick {
         if down {
             self.button = Button::Spent;
         }
+    }
+
+    /// Bench Control takes input on the first press and waits 0.25 s
+    /// before Map Idle. A second press during Open Map goes to inventory.
+    pub fn seated(&mut self, down: bool, can_open: impl FnOnce() -> bool) -> bool {
+        use Button::*;
+        match self.button {
+            SitDown | SitReleased => {
+                if down && self.button == SitReleased {
+                    self.reset(true);
+                    return can_open();
+                }
+                if !down {
+                    self.button = SitReleased;
+                }
+                self.ticks -= 1;
+                if self.ticks != 0 {
+                    return false;
+                }
+                if down {
+                    self.button = SitView;
+                    self.open = true;
+                    return true;
+                }
+            }
+            SitView if !down => {}
+            SitClose => {
+                self.ticks -= 1;
+                if self.ticks == 0 {
+                    self.reset(down);
+                }
+                return false;
+            }
+            _ => {
+                if !down {
+                    self.reset(false);
+                } else if self.button == Ready {
+                    self.reset(true);
+                    if can_open() {
+                        self.button = SitDown;
+                        self.ticks = DOUBLE;
+                    }
+                }
+                return false;
+            }
+        }
+        // Close Map takes one frame. In Close Anim, Sit Map Close
+        // (five frames at 12 Hz) finishes before the one-second fallback.
+        self.open = false;
+        self.button = SitClose;
+        self.ticks = 1 + 25;
+        false
     }
 
     /// True once on entry to the quick map (open) or the inventory shortcut (closed).

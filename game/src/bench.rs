@@ -1,9 +1,9 @@
 //! RestBench subset of the source `Bench Control` FSM (host/benches.py): UP
 //! inside the trigger starts the rest, the Knight slides to the seat and sits
 //! (Sit, then Sit Idle), Rest Burst heals and sets the respawn marker and
-//! saves, any movement/jump/attack input gets off (Get Off, then Idle) and
+//! offers a save. Movement, jump or attack gets off (Get Off, then Idle) and
 //! control returns half a second later. While resting the quick map opens
-//! (`Open Map`, input waits out `Close Anim`'s 1 s after it closes) and after
+//! (`Open Map`, input waits for `Sit Map Close`) and after
 //! `Resting`'s 10 s `Wait` the Knight falls asleep once (`Fall Asleep`, the
 //! `Sleeping` bool) until he gets up. The charm reminder and the map update
 //! banner are raised by frame.rs at the rest. Tilting benches and the
@@ -30,8 +30,6 @@ const SEAT_SLIDE_TICKS: u16 = 12; // iTween 0.2 s
 pub const SIT_FALL_ASLEEP_FOR_TESTS: usize = ability_art::SIT_FALL_ASLEEP;
 /// `Resting`'s `Wait 10` before `Fall Asleep`.
 const SLEEP_TICKS: u16 = 600;
-/// `Close Anim`'s `Wait 1` after the quick map closes, before `Resting` listens again.
-const MAP_CLOSE_TICKS: u16 = 60;
 /// The respawn clips' pack is carried this long before the Knight would fall asleep, so it is in by then.
 const SLEEP_FETCH_TICKS: u16 = 120;
 /// `Init Resting` after a death: `Sit Fall Asleep` for 1.2 s (73 frames from the state's entry to `Startle` on the
@@ -380,9 +378,9 @@ impl State {
                 }
                 if map_open {
                     // `Open Map` to `Close Anim`: the map owns the buttons, the sleeping pose gives way to the
-                    // map, and `Resting` starts over 1 s after it closes.
+                    // map, including Close Anim. Resting resumes on the next tick.
                     self.asleep_at = 0;
-                    self.listen_from = t.saturating_add(MAP_CLOSE_TICKS);
+                    self.listen_from = t.saturating_add(1);
                     self.phase = Phase::Sitting(t.saturating_add(1));
                 } else if t >= self.listen_from && leave {
                     // `Get Left` / `Get Right` set `Face Hero Right`, and `Facing?` turns the Knight that way before
