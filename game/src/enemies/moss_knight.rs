@@ -580,12 +580,12 @@ mod wake_tests {
 /// (resources.assets:20550 on all ten children in level149 and level159).
 /// Resolve the latter first so the former sees parry immunity this tick.
 #[inline(never)]
-pub(super) fn slash_contact(
+pub(super) fn slash_hits(
     actor: &mut Actor,
     body: [i32; 4],
     slash: Option<&hk_sim::HeroHit>,
     player: &mut hk_sim::Player,
-    scale: i32,
+    cheats: crate::cheats::Settings,
 ) -> (bool, bool) {
     let Runtime::MossKnight(k) = &mut actor.runtime else { return (false, false) };
     let polygon: &[[i32; 2]] = match k.controller.hitbox() {
@@ -598,7 +598,9 @@ pub(super) fn slash_contact(
     for (p, q) in points.iter_mut().zip(polygon.iter()) {
         *p = [actor.x - q[0] * facing, actor.y + q[1]];
     }
-    super::blade_contact(&points[..polygon.len()], body, slash, player, scale, &mut k.parried)
+    super::blade_contact(
+        &points[..polygon.len()], body, slash, player, crate::hero_params::get(cheats).slash_scale, &mut k.parried,
+    )
 }
 
 /// The body, and the slash effect child over it while one plays.

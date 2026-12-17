@@ -10126,10 +10126,8 @@ impl EnemyWorld {
                 }
             }
             // The Moss Knight's `Slash Hitbox` / `Slash2 Hitbox` (DamageHero 1) while switched on.
-            if actor.moss_knight().is_some_and(|k| k.controller.hitbox() != 0) {
-                let (hurt, parry) = moss_knight::slash_contact(
-                    actor, body, slash, player, crate::hero_params::get(cheats).slash_scale,
-                );
+            if actor.moss_knight().is_some() {
+                let (hurt, parry) = moss_knight::slash_hits(actor, body, slash, player, cheats);
                 if parry && !slashed {
                     nail_answer(vitals, response, attacks, player);
                 }
