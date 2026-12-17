@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Stage a diagnostic against a real bench or death save without changing the shared walks.
 set -euo pipefail
-if [[ $# != 3 || ( $1 != death && $1 != return ) || ! -f $2 ]]; then
-    echo "usage: bash $0 death|return CARD NEW_DIRECTORY" >&2
+if [[ $# != 3 || ( $1 != death && $1 != return && $1 != before-cloak ) || ! -f $2 ]]; then
+    echo "usage: bash $0 death|return|before-cloak CARD NEW_DIRECTORY" >&2
     exit 2
 fi
 here=$(cd "$(dirname "$0")" && pwd)
@@ -21,10 +21,19 @@ section() {
         active { print }
         stop != "" && index($0, stop) == 1 { b++; active=0; if (!a) exit 1 }
         END { if (a != 1 || (stop != "" && b != 1)) exit 1 }
-    ' "$route" || { echo "Check walk boundaries: $1 / $2" >&2; exit 1; }
+    ' "${3:-$route}" || { echo "Check walk boundaries: $1 / $2" >&2; exit 1; }
 }
 if [[ $1 == death ]]; then
     title="Lose an arena life with Geo, accept the bench save, reboot and Continue"
+elif [[ $1 == before-cloak ]]; then
+    title="Quit after defeating Hornet, then return for the unclaimed Cloak"
+    # The second visit starts at the same bench with no Shade. Moss Knight's
+    # gate is already cleared. Keep the first visit's walk intact.
+    mkdir revisit
+    cp fungus1-32-chain.walk moss-knight-defs.walk revisit/
+    awk '/^--- / { use = ($2 == "fungus1-32-chain.walk") } use' "$here/return.patch" |
+        (cd revisit && patch -F 0 -f -p0)
+    grep -q '^check moss-won ' revisit/fungus1-32-chain.walk
 else
     title="Return on the saved arena death card, recover the Shade before victory and dash"
     # Moss Knight's gate was cleared on the first visit. Two approaches also need new timing.
@@ -46,6 +55,16 @@ fi
         section '' 'hold left until x le 25.6 timeout 200 ' |
             sed 's/^hold left until x le 25\.6 /hold left until x le 28.8 /'
         cat "$here/death.walk"
+    elif [[ $1 == before-cloak ]]; then
+        section '' 'check card-and-kill-stop '
+        echo 'check only-hornet expr (u32(HK_WORLD_PLAYER) & 67108868) == 67108864 ; HK_DEATHS == 0 ; HK_CHEATS == 0'
+        section 'hold start until HK_PAUSED ' 'include continue-reload.walk' walk-cloak-continue.walk
+        echo 'check still-unclaimed expr (u32(HK_WORLD_PLAYER) & 67108868) == 67108864 ; HK_HORNET_ENCOUNTERS == 0 ; HK_SAVE_LOADED == 1'
+        section 'include fungus1-31b-chain.walk' 'include fungus1-04.walk' |
+            sed -E 's/^(show|check) /\1 return-/;s|^include fungus1-32-chain.walk$|include revisit/fungus1-32-chain.walk|'
+        section 'walk 23.2' 'repeat 3 press up' | sed '$d'
+        echo 'check no-refight HK_HORNET_ENCOUNTERS == 0 ; HK_HERO_LOCK == 0 ; expr u16(HK_HORNET_CLOAK_WAIT) == 0 ; HK_CHEATS == 0 ; HK_DEATHS == 0'
+        section 'repeat 3 press up' ''
     else
         echo 'check persisted HK_SAVE_LOADED == 1 ; HK_SAVE_ERRORS == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_SHADE_PRESENT == 1 ; HK_SHADE_GEO_POOL gt 0 ; HK_GEO_WALLET == 0 ; HK_SHADE_HP gt 0'
         section '' 'include fungus1-04.walk'

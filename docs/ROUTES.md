@@ -381,3 +381,24 @@ appears and is recovered while Hornet is alive, then plays the fight, Cloak
 and dash. Inspect the wallet trace separately for the exact amount returned.
 Both journeys are real-time diagnostics. Report expected failures and GPU
 interrupt failures separately from gameplay assertions.
+
+### Return before collecting the Cloak
+
+Start from the same earned Greenpath bench card as the death diagnostic.
+This journey defeats Hornet, explicitly confirms Quit before inspecting the
+corpse, and continues from a cold boot. It traverses the approach twice.
+Use a freshly compiled walk tool so repeated hops have distinct block names.
+
+```sh
+bash tools/arena-retry/stage.sh before-cloak "$bench_card" "$scratch/before-cloak"
+cargo hk-build walk-realtime "$scratch/before-cloak/arena.walk" "$library" "$scratch/before-cloak.toml"
+```
+
+The return should retain the Hornet victory with the Cloak still unclaimed.
+Moss Knight's battle gate should stay open. Expect no greeting, second fight
+or corpse delay when the Knight returns. Check the early dash lock and actual
+rightward travel once the Knight gets up. A burst alone cannot show direction.
+
+For the other save boundary, use `walk-cloak-continue` with a copy of the
+same bench card. It quits after the first dash, checks both flags on reload
+and tests another dash from the bench.
