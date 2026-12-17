@@ -1,0 +1,50 @@
+# Disc r15. This tests live combat and the return dialogue from a seeded start.
+# Keep the Mound kill separate from the Crossroads Elder. Both set bits in
+# HK_BLOCKERS_DEAD, and either one can be the first kill on the card.
+# The approach supplies the pre-spell card, title flow and 50 upstream checks.
+include mound-approach.walk
+# The Knight reaches this fight with one mask and no SOUL on r15.
+# Earn each cast from three nail strikes. The first Roller lands short, so
+# move right after the first cast and face left for the following Rollers.
+def mound_dead blocker-dead level76:14853
+def target $roller && $roller_x >= i32(HK_PLAYER_X) - 165000 && $roller_y <= 24 * 65536
+loop mage until expr $mound_dead || u32(HK_DEATHS) > 0 max 80 timeout 6000
+if expr u32(HK_SOUL) >= 33 && !$roller
+hold r1 for 4
+wait 31
+if expr i32(HK_PLAYER_X) < 63 * 65536
+hold right until x ge 65.45 timeout 70
+hold left for 1
+wait 6
+end
+end
+wait until expr $target || $mound_dead || u32(HK_DEATHS) > 0 timeout 1800
+if expr $target
+hold square for 4
+wait 22
+end
+end
+check victory expr $mound_dead ; HK_DEATHS == 0 ; HK_HEALTH >= 1 ; HK_CHEATS == 0
+# Walk past the fallen Elder. Break the three shaft planks from above.
+wait 40
+hold left until x le 46.33 timeout 280
+wait 18
+check shaft y ge 20 ; y le 21 ; HK_SHAMAN_STATE == 5
+hold down+cross for 2
+hold down+square for 5
+wait 35
+hold down+cross for 2
+hold down+square for 5
+wait 35
+hold down+cross for 2
+hold down+square for 5
+wait 35
+wait 48
+hold left until x le 44.9 timeout 40
+wait 16
+check return y ge 8 ; y le 9 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+press up
+wait until HK_SHAMAN_PHASE == 1 timeout 180
+press circle
+wait until HK_SHAMAN_STATE == 6 timeout 300
+check released HK_SHAMAN_STATE == 6 ; expr $mound_dead ; HK_DEATHS == 0 ; HK_HEALTH >= 1 ; HK_CHEATS == 0
