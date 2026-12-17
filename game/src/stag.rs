@@ -2,7 +2,7 @@
 //!
 //! A station's toll box is a toll machine (game/src/toll.rs pays it: `Yes` sets the station's opened field and
 //! `stationsOpened`). Once the station is open, its `Bell` rings to a nail hit and sends STAG BELL RUNG; a Stag away
-//! from this station (`stagPosition` is another's number) arrives, taking `stagPosition`, and stands there. UP in
+//! from this station (`stagPosition` is another's number) arrives, taking `stagPosition`, and stands there. Up or Down in
 //! his `Travel Range` runs `Meeting` (STAG_MEET, which sets `metStag`) the first time, then `Open map`: the stag
 //! menu lists every station whose row `UI List Stag` shows. Choosing the station he is at cancels (`Current
 //! Location Check`); choosing another sets `stagPosition` and rides there (`Fade`, `Go To Stag Cutscene`): the
@@ -22,9 +22,9 @@ const UP: u16 = 0x10;
 const DOWN: u16 = 0x40;
 const CROSS: u16 = 0x4000;
 const CIRCLE: u16 = 0x2000;
-const SQUARE: u16 = 0x8000;
-/// The buttons the panel owns while it is up.
-const ACTIONS: u16 = UP | DOWN | CROSS | CIRCLE | SQUARE;
+#[path = "page_buttons.rs"]
+mod page_buttons;
+const ACTIONS: u16 = UP | DOWN | page_buttons::CONTINUE;
 
 /// The PlayerData a station reads and writes.
 pub trait Fields {
@@ -233,7 +233,7 @@ impl Stag {
             } else {
                 None
             };
-            if self.prompt.is_some() && pressed & UP != 0 {
+            if self.prompt.is_some() && pressed & (UP | DOWN) != 0 {
                 event.opened = true;
                 self.panel = Some(match self.prompt {
                     Some(Prompt::Travel) if fields.met_stag() => Panel::Menu(0),
@@ -263,17 +263,18 @@ impl Stag {
         match panel {
             Panel::Line(line, page) => {
                 let pages = line_pages(line, s);
-                if pressed & CIRCLE != 0 || (pressed & CROSS != 0 && page + 1 >= pages[1] - pages[0]) {
+                if pressed & page_buttons::CONTINUE == 0 {
+                    return event;
+                }
+                if page + 1 >= pages[1] - pages[0] {
                     // `Talk End Anim`, `Box Down`: back to him, no menu.
                     self.cancel();
-                } else if pressed & CROSS != 0 {
+                } else {
                     self.panel = Some(Panel::Line(line, page + 1));
                 }
             }
             Panel::Meet(page) => {
-                if pressed & CIRCLE != 0 {
-                    self.cancel();
-                } else if pressed & CROSS != 0 {
+                if pressed & page_buttons::CONTINUE != 0 {
                     // `Box Down` goes on to `Open map`.
                     self.panel = Some(if page + 1 < MEET[1] - MEET[0] {
                         Panel::Meet(page + 1)
@@ -562,11 +563,11 @@ mod tests {
         let mut st = Stag::new();
         st.enter_scene(s.scene, &pd);
         assert!(st.present());
-        press(&mut st, &mut pd, None, s.travel, UP);
+        press(&mut st, &mut pd, None, s.travel, DOWN);
         assert_eq!(st.panel, Some(Panel::Meet(0)));
         assert!(pd.met);
         for _ in MEET[0]..MEET[1] {
-            press(&mut st, &mut pd, None, s.travel, CROSS);
+            press(&mut st, &mut pd, None, s.travel, CIRCLE);
         }
         assert_eq!(st.panel, Some(Panel::Menu(0)));
         // Only rows whose gate is set: this station's own (listed by its opened field) and the ungated ones.

@@ -1,5 +1,5 @@
 //! The Toll Machines of the rooms that place one (host/tolls.py documents the cook, host/world_links.py
-//! `toll_record` the FSM it follows): UP inside a machine's range opens the source's `Text YN` box with the
+//! `toll_record` the FSM it follows): Up or Down inside a machine's range opens the source's `Text YN` box with the
 //! price beside the question; `Yes` takes the Geo and, half a second later, sets the scene's toll bit, which
 //! removes every Toll Gate of the scene (the terrain and the art bound to the bit, like the Metal Gate's).
 //! `Yes` is not selectable while the wallet is short, so a short wallet can only say `No` and nothing is
@@ -105,7 +105,7 @@ impl Convo {
             self.prompt = eligible && !self.release && near.is_some();
             if self.prompt {
                 self.machine = near.map_or(NONE, |i| i as u8);
-                if pressed & UP != 0 {
+                if pressed & (UP | DOWN) != 0 {
                     let affordable = geo >= MACHINES[near.unwrap_or(0)].price;
                     self.row = Some(if affordable { 0 } else { 1 });
                     self.prompt = false;
@@ -282,7 +282,7 @@ mod tests {
     fn a_short_wallet_can_only_say_no_and_nothing_is_taken() {
         let mut c = Convo::new();
         let short = machine().price - 1;
-        press(&mut c, UP, short, &[]);
+        press(&mut c, DOWN, short, &[]);
         assert!(c.open() && c.cursor() == 1);
         press(&mut c, UP, short, &[]);
         assert_eq!(c.cursor(), 1, "Yes is not selectable");

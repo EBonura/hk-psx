@@ -1,7 +1,7 @@
 //! The Jiji Door in Dirtmouth and Jiji in the room behind it (host/npc_dialogue.py `cook_jiji` documents the FSMs this
 //! follows and asserts them against the install).
 //!
-//! The door's `Conversation Control`: UP asks JIJI_DOOR_KEY with a Simple Key in hand and reads JIJI_DOOR_NOKEY
+//! The door's `Conversation Control`: Up or Down asks JIJI_DOOR_KEY with a Simple Key in hand and reads JIJI_DOOR_NOKEY
 //! without one. `Yes` takes the key and sets `jijiDoorUnlocked` as the box goes, then the slab drops in two steps and
 //! door_jiji answers once it is down.
 //!
@@ -18,9 +18,9 @@ const UP: u16 = 0x10;
 const DOWN: u16 = 0x40;
 const CROSS: u16 = 0x4000;
 const CIRCLE: u16 = 0x2000;
-const SQUARE: u16 = 0x8000;
-/// The buttons a box owns while it is up.
-const ACTIONS: u16 = UP | DOWN | CROSS | CIRCLE | SQUARE;
+#[path = "page_buttons.rs"]
+mod page_buttons;
+const ACTIONS: u16 = UP | DOWN | page_buttons::CONTINUE;
 
 /// What is going on, in the order the source runs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -274,7 +274,7 @@ impl Convo {
         let age = self.age;
         self.prompt = self.step == Ready && eligible && near && !self.release;
         if self.step == Ready {
-            if self.prompt && pressed & UP != 0 {
+            if self.prompt && pressed & (UP | DOWN) != 0 {
                 self.prompt = false;
                 event.opened = true;
                 if self.scene == JIJI_SCENE {
@@ -332,11 +332,7 @@ impl Convo {
         event
     }
     fn turn_page(&mut self, pressed: u16, event: &mut Event) {
-        // O closes a talk that only ends; one that leads on (the offer, the summoning) is read through.
-        if pressed & CIRCLE != 0 && self.then == Then::End {
-            event.entered = self.go(Ready);
-            self.release = true;
-        } else if pressed & (CROSS | CIRCLE) != 0 {
+        if pressed & page_buttons::CONTINUE != 0 {
             if self.page + 1 < TALKS[self.talks[self.at as usize] as usize + 1] {
                 self.page += 1;
             } else if self.at + 1 < self.count {
@@ -744,6 +740,24 @@ mod tests {
         assert_eq!(c.step, Hidden);
         wait(&mut c, facts, 0, Ready);
         c
+    }
+    #[test]
+    fn down_and_circle_play_the_whole_first_meeting() {
+        let mut facts = Facts::default();
+        let mut c = at_jiji(&mut facts);
+        press(&mut c, &mut facts, DOWN);
+        assert_eq!(c.step, Talk);
+        let mut lines = vec![c.talks[c.at as usize]];
+        for _ in 0..32 {
+            if c.step != Talk {
+                break;
+            }
+            if let Some(line) = press(&mut c, &mut facts, CIRCLE).line {
+                lines.push(line);
+            }
+        }
+        assert_eq!(lines, [MEET1, MEET2, NOSHADE]);
+        assert_eq!(c.step, Ready);
     }
     #[test]
     fn the_door_without_a_key_only_reads_its_line() {
