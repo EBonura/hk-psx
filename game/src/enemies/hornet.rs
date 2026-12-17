@@ -544,6 +544,9 @@ pub fn convo_tick(bits: u16) {
     if !s.convo_open || pressed & page_buttons::CONTINUE == 0 {
         return;
     }
+    if !crate::dialogue::continue_page(HORNET_CONVO[s.convo_page as usize]) {
+        return;
+    }
     if s.convo_page as usize + 1 >= HORNET_CONVO.len() {
         s.convo_open = false;
         s.done = true;

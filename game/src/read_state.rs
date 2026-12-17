@@ -22,20 +22,20 @@ const ACTIONS: u16 = UP | DOWN | page_buttons::CONTINUE;
 /// DialogueBox reveals 65 characters per second, then 200 after SPEEDUP.
 /// One 60 Hz vblank adds 13 or 40 twelfths of a character.
 #[derive(Clone, Copy)]
-struct Reveal {
+pub(super) struct Reveal {
     since: u32,
     progress: u16,
     fast: bool,
 }
 impl Reveal {
-    const fn new(now: u32) -> Self {
+    pub(super) const fn new(now: u32) -> Self {
         Self { since: now, progress: 0, fast: false }
     }
-    fn units(self, now: u32) -> u16 {
+    pub(super) fn units(self, now: u32) -> u16 {
         let age = now.wrapping_sub(self.since).min(1000);
         (u32::from(self.progress) + age * if self.fast { 40 } else { 13 }) as u16
     }
-    fn continue_page(&mut self, now: u32, length: usize) -> bool {
+    pub(super) fn continue_page(&mut self, now: u32, length: usize) -> bool {
         let units = self.units(now);
         if usize::from(units / 12) >= length {
             return true;

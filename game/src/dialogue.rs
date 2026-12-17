@@ -215,8 +215,8 @@ static mut SEEN: u32 = 0;
 static mut KIND: u8 = 0;
 /// `up_age`'s last answer.
 static mut AGE: u8 = 255;
-/// The page being typed (the address of its lines) and the vblank it began at.
-static mut PAGE: (usize, u32) = (0, 0);
+/// The page being typed (the address of its lines) and its reveal clock.
+static mut PAGE: (usize, read_state::Reveal) = (0, read_state::Reveal::new(0));
 /// How far the part being drawn has faded in, 0 to 128 (128: as it is), applied to every glyph, art
 /// piece and coin drawn.
 static mut FADE: u8 = 128;
@@ -863,6 +863,20 @@ pub(crate) fn panel_prompt(camera: (i32, i32), p: [i32; 2], label: &'static str)
 pub(crate) fn panel_pages(pages: &[&'static [&'static str]], page: usize) {
     panel(pages, page);
 }
+/// Consume a fresh press on a static panel. A page must have been drawn
+/// before it can advance, and a press during typing only speeds it up.
+pub(crate) fn continue_page(lines: &[&str]) -> bool {
+    let now = psx_rt::interrupts::vblank_count();
+    unsafe {
+        let (key, mut reveal) = PAGE;
+        if key != lines.as_ptr() as usize {
+            return false;
+        }
+        let next = reveal.continue_page(now, lines.iter().map(|l| l.len()).sum());
+        PAGE.1 = reveal;
+        next
+    }
+}
 /// One page of lines a caller has put together itself (Sly's, out of his
 /// room module's text tables), with the arrow under it when `more` follow.
 /// The typewriter restarts when the first line's text moves, which it does on
@@ -1410,9 +1424,9 @@ fn ornate_keyed(lines: &[&str], more: bool, page: usize) {
             STATE.visible(now)
         } else {
             if PAGE.0 != page {
-                PAGE = (page, now);
+                PAGE = (page, read_state::Reveal::new(now));
             }
-            (now.wrapping_sub(PAGE.1) * 13 / 12).min(999) as u16
+            PAGE.1.units(now) / 12
         }
     };
     let total: usize = lines.iter().map(|l| l.len()).sum();
