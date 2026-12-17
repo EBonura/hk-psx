@@ -1181,6 +1181,7 @@ fn boot_prefix<'a>(
 #[no_mangle]
 #[link_section = ".psx_hot.00_main"]
 #[rustc_align(64)]
+#[cfg_attr(not(test), optimize(size))]
 fn main() {
     #[cfg(feature = "dev-ram-8m")]
     require_dev_ram();

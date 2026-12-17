@@ -1774,6 +1774,7 @@ static GRUB_SOUNDS: [&[scene_sfx::Sfx]; 5] = [
 ];
 
 #[inline(never)]
+#[cfg_attr(not(test), optimize(size))]
 pub fn simulate(
     game: &mut Game,
     r: &world::Region,
