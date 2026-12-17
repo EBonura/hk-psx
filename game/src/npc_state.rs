@@ -285,6 +285,17 @@ impl Convo {
     pub fn talk_age(&self) -> Option<u32> {
         self.talk_ticks.checked_sub(1)
     }
+    /// Convo End and HERO DAMAGED both pass through Regain Control.
+    /// Only a speaker already in Convo Start handles the damage event.
+    pub fn regain_control(&mut self, lines: &[NpcLines]) {
+        if let Some(id) = self.active {
+            // Pause (0.5 s). Count before input, blocking the next 30 updates.
+            self.listen_pause[lines[id].slot as usize] = 31;
+            // HeroController.PreventCastByDialogueEnd starts a separate
+            // 0.3 second CanCast lock on Regain Control, including now.
+            self.cast_pause = 18;
+        }
+    }
     pub fn cancel(&mut self) {
         self.talk_ticks = 0;
         self.approach = None;
@@ -370,12 +381,7 @@ impl Convo {
                 self.cancel();
                 event.closed = true;
             } else if pressed & CIRCLE != 0 || (pressed & CROSS != 0 && self.page + 1 >= pages) {
-                // Regain Control -> Pause (0.5 s). Count before input above,
-                // blocking the next 30 updates while the Knight can move.
-                self.listen_pause[lines[id].slot as usize] = 31;
-                // HeroController.PreventCastByDialogueEnd starts a separate
-                // 0.3 second CanCast lock on Regain Control, including now.
-                self.cast_pause = 18;
+                self.regain_control(lines);
                 self.cancel();
                 event.closed = true;
                 event.shop = conversation.shop;
@@ -600,6 +606,25 @@ mod tests {
                 assert_eq!(convo.entry, 1);
             }
         }
+    }
+
+    #[test]
+    fn damage_during_a_page_regains_control_without_advancing_the_story() {
+        let (mut convo, mut cursors, mut pd) = (Convo::new(), Cursors::new(), Plain::default());
+        convo.regain_control(&LINES);
+        assert!(!convo.prevents_cast());
+        assert!(open(&mut convo, &mut cursors, 1, 1001).opened);
+        convo.regain_control(&LINES);
+        convo.cancel();
+        assert!(!convo.open());
+        assert!(convo.prevents_cast());
+        assert_eq!(cursors.bits(), 0);
+        for _ in 0..30 {
+            convo.step(&LINES, &mut cursors, &mut pd, 1, Some(1001), true, 0);
+            assert!(convo.prompt.is_none());
+        }
+        assert!(convo.step(&LINES, &mut cursors, &mut pd, 1, Some(1001), true, UP).opened);
+        assert_eq!((convo.entry, convo.page), (0, 0));
     }
 
     #[test]

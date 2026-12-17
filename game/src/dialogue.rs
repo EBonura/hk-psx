@@ -381,6 +381,14 @@ pub fn consumes_actions() -> bool {
         || crate::game_map::open()
         || crate::shaman::consumes_actions()
 }
+pub fn hero_damaged() {
+    unsafe {
+        if CONVO.active.is_some() {
+            CONVO.regain_control(npc_lines());
+        }
+    }
+    cancel();
+}
 pub fn cancel() {
     unsafe {
         if STATE.open() {
@@ -392,6 +400,7 @@ pub fn cancel() {
         WALK = None;
         HK_NPC_SOURCE = 0;
         HK_NPC_PAGE = 0;
+        HK_NPC_CONVERSATION = 0;
     }
     crate::mapper::cancel();
     crate::sly::cancel();

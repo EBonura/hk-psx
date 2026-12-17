@@ -932,7 +932,7 @@ fn respond_to_hurt(
     // ResetMotion and the Superdash FSM's HERO DAMAGED: the dash and the
     // Crystal Heart end here, so the recoil owns the Knight's motion.
     player.take_hit();
-    dialogue::cancel();
+    dialogue::hero_damaged();
     audio::hurt();
     // `Knight Damage`'s `Gen` state, on the DAMAGE event TakeDamage sends:
     // AverageShake to the camera on every hit, the dark slashes it flings and
