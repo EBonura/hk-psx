@@ -23,7 +23,7 @@ impl Quick {
     };
 
     pub fn cancel(&mut self) {
-        self.release |= self.open;
+        self.release |= self.open || self.ticks != 0;
         self.close();
     }
 
@@ -40,17 +40,22 @@ impl Quick {
             self.close();
         } else if self.open {
             if !grounded {
-                self.close();
+                self.cancel();
             }
-        } else if !self.release && can_open() {
+        } else if !self.release {
+            // Inactive listens for wasPressed. A rejected press cannot
+            // turn into another one merely because control returns.
+            if (self.ticks == 0 || self.ticks == HOLD - 1) && !can_open() {
+                self.release = true;
+                self.close();
+                return false;
+            }
             self.ticks += 1;
             if self.ticks == HOLD {
                 self.open = true;
                 self.ticks = OPEN;
                 return true;
             }
-        } else {
-            self.ticks = 0;
         }
         false
     }
@@ -91,7 +96,38 @@ mod tests {
     }
 
     #[test]
-    fn hold_requires_consecutive_eligible_ticks() {
+    fn rejected_or_cancelled_press_cannot_open_later() {
+        for rejected in [0, 5, 6, 7] {
+            let mut q = Quick::NEW;
+            for t in 0..24 {
+                if rejected == 6 && t == 3 {
+                    q.cancel();
+                }
+                let airborne = rejected == 7 && t == 7;
+                assert_eq!(
+                    q.tick(true, !airborne, || t != rejected),
+                    rejected == 7 && t == 5,
+                    "case {rejected}, tick {t}"
+                );
+            }
+            assert!(!q.open);
+            q.tick(false, true, || unreachable!());
+            for t in 1..=6 {
+                assert_eq!(q.tick(true, true, || true), t == 6);
+            }
+        }
+    }
+
+    #[test]
+    fn eligibility_is_sampled_on_press_and_after_the_wait() {
+        let mut q = Quick::NEW;
+        for t in 1..=6 {
+            assert_eq!(q.tick(true, true, || t == 1 || t == 6), t == 6);
+        }
+    }
+
+    #[test]
+    fn hold_rechecks_eligibility_at_the_deadline() {
         let mut q = Quick::NEW;
         for _ in 0..5 {
             assert!(!q.tick(true, true, || true));
