@@ -347,8 +347,21 @@ fn her_death_freezes_flings_ghosts_and_leaves_through_the_grass() {
         assert!(guard < 400);
     }
     let start = r.effects.iter().position(|e| matches!(e, Effect::Died)).unwrap();
+    // Corpse Hornet 1 (sharedassets105:62) runs Set PD and Blow immediately.
+    // End sends a separate shake and HORNET LEAVE, which starts the Cloak fall.
+    assert!(r.effects[start..].iter().any(|e| matches!(e, Effect::Persist { field: field::HORNET1_DEFEATED, value: 1 })));
+    assert!(!r.effects[start..].iter().any(|e| matches!(e, Effect::GatesOpen | Effect::CloakLeaves)));
+    let before_departure = r.f.boss.pd;
+    assert_eq!(before_departure[field::HAS_DASH as usize], 0);
     r.run(60 * 40);
     let after = &r.effects[start..];
+    let shakes: Vec<_> = after.iter().filter_map(|e| match e {
+        Effect::Shake { average } => Some(*average),
+        _ => None,
+    }).collect();
+    assert_eq!(shakes, [true, false], "Blow then End");
+    assert_eq!(after.iter().filter(|e| matches!(e, Effect::GatesOpen)).count(), 1);
+    assert_eq!(after.iter().filter(|e| matches!(e, Effect::CloakLeaves)).count(), 1);
     assert_eq!(after.iter().filter(|e| matches!(e, Effect::FreezeMoment { kind: 0 })).count(), 2);
     let flings: Vec<_> = after
         .iter()
@@ -365,6 +378,14 @@ fn her_death_freezes_flings_ghosts_and_leaves_through_the_grass() {
     for object in [5, 8] {
         assert!(after.iter().any(|e| matches!(*e, Effect::Particles { object: o, .. } if o == object)), "no emitter {object}");
     }
+    // Returning with the kill saved before HORNET LEAVE cannot replay the
+    // greeting, the fight or the corpse sequence. The shiny checks PD itself.
+    let defeated = before_departure[field::HORNET1_DEFEATED as usize] != 0;
+    r.f.begin(7, defeated, before_departure);
+    r.effects.clear();
+    r.run(600);
+    assert_eq!(r.f.phase, Phase::Gone);
+    assert!(r.effects.is_empty());
 }
 
 /// `TakeDamage` sends `STUN DAMAGE` to `Stun Control` after a hit she survives, so enough hits stagger her: `Stun Start`

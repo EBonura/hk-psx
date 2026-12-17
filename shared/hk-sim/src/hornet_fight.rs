@@ -262,7 +262,13 @@ impl Fight {
         self.report_contacts(contacts);
         self.boss.step(steps);
         self.constrain();
-        self.drain(sink, input);
+        // A killing strike already replaced the tree. Blow's event and
+        // string ids belong to the corpse even on this first tick.
+        if self.phase == Phase::Dying {
+            self.drain_corpse(sink);
+        } else {
+            self.drain(sink);
+        }
         self.check_pd(sink);
         self.hurt_hero(hero_body, sink);
     }
@@ -520,6 +526,12 @@ impl Fight {
         }
         self.boss.env.contacts = 0;
         self.boss.step(steps);
+        self.drain_corpse(sink);
+        self.check_pd(sink);
+    }
+
+    #[cfg_attr(target_arch = "mips", optimize(size))]
+    fn drain_corpse(&mut self, sink: &mut impl FnMut(Effect)) {
         // The corpse's own events and requests: it sends `HORNET LEAVE` to the Cloak Corpse, plays sounds, flings pieces.
         let n = self.boss.world.req_n as usize;
         for i in 0..n {
@@ -527,12 +539,10 @@ impl Fight {
             let (kind, object) = (r[0] as u8, (r[0] >> 8) as u8);
             if kind == k::MESSAGE && r[1] == corpse::EV_HORNET_LEAVE as i32 {
                 sink(Effect::CloakLeaves);
-                // The corpse's tree never sends a `BG OPEN` (nothing in either tree does: the gates' own FSMs are not ours), and
-                // `HORNET KILLED` stays inside the tree, so the arena opens when she leaves, which is when she stops existing.
+                // Keep the port's single release on departure. HORNET KILLED
+                // is the needle's cleanup event, not a gate or pickup signal.
                 sink(Effect::GatesOpen);
                 self.phase = Phase::Gone;
-            } else if kind == k::MESSAGE && r[1] == corpse::EV_HORNET_KILLED as i32 {
-                sink(Effect::GatesOpen);
             } else if kind == k::MESSAGE && (r[1] == corpse::EV_ENEMY_KILL_SHAKE as i32 || r[1] == corpse::EV_AVERAGE_SHAKE as i32) {
                 sink(Effect::Shake { average: r[1] == corpse::EV_AVERAGE_SHAKE as i32 });
             } else if kind == k::SPAWN {
@@ -545,13 +555,12 @@ impl Fight {
             }
         }
         self.boss.world.req_n = 0;
-        self.check_pd(sink);
     }
 
     // ---- requests and PlayerData ------------------------------------------------------------------------------------
 
     #[cfg_attr(target_arch = "mips", optimize(size))]
-    fn drain(&mut self, sink: &mut impl FnMut(Effect), _input: &Input<'_>) {
+    fn drain(&mut self, sink: &mut impl FnMut(Effect)) {
         let n = self.boss.world.req_n as usize;
         for i in 0..n {
             let r = self.boss.world.req[i];
@@ -578,9 +587,7 @@ impl Fight {
                 crate::fsm3b::object::sync_tree(&mut tree);
                 sink(Effect::Destroy { object });
             } else {
-                // The tick she dies the corpse's first requests (`Set PD`, `Blow`) come through here, under its own ids.
-                let freeze = if self.phase == Phase::Dying { corpse::S_FREEZE_MOMENT } else { fight::S_FREEZE_MOMENT };
-                map_request(r, sink, object, freeze);
+                map_request(r, sink, object, fight::S_FREEZE_MOMENT);
             }
         }
         self.boss.world.req_n = 0;

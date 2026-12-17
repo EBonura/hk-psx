@@ -44,6 +44,35 @@ fn cloak_inspect_requires_a_fresh_up_or_down_press_even_after_an_interruption() 
 }
 
 #[test]
+fn reentering_after_hornet_skips_the_fall_and_offers_the_unclaimed_cloak_once() {
+    let Some(spec) = pickups::PICKUPS.iter().find(|p| p.after_hornet) else { return };
+    let mut w = pickups::World::new();
+    let scene = spec.scene as usize;
+    w.enter_scene(scene, &|_| false);
+    // The initial visit is still waiting for HORNET LEAVE.
+    w.collect(spec.reach, true, true, true, |_| unreachable!());
+    assert!(!w.kneeling());
+    w.leave();
+    w.enter_scene(scene, &|_| false);
+    w.hornet_defeated = true;
+    w.collect(spec.reach, true, true, true, |_| unreachable!());
+    assert!(w.inspecting_cloak());
+    let mut taken = None;
+    for _ in 0..140 {
+        if let Some(item) = w.kneel_tick(false) {
+            assert!(taken.replace(item.local as usize).is_none());
+        }
+    }
+    assert!(!w.kneeling());
+    assert_eq!(taken, Some(spec.local as usize));
+    w.leave();
+    w.enter_scene(scene, &|local| Some(local) == taken);
+    w.hornet_defeated = true;
+    w.collect(spec.reach, true, true, true, |_| unreachable!());
+    assert!(!w.kneeling());
+}
+
+#[test]
 fn down_does_not_take_the_city_crest() {
     let Some(spec) = pickups::PICKUPS.iter().find(|p| p.after_false_knight) else { return };
     let mut w = pickups::World::new();
