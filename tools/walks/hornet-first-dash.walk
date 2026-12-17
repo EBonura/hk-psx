@@ -1,0 +1,11 @@
+# GET ITEM MSG END starts Collect Normal 3 (5 frames at 12 fps). The
+# Knight must still be getting up after 15 ticks, even with a dash press.
+hold right+r2 for 6
+wait 9
+check getting-up x between 22.8 23.6 ; HK_FX_DASH_RAISED == 0 ; HK_CARD_HELD == 0
+wait 45
+# Right and dash on the same tick must travel right. HK_ABILITY_DRAWN
+# already counts effects from the fight and cannot prove this by itself.
+hold right+r2 for 20
+wait 40
+check dash x between 27.5 30 ; HK_FX_DASH_RAISED >= 1 ; HK_ABILITY_DRAWN >= 5 ; HK_POSE_ART_LATE == 0 ; HK_BOSS_DROPS == 0 ; HK_BOSS_CLIP_MISSES == 0 ; HK_ROOM_LOAD_ERROR == 0 ; HK_CD_STREAM_ERROR == 0
