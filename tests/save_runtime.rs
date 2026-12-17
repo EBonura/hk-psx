@@ -1258,3 +1258,26 @@ fn an_r12_record_loads_with_every_value_and_saves_to_the_same_bytes() {
         }
     }
 }
+
+#[test]
+fn pause_and_inventory_cannot_cover_a_card_prompt_or_write_warning() {
+    for prompt in [
+        Ui::Ask(0), Ui::Ask(1), Ui::Format(0), Ui::Format(1),
+        Ui::Saving { frames: 0, format: false },
+        Ui::Saving { frames: save_ui::NOTICE_FRAMES, format: true },
+        Ui::Failed(Fault::NoCard), Ui::Failed(Fault::Write),
+    ] {
+        let mut start = false;
+        let mut select = false;
+        for held in [&mut start, &mut select] {
+            assert!(!prompt.menu_edge(true, held), "{prompt:?} must keep the screen");
+            assert!(*held, "consume the edge even when the prompt owns it");
+            assert!(!Ui::Idle.menu_edge(true, held), "a button held across dismissal cannot reopen");
+            assert!(!Ui::Idle.menu_edge(false, held));
+            assert!(Ui::Idle.menu_edge(true, held), "fresh press after dismissal");
+            assert!(!Ui::Idle.menu_edge(true, held));
+            assert!(!Ui::Saved(2).menu_edge(false, held));
+            assert!(Ui::Saved(1).menu_edge(true, held), "success is non-modal");
+        }
+    }
+}

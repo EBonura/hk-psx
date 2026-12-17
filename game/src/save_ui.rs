@@ -9,7 +9,7 @@
 //! stays up, with the card's fault, until the player closes it.
 //!
 //! Pure state, no drawing and no card: `dialogue.rs` draws it and `main.rs`
-//! owns the write, so the transitions are covered by tests/save_ui_runtime.rs.
+//! owns the write, so the transitions are covered by tests/save_runtime.rs.
 use crate::save::Fault;
 
 /// Presented frames the "Saving" notice must have been up before the write
@@ -51,6 +51,13 @@ impl Ui {
     /// The Knight is held and the pad belongs to the notice.
     pub fn modal(self) -> bool {
         !matches!(self, Ui::Idle | Ui::Saved(_))
+    }
+    /// Rising edge for Start or Select, remembering held buttons even under
+    /// a notice so an old press cannot open the menu when the notice closes.
+    pub fn menu_edge(self, held: bool, previous: &mut bool) -> bool {
+        let edge = held && !*previous;
+        *previous = held;
+        edge && !self.modal()
     }
     /// A question or failure that reads the pad (a write in progress does not).
     pub fn reads_pad(self) -> bool {

@@ -14,6 +14,10 @@ and what to look at when a real console disagrees with the emulator.
 | Card not formatted | `Memory card is not formatted.` / `Format it and save?` Yes / No. The card is never formatted without an answer; a blank card used to be formatted silently by the first save |
 | Anything else | `Save failed`, the reason, what to do, a `Code` number and the box's stop mark (X or O closes it). It stays until closed |
 
+Start and Select leave the save question, format question, write warning and failure notice
+visible. Release and press again after dismissing the notice to open Pause or Inventory.
+The success message allows both immediately.
+
 Reasons: no memory card in slot 1; card not responding (it answered and broke protocol); could not write
 to the card; card full (free a block); card data damaged; unformatted (the question above).
 

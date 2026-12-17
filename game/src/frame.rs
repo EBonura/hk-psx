@@ -1141,9 +1141,9 @@ pub fn interact(
     ambience::tick();
     let start = pad.is_held(button::START);
     let mut ui_consumed = game.paused;
-    // While the quit's record is written nothing opens or closes a screen.
-    if start
-        && !game.start_held
+    // Start and Select must not cover a card question, warning or failure.
+    // The write countdown assumes each presented frame shows the warning.
+    if game.save_ui.menu_edge(start, &mut game.start_held)
         && !dialogue::open()
         && !game.shop_screen.open
         && !game.quitting
@@ -1156,7 +1156,6 @@ pub fn interact(
             game.pause_menu.enter(pad.bits());
         }
     }
-    game.start_held = start;
     // The inventory button (Select) opens the inventory on its remembered pane (pause.rs
     // `enter_inventory`), and closes whatever pause screen is up.
     let inventory = pad.is_held(input::bind::INVENTORY);
@@ -1168,8 +1167,7 @@ pub fn interact(
         && game.player.dash_left == 0
         && !game.door.pending()
         && (!game.bench.locks_control() || game.bench.seated());
-    if inventory
-        && !game.inventory_held
+    if game.save_ui.menu_edge(inventory, &mut game.inventory_held)
         && (game.paused || can_open)
         && !dialogue::open()
         && !game.shop_screen.open
@@ -1184,7 +1182,6 @@ pub fn interact(
             game.player.was_jump = pad.is_held(button::CROSS);
         }
     }
-    game.inventory_held = inventory;
     if game.paused && !game.quitting {
         pause_tick(game, r, pad);
     }
