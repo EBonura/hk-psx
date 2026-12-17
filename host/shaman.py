@@ -452,7 +452,7 @@ def cook():
                                      'Collect Magical sprites (Airborne, Fall and Land stand in), orbs, wave and camera zoom',
                                      'spell pickup, boom and message audio (the Land cue uses the resident mono hard landing)',
                                      'the Bone Gate opening sound',
-                                     'Shaman Turn and hero TurnToIdle clips (facing changes immediately)']})
+                                     'Shaman Turn clip (speaker facing changes immediately)']})
     print(f'Shaman: wakes at {wake} with {soul} SOUL, {sum(len(v) for v in pages.values())} pages', flush=True)
 
 

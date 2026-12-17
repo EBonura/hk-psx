@@ -226,6 +226,14 @@ impl Shaman {
     pub fn hero_look_end(&self) -> bool {
         self.hero_on_right && self.phase == Some(Phase::Summon(0))
     }
+    /// TurnToIdle starts with the two Turn cels at 12 fps, not the
+    /// approach clip's 20. On the right the hero uses LookUpEnd instead.
+    pub fn turn_age(&self) -> Option<u32> {
+        match self.phase {
+            Some(Phase::Summon(t)) if !self.hero_on_right && t < 10 => Some(if t < 5 { 0 } else { 3 }),
+            _ => None,
+        }
+    }
     /// 2080 is placed at scale X -1 with Turns To Speak off. 1835 and
     /// 2861 turn back at Summon and Convo End respectively.
     pub fn mirrored(&self, who: Who) -> bool {
@@ -650,6 +658,11 @@ mod live {
         let s = me();
         (s.hero_look(), s.hero_look_end())
     }
+    pub fn turn_pose() -> Option<(usize, u32)> {
+        use crate::ability_art::{ready, TURN};
+        let age = me().turn_age()?;
+        ready(TURN).then_some((TURN, age))
+    }
     pub fn consumes_actions() -> bool {
         me().consumes_actions()
     }
@@ -957,6 +970,24 @@ mod tests {
             set_respawns: e.set_respawns || f.set_respawns,
             risen: e.risen || f.risen,
             open_gate: e.open_gate || f.open_gate,
+        }
+    }
+    #[test]
+    fn approach_from_left_turns_before_the_hero_idles() {
+        let (mut s, mut pd) = (Shaman::new(), Pd(0, 0));
+        let mut left = at(MEETING_TRIGGER);
+        left[0] -= 2 << 16;
+        left[2] -= 2 << 16;
+        assert!(run(&mut s, &mut pd, left, UP).opened);
+        assert_eq!(s.turn_age(), None);
+        for _ in Talk::Meet.pages() {
+            s.step(&mut pd, SHAMAN_SCENE, left, true, 0, |_| true);
+            s.step(&mut pd, SHAMAN_SCENE, left, true, CROSS, |_| true);
+        }
+        assert_eq!(s.phase, Some(Phase::Summon(0)));
+        for t in 0..=10 {
+            assert_eq!(s.turn_age(), (t < 10).then_some(if t < 5 { 0 } else { 3 }));
+            s.step(&mut pd, SHAMAN_SCENE, left, true, 0, |_| true);
         }
     }
     #[test]

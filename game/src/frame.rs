@@ -370,6 +370,7 @@ pub fn render(
         (
             ability_pose(&game.player, &game.dream, &game.cast)
                 .or_else(|| dialogue::approach_pose(game.pickups.approach))
+                .or_else(shaman::turn_pose)
                 .or_else(|| game.look.pose()),
             None,
         )

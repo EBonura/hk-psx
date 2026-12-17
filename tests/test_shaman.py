@@ -69,10 +69,22 @@ class ShamanTests(unittest.TestCase):
                 self.assertEqual(clips, ['LookUp'] if name == shaman.MEETING or line == 'Opened' else [])
             if name == shaman.MEETING:
                 hero = states['Turn Hero?']
+                turn, = shaman._action(hero, 'Tk2dPlayAnimation')
+                self.assertEqual(turn['clipName']['value'], 'TurnToIdle')
+                self.assertEqual(shaman._action(hero, 'Tk2dPlayFrame')[0]['frame']['value'], 0)
                 self.assertEqual(shaman._action(hero, 'FloatCompare')[0]['greaterThan'], 'LOOK END')
                 self.assertEqual(shaman._action(hero, 'CallMethodProper')[0]['methodName']['value'], 'FaceLeft')
                 end, = shaman._action(states['Hero Lookend'], 'Tk2dPlayAnimation')
                 self.assertEqual(end['clipName']['value'], 'LookUpEnd')
+        from ability_art import knight_animation
+        _, library = knight_animation(source)
+        clips = {c['name']: c for c in library['clips']}
+
+        def ids(name):
+            return [(f['spriteCollection'], f['spriteId']) for f in clips[name]['frames']]
+
+        self.assertEqual(ids('TurnToIdle'), ids('Turn') + ids('Idle'))
+        self.assertEqual((len(ids('Turn')), clips['Turn']['fps'], clips['TurnToIdle']['fps']), (2, 20, 12))
 
     @unittest.skipUnless(Path(os.environ.get('HKD', ''), 'hollow_knight_Data').is_dir(), 'needs HKD')
     def test_shaman_check_proximity(self):
