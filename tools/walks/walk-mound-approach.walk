@@ -1,0 +1,149 @@
+name walk-mound-approach
+title Ancestral Mound from the pre-spell card through the east climb to the Elder Baldur corridor
+max_ticks 12000
+sync poll
+# Retail-model R15 regression with live enemies. The card predates the conversation.
+# Earn the spell normally. This route never asks the absent Bone Gate to open.
+card mound-spell.mcd
+include title-continue.walk
+at 28 8.39
+include mound-spell.walk
+check spell-earned HK_SPELL_EARNED == 1 ; HK_SHAMAN_STATE == 2 ; HK_SHAMAN_TALKS == 1 ; HK_SOUL >= 99 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HEALTH >= 5
+# Break through the east barricade and climb to the ceiling.
+check awake x ge 45 ; y ge 8
+hold right until x ge 78.7 timeout 480
+hold right+square for 4
+hold right for 23
+hold right+square for 4
+hold right for 23
+hold right+square for 4
+hold right until x ge 89 timeout 120
+check wall x ge 88 ; HK_DEATHS == 0
+hold right until x ge 119 timeout 420
+check first-rise x ge 118 ; y ge 5 ; HK_DEATHS == 0
+hold right+cross for 34
+hold right until x ge 125.8 timeout 70
+wait 20
+hold right+cross for 24
+hold right until x ge 129 timeout 60
+wait 26
+hold right+cross for 24
+hold right until x ge 134.5 timeout 60
+wait 26
+hold right until x ge 137.5 timeout 60
+hold cross for 12
+hold cross+up+square for 10
+wait 40
+check ceiling x ge 137 ; y ge 18 ; HK_DEATHS == 0
+hold cross for 10
+hold right+cross for 3
+wait 27
+hold up+cross+square for 24
+wait 40
+hold left for 9
+wait 4
+hold left+cross for 30
+hold left until x le 134.1 timeout 50
+wait 30
+hold left until x le 133.3 timeout 40
+hold left+cross for 12
+hold left until x le 129.5 timeout 40
+wait 30
+check shelf x ge 129 ; x le 130 ; y ge 27
+# Jump vertically before steering. Strike the approaching enemy, then pogo on the second jump.
+hold cross for 23
+hold left+cross for 16
+wait 12
+hold right+square for 2
+wait 7
+hold right+cross for 35
+hold down+square for 4
+hold right for 5
+wait 47
+hold left+cross for 31
+wait 29
+hold left+cross for 38
+wait 22
+check top x le 124 ; y ge 47 ; HK_DEATHS == 0
+# Reach the stacked floor planks. Get airborne before each downward attack.
+hold left+cross for 5
+hold left until x le 119.5 timeout 40
+wait 20
+hold left+cross for 34
+hold left until x le 108.2 timeout 120
+wait 20
+hold left+cross for 28
+hold left until x le 99.4 timeout 100
+wait 30
+check double x ge 98 ; x le 100 ; y ge 40
+hold down+cross for 2
+hold down+square for 5
+wait 31
+hold down+cross for 2
+hold down+square for 5
+wait 58
+check tunnel y ge 31 ; y le 32 ; HK_DEATHS == 0
+# Restore two masks and reserve one cast for the lower corridor.
+hold circle until HK_HEALTH ge 4 timeout 300
+wait 20
+hold right until x ge 103.6 timeout 80
+hold right+cross for 16
+hold right until x ge 108.9 timeout 60
+wait 20
+hold right until x ge 109.8 timeout 100
+hold right+cross for 16
+hold right until x ge 115.3 timeout 80
+wait 50
+hold left for 5
+press r1 for 4
+wait 33
+hold left until x le 97.25 timeout 220
+check lower y ge 24 ; y le 25 ; HK_DEATHS == 0
+# The first jump can leave us beside the step. Hop up before the long jump.
+hold left+cross for 12
+hold left until x le 93.22 timeout 50
+wait 30
+hold left+cross for 11
+wait 36
+hold left+cross for 34
+hold left until x le 87 timeout 70
+wait 25
+hold left until x le 86.55 timeout 30
+hold left+cross for 20
+hold left until x le 81.45 timeout 60
+wait 19
+check middle y ge 32 ; y le 33 ; HK_DEATHS == 0
+hold right+cross for 24
+hold right until x ge 83.5 timeout 35
+wait 35
+hold right+cross for 16
+hold right until x ge 87.3 timeout 60
+wait 35
+hold left+cross for 20
+hold left until x le 82.3 timeout 80
+wait 30
+check west y ge 43 ; HK_DEATHS == 0
+# Drop into the west nook. Break the last floor plank and approach from the right.
+hold left until x le 81.8 timeout 40
+hold left+cross for 20
+hold left until x le 74.9 timeout 80
+wait 25
+hold left+cross for 34
+hold left for 24
+hold down+square for 4
+wait 25
+hold left+cross for 16
+hold left until x le 60.9 timeout 80
+wait 40
+check nook y ge 34 ; y le 35 ; HK_DEATHS == 0
+hold right until x ge 63 timeout 100
+hold right+cross for 12
+hold right until x ge 68.8 timeout 70
+wait 50
+hold down+cross for 2
+hold down+square for 5
+wait 80
+check pit y ge 21 ; y le 22 ; HK_DEATHS == 0
+hold left until x le 62.9 timeout 120
+wait 8
+check elder x ge 61 ; x le 64 ; y ge 21 ; y le 22 ; HK_DEATHS == 0 ; HK_CHEATS == 0
