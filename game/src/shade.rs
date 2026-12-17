@@ -425,6 +425,25 @@ impl World {
         live.parried = true;
         true
     }
+    /// A parry on the Slash child and contact with the root collider
+    /// share one nail response even when both overlap on the same tick.
+    pub fn answer_nail(
+        &self,
+        hit: &hk_sim::HeroHit,
+        parried: bool,
+        params: hk_sim::NailResponseParams,
+        response: &mut hk_sim::NailResponse,
+        player: &mut Player,
+    ) {
+        // NailSlash.OnTriggerEnter2D (also called on Stay): the layer-11
+        // root has neither NonBouncer nor BigBouncer. Evasion suppresses
+        // HealthManager damage only. Retreat disables the whole collider.
+        if parried || self.live.as_ref().is_some_and(|live| {
+            live.control.vulnerable() && hit.hits(Self::body(live.position))
+        }) {
+            response.contact(params, hit.kind, hit.facing, player);
+        }
+    }
     /// One 60 Hz step against the scene terrain.
     #[inline(never)]
     #[cfg_attr(not(test), optimize(size))]
@@ -928,6 +947,44 @@ mod tests {
         w.enter_scene(arena, Spells::default(), |_| false);
         assert_eq!(w.position(), None);
     }
+    #[test]
+    fn nail_slash_bounces_on_the_body_even_when_damage_is_evaded() {
+        use hk_sim::hero_attack::{Class, Source};
+        let mut w = World::new();
+        w.record_death(62, [0; 2], 10, 70);
+        w.enter_scene(62, Spells::default(), |_| false);
+        let mut hit = hk_sim::HeroHit::polygon(
+            Source::Nail, Class::Slash, &[[-ONE, 0], [ONE, 0], [0, ONE]], [0; 2], 1,
+        );
+        hit.kind = 3;
+        hit.damage = 5;
+        let mut player = Player::spawn(0, ONE);
+        let mut response = hk_sim::NailResponse::new();
+        let p = hk_sim::NailResponseParams {
+            recoil_ticks: 6, recoil_speed: ONE, bounce_ticks: 8,
+            high_bounce_ticks: 10, bounce_speed: ONE, down_speed: -ONE,
+        };
+        assert!(!w.parry(&hit), "no Slash is active");
+        w.answer_nail(&hit, false, p, &mut response, &mut player);
+        assert_eq!(response.bounce_left, p.bounce_ticks);
+        assert!(w.strike_by(&hit, ONE));
+        assert!(!w.strike_by(&hit, ONE));
+        hit.kind = 0;
+        w.answer_nail(&hit, false, p, &mut response, &mut player);
+        assert_eq!(response.recoil_direction, -1);
+        assert_eq!(response.recoil_left, p.recoil_ticks);
+        response = hk_sim::NailResponse::new();
+        w.live.as_mut().unwrap().position[0] = 6 * ONE;
+        w.answer_nail(&hit, false, p, &mut response, &mut player);
+        assert_eq!(response.recoil_left, 0, "a miss does not cause recoil");
+        w.answer_nail(&hit, true, p, &mut response, &mut player);
+        assert_eq!(response.recoil_left, p.recoil_ticks, "a Slash parry still recoils outside the body");
+        w.enter_scene(7, Spells::default(), |_| false);
+        response = hk_sim::NailResponse::new();
+        w.answer_nail(&hit, false, p, &mut response, &mut player);
+        assert_eq!(response.recoil_left, 0);
+    }
+
     #[test]
     fn nonlethal_nails_sweep_in_attack_direction_without_changing_the_saved_spawn() {
         use hk_sim::hero_attack::{Class, Source};

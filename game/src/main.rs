@@ -870,12 +870,15 @@ fn parry_shade(
     response: &mut hk_sim::NailResponse,
     player: &mut Player,
 ) {
-    let Some(hit) = attacks.slash().filter(|hit| shade.parry(hit)) else {
+    let Some(hit) = attacks.slash() else {
         return;
     };
-    nail_parry(player);
+    let parried = shade.parry(hit);
+    if parried {
+        nail_parry(player);
+    }
     if vitals.can_control() {
-        response.contact(hero_params::nail_response(), hit.kind, hit.facing, player);
+        shade.answer_nail(hit, parried, hero_params::nail_response(), response, player);
     }
 }
 /// NailSlash.OnTriggerEnter2D's shroom branch. Only the down slash reaches it,

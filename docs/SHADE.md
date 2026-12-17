@@ -55,6 +55,19 @@ the origin and the Slash reaches only 0.017 there. The guest checks both
 volumes and reports one contact if either touches. The parent HealthManager
 has enemyType 3, so nail hits do not grant SOUL.
 
+A nonlethal blow also moves the Shade. Recoil on the root has speed 15,
+duration 0.15 s, and no freeze or upward suppression. The guest accumulates
+50 Hz steps, sweeps the leading face with three parallel terrain rays from
+0.1 units inside it, and ends the displacement at the first obstruction.
+The chase velocity, saved marker and saved health do not change with the
+sweep. This tests cooked terrain edges, so frame phase and level geometry
+can still differ from Unity. A lethal blow goes directly to Death Start.
+
+The Knight responds separately. The root is on layer 11 without a
+NonBouncer or BigBouncer. NailSlash checks that collider on trigger entry
+and stay even during damage evasion. The player can pogo off its body
+without parrying the Slash child. Only the child grants parry invulnerability.
+
 The lethal update runs the corpse's Death Start. It returns the pool to the
 wallet and clears the saved record even when the pool is empty. The SOUL
 limit follows that record on the next hero parameter refresh. Saving or
