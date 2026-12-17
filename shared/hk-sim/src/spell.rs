@@ -66,9 +66,9 @@ pub struct Cast {
     chosen: Option<Choice>,
     was_button: bool,
     was_quick: bool,
-    /// A new Circle press during Focus did not enter Button Down, even
-    /// if its release comes after Focus Cancel gives control back.
-    press_during_focus: bool,
+    /// A Circle press owned by Focus or a cutscene cannot become a tap
+    /// on release after control returns.
+    press_locked: bool,
     held: u16,
 }
 impl Default for Cast {
@@ -96,7 +96,7 @@ impl Cast {
             chosen: None,
             was_button: false,
             was_quick: false,
-            press_during_focus: false,
+            press_locked: false,
             held: 0,
         }
     }
@@ -122,18 +122,18 @@ impl Cast {
         soul: &mut u16,
         player: &Player,
         blocked: bool,
-        focus_locked: bool,
+        control_locked: bool,
     ) {
         let down = button && !self.was_button;
         if down {
-            self.press_during_focus = focus_locked;
+            self.press_locked = control_locked;
         }
         // Inactive listens to Circle before Quick Cast. Button Down and
         // Focus have no Quick Cast listener. Still sample R1 every tick
         // so a held, rejected press cannot fire when control returns.
         let selecting = down || (self.was_button && self.held <= p.tap_ticks);
-        let blocked = blocked || focus_locked;
-        self.tick(p, antic_ticks, cast_ticks, button, soul, player, blocked || self.press_during_focus);
+        let blocked = blocked || control_locked;
+        self.tick(p, antic_ticks, cast_ticks, button, soul, player, blocked || self.press_locked);
         self.quick(p, quick, soul, player, blocked || selecting);
     }
     /// One tick of the cast. `antic_ticks` and `cast_ticks` are the two clip

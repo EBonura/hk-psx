@@ -1790,6 +1790,13 @@ pub fn simulate(
     } else if !game.vitals.dead {
         let door_exit = game.door.tick(r.scene);
         let read_consumes = dialogue::consumes_actions() || game.shop_screen.consumes_actions();
+        // Hornet's RelinquishControl makes CanInput false in both CanCast
+        // and CanFocus. Keep sampling the buttons through the lock so an
+        // R1 held across RegainControl cannot look like a new press.
+        #[cfg(feature = "hornet")]
+        let encounter_locked = enemies::hero_locked();
+        #[cfg(not(feature = "hornet"))]
+        let encounter_locked = false;
         // Source Spell Control: the cast button waits Button Down Time
         // for a release. Let go inside that and it casts; keep holding
         // and the Focus starts instead. One button, two moves.
@@ -1837,7 +1844,7 @@ pub fn simulate(
             &mut game.vitals.soul,
             &game.player,
             cast_blocked,
-            game.focus.locks_control(),
+            game.focus.locks_control() || encounter_locked,
         );
         if let Some(choice) = game.cast.take_chosen() {
             // RelinquishControl: no bounce carries into the spell.
@@ -1873,6 +1880,7 @@ pub fn simulate(
                 // CanFocus wants cState.onGround, which a hard landing leaves false.
                 grounded: game.player.grounded && !game.player.hard_landing(),
                 can_start: game.vitals.can_control()
+                    && !encounter_locked
                     && !game.player.casting()
                     && !game.door.pending()
                     && !thorns_holding()

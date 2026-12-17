@@ -335,14 +335,39 @@ mod tests {
     }
 
     fn buttons(f: &mut Focus, cast: &mut crate::Cast, v: &mut Vitals, held: bool, quick: bool) -> FocusEvents {
+        encounter_buttons(f, cast, v, held, quick, false)
+    }
+
+    fn encounter_buttons(
+        f: &mut Focus, cast: &mut crate::Cast, v: &mut Vitals, held: bool, quick: bool, locked: bool,
+    ) -> FocusEvents {
         let mut player = crate::Player::spawn(0, 0);
         player.grounded = true;
-        cast.tick_buttons(SPELL, 8, 8, held, quick, &mut v.soul, &player, false, f.locks_control());
+        cast.tick_buttons(SPELL, 8, 8, held, quick, &mut v.soul, &player, false, f.locks_control() || locked);
         let input = FocusInput {
             held: held && cast.held_past_tap(SPELL) && !cast.locks_control(),
+            can_start: !locked,
             ..HELD
         };
         f.step_after_tap(P, V, input, v)
+    }
+
+    #[test]
+    fn hornet_greeting_preserves_the_last_spell_until_a_new_press() {
+        // R1, Circle tap, and Circle hold. Include inputs spanning RegainControl.
+        for (quick, press) in [(true, 0..2), (true, 0..110), (false, 0..2), (false, 0..110), (false, 98..103)] {
+            let (mut f, mut v) = setup(2, 33);
+            let mut cast = crate::Cast::new();
+            cast.has_fireball = true;
+            for tick in 0..120 {
+                let down = press.contains(&tick);
+                let e = encounter_buttons(&mut f, &mut cast, &mut v, down && !quick, down && quick, tick < 100);
+                assert!(!e.started);
+                assert_eq!((cast.phase, v.soul, v.health), (crate::CastPhase::Off, 33, 2));
+            }
+            buttons(&mut f, &mut cast, &mut v, false, true);
+            assert_eq!((cast.phase, v.soul), (crate::CastPhase::Antic, 0));
+        }
     }
 
     #[test]
