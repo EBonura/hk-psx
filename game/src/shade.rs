@@ -143,8 +143,97 @@ struct Live {
     facing: i32,
     /// HealthManager invincibility between nail hits, as the actors use.
     hit_cooldown: u16,
+    recoil: Recoil,
     /// `nail_clash_tink` answered this Slash already (one trigger entry a swing).
     parried: bool,
+}
+
+/// Hollow Shade 4541's Recoil is a separate terrain sweep, not a change to
+/// ChaseObject velocity. FixedUpdate subtracts .02 after each translation
+/// until the .15 s duration expires (eight steps). Never save this motion.
+#[derive(Default)]
+struct Recoil {
+    distance: i32,
+    direction: u8,
+    remaining: u8,
+    clock: u8,
+}
+
+impl Recoil {
+    fn start(&mut self, hit: &hk_sim::HeroHit, body: [i32; 4], nail_magnitude: i32) {
+        use hk_sim::hero_attack::Source;
+        if self.remaining != 0 {
+            return;
+        }
+        self.direction = if hit.source == Source::Thorns {
+            let at = hit.centre();
+            hk_sim::thorns::cardinal(
+                body[0] / 2 + body[2] / 2 - at[0],
+                body[1] / 2 + body[3] / 2 - at[1],
+            )
+        } else {
+            hit.cardinal()
+        };
+        let magnitude = match hit.source {
+            Source::Nail => nail_magnitude,
+            Source::Hatchling => 0,
+            _ => 3 * ONE / 2,
+        };
+        self.distance = (15 * magnitude + 25) / 50;
+        self.remaining = 8;
+    }
+
+    fn tick(&mut self, position: &mut [i32; 2], count: usize, edge: &impl Fn(usize) -> [i32; 4]) {
+        self.clock += 5;
+        if self.clock < 6 {
+            return;
+        }
+        self.clock -= 6;
+        if self.remaining == 0 {
+            return;
+        }
+        self.remaining -= 1;
+        if self.distance == 0 {
+            return;
+        }
+        // Sweep.Check casts three rays from the leading face, starting
+        // .1 inside. Express terrain in signed distance along the sweep
+        // and world coordinates across it. Parallel edges cannot cross.
+        const SKIN: i32 = (ONE + 5) / 10;
+        let axis = (self.direction & 1) as usize;
+        let across = axis ^ 1;
+        let positive = self.direction < 2;
+        let sign = if positive { 1 } else { -1 };
+        let body = World::body(*position);
+        let front = body[axis + if positive { 2 } else { 0 }];
+        let (a, b) = (body[across], body[across + 2]);
+        let mut distance = self.distance;
+        for i in 0..count {
+            let e = edge(i);
+            let (u, v) = (e[across], e[across + 2]);
+            if u == v || u.max(v) < a || u.min(v) > b {
+                continue;
+            }
+            let x = sign * (e[axis] - front);
+            let y = sign * (e[axis + 2] - front);
+            if x.max(y) < -SKIN || x.min(y) >= distance {
+                continue;
+            }
+            for ray in [a, a + (b - a) / 2, b] {
+                if ray < u.min(v) || ray > u.max(v) {
+                    continue;
+                }
+                let d = x + Wide::mul(y - x, ray - u).div_i32_wrap(v - u, psx_math::Rounding::Floor);
+                if d >= -SKIN {
+                    distance = distance.min(d.max(0));
+                }
+            }
+        }
+        position[axis] += sign * distance;
+        if distance < self.distance {
+            self.distance = 0; // isRecoilSweeping clears on the first obstruction.
+        }
+    }
 }
 /// A Shade Cast Ring where Left 2 or Right 2 made it, facing as the Shade did.
 #[derive(Clone, Copy)]
@@ -280,6 +369,7 @@ impl World {
                 age: 0,
                 facing: -1,
                 hit_cooldown: 0,
+                recoil: Recoil::default(),
                 parried: false,
             })
         } else {
@@ -420,6 +510,7 @@ impl World {
             body.step(params, v[0].signum(), false, count, &edge);
             live.position = [body.x, body.y];
         }
+        live.recoil.tick(&mut live.position, count, &edge);
         if live.hit_cooldown > 0 {
             live.hit_cooldown -= 1;
         }
@@ -452,26 +543,36 @@ impl World {
     /// A nail strike. Returns whether it connected.
     #[cfg(test)]
     pub fn strike(&mut self, polygon: &[[i32; 2]], damage: u16) -> bool {
-        self.strike_by(&|body| hk_sim::polygon_hits_box(polygon, body), damage)
+        use hk_sim::hero_attack::{Source, Class};
+        if polygon.len() < 3 {
+            return false;
+        }
+        // Fixture polygons are already in world space.
+        let mut hit = hk_sim::HeroHit::polygon(Source::Nail, Class::Slash, polygon, [0; 2], -1);
+        hit.facing = 1;
+        hit.damage = damage;
+        self.strike_by(&hit, ONE)
     }
     /// `strike` by any hero attack's own overlap test (`HeroHit::hits`: a spell is a box).
-    pub fn strike_by(&mut self, reaches: &dyn Fn([i32; 4]) -> bool, damage: u16) -> bool {
+    pub fn strike_by(&mut self, hit: &hk_sim::HeroHit, nail_magnitude: i32) -> bool {
         let Some(live) = self.live.as_mut() else {
             return false;
         };
         if !live.control.vulnerable() || live.hit_cooldown != 0 {
             return false;
         }
-        if !reaches(Self::body(live.position)) {
+        let body = Self::body(live.position);
+        if hit.damage == 0 || !hit.hits(body) {
             return false;
         }
         live.hit_cooldown = HIT_COOLDOWN;
-        live.hp = live.hp.saturating_sub(damage);
+        live.hp = live.hp.saturating_sub(hit.damage);
         let position = live.position;
         let actions = if live.hp == 0 {
             // The caller consumes the Death Start event in this same update.
             live.control.die()
         } else {
+            live.recoil.start(hit, body, nail_magnitude);
             live.control.took_damage(Senses {
                 position,
                 hero: position,
@@ -828,6 +929,78 @@ mod tests {
         assert_eq!(w.position(), None);
     }
     #[test]
+    fn nonlethal_nails_sweep_in_attack_direction_without_changing_the_saved_spawn() {
+        use hk_sim::hero_attack::{Class, Source};
+        let unit = 19661; // Q16 nearest 15 * .02
+        for (kind, facing, dx, dy) in [(0, 1, unit, 0), (1, -1, -unit, 0), (2, -1, 0, unit), (3, 1, 0, -unit)] {
+            let mut w = World::new();
+            w.record_death(62, [0; 2], 10, 70);
+            w.enter_scene(62, Spells::default(), |_| false);
+            let mut hit = hk_sim::HeroHit::polygon(
+                Source::Nail, Class::Slash, &[[-ONE, 0], [ONE, 0], [0, ONE]], [0; 2], facing,
+            );
+            hit.kind = kind;
+            assert!(!w.strike_by(&hit, ONE), "zero damage cannot consume the cooldown");
+            hit.damage = 5;
+            assert!(w.strike_by(&hit, ONE));
+            assert!(!w.strike_by(&hit, ONE), "cooldown prevents a second sweep");
+            for steps in [0, 1, 2] {
+                w.tick([-ONE, 0], [0; 4], 0, |_| unreachable!());
+                assert_eq!(w.position(), Some([steps * dx, steps * dy]));
+            }
+            assert_eq!(w.record().position, [0; 2]);
+            assert_eq!(w.record().hp, 10);
+            w.enter_scene(62, Spells::default(), |_| false);
+            assert_eq!(w.live.as_ref().unwrap().recoil.remaining, 0);
+        }
+    }
+
+    #[test]
+    fn recoil_moves_for_eight_fixed_steps_and_uses_the_attack_multiplier() {
+        use hk_sim::hero_attack::Source;
+        for (source, magnitude, step) in [
+            (Source::Nail, ONE, 19661), (Source::Nail, 2 * ONE, 39322),
+            (Source::Fireball, ONE, 29491), (Source::Hatchling, ONE, 0),
+        ] {
+            let mut sweep = Recoil::default();
+            let mut position = [0; 2];
+            let hit = hk_sim::HeroHit::spell_box(source, BODY_BOUNDS, 5, 1);
+            sweep.start(&hit, BODY_BOUNDS, magnitude);
+            for _ in 0..12 {
+                sweep.tick(&mut position, 0, &|_| unreachable!());
+            }
+            assert_eq!(sweep.remaining, 0);
+            assert_eq!(position, [8 * step, 0]);
+        }
+    }
+
+    #[test]
+    fn recoil_clips_to_the_first_ray_hit_and_stops_even_if_the_wall_disappears() {
+        let [l, b, r, t] = BODY_BOUNDS;
+        let centre = b + (t - b) / 2;
+        let gap = ONE / 8;
+        for (direction, edge, expect) in [
+            (0, [r + gap, b, r + gap, b + 1], [gap, 0]), // lower corner only
+            (0, [r + gap + 10, centre + 10, r + gap - 10, centre - 10], [gap, 0]),
+            (2, [l - gap, t, l - gap, t - 1], [-gap, 0]), // upper corner only
+            (1, [-1, t + gap, 1, t + gap], [0, gap]),
+            (3, [r, b - gap, l, b - gap], [0, -gap]),
+            (0, [r - 100, t, r - 100, b], [0, 0]), // in the .1 skin
+        ] {
+            let mut sweep = Recoil { distance: 19661, direction, remaining: 8, clock: 5 };
+            let mut position = [0; 2];
+            sweep.tick(&mut position, 3, &|i| match i {
+                0 => [r + 2 * gap, b, r + 2 * gap, t],
+                1 => [0; 4],
+                _ => edge,
+            });
+            assert_eq!(position, expect);
+            sweep.tick(&mut position, 0, &|_| unreachable!());
+            assert_eq!(position, expect);
+        }
+    }
+
+    #[test]
     fn vengeful_spirit_wounds_and_kills_the_shade_once_per_cooldown() {
         let mut w = World::new();
         w.record_death(7, [0, 0], 10, 5);
@@ -837,9 +1010,9 @@ mod tests {
         assert!(ball.points().is_empty());
         assert!(!w.strike(ball.points(), ball.damage), "the polygon test alone misses a box");
         let far = hk_sim::HeroHit::spell_box(hk_sim::hero_attack::Source::Fireball, [20 * ONE, 0, 22 * ONE, ONE], 15, 1);
-        assert!(!w.strike_by(&|b| far.hits(b), far.damage));
-        assert!(w.strike_by(&|b| ball.hits(b), ball.damage));
-        assert!(!w.strike_by(&|b| ball.hits(b), ball.damage), "the hit cooldown holds the same ball off");
+        assert!(!w.strike_by(&far, ONE));
+        assert!(w.strike_by(&ball, ONE));
+        assert!(!w.strike_by(&ball, ONE), "the hit cooldown holds the same ball off");
         assert_eq!(w.tick([0; 2], [0; 4], 0, |_| unreachable!()).returned_geo, 5);
     }
     #[test]

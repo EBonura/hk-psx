@@ -2799,7 +2799,7 @@ pub fn simulate(
                 &mut game.nail_response,
                 &mut game.player,
             );
-            if strike_shade(&mut game.shade, &attacks) {
+            if strike_shade(&mut game.shade, &attacks, hero_params::get(game.settings.cheats).nail_magnitude) {
                 audio::enemy_hit();
             }
             let shade_events = game.shade.tick(

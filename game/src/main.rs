@@ -837,10 +837,10 @@ pub static mut HK_GRUBS: u32 = 0;
 /// The Shade's body takes every hero attack the enemies take (the nail through the same swept polygon,
 /// Vengeful Spirit's ball, Thorns, a hatchling), all but the Dream Nail: its HealthManager answers any
 /// damage, so a spell can kill it. Its own hit cooldown keeps one ball from landing twice.
-fn strike_shade(shade: &mut shade::World, attacks: &HeroAttacks) -> bool {
+fn strike_shade(shade: &mut shade::World, attacks: &HeroAttacks, nail_magnitude: i32) -> bool {
     let mut landed = false;
     for hit in attacks.iter().filter(|a| a.class != hk_sim::hero_attack::Class::Dream) {
-        landed |= shade.strike_by(&|body| hit.hits(body), hit.damage);
+        landed |= shade.strike_by(hit, nail_magnitude);
     }
     landed
 }
