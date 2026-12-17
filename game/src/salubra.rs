@@ -136,7 +136,7 @@ impl Convo {
         let mut event = Event::default();
         let Some(page) = self.page else {
             self.prompt = eligible && !self.release && in_range && scene == SALUBRA_SCENE;
-            if self.prompt && pressed & UP != 0 {
+            if self.prompt && pressed & (UP | DOWN) != 0 {
                 if flags.met {
                     let (talk, sets) = choose(flags, charms_owned);
                     if let Some(i) = sets {
@@ -349,7 +349,7 @@ mod tests {
     fn leaving_during_the_meeting_does_not_request_a_shelf_in_another_room() {
         let mut c = Convo::new();
         let mut flags = Flags::default();
-        assert_eq!(press(&mut c, &mut flags, 0, UP).opened, Some(MEET));
+        assert_eq!(press(&mut c, &mut flags, 0, DOWN).opened, Some(MEET));
         let e = c.step(&mut flags, 0, SALUBRA_SCENE + 1, false, false, 0);
         assert!(!e.shop && !c.open());
     }

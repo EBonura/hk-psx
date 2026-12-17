@@ -281,7 +281,7 @@ impl Shaman {
                 };
                 if eligible && !self.release && overlaps(trigger) {
                     self.prompt = Some(who);
-                    if pressed & UP != 0 {
+                    if pressed & (UP | DOWN) != 0 {
                         event.opened = true;
                         self.prompt = None;
                         let talk = match who {
@@ -812,7 +812,7 @@ mod tests {
         for key in [CIRCLE, SQUARE, CROSS, 0x1000, 0x800, 0x400, 0x200, 0x100, 8, 1] {
             let (mut s, mut pd) = (Shaman::new(), Pd(0, 0));
             let near = at(MEETING_TRIGGER);
-            run(&mut s, &mut pd, near, UP);
+            run(&mut s, &mut pd, near, DOWN);
             assert!(Talk::Meet.pages().len() > 1);
             for page in 0..Talk::Meet.pages().len() {
                 assert_eq!(s.phase, Some(Phase::Talk(Talk::Meet, page)));

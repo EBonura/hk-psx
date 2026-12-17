@@ -90,7 +90,7 @@ impl Convo {
         }
         let Some((convo, page)) = self.up else {
             self.prompt = eligible && !self.release && in_range && scene == HUNTER_SCENE && talkable(*met, has_journal);
-            if self.prompt && pressed & UP != 0 {
+            if self.prompt && pressed & (UP | DOWN) != 0 {
                 let picked = choice(*met, counted.0, counted.1);
                 // `Meet` writes metHunter as it is entered, before its line is spoken.
                 *met = true;
@@ -281,7 +281,7 @@ mod tests {
     fn journal_meeting_stays_active_until_the_last_page() {
         let mut c = Convo::new();
         let mut met = false;
-        assert!(c.step(&mut met, false, (0, 0), HUNTER_SCENE, true, true, UP));
+        assert!(c.step(&mut met, false, (0, 0), HUNTER_SCENE, true, true, DOWN));
         assert!(met);
         for page in 0..HUNTER_CONVOS[MEET].len() {
             assert_eq!(c.up, Some((MEET as u8, page as u8)));

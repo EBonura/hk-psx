@@ -201,7 +201,7 @@ impl Convo {
             if let Some(site) = here {
                 self.site = site;
             }
-            if self.prompt && pressed & UP != 0 {
+            if self.prompt && pressed & (UP | DOWN) != 0 {
                 event.opened = true;
                 // Open map Shop, then Convo Choice.
                 pd.set(persist::OPENED_MAPPER_SHOP);
@@ -576,7 +576,7 @@ mod tests {
         for key in [CIRCLE, SQUARE, CROSS, 0x1000, 0x800, 0x400, 0x200, 0x100, 8, 1] {
             let (mut c, mut pd) = (Convo::new(), Pd(0));
             let scene = SITES[CROSSROADS].scene;
-            press(&mut c, &mut pd, UP, 100);
+            press(&mut c, &mut pd, DOWN, 100);
             for page in 0..MEET.len() {
                 assert_eq!(c.step, Some(Step::Pages(Talk::Meet, page)));
                 for _ in 0..3 {

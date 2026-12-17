@@ -79,7 +79,7 @@ impl Convo {
         let mut event = Event::default();
         let Some(page) = self.page else {
             self.prompt = eligible && !self.release && in_range && scene == SLY_SCENE;
-            if self.prompt && pressed & UP != 0 {
+            if self.prompt && pressed & (UP | DOWN) != 0 {
                 event.opened = true;
                 // Convo Choice. `Meet` and `Repeat` both write slyRescued as they are entered, before their
                 // first line is spoken.
@@ -253,7 +253,7 @@ mod tests {
     fn rescue_reaches_wake_before_the_repeat() {
         let mut c = Convo::new();
         let mut rescued = false;
-        assert!(c.step(&mut rescued, SLY_SCENE, true, true, UP).rescued);
+        assert!(c.step(&mut rescued, SLY_SCENE, true, true, DOWN).rescued);
         assert!(rescued);
         for page in 0..SLY_RESCUE_PAGES {
             assert_eq!(c.page, Some(page));
