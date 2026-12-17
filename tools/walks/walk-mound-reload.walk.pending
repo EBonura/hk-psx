@@ -44,3 +44,11 @@ check absent HK_SHAMAN_PHASE == 0 ; HK_SHAMAN_STATE == 6 ; HK_DEATHS == 0
 hold right until x ge 44.3 timeout 90
 wait 8
 check passed x ge 44 ; HK_SHAMAN_STATE == 6 ; expr $mound_dead ; HK_DEATHS == 0 ; HK_CHEATS == 0
+# Enter the first upper view with Elder collision edges, then drop back below.
+# R15 only reports the saved kill from this point onward.
+hold right until x ge 49 timeout 100
+wait 15
+hold cross until y ge 11 timeout 60
+check high HK_REGION_ID == 661 ; expr $mound_dead ; HK_DEATHS == 0 ; HK_CHEATS == 0
+wait 80
+check low y le 10 ; expr $mound_dead ; HK_SHAMAN_STATE == 6 ; HK_DEATHS == 0 ; HK_SAVE_WRITES == 0
