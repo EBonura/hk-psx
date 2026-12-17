@@ -111,9 +111,11 @@ const FLING_ARC: i32 = 3 * 65536;
 /// plays Collect Normal 3 to its end.
 const KNEEL_DOWN: u16 = 45;
 const KNEEL_FLASH: u16 = 60;
+const FLASH_END: u16 = KNEEL_DOWN + KNEEL_FLASH;
 #[derive(Clone, Copy)]
 struct Kneel {
     slot: u8,
+    cloak: bool,
     ticks: u16,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -331,10 +333,10 @@ impl World {
                     prompt = Some([spec.position[0], spec.position[1] + PROMPT_RISE]);
                 }
                 if !spec.touch && pressed && kneel.is_none() {
-                    // `START INSPECT`: the Knight kneels; the item is his
-                    // at the end of `Hero Down` (kneel_tick).
+                    // `START INSPECT`: the Cloak takes the big-item branch.
                     kneel = Some(Kneel {
                         slot: slot as u8,
+                        cloak: spec.after_hornet,
                         ticks: 0,
                     });
                 }
@@ -353,22 +355,36 @@ impl World {
     #[inline(never)]
     pub fn kneel_tick(&mut self, hurt: bool) -> Option<&'static Pickup> {
         let mut k = self.kneel?;
-        k.ticks += 1;
         let p = self.pickups[usize::from(k.slot)].as_mut()?;
         let spec = &PICKUPS[p.index as usize];
         if hurt {
+            if k.cloak && k.ticks < FLASH_END {
+                // Never lose an interrupted, ungranted ability.
+                p.phase = Held::Ready;
+            }
             self.kneel = None;
             return None;
         }
+        // Shiny Control's Dash waits for GET ITEM MSG END. Hold the last
+        // Collect Normal 2 pose through the card's Down state.
+        if k.cloak && k.ticks == FLASH_END && crate::dialogue::card_modal() {
+            return None;
+        }
+        k.ticks += 1;
         let up =
             (KNEEL_CLIPS[2].0.len() as u32 * 60 * 256).div_ceil(KNEEL_CLIPS[2].1.max(1)) as u16;
-        self.kneel = if k.ticks >= KNEEL_DOWN + KNEEL_FLASH + up {
+        self.kneel = if k.ticks >= FLASH_END + u16::from(k.cloak) + up {
             None
         } else {
             Some(k)
         };
         if k.ticks == KNEEL_DOWN {
             p.phase = Held::Taken;
+        }
+        // Big Get Flash hides the shiny but doesn't grant Dash until
+        // Item Choice, one second later.
+        let grant_at = if k.cloak { FLASH_END } else { KNEEL_DOWN };
+        if k.ticks == grant_at {
             unsafe {
                 HK_PICKUPS_TAKEN = HK_PICKUPS_TAKEN.wrapping_add(1);
             }
@@ -380,6 +396,9 @@ impl World {
     pub fn kneeling(&self) -> bool {
         self.kneel.is_some()
     }
+    pub fn inspecting_cloak(&self) -> bool {
+        self.kneel.is_some_and(|k| k.cloak)
+    }
     /// The kneel's frame, relative to the pickup frames: (block first, index).
     fn kneel_pose(&self) -> Option<u16> {
         let k = self.kneel?;
@@ -387,12 +406,13 @@ impl World {
         if held {
             return Some(first);
         }
+        let up_start = FLASH_END + u16::from(k.cloak);
         let (clip, age) = if k.ticks < KNEEL_DOWN {
             (0, k.ticks)
-        } else if k.ticks < KNEEL_DOWN + KNEEL_FLASH {
+        } else if k.ticks < up_start {
             (1, k.ticks - KNEEL_DOWN)
         } else {
-            (2, k.ticks - KNEEL_DOWN - KNEEL_FLASH)
+            (2, k.ticks - up_start)
         };
         let (frames, fps) = KNEEL_CLIPS[clip];
         let at = ((u32::from(age) * fps / (60 * 256)) as usize).min(frames.len() - 1);

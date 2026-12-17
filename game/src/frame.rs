@@ -946,6 +946,7 @@ pub fn interact(
     crossing: bool,
 ) -> bool {
     let can_inspect = !crossing
+        && !game.pickups.inspecting_cloak()
         && !game.paused
         && !game.door.pending()
         && !game.vitals.dead
@@ -1104,7 +1105,7 @@ pub fn interact(
         crate::enemies::arena_piece_ready(),
         |p| take_pickup(r.scene, p),
     );
-    // A shiny is the Knight's at the end of his kneel; a hit before then gives it back.
+    // Shiny Control grants at its own state (after Big Get Flash for the Cloak).
     if let Some(p) = game.pickups.kneel_tick(!game.vitals.can_control()) {
         take_pickup(r.scene, p);
     }
@@ -1154,6 +1155,7 @@ pub fn interact(
     // Start and Select must not cover a card question, warning or failure.
     // The write countdown assumes each presented frame shows the warning.
     if game.save_ui.menu_edge(start, &mut game.start_held)
+        && !game.pickups.inspecting_cloak()
         && !dialogue::open()
         && !game.shop_screen.open
         && !game.quitting
@@ -1173,6 +1175,7 @@ pub fn interact(
     // transitioning or dashing, or while something else holds the Knight, unless he sits at a bench; closing always
     // works. (Asleep, waking or getting off, the bench holds control and he is not seated.)
     let can_open = game.vitals.can_control()
+        && !game.pickups.inspecting_cloak()
         && !game.vitals.needs_death_respawn()
         && game.player.dash_left == 0
         && !game.door.pending()
@@ -1789,7 +1792,10 @@ pub fn simulate(
         hazard_respawn(game, target);
     } else if !game.vitals.dead {
         let door_exit = game.door.tick(r.scene);
-        let read_consumes = dialogue::consumes_actions() || game.shop_screen.consumes_actions();
+        // The Cloak's inspect FSM keeps control from Take Control through
+        // Big Get Flash, the card and Collect Normal 3, until END INSPECT.
+        let cloak_locked = game.pickups.inspecting_cloak();
+        let read_consumes = cloak_locked || dialogue::consumes_actions() || game.shop_screen.consumes_actions();
         // Hornet's RelinquishControl makes CanInput false in both CanCast
         // and CanFocus. Keep sampling the buttons through the lock so an
         // R1 held across RegainControl cannot look like a new press.
@@ -1936,10 +1942,6 @@ pub fn simulate(
         // the state struct across every mutation in the rest of the tick.
         let prev_pad = game.prev_pad;
         let pressed = |b: u16| pad.is_held(b) && !prev_pad.is_held(b);
-        // Mothwing Cloak. Nothing in the admitted scenes grants it, so
-        // the cheat is the only source until the pickups exist.
-        // PlayerData alongside: nothing writes those bits yet, and when the
-        // pickups do, a save carries them.
         // The Knight's own one-shots follow the state edges of this tick, the
         // dash and Crystal Heart inputs below included.
         let before = game.player;
@@ -1964,6 +1966,7 @@ pub fn simulate(
         game.player.dash_input(
             hero_params::get(game.settings.cheats).movement(PARAMS, game.player.grounded),
             pad.is_held(input::bind::DASH)
+                && !cloak_locked
                 && game.vitals.can_control()
                 && !locked_for_dash(&game.focus, &game.door, &game.bench)
                 && !game.player.hard_landing()
