@@ -762,7 +762,13 @@ pub(crate) fn grant_item(grant: pickups::Grant, name: &'static str, touch: bool)
         pickups::Grant::RancidEgg => {
             shop::pick_up(|s| s.rancid_eggs = s.rancid_eggs.saturating_add(1))
         }
-        pickups::Grant::Journal => player_data::store().put(player_data::HAS_JOURNAL, true),
+        pickups::Grant::Journal => {
+            // level137:4374 Journal sets hasJournal before creating UI Msg
+            // Get Item. Shiny Control waits for its END before Hero Up.
+            player_data::store().put(player_data::HAS_JOURNAL, true);
+            dialogue::get_item_card(menu_text::JOURNAL_ITEM);
+            screen = true;
+        }
     }
     // An ability is `Shiny Control`'s big item: its own item-get panel names it (the Cloak's is
     // enemies/hornet.rs), so the corner banner of the charm and relic route must not name it too.

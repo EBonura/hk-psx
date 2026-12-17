@@ -12,9 +12,9 @@
 //! scene, so this module links tables only. A view's first pickup frame is
 //! `REGIONS`' base; the frame indices below are relative to it.
 //!
-//! A shiny in reach shows the `INSPECT` prompt marker over it (`prompt`); its message
-//! (`title_card::show_item`) is the original's timed one, not a wait for a button
-//! (hkref: it stays 4.2 s with or without a press).
+//! A shiny in reach shows the `INSPECT` prompt marker over it (`prompt`).
+//! Ordinary banners (`title_card::show_item`) stay up for 4.2 s. The Journal
+//! and Cloak wait for the player to dismiss the get-item message.
 //!
 //! A chest whose room cannot fit the `Open` frames still uses the same event clock.
 //! Its solid body and a fully simulated throw for its item remain absent.
@@ -446,7 +446,7 @@ impl World {
                 }
             }
         }
-        // Shiny Control's Dash waits for GET ITEM MSG END. Hold the last
+        // Dash and Journal wait for GET ITEM MSG END. Hold the last
         // Collect Normal 2 pose through the card's Down state.
         if k.big_item && k.ticks == FLASH_END && crate::dialogue::card_modal() {
             return None;

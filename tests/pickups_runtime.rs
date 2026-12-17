@@ -113,6 +113,33 @@ fn journal_waits_for_big_get_flash_like_the_cloak() {
         let grant = w.inspect_tick(x, -1, false, abort);
         assert_eq!(grant.map(|p| p.grant), (!abort).then_some(spec.grant));
     }
+    // Journal waits for GET ITEM MSG END. Select is the action being
+    // explained, while only cast, jump and attack answer Detect.
+    dialogue::get_item_card(&["Journal", "Select"]);
+    let mut poll = |bits| {
+        dialogue::card_tick(bits);
+        assert!(w.inspect_tick(x, -1, false, false).is_none());
+        w.kneeling()
+    };
+    assert!(poll(0));
+    for _ in 1..345 {
+        assert!(poll(npc_state::CROSS));
+    }
+    assert!(poll(0));
+    assert!(poll(1)); // Select
+    assert!(dialogue::card_modal());
+    assert!(poll(npc_state::CIRCLE));
+    for _ in 1..60 {
+        assert!(poll(0));
+    }
+    assert!(dialogue::card_modal());
+    assert!(poll(0));
+    assert!(!dialogue::card_modal());
+    let (frames, fps) = pickups::KNEEL_CLIPS[2];
+    let up_ticks = (frames.len() as u32 * 60 * 256).div_ceil(fps);
+    for tick in 1..=up_ticks {
+        assert_eq!(poll(0), tick < up_ticks);
+    }
 }
 
 #[test]

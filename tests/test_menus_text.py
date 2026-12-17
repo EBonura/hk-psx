@@ -11,8 +11,30 @@ ROOT = Path(__file__).resolve().parents[1]
 import sys
 sys.path.insert(0, str(ROOT / 'host'))
 import rustsrc
+import menus_text
 TABLE = ROOT / 'data/menus_text.rs'
 REPORT = ROOT / '.hkpsx/menus-text.json'
+
+
+class ItemMessageTests(unittest.TestCase):
+    def test_top_then_button_instruction_then_description(self):
+        for key, action, button in [('DASH', 'DASH', 'R2'), ('JOURNAL', 'INVENTORY', 'Select')]:
+            self.assertRegex((ROOT / 'game/src/input.rs').read_text(),
+                             rf'pub const {action}:\s*u16\s*=\s*button::{button.upper()};')
+            ui = {'INV_NAME_' + key: 'Knight’s item'}
+            prompts = {'GET_ITEM_INTRO1': 'Found', 'BUTTON_DESC_PRESS': 'Use',
+                       'GET_' + key + '_1': 'for the first instruction.',
+                       'GET_' + key + '_2': 'Then the description.'}
+            rows = menus_text.item_message(ui, prompts, key, [8] * 95)
+            self.assertEqual(rows[0], "Found Knight's item")
+            self.assertEqual(' '.join(rows[1:]), f'Use {button} for the first instruction. Then the description.')
+            self.assertTrue(all(len(line) * 8 <= menus_text.CARD_WIDTH for line in rows[1:]))
+
+    def test_a_message_that_overflows_the_ornaments_is_rejected(self):
+        prompts = {'GET_ITEM_INTRO1': 'Found', 'BUTTON_DESC_PRESS': 'Use',
+                   'GET_JOURNAL_1': 'that.', 'GET_JOURNAL_2': 'too long ' * 40}
+        with self.assertRaisesRegex(ValueError, 'JOURNAL'):
+            menus_text.item_message({'INV_NAME_JOURNAL': 'Book'}, prompts, 'JOURNAL', [8] * 95)
 
 
 @unittest.skipUnless(TABLE.is_file() and REPORT.is_file(), 'run host/menus_text.py first')

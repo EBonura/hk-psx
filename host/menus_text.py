@@ -104,6 +104,24 @@ def _ascii(text):
     return ascii_(text)
 
 
+def item_message(ui, prompts, key, advances):
+    """Msg Control (sharedassets6:1180) raises the name and prefix in Top Up,
+    then Press + action, Msg 1 and Msg 2 from top to bottom in Bot Up.
+    Name the PS1 controls from input::bind in place of the button sprites.
+    """
+    from read_points import wrap_page
+    button = {'JOURNAL': 'Select', 'DASH': 'R2'}[key]
+    title = _ascii(f"{prompts['GET_ITEM_INTRO1']} {ui['INV_NAME_' + key]}")
+    action = _ascii(f"{prompts['BUTTON_DESC_PRESS']} {button} {prompts['GET_' + key + '_1']}")
+    detail = _ascii(prompts['GET_' + key + '_2'])
+    # card_prepare starts rows at y=106 with a pitch of 16. The lower
+    # flourish is 24 high and must stay within the 240-line display.
+    pages = wrap_page(action + '\n' + detail, advances, CARD_WIDTH, (240 - 106 - 24) // 16)
+    if len(pages) != 1:
+        raise ValueError(f'{key} get-item text exceeds the card')
+    return [title, *pages[0]]
+
+
 def cook():
     from source import Source
     from npc_dialogue import font_advances, _pages, MAX_PAGE_GLYPHS, FOOTER, _quote
@@ -161,6 +179,7 @@ def cook():
               for n in ('0', '1', '2', 'ALL')]
     tute = [_ascii(prompts['CHARM_TUTE_TITLE'])] + wrap(prompts['CHARM_TUTE_SUB'], CARD_WIDTH) + [''] + \
         wrap(prompts['CHARM_REMINDER'], CARD_WIDTH)
+    journal = item_message(ui, prompts, 'JOURNAL', advances)
     regions = json.loads((ROOT / 'data/regions.json').read_text())
     scene_ids = {s['scene_name']: s['scene_id'] for s in regions['scenes']}
     npc_titles = []
@@ -201,6 +220,7 @@ def cook():
                f'({q(n)},{lines_rs(d)})' for n, d in vessel) + '];',
            '/// `Charm Tutorial Msg`: the title, the subtitle\'s lines, a gap, the reminder\'s lines.',
            f'pub static CHARM_TUTE:[&str;{len(tute)}]=[' + ','.join(q(t) for t in tute) + '];',
+           'pub static JOURNAL_ITEM:&[&str]=' + lines_rs(journal) + ';',
            '/// (scene id, NPC object or 0 for any, [super, main, sub]): the NPC title its conversation raises.',
            'pub static NPC_TITLES:&[(u16,u32,[&str;3])]=&[' + ','.join(
                f'({s},{gid},[{",".join(q(t) for t in lines_)}])' for s, gid, lines_, _k in npc_titles) + '];',

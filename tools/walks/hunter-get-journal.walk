@@ -1,0 +1,34 @@
+include title-continue.walk
+check start HK_HUNTER_TALKS == 0 ; HK_HUNTER_CONVO == 0 ; HK_PICKUPS_TAKEN == 0 ; HK_REGION_ID == 823 ; HK_DEATHS == 0
+walk 47.6
+wait until HK_WALK_READY == 1 timeout 300
+check under-eyes x between 47.1 48.1
+press up rest 20
+check meet HK_HUNTER_TALKS == 1 ; HK_HUNTER_CONVO == 1
+loop meet-pages until HK_HUNTER_CONVO == 0 max 12 timeout 1200
+press cross rest 30
+end
+check spat HK_HUNTER_CONVO == 0 ; HK_HUNTER_TALKS == 1 ; HK_PICKUPS_TAKEN == 0
+walk 48.16                                     # the shiny, where Shiny Item rests
+wait until HK_WALK_READY == 1 timeout 300
+press up rest 10
+wait until HK_PICKUPS_TAKEN == 1 timeout 400
+check journal-taken HK_PICKUPS_TAKEN == 1 ; HK_HUNTER_TALKS == 1 ; HK_CARD_HELD == 1 ; expr u32(HK_TITLE_CARD) != 255
+# Msg Control ignores early actions through Top Up, Bot Up and Stop Up.
+press cross rest 10
+check journal-guard HK_CARD_HELD == 1 ; HK_HUNTER_CONVO == 0 ; HK_PAUSED == 0
+wait until expr u16(HK_CARD_WAIT) == 0 timeout 500
+# Select is the action the message teaches. Detect accepts only cast, jump or attack.
+press select rest 10
+check journal-held HK_CARD_HELD == 1 ; HK_PAUSED == 0 ; HK_JOURNAL_OPEN == 0 ; HK_HUNTER_TALKS == 1
+press cross rest 10
+check journal-down HK_CARD_HELD == 1 ; HK_PAUSED == 0
+wait until HK_CARD_HELD == 0 timeout 150
+wait until HK_WALK_READY == 1 timeout 600
+wait 30                                        # Collect Normal 3, five frames at 12 Hz
+press up rest 20
+check convo-1 HK_HUNTER_TALKS == 2 ; HK_HUNTER_CONVO == 2
+loop convo-pages until HK_HUNTER_CONVO == 0 max 12 timeout 1200
+press cross rest 30
+end
+hold select until HK_PAUSED == 1 timeout 60    # the inventory: the charm board
