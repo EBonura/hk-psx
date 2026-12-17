@@ -8,7 +8,7 @@
 //! show his shop and its door_sly (`world::gate_takes`), and his own `Active?`
 //! destroys him on any later load of the room once it is set (`enter_scene`).
 //!
-//! The panel is the dialogue panel's: X pages on, O closes. The pages are one
+//! Fresh dialogue presses advance one page. The pages are one
 //! byte string with line and page tables, so the whole text travels in the
 //! `shop` room module, which both of Sly's rooms carry, with the code that
 //! reads it (host/code_modules.py).
@@ -19,11 +19,9 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/sly.rs"));
 
 const UP: u16 = 0x10;
 const DOWN: u16 = 0x40;
-const CROSS: u16 = 0x4000;
-const CIRCLE: u16 = 0x2000;
-const SQUARE: u16 = 0x8000;
-/// The buttons the conversation owns while it is up.
-const ACTIONS: u16 = UP | DOWN | CROSS | CIRCLE | SQUARE;
+#[path = "page_buttons.rs"]
+mod page_buttons;
+const ACTIONS: u16 = UP | DOWN | page_buttons::CONTINUE;
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct Event {
@@ -94,9 +92,9 @@ impl Convo {
             }
             return event;
         };
-        if scene != SLY_SCENE || pressed & CIRCLE != 0 {
+        if scene != SLY_SCENE {
             self.cancel();
-        } else if pressed & CROSS != 0 {
+        } else if pressed & page_buttons::CONTINUE != 0 {
             if page + 1 < self.end {
                 self.page = Some(page + 1);
             } else {
@@ -246,3 +244,27 @@ mod live {
 }
 #[cfg(not(test))]
 pub use live::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rescue_reaches_wake_before_the_repeat() {
+        let mut c = Convo::new();
+        let mut rescued = false;
+        assert!(c.step(&mut rescued, SLY_SCENE, true, true, UP).rescued);
+        assert!(rescued);
+        for page in 0..SLY_RESCUE_PAGES {
+            assert_eq!(c.page, Some(page));
+            c.step(&mut rescued, SLY_SCENE, true, true, 0);
+            for _ in 0..3 {
+                c.step(&mut rescued, SLY_SCENE, true, true, 0x2000);
+            }
+        }
+        assert!(!c.open() && c.consumes_actions());
+        c.step(&mut rescued, SLY_SCENE, true, true, 0);
+        assert!(!c.step(&mut rescued, SLY_SCENE, true, true, UP).rescued);
+        assert_eq!(c.page, Some(SLY_RESCUE_PAGES));
+    }
+}

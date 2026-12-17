@@ -12,7 +12,7 @@
 //!   second bound, `Overcharm` once, below the third `Generic`, `Truth` once, then `Generic` for good. Each
 //!   one-time line sets its own bool as it is entered.
 //!
-//! The panel is the dialogue panel's: X pages on, O closes. The text is one byte string with line, page and
+//! Fresh dialogue presses advance one page. The text is one byte string with line, page and
 //! conversation tables, which travels in the `shop` room module her room carries for its counter, with the code
 //! that reads it (host/code_modules.py).
 //!
@@ -22,11 +22,9 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/salubra.rs"));
 
 const UP: u16 = 0x10;
 const DOWN: u16 = 0x40;
-const CROSS: u16 = 0x4000;
-const CIRCLE: u16 = 0x2000;
-const SQUARE: u16 = 0x8000;
-/// The buttons the conversation owns while it is up.
-const ACTIONS: u16 = UP | DOWN | CROSS | CIRCLE | SQUARE;
+#[path = "page_buttons.rs"]
+mod page_buttons;
+const ACTIONS: u16 = UP | DOWN | page_buttons::CONTINUE;
 
 /// Her conversations, in the order `TALKS` numbers them (host/salubra.py `STATES`).
 pub const MEET: u8 = 0;
@@ -111,7 +109,7 @@ impl Convo {
         self.meeting = false;
         self.release = self.previous & ACTIONS != 0;
     }
-    /// The box goes down. The meeting always ends at her shelf, however it was closed: `Meet` has already set
+    /// The box goes down. The last page of the meeting opens her shelf: `Meet` has already set
     /// `metCharmSlug`, which is what keeps her `Shop Region` on from here.
     fn finish(&mut self) -> bool {
         let shop = self.meeting;
@@ -162,9 +160,9 @@ impl Convo {
             }
             return event;
         };
-        if scene != SALUBRA_SCENE || pressed & CIRCLE != 0 {
-            event.shop = self.finish();
-        } else if pressed & CROSS != 0 {
+        if scene != SALUBRA_SCENE {
+            self.cancel();
+        } else if pressed & page_buttons::CONTINUE != 0 {
             let talk = self.talks[self.at as usize] as usize;
             if page + 1 < TALKS[talk + 1] {
                 self.page = Some(page + 1);
@@ -301,6 +299,8 @@ pub use live::*;
 
 #[cfg(test)]
 mod tests {
+    const CIRCLE: u16 = 0x2000;
+    const CROSS: u16 = 0x4000;
     use super::*;
     fn press(c: &mut Convo, flags: &mut Flags, charms: u32, bits: u16) -> Event {
         let e = c.step(flags, charms, SALUBRA_SCENE, true, true, bits);
@@ -331,7 +331,7 @@ mod tests {
             let mut seen = [c.talks[c.at as usize]; 1].to_vec();
             let mut shop = false;
             for _ in 0..32 {
-                let e = press(&mut c, &mut flags, charms, CROSS);
+                let e = press(&mut c, &mut flags, charms, if charms == 0 { CIRCLE } else { CROSS });
                 shop |= e.shop;
                 if !c.open() {
                     break;
@@ -346,11 +346,22 @@ mod tests {
         }
     }
     #[test]
-    fn a_met_talk_ends_without_the_shelf_and_circle_closes() {
+    fn leaving_during_the_meeting_does_not_request_a_shelf_in_another_room() {
+        let mut c = Convo::new();
+        let mut flags = Flags::default();
+        assert_eq!(press(&mut c, &mut flags, 0, UP).opened, Some(MEET));
+        let e = c.step(&mut flags, 0, SALUBRA_SCENE + 1, false, false, 0);
+        assert!(!e.shop && !c.open());
+    }
+    #[test]
+    fn a_met_talk_ends_without_the_shelf_and_circle_advances() {
         let mut c = Convo::new();
         let mut flags = Flags { met: true, once: [false; 3] };
         assert_eq!(press(&mut c, &mut flags, 0, UP).opened, Some(GENERIC));
-        assert!(!press(&mut c, &mut flags, 0, CIRCLE).shop);
+        for page in TALKS[GENERIC as usize]..TALKS[GENERIC as usize + 1] {
+            assert_eq!(c.page, Some(page));
+            assert!(!press(&mut c, &mut flags, 0, CIRCLE).shop);
+        }
         assert!(!c.open());
         assert_eq!(press(&mut c, &mut flags, 1, UP).opened, Some(ONCE));
         assert!(flags.once[0]);

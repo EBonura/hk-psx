@@ -8,7 +8,7 @@
 //! `SHINY ITEM GET`. Once met, `CountJournalEntries` decides: notes at the total, COMPLETED; entries at the total,
 //! ALL ENTRIES; fewer than the first threshold, CONVO 1; the second, CONVO 2; else CONVO 3.
 //!
-//! The panel is the dialogue panel's: X pages on, O closes. The tick and the panel ride in the `npc_rooms` room module
+//! Fresh dialogue presses advance one page. The tick and the panel ride in the `npc_rooms` room module
 //! his room carries.
 //!
 //! His eyes open as the Knight enters the `Appear Region` (`Hunter Control`), and the first time he roars and holds the
@@ -21,11 +21,9 @@ use crate::player_data::{self as pd, HAS_JOURNAL, HUNTER_ROARED, MET_HUNTER};
 
 const UP: u16 = 0x10;
 const DOWN: u16 = 0x40;
-const CROSS: u16 = 0x4000;
-const CIRCLE: u16 = 0x2000;
-const SQUARE: u16 = 0x8000;
-/// The buttons the conversation owns while it is up.
-const ACTIONS: u16 = UP | DOWN | CROSS | CIRCLE | SQUARE;
+#[path = "page_buttons.rs"]
+mod page_buttons;
+const ACTIONS: u16 = UP | DOWN | page_buttons::CONTINUE;
 /// `HUNTER_CONVOS` rows.
 const MEET: usize = 0;
 const ALL_ENTRIES: usize = 4;
@@ -102,9 +100,9 @@ impl Convo {
             }
             return false;
         };
-        if scene != HUNTER_SCENE || pressed & CIRCLE != 0 {
+        if scene != HUNTER_SCENE {
             self.cancel();
-        } else if pressed & CROSS != 0 {
+        } else if pressed & page_buttons::CONTINUE != 0 {
             if usize::from(page) + 1 < HUNTER_CONVOS[usize::from(convo)].len() {
                 self.up = Some((convo, page + 1));
             } else {
@@ -279,6 +277,24 @@ pub use live::*;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn journal_meeting_stays_active_until_the_last_page() {
+        let mut c = Convo::new();
+        let mut met = false;
+        assert!(c.step(&mut met, false, (0, 0), HUNTER_SCENE, true, true, UP));
+        assert!(met);
+        for page in 0..HUNTER_CONVOS[MEET].len() {
+            assert_eq!(c.up, Some((MEET as u8, page as u8)));
+            c.step(&mut met, false, (0, 0), HUNTER_SCENE, true, true, 0);
+            for _ in 0..3 {
+                c.step(&mut met, false, (0, 0), HUNTER_SCENE, true, true, 0x2000);
+            }
+        }
+        assert!(!c.open() && c.consumes_actions());
+        c.step(&mut met, false, (0, 0), HUNTER_SCENE, true, true, 0);
+        assert!(!c.consumes_actions());
+        assert!(!c.step(&mut met, false, (0, 0), HUNTER_SCENE, true, true, UP));
+    }
     #[test]
     fn convo_choice_follows_the_counts() {
         assert_eq!(choice(false, 0, 0), MEET);
