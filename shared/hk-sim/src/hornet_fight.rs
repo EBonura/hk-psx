@@ -358,25 +358,15 @@ impl Fight {
     }
 
     #[cfg_attr(target_arch = "mips", optimize(size))]
-    /// A nail strike against the boss's collider (the HealthManager) and the Encounter's box (`ATTACKED`).
+    /// A nail strike against the boss's HealthManager and the needle's TinkEffect.
     fn strike(&mut self, s: &Strike<'_>, sink: &mut impl FnMut(Effect)) {
-        // The Encounter starts on a strike as on the Knight's walking in.
-        let mut struck: u32 = 0;
+        // level132's Encounter is on Hero Detector (13), which excludes Attack (17).
+        // Its two Attack Detect children send ATTACKED only for the Hero Spell tag.
+        let w = &self.boss.world;
+        let tink = &w.ent[NEEDLE_TINK as usize];
+        if tink.on(flag::COLLIDER) && tink.on(flag::TRIGGER) && w.active_in_hierarchy(NEEDLE_TINK)
+            && crate::polygon_hits_box(s.polygon, world_box(w, NEEDLE_TINK))
         {
-            let w = &self.boss.world;
-            for i in 1..w.n {
-                let e = &w.ent[i as usize];
-                if e.on(flag::COLLIDER) && e.on(flag::TRIGGER) && w.active_in_hierarchy(i) && crate::polygon_hits_box(s.polygon, world_box(w, i)) {
-                    struck |= 1 << i;
-                }
-            }
-        }
-        for (f, &o) in fight::OWNERS.iter().enumerate() {
-            if struck & (1 << o) != 0 && f as u8 == fight::FSM_ENCOUNTER {
-                self.boss.tree().event(f as u8, fight::EV_ATTACKED);
-            }
-        }
-        if struck & (1 << NEEDLE_TINK) != 0 {
             sink(Effect::Tink);
         }
         let e = self.boss.world.ent[0];
@@ -405,7 +395,7 @@ impl Fight {
     /// A hit that is not the nail's against the boss's collider: `HealthManager.Hit` takes it as it takes the nail's (the
     /// same `IsBlockingByDirection`, evasion and `TakeDamage`: `TOOK DAMAGE`, `RecoilByDirection` by the hit's cardinal and
     /// magnitude), without the nail's `SoulGain`. Neither Thorns' `Thorn Hit` (untagged) nor the ball (`Hero Spell`) is a
-    /// `Nail Attack`, so the Encounter's `ATTACKED` box and the needle's TinkEffect do not see them, and the Knight takes no
+    /// `Nail Attack`, so the needle's TinkEffect ignores both. Only `spell` can alert the Encounter. The Knight takes no
     /// nail recoil from them (`reached` stays the nail's). Thorns' cardinal is the wedge's that reaches her (Hit R/U/L/D);
     /// the ball's is its `direction`, 0 or 180.
     fn receive(&mut self, s: &Strike<'_>, attack: AttackType, sink: &mut impl FnMut(Effect)) {

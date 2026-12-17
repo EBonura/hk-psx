@@ -184,6 +184,26 @@ fn vengeful_spirit_hurts_and_kills_her_as_the_nail_does_without_being_the_nail()
     assert!(r.effects.iter().any(|e| matches!(e, Effect::Died)));
 }
 
+#[test]
+fn reaching_the_hero_detector_with_a_nail_does_not_skip_the_greeting() {
+    let mut r = Run::new();
+    r.hero[0] = 34 * ONE;
+    r.run(30);
+    // The Knight is east of the Hero Detector (right edge 32.27). The left
+    // slash crosses it, well short of the waiting Hornet and Attack Detect.
+    let slash = [[31, 27], [33, 27], [33, 28], [31, 28]].map(|[x, y]| [x * ONE, y * ONE]);
+    assert!(!hk_sim::polygon_hits_box(&slash, fight::ATTACK_DETECT));
+    r.tick(Some(Strike { polygon: &slash, kind: 0, damage: 5, facing: -1, magnitude: ONE }));
+    r.run(600);
+    assert_eq!(r.f.phase, Phase::Asleep);
+    assert!(!r.effects.iter().any(|e| matches!(e, Effect::GatesClose)), "the nail sealed the arena");
+    assert!(!r.effects.iter().any(|e| matches!(e, Effect::Conversation { .. })));
+
+    r.hero[0] = 31 * ONE;
+    r.run(600);
+    assert!(r.effects.iter().any(|e| matches!(e, Effect::Conversation { .. })));
+}
+
 /// The ball on the Encounter's `Attack Detect` box (a `Hero Spell` trigger) sends `ATTACKED`: the waiting Hornet skips her
 /// conversation and leaps into the fight. Walking in still talks (the first test).
 #[test]
