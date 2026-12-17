@@ -554,3 +554,56 @@ fn grubsong_flies_only_when_issued_and_waits_for_a_fresh_inspect_after_landing()
         w.visible(|_, _, _| panic!("visible after claim"));
     }
 }
+
+#[test]
+fn grubsong_clears_the_lower_views_roof_and_lands_on_the_cooked_floor() {
+    use hk_sim::ONE;
+    use pickups::{Grant, PICKUPS};
+    let Some(song) = PICKUPS.iter().find(|p| p.grant == Grant::Charm(3)) else { return };
+    let root = std::path::Path::new(file!()).parent().unwrap().join("../data/regions");
+    let mut union = Vec::new();
+    let mut lower = Vec::new();
+    for chunk in 466..=471 {
+        let data = std::fs::read(root.join(format!("chunk_{chunk}.hk"))).unwrap();
+        assert_eq!(&data[..8], b"HKROOM02");
+        let word = |at| i32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+        let count = |i: usize| word(8 + 4 * i) as usize;
+        let start = 40 + 16 * count(1) + 44 * count(2) + 20 * count(3) + 16 * count(4);
+        for i in 0..count(5) {
+            let edge: [i32; 4] = core::array::from_fn(|k| word(start + 16 * i + 4 * k));
+            if chunk == 467 { lower.push(edge); }
+            if !union.contains(&edge) { union.push(edge); }
+        }
+    }
+    let coin = geo::CoinSpec {
+        value: 1, gravity: -90 * ONE, half: [ONE / 4; 2], body_offset: [0; 2],
+        pickup_offset: [0; 2], pickup_half: [ONE / 4; 2],
+        bounce: ONE / 2, threshold: ONE, friction: 13107,
+    };
+    let params = geo::Params { coins: [coin; 3], pickup_ticks: 15, wallet_max: 99999 };
+    // Include 0.2625 half extent and at least 0.4 units of motion per
+    // step in each direction. No skipped roof, wall, slope or floor.
+    for &[x, y, xx, yy] in &union {
+        let pad = 3 * ONE / 4;
+        assert!(x.max(xx) < 33 * ONE - pad || x.min(xx) > 43 * ONE + pad
+            || y.max(yy) < 16 * ONE - pad || y.min(yy) > 19 * ONE + pad,
+            "Grubsong flight pocket intersects {:?}", [x, y, xx, yy]);
+    }
+    let apron = [20 * ONE, -10 * ONE, 50 * ONE, 16 * ONE];
+    let all = [-4 * ONE, -10 * ONE, 74 * ONE, 31 * ONE];
+    for seed in 1..=128 {
+        let mut a = geo::World::new();
+        let mut b = geo::World::new();
+        for t in 0..300 {
+            let actual = a.grubsong(30, song.position, seed);
+            let expected = b.grubsong(30, song.position, seed);
+            assert_eq!(actual, expected, "467 vs all six views at tick {t}, seed {seed}");
+            if t == 299 {
+                assert!(actual.1);
+                assert_eq!(actual.0[1], 2 * ONE + 17203);
+            }
+            a.tick(30, params, [0; 4], [0; 2], apron, lower.len(), |i| lower[i]);
+            b.tick(30, params, [0; 4], [0; 2], all, union.len(), |i| union[i]);
+        }
+    }
+}

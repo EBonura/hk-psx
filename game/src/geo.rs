@@ -772,7 +772,11 @@ impl World {
             None
         };
         if let Some(c) = &mut self.grubsong {
-            if physics && c.scene as usize == scene && inside([c.x, c.y], coverage) {
+            // In the lower chamber the arc crosses the y=16 collision
+            // apron. The six source banks certify this central pocket is
+            // entirely open, including a swept box on entry and descent.
+            let in_flight = inside([c.x, c.y], [33 * ONE, 16 * ONE, 43 * ONE, 19 * ONE]);
+            if physics && c.scene as usize == scene && (in_flight || inside([c.x, c.y], coverage)) {
                 // 0.35 box at 1.5 scale, gravity -60 * 0.85, Geo Small material.
                 let spec = CoinSpec {
                     value: 0, gravity: -51 * ONE, half: [17203; 2], body_offset: [0; 2],
