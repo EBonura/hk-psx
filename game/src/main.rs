@@ -1363,6 +1363,7 @@ fn main() {
     let mut load_published_pending = false;
     // Timer1 counts HBlanks for frame-pacing telemetry only.
     psx_io::timers::set_mode(psx_io::timers::Timer::Timer1, 0x0100);
+    let mut spatial_target = false;
     'region: loop {
         if initial {
             unsafe {
@@ -1503,7 +1504,7 @@ fn main() {
             scene_ticks_scene = r.scene;
         }
         // The Shade's `Init` reads its casts and Fireball Level from PlayerData.
-        game.shade.enter_scene(r.scene, {
+        game.shade.select_view(r.scene, spatial_target && !scene_ticks_scene_changed, || {
             let pd = player_data::store();
             let byte = |f| pd.get(f).clamp(0, 255) as u8;
             hk_sim::shade::Spells {
@@ -1540,7 +1541,7 @@ fn main() {
             entry_gate = (game.gate_cooldown > 0).then_some(usize::MAX);
         }
         let mut boundary_ticks = 0u32;
-        let mut spatial_target = false;
+        spatial_target = false;
         loop {
             let mut target = pending_target.take();
             let room = cache.room();

@@ -324,6 +324,22 @@ impl World {
         self.live = None;
         self.publish();
     }
+    /// The main loop selects both a new scene and each spatial view within it.
+    pub fn select_view(
+        &mut self,
+        scene: usize,
+        spatial: bool,
+        spells: impl FnOnce() -> Spells,
+        lake_at: impl FnOnce([i32; 2]) -> bool,
+    ) {
+        // SceneManager.Start does not run again when the Knight crosses a
+        // view seam. This includes projectiles and the corpse after recovery.
+        // Keep the initial loan check for a Shade that has yet to spawn.
+        if !spatial || !self.active_here() {
+            self.enter_scene(scene, spells(), lake_at);
+        }
+    }
+
     /// SceneManager::Start instantiates the Shade when the scene matches; its
     /// `Init` reads `spells` from PlayerData (`shadeFireballLevel`, `shadeMP`).
     pub fn enter_scene(&mut self, scene: usize, spells: Spells, lake_at: impl FnOnce([i32; 2]) -> bool) {
@@ -957,6 +973,46 @@ mod tests {
         }
     }
     #[test]
+    fn crossing_a_view_preserves_a_wounded_shade_but_reentering_the_scene_respawns_it() {
+        let mut w = World::new();
+        let arena = 62;
+        let at = [5179966, 2241331]; // earned Fungus1_04 marker
+        let dx = at[0] + ONE;
+        let hit = [[at[0] - ONE, at[1]], [dx, at[1]], [at[0], at[1] + ONE]];
+        w.record_death(arena, at, 10, 70);
+        w.select_view(arena, false, Spells::default, |_| false);
+        assert!(w.strike(&hit, 5));
+        let player = [dx, at[1]];
+        w.tick(player, hero_box(dx, at[1]), 0, |_| unreachable!());
+        let seed = w.seed;
+        let before = w.position();
+        let age = w.live.as_ref().unwrap().age;
+        w.select_view(arena, true, Spells::default, |_| false);
+        let live = w.live.as_ref().unwrap();
+        assert_eq!(live.hp, 5);
+        assert_eq!(live.age, age);
+        assert_eq!(w.position(), before);
+        assert_eq!(w.seed, seed);
+        assert!(!w.strike(&hit, 5), "hit immunity spans a view boundary");
+        assert_eq!(w.record().hp, 10, "the stored death still carries full health");
+        w.select_view(3, false, Spells::default, |_| false);
+        assert!(!w.active_here());
+        w.select_view(arena, false, Spells::default, |_| false);
+        assert_eq!(w.live.as_ref().unwrap().hp, 10);
+        assert_eq!(w.position(), Some(at));
+        assert!(w.strike(&hit, 10));
+        assert_eq!(w.tick(player, hero_box(dx, at[1]), 0, |_| unreachable!()).returned_geo, 70);
+        w.select_view(arena, true, Spells::default, |_| false);
+        assert!(w.active_here(), "the corpse still plays after recovery");
+        assert_eq!(w.tick(player, hero_box(dx, at[1]), 0, |_| unreachable!()).returned_geo, 0);
+        w.record_death(arena, player, 15, 23);
+        w.select_view(arena, false, Spells::default, |_| false);
+        assert_eq!(w.position(), Some(player));
+        assert_eq!(w.live.as_ref().unwrap().hp, 15);
+        assert_eq!(w.record().geo_pool, 23);
+    }
+
+    #[test]
     fn arena_shade_survives_continue_and_returns_geo_once() {
         let arena = 62; // Fungus1_04
         let at = [26 * ONE, 28 * ONE];
@@ -1411,6 +1467,9 @@ mod tests {
         assert!(cast, "a Shade with a cast and Vengeful Spirit casts");
         // Shot toward the side the Shade faces, which is the hero's (FaceObject every frame).
         let ball = w.ball.unwrap();
+        w.select_view(3, true, || panic!("crossing cannot replenish SP"), |_| unreachable!());
+        assert_eq!(w.ball.unwrap().position(), ball.position());
+        assert_eq!(w.live.as_ref().unwrap().control.spells().mp, 0);
         let shade_x = w.live.as_ref().unwrap().position[0];
         assert_eq!(ball.facing, if 10 * ONE > shade_x { 1 } else { -1 });
         // The ball is the Shade's own object: the Shade's death does not take it.

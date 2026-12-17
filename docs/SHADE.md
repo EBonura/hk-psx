@@ -31,6 +31,9 @@ the Shade and tracks overlap during combat, including a retreat into Idle.
 
 The save retains the original death target and starting HP while the live
 instance moves and takes damage. Scene re-entry uses that target again.
+Crossing an internal view boundary preserves the fight, including wounds,
+remaining casts, flying projectiles and any recovery animation. A new death
+can still place a new Shade in the same scene.
 Only the exact stored Lake marker position selects the box. An older save
 with a moving Shade's coordinates cannot recover its original marker.
 
