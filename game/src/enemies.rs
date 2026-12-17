@@ -10140,17 +10140,19 @@ impl EnemyWorld {
             if let (Runtime::ZombieShield(shield), true) =
                 (&mut actor.runtime, crate::modules::require(crate::modules::HUSKS))
             {
-                let sword = shield.controller.sword_box(at);
-                shield.parried &= sword.is_some();
-                if sword.is_some_and(|sword| {
-                    !shield.parried && attacks.slash().is_some_and(|slash| slash.hits(sword))
-                }) {
-                    shield.parried = true;
-                    crate::nail_parry(player);
-                    nail_answer(vitals, response, attacks, player);
-                }
-                if shield.controller.sword_hits(at, body) {
-                    damage = 1;
+                let mut points = [[0; 2]; 7];
+                if let Some(blade) = shield.controller.sword_box(at, &mut points) {
+                    let (hurt, parry) = blade_contact(
+                        blade, body, slash, player, crate::hero_params::get(cheats).slash_scale, &mut shield.parried,
+                    );
+                    if parry && !slashed {
+                        nail_answer(vitals, response, attacks, player);
+                    }
+                    if hurt {
+                        damage = 1;
+                    }
+                } else {
+                    shield.parried = false;
                 }
             }
             // The Shaker's gas hurts through its hit box's polygon (DamageHero 1).
@@ -12732,6 +12734,94 @@ mod mawlek_contacts {
             assert_eq!(contact(arm, 15 * ONE / 2, -2 * ONE, true), (0, 0));
             assert_eq!(contact(arm, 8 * ONE, 5 * ONE / 2, true), (0, 0));
             assert_eq!(contact(arm, 5 * ONE, 7 * ONE / 2, true), (0, 15));
+        }
+    }
+}
+
+#[cfg(test)]
+mod warrior_contacts {
+    use super::*;
+    use hk_sim::zombie_shield::{Clip, Phase};
+    use hk_sim::{Nail, NailResponse, ONE};
+
+    const SPEC: ActorSpec = ActorSpec {
+        controller: hk_sim::ActorController::ZombieShield {
+            clips: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
+            attack: [-278200, -132710, 278200, 413204],
+        },
+        bounds: [-57344, -82944, 16384, 30720],
+        walk_clip: 0,
+        turn_clip: 1,
+        ..crate::SPEC
+    };
+    const ACTORS: [(hk_sim::ActorPlacement, &ActorSpec); 1] = [(
+        hk_sim::ActorPlacement { source_id: 313, y: 82944, ..crate::PLACEMENT }, &SPEC,
+    )];
+
+    // level54:313. Preserve the authored frame counts, rates and wrap modes
+    // for all 22 animation slots, but draw nothing in this contact fixture.
+    fn room() -> Vec<u8> {
+        crate::clip_room([
+            (7, 10, 0), (2, 10, 2), (6, 12, 0), (3, 15, 2), (3, 15, 2), (2, 10, 2), (2, 10, 2),
+            (2, 15, 2), (2, 15, 2), (5, 10, 2), (1, 12, 2), (1, 12, 2), (6, 10, 2),
+            (5, 12, 2), (1, 10, 2), (1, 12, 2), (2, 10, 2), (1, 12, 2), (3, 10, 2),
+            (1, 10, 2), (1, 12, 2), (4, 10, 2),
+        ])
+    }
+
+    fn fight(side: i32, chain: bool, dx: i32, dy: i32) -> [u8; 3] {
+        let r = crate::world::Region { scene: 20, actors: &ACTORS, ..crate::region() };
+        let bytes = room();
+        let room = hk_format::Room::parse(&bytes).unwrap();
+        let mut w = EnemyWorld::new();
+        w.sync_region(&r);
+        let mut parries = [0; 3];
+        let mut live = [0; 3];
+        for tick in 0..260 {
+            let a = w.actors.iter().flatten().next().unwrap();
+            let fighting = matches!(a.zombie_shield().unwrap().controller.phase(), Phase::Attack { .. });
+            // Renew the nail at the selected offset on each test tick. A
+            // blocked swing on entry earns the chain rather than forcing it.
+            let (x, y) = if fighting { (dx, dy) } else { (3 * ONE, 0) };
+            let mut p = Player::spawn(a.x + side * x, a.y + y);
+            p.facing = -side;
+            let mut nail = Nail::new();
+            nail.active = fighting || (tick == 0 && chain);
+            nail.age = 2;
+            let settings = crate::cheats::Settings::new();
+            let attacks = crate::slash(&nail, crate::NAIL_POLYGONS, &p, settings);
+            let mut v = Vitals::new(crate::VITAL_PARAMS);
+            let events = w.tick(&r, &room, &mut crate::world::State, &mut p, &mut v,
+                &attacks, &mut NailResponse::new(), settings, [0, 0, -2496922], |_| {}, |_, _, _, _| None);
+            let a = w.actors.iter().flatten().next().unwrap();
+            let shield = a.zombie_shield().unwrap().controller;
+            if tick == 0 {
+                assert_eq!(events.blocked, u16::from(chain));
+            }
+            if fighting && !matches!(shield.phase(), Phase::Attack { .. }) { break; }
+            let slot = match shield.clip() {
+                Clip::A1Slash | Clip::A3Slash1 => 0,
+                Clip::A3Lunge2 => 1,
+                Clip::A3Slash3 => 2,
+                _ => {
+                    assert_eq!(p.quake_invuln, 0);
+                    continue;
+                }
+            };
+            live[slot] += 1;
+            parries[slot] += u8::from(p.quake_invuln == 15);
+        }
+        assert_eq!(live, if chain { [5, 5, 5] } else { [5, 0, 0] });
+        parries
+    }
+
+    #[test]
+    fn a_live_warrior_blade_clashes_once_but_its_empty_corner_never_does() {
+        for side in [-1, 1] {
+            assert_eq!(fight(side, false, 19 * ONE / 4, 0), [1, 0, 0]);
+            assert_eq!(fight(side, true, 19 * ONE / 4, 0), [1, 1, 1]);
+            assert_eq!(fight(side, true, 5 * ONE, -5 * ONE / 4), [0, 0, 0]);
+            assert_eq!(fight(side, true, 41 * ONE / 8, 5 * ONE / 4), [0, 0, 1]);
         }
     }
 }

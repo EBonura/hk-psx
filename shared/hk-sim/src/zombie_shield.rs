@@ -52,7 +52,7 @@ pub const GRAVITY: i32 = 60 * ONE;
 /// authored for a Shield that faces left.
 const SLASH: [[i32; 2]; 6] = [
     [-147893, -22338],
-    [-122383, 14859],
+    [-122384, 14859],
     [-58392, 41644],
     [21868, -80782],
     [-79179, -70957],
@@ -65,7 +65,7 @@ const SLASH_2: [[i32; 2]; 7] = [
     [-45997, 36762],
     [21868, -80782],
     [-82911, -64987],
-    [-140267, -30710],
+    [-140267, -30711],
 ];
 /// `invincibleFromDirection` codes this FSM writes.
 const GUARD_NONE: u8 = 255;
@@ -314,33 +314,25 @@ impl ZombieShield {
     /// Whether the sword reaches `body` (left, bottom, right, top) from an actor
     /// at `at`.
     pub fn sword_hits(&self, at: [i32; 2], body: [i32; 4]) -> bool {
-        let Some(polygon) = self.sword() else {
-            return false;
-        };
         let mut points = [[0; 2]; SLASH_2.len()];
+        self.sword_box(at, &mut points)
+            .is_some_and(|blade| crate::polygon_hits_box(blade, body))
+    }
+    /// The live sword hitbox in world space. DamageHero and nail_clash_tink
+    /// share this exact PolygonCollider2D, including the sloped tip.
+    pub fn sword_box<'a>(
+        &self,
+        at: [i32; 2],
+        points: &'a mut [[i32; 2]; SLASH_2.len()],
+    ) -> Option<&'a [[i32; 2]]> {
+        let polygon = self.sword()?;
         for (point, authored) in points.iter_mut().zip(polygon) {
             *point = [
                 at[0] - authored[0] * self.facing as i32,
                 at[1] + authored[1],
             ];
         }
-        crate::polygon_hits_box(&points[..polygon.len()], body)
-    }
-    /// The box round the sword, for the nail that clashes with it.
-    pub fn sword_box(&self, at: [i32; 2]) -> Option<[i32; 4]> {
-        let polygon = self.sword()?;
-        let mut bounds = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
-        for authored in polygon {
-            let x = at[0] - authored[0] * self.facing as i32;
-            let y = at[1] + authored[1];
-            bounds = [
-                bounds[0].min(x),
-                bounds[1].min(y),
-                bounds[2].max(x),
-                bounds[3].max(y),
-            ];
-        }
-        Some(bounds)
+        Some(&points[..polygon.len()])
     }
     pub fn die(&mut self) {
         self.phase = Phase::Dead;
@@ -681,7 +673,8 @@ mod tests {
         let mut reached = [false; 4];
         for hit in &mut reached {
             *hit = shield.sword_hits([0; 2], ahead);
-            assert_eq!(shield.sword_box([0; 2]).is_some(), *hit);
+            let mut blade = [[0; 2]; SLASH_2.len()];
+            assert_eq!(shield.sword_box([0; 2], &mut blade).is_some(), *hit);
             assert!(!shield.sword_hits([0; 2], behind));
             complete(&mut shield, senses);
         }

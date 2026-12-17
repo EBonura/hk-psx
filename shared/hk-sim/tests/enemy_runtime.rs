@@ -2737,7 +2737,11 @@ fn blocker_room() -> Vec<u8> {
         (4, 20, 0),
         (6, 20, 2),
     ];
-    let frames = 7;
+    clip_room(clips)
+}
+
+fn clip_room<const N: usize>(clips: [(u32, u32, u32); N]) -> Vec<u8> {
+    let frames = clips.iter().map(|clip| clip.0).max().unwrap();
     let mut b = Vec::from(*b"HKROOM02");
     for n in [1u32, 1, 0, frames, clips.len() as u32, 1, 0, 0] {
         b.extend(n.to_le_bytes());
