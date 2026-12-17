@@ -61,6 +61,11 @@ pub enum Grant {
     /// The Hunter's Journal: the big-item state `Journal` sets hasJournal.
     Journal,
 }
+impl Grant {
+    pub fn big_item(self) -> bool {
+        matches!(self, Self::Ability(..) | Self::Journal)
+    }
+}
 #[derive(Clone, Copy)]
 pub struct Pickup {
     pub scene: u16,
@@ -392,7 +397,7 @@ impl World {
                     // Shiny Control's Big Item? includes the Journal (level137:4374).
                     kneel = Some(Kneel {
                         slot: slot as u8,
-                        big_item: matches!(spec.grant, Grant::Ability(..) | Grant::Journal),
+                        big_item: spec.grant.big_item(),
                         ticks: 0,
                     });
                 }
@@ -461,6 +466,11 @@ impl World {
         };
         if k.ticks == KNEEL_DOWN {
             p.phase = Held::Taken;
+            // Both the Journal and the Cloak play resources:1337 on entry
+            // into Big Get Flash. Item Choice is a full second later.
+            if k.big_item {
+                crate::scene_sfx::play(crate::scene_sfx::SHINY_ITEM_PICKUP);
+            }
         }
         // Big Get Flash hides the shiny but doesn't grant Dash or Journal until
         // Item Choice, one second later.

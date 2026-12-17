@@ -7,10 +7,45 @@ mod npc_state;
 #[path = "../game/src/item_card.rs"]
 mod dialogue;
 
-/// The opened-chest tink (game/src/scene_sfx.rs), silent here.
+/// The opened-chest tink is silent here. Count big-item flash requests
+/// separately from the grant and banner path in main.rs.
 mod scene_sfx {
     include!("../game/src/scene_sfx_event.rs");
     pub fn tink() {}
+    pub const SHINY_ITEM_PICKUP: Sfx = 33;
+    std::thread_local! {
+        static FLASHES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+    pub fn play(event: Sfx) {
+        assert_eq!(event, SHINY_ITEM_PICKUP);
+        FLASHES.set(FLASHES.get() + 1);
+    }
+    pub fn flashes() -> u32 {
+        FLASHES.get()
+    }
+}
+
+#[test]
+fn big_item_sound_is_on_the_flash_one_second_before_the_grant() {
+    for spec in pickups::PICKUPS.iter().filter(|p| p.after_false_knight || p.after_hornet || p.after_hunter) {
+        let mut w = pickups::World::new();
+        w.enter_scene(spec.scene as usize, &|_| false);
+        w.hornet_defeated = true;
+        w.hunter_met = true;
+        for _ in 0..40 {
+            w.collect(spec.reach, false, true, false, |_| unreachable!());
+        }
+        w.collect(spec.reach, true, true, false, |_| unreachable!());
+        let before = scene_sfx::flashes();
+        let big = spec.after_hornet || spec.after_hunter;
+        for tick in 1..=160 {
+            let grant = w.kneel_tick(false);
+            assert_eq!(grant.is_some(), tick == if big { 105 } else { 45 });
+            // Ordinary shinies still sound at the grant in main.rs.
+            assert_eq!(scene_sfx::flashes() - before, u32::from(big && tick >= 45),
+                       "scene {}, tick {tick}", spec.scene);
+        }
+    }
 }
 
 #[test]
