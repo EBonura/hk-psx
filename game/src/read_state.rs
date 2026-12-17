@@ -18,6 +18,34 @@ pub const CIRCLE: u16 = 0x2000;
 #[path = "page_buttons.rs"]
 mod page_buttons;
 const ACTIONS: u16 = UP | DOWN | page_buttons::CONTINUE;
+
+/// DialogueBox reveals 65 characters per second, then 200 after SPEEDUP.
+/// One 60 Hz vblank adds 13 or 40 twelfths of a character.
+#[derive(Clone, Copy)]
+struct Reveal {
+    since: u32,
+    progress: u16,
+    fast: bool,
+}
+impl Reveal {
+    const fn new(now: u32) -> Self {
+        Self { since: now, progress: 0, fast: false }
+    }
+    fn units(self, now: u32) -> u16 {
+        let age = now.wrapping_sub(self.since).min(1000);
+        (u32::from(self.progress) + age * if self.fast { 40 } else { 13 }) as u16
+    }
+    fn continue_page(&mut self, now: u32, length: usize) -> bool {
+        let units = self.units(now);
+        if usize::from(units / 12) >= length {
+            return true;
+        }
+        if !self.fast {
+            *self = Self { since: now, progress: units, fast: true };
+        }
+        false
+    }
+}
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct Event {
     pub opened: bool,
@@ -28,6 +56,7 @@ pub struct State {
     pub active: Option<usize>,
     pub prompt: Option<usize>,
     pub page: usize,
+    reveal: Reveal,
     previous: u16,
     release: bool,
     /// Bit n set: need n + 1 is met, so a point `hidden_by` it is not there (`set_needs`).
@@ -39,6 +68,7 @@ impl State {
             active: None,
             prompt: None,
             page: 0,
+            reveal: Reveal::new(0),
             previous: 0,
             release: false,
             needs: 0,
@@ -60,13 +90,17 @@ impl State {
         self.page = 0;
         self.release = self.previous & ACTIONS != 0;
     }
-    pub fn step(
+    pub fn visible(&self, now: u32) -> u16 {
+        self.reveal.units(now) / 12
+    }
+    pub fn step_at(
         &mut self,
         points: &[ReadPoint],
         scene: usize,
         body: [i32; 4],
         eligible: bool,
         bits: u16,
+        now: u32,
     ) -> Event {
         let pressed = bits & !self.previous;
         self.previous = bits;
@@ -81,8 +115,13 @@ impl State {
                 return event;
             }
             if pressed & page_buttons::CONTINUE != 0 {
+                let length = points[id].pages[self.page].iter().map(|line| line.len()).sum();
+                if !self.reveal.continue_page(now, length) {
+                    return event;
+                }
                 if self.page + 1 < points[id].pages.len() {
                     self.page += 1;
+                    self.reveal = Reveal::new(now);
                     event.advanced = true;
                 } else {
                     self.cancel();
@@ -106,6 +145,7 @@ impl State {
             if let Some(id) = self.prompt {
                 self.active = Some(id);
                 self.page = 0;
+                self.reveal = Reveal::new(now);
                 event.opened = true;
             }
         }
@@ -115,6 +155,28 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    impl State {
+        // The page navigation tests press after the text has finished appearing.
+        fn step(&mut self, points: &[ReadPoint], scene: usize, body: [i32; 4], eligible: bool, bits: u16) -> Event {
+            self.step_at(points, scene, body, eligible, bits, self.reveal.since.wrapping_add(600))
+        }
+    }
+    #[test]
+    fn typing_consumes_early_edges_and_resets_speed_between_pages() {
+        let mut state = State::new();
+        let start = u32::MAX;
+        assert!(state.step_at(&POINTS, 0, BODY, true, UP, start).opened);
+        assert_eq!(state.visible(0), 1);
+        assert!(!state.step_at(&POINTS, 0, BODY, true, CIRCLE, 0).advanced);
+        assert_eq!(state.visible(1), 4);
+        assert!(!state.step_at(&POINTS, 0, BODY, true, CIRCLE, 2).advanced);
+        assert!(state.step_at(&POINTS, 0, BODY, true, CROSS, 3).advanced);
+        assert_eq!(state.visible(6), 3);
+        assert!(!state.step_at(&POINTS, 0, BODY, true, 8, 6).closed);
+        assert!(!state.step_at(&POINTS, 0, BODY, true, 8, 7).closed);
+        state.step_at(&POINTS, 0, BODY, true, 0, 8);
+        assert!(state.step_at(&POINTS, 0, BODY, true, 8, 9).closed);
+    }
     static POINTS: [ReadPoint; 2] = [
         ReadPoint {
             scene: 0,

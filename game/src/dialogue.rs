@@ -458,7 +458,7 @@ pub fn tick(
     let eligible = eligible && unsafe { !CONVO.open() };
     unsafe {
         STATE.set_needs(crate::world::needs_met());
-        let e = STATE.step(POINTS, scene, body, eligible, bits);
+        let e = STATE.step_at(POINTS, scene, body, eligible, bits, psx_rt::interrupts::vblank_count());
         HK_READ_OPENED += u32::from(e.opened);
         HK_READ_CLOSED += u32::from(e.closed);
         HK_READ_SOURCE = STATE.active.map_or(0, |i| POINTS[i].source_id);
@@ -1406,10 +1406,14 @@ fn ornate_keyed(lines: &[&str], more: bool, page: usize) {
     up_age(0);
     let now = psx_rt::interrupts::vblank_count();
     let typed = unsafe {
-        if PAGE.0 != page {
-            PAGE = (page, now);
+        if STATE.open() {
+            STATE.visible(now)
+        } else {
+            if PAGE.0 != page {
+                PAGE = (page, now);
+            }
+            (now.wrapping_sub(PAGE.1) * 13 / 12).min(999) as u16
         }
-        (now.wrapping_sub(PAGE.1) * 13 / 12).min(999) as u16
     };
     let total: usize = lines.iter().map(|l| l.len()).sum();
     unsafe { NO_ICON = (typed as usize) < total };
