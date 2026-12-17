@@ -774,11 +774,17 @@ pub(crate) fn grant_item(grant: pickups::Grant, name: &'static str, touch: bool)
         scene_sfx::SHINY_ITEM_PICKUP
     });
 }
-/// `Chest Control`'s `Open`: saved at once, and `Spawn Items` flings its Geo
-/// through the coin pool.
+/// `Chest Control`'s `Open` commits the chest before its animation trigger.
 #[inline(never)]
-fn open_chest(geo: &mut geo::World, scene: usize, chest: &pickups::Chest) {
+fn open_chest(scene: usize, chest: &pickups::Chest) {
     persist::set(persist::Kind::Pickup, scene, chest.local as usize, 1);
+    scene_sfx::play(scene_sfx::CHEST_OPEN);
+    hit_stop::freeze_moment(hit_stop::KILL);
+    camera::request(camera::Shake::Kill);
+}
+/// `Spawn Items` flings the Geo once, on Open's second animation frame.
+#[inline(never)]
+fn spawn_chest_items(geo: &mut geo::World, scene: usize, chest: &pickups::Chest) {
     let fling = geo::Fling {
         speed: chest.speed,
         angle: chest.angle,
@@ -791,8 +797,6 @@ fn open_chest(geo: &mut geo::World, scene: usize, chest: &pickups::Chest) {
         fling,
         chest.geo,
     );
-    scene_sfx::play(scene_sfx::CHEST_OPEN);
-    camera::request(camera::Shake::Kill);
 }
 /// The nail against the scene's chests; the opened chest, if any.
 #[inline(never)]

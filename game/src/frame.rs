@@ -1736,6 +1736,7 @@ pub fn simulate(
     spatial_target: &mut bool,
 ) {
     battle_gates::tick();
+    game.pickups.tick_chests(|chest| spawn_chest_items(game.geo, r.scene, chest));
     hit_fx::tick(room.counts[5], game.state.edge_reader(r, room));
     fury_tick(&game.vitals, hero_params::get(game.settings.cheats).fury);
     crate::hud::tick(game.vitals.health, game.vitals.soul, game.geo.wallet());
@@ -2731,7 +2732,7 @@ pub fn simulate(
             // `Chest Control`'s `Open`: saved at once, and `Spawn Items` flings
             // its Geo through the coin pool.
             if let Some(chest) = strike_chests(game.pickups, &attacks, hero_body) {
-                open_chest(game.geo, r.scene, chest);
+                open_chest(r.scene, chest);
             }
             let touched = game.props.tick(
                 hero_body,

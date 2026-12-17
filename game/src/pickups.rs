@@ -16,9 +16,8 @@
 //! (`title_card::show_item`) is the original's timed one, not a wait for a button
 //! (hkref: it stays 4.2 s with or without a press).
 //!
-//! Not reproduced: the message's icon, the white flash at the end of the kneel, the
-//! chest's `Open` clip and the chest's solid body, the item flung out of a chest (it
-//! rests against the chest), and pickup sounds.
+//! A chest whose room cannot fit the `Open` frames still uses the same event clock.
+//! Its solid body and a fully simulated throw for its item remain absent.
 #[cfg(not(test))]
 use hk_format::Room;
 #[cfg(not(test))]
@@ -107,6 +106,15 @@ struct ChestState {
     index: u16,
     open: bool,
     age: u16,
+}
+// Chest Control in levels 6, 46, 142 and 155. Open is four frames at 12 Hz.
+// Its trigger on frame 1 spawns the contents. Completion activates the tink.
+const CHEST_SPAWN: u16 = 5;
+const CHEST_OPENED: u16 = 20;
+impl ChestState {
+    fn fully_open(&self) -> bool {
+        self.open && self.age >= CHEST_OPENED
+    }
 }
 /// The throw out of a chest, in 60 Hz ticks, and how high it arcs.
 const FLING_TICKS: u32 = 30;
@@ -231,6 +239,9 @@ impl World {
             if usize::from(PICKUPS[i].scene) == scene && p < MAX_PICKUPS {
                 let phase = if taken(usize::from(PICKUPS[i].local)) {
                     Held::Taken
+                } else if PICKUPS[i].chest != NO_CHEST && taken(usize::from(PICKUPS[i].chest)) {
+                    // Activated restores the untaken child without repeating Spawn Items' Geo.
+                    Held::Ready
                 } else {
                     Held::Waiting
                 };
@@ -262,12 +273,13 @@ impl World {
             // An opened chest whose lid has finished: its `Opened` child, active from `Chest
             // Control`'s `Opened` state, carries a TinkEffect. The chest's own box stands in for
             // `Opened`'s (as wide, 0.31 units taller at the top).
-            if c.open && u32::from(c.age) * spec.open_fps >= u32::from(spec.open_count) * 60 * 256 {
+            if c.fully_open() {
                 crate::scene_sfx::tink();
             }
             if !c.open && overlap(spec.reach, body) {
                 c.open = true;
                 c.age = 0;
+                #[cfg(not(test))]
                 unsafe {
                     HK_CHESTS_OPENED = HK_CHESTS_OPENED.wrapping_add(1);
                 }
@@ -275,6 +287,33 @@ impl World {
             }
         }
         None
+    }
+    /// Simulation time only. Both pause and Open's FreezeMoment stop the lid.
+    pub fn tick_chests(&mut self, mut spawn: impl FnMut(&'static Chest)) {
+        if self.chests[0].is_none() {
+            return;
+        }
+        for p in self.pickups.iter_mut().flatten() {
+            if p.phase == Held::Ready && PICKUPS[p.index as usize].chest != NO_CHEST {
+                p.ticks = p.ticks.wrapping_add(1);
+            }
+        }
+        for c in self.chests.iter_mut().flatten() {
+            if !c.open || c.fully_open() {
+                continue;
+            }
+            c.age += 1;
+            if c.age == CHEST_SPAWN {
+                let chest = &CHESTS[c.index as usize];
+                spawn(chest);
+                for p in self.pickups.iter_mut().flatten() {
+                    if p.phase == Held::Waiting && PICKUPS[p.index as usize].chest == chest.local {
+                        p.phase = Held::Ready;
+                        p.ticks = 0;
+                    }
+                }
+            }
+        }
     }
     #[cfg(test)]
     pub fn collect(
@@ -308,10 +347,6 @@ impl World {
         let held = (u8::from(up) * UP) | (u8::from(down) * DOWN) | (u8::from(up && can_inspect) * ELIGIBLE_UP);
         let pressed = held & !self.inspect_held;
         self.inspect_held = held;
-        for c in self.chests.iter_mut().flatten() {
-            c.age = c.age.saturating_add(1);
-        }
-        let chests = self.chests;
         let mut kneel = None;
         let mut prompt = None;
         for (slot, p) in self
@@ -321,19 +356,15 @@ impl World {
             .filter_map(|(i, p)| p.as_mut().map(|p| (i, p)))
         {
             let spec = &PICKUPS[p.index as usize];
-            p.ticks = p.ticks.wrapping_add(1);
+            if spec.chest != NO_CHEST {
+                if p.phase == Held::Waiting {
+                    continue;
+                }
+            } else {
+                p.ticks = p.ticks.wrapping_add(1);
+            }
             if p.phase == Held::Waiting {
-                // `Spawn Items` follows the lid's `Open` clip.
-                let chest_open = spec.chest == NO_CHEST
-                    || chests.iter().flatten().any(|c| {
-                        let chest = &CHESTS[c.index as usize];
-                        chest.local == spec.chest
-                            && c.open
-                            && u32::from(c.age) * chest.open_fps
-                                >= u32::from(chest.open_count) * 60 * 256
-                    });
-                if chest_open
-                    && (!spec.after_false_knight || false_knight_defeated)
+                if (!spec.after_false_knight || false_knight_defeated)
                     && (!spec.after_arena || arena_won)
                     && (!spec.after_hornet || self.hornet_defeated)
                     && (!spec.after_hunter || self.hunter_met)
@@ -478,6 +509,8 @@ impl World {
                 let at = u32::from(c.age) * spec.open_fps / (60 * 256);
                 if at < u32::from(spec.open_count) {
                     spec.open_first + at as u16
+                } else if spec.open_count == 0 && c.age < CHEST_SPAWN {
+                    spec.closed
                 } else {
                     spec.opened
                 }
@@ -620,6 +653,63 @@ mod tests {
     use super::*;
     const FAR: [i32; 4] = [-500 * 65536, -500 * 65536, -499 * 65536, -499 * 65536];
     #[test]
+    fn chest_events_follow_the_source_animation_even_when_lid_art_is_absent() {
+        for chest in CHESTS {
+            let poly = [
+                [chest.body[0], chest.body[1]],
+                [chest.body[2], chest.body[1]],
+                [chest.body[2], chest.body[3]],
+            ];
+            let mut w = World::new();
+            w.enter_scene(chest.scene as usize, &|_| false);
+            assert!(w.strike(&poly, chest.reach).is_some());
+            let mut events = 0;
+            let item = PICKUPS.iter().find(|p| p.scene == chest.scene && p.chest == chest.local);
+            if let Some(item) = item {
+                assert!(!item.after_false_knight && !item.after_arena && !item.after_hornet && !item.after_hunter);
+                assert_eq!(item.released_by, 0);
+            }
+            for age in 0u32..=40 {
+                if age != 0 {
+                    w.collect(FAR, false, true, true, |_| unreachable!());
+                    w.tick_chests(|c| {
+                        assert_eq!((c.scene, c.local), (chest.scene, chest.local));
+                        events += 1;
+                    });
+                }
+                let lid = w.chests.iter().flatten()
+                    .find(|c| CHESTS[c.index as usize].local == chest.local).unwrap();
+                assert_eq!(lid.fully_open(), age >= 20, "tink at {age}, scene {}", chest.scene);
+                if chest.open_count == 0 {
+                    let mut drawn = None;
+                    w.visible(|f, at, _| if at == chest.position { drawn = Some(f) });
+                    assert_eq!(drawn, Some(if age < 5 { chest.closed } else { chest.opened }));
+                }
+                if let Some(item) = item {
+                    for _ in 0..3 {
+                        // Input continues while paused. The shiny must stay on the same frame.
+                        w.collect(FAR, false, true, true, |_| unreachable!());
+                    }
+                    let pickup = w.pickups.iter().flatten()
+                        .find(|p| PICKUPS[p.index as usize].local == item.local).unwrap();
+                    assert_eq!(pickup.phase == Held::Ready, age >= 5, "item at {age}, scene {}", chest.scene);
+                    assert_eq!(pickup.ticks, age.saturating_sub(5));
+                }
+                assert_eq!(events, i32::from(age >= 5), "spawn at {age}, scene {}", chest.scene);
+            }
+            w.leave();
+            w.enter_scene(chest.scene as usize, &|local| local == chest.local as usize);
+            if item.is_some() {
+                assert!(w.pickups.iter().flatten().any(|p| p.phase == Held::Ready
+                    && PICKUPS[p.index as usize].chest == chest.local));
+            }
+            assert!(w.strike(&poly, chest.reach).is_none());
+            for _ in 0..25 {
+                w.tick_chests(|_| panic!("an activated chest must not pay twice"));
+            }
+        }
+    }
+    #[test]
     fn a_chest_opens_to_a_hit_in_range_and_frees_what_it_holds() {
         let Some(spec) = PICKUPS.iter().find(|p| p.chest != NO_CHEST) else {
             return;
@@ -648,6 +738,7 @@ mod tests {
         let mut frames = std::vec::Vec::new();
         for _ in 0..120 {
             w.collect(spec.reach, false, true, true, |_| {});
+            w.tick_chests(|_| {});
             w.visible(|f, _, _| frames.push(f));
         }
         if chest.open_count > 0 {
