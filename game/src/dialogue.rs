@@ -110,6 +110,11 @@ const _: () = assert!(
         && npc_state::CROSS == read_state::CROSS
         && npc_state::CIRCLE == read_state::CIRCLE
 );
+const _: () = {
+    use crate::input::bind::*;
+    assert!(npc_state::CONTINUE == (JUMP | ATTACK | CAST | DASH | SUPER_DASH | DREAM_NAIL
+        | QUICK_MAP | QUICK_CAST | INVENTORY | PAUSE));
+};
 /// The longest chain in a cooked table, for the bound below: the conversations a cursor can
 /// name. An NPC with choice rows moves its cursor only through their `Effect::Cursor`, and the
 /// conversations past its chain are the rows' own.

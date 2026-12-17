@@ -1009,6 +1009,9 @@ pub fn interact(
         .map(|n| n.source_id)
         .next();
     // Cornifer's map is paid for here, like Sly's stock below.
+    // Start and Select can advance the last NPC page. That press belongs
+    // to the conversation even after the panel closes on this update.
+    let owned_by_panel = dialogue::open();
     let paid = dialogue::npc_tick(
         r.scene,
         body,
@@ -1171,6 +1174,7 @@ pub fn interact(
     // The write countdown assumes each presented frame shows the warning.
     if game.save_ui.menu_edge(start, &mut game.start_held)
         && !game.pickups.inspecting_cloak()
+        && !owned_by_panel
         && !dialogue::open()
         && !game.shop_screen.open
         && !game.quitting
@@ -1199,6 +1203,7 @@ pub fn interact(
     let inventory_edge = game.save_ui.menu_edge(inventory, &mut game.inventory_held);
     if (inventory_edge || (map_shortcut && !ui_consumed && !game.save_ui.modal()))
         && (game.paused || can_open)
+        && !owned_by_panel
         && !dialogue::open()
         && !game.shop_screen.open
         && !game.quitting

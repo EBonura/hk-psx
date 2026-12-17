@@ -94,8 +94,10 @@ pub const UP: u16 = 0x10;
 pub const DOWN: u16 = 0x40;
 pub const CROSS: u16 = 0x4000;
 pub const CIRCLE: u16 = 0x2000;
-/// The buttons a panel owns while it is up; the tablet reader's own set.
-pub const ACTIONS: u16 = UP | DOWN | CROSS | CIRCLE | 0x8000;
+/// Dialogue Page Control uses InputHandler.WasSkipButtonPressed.
+/// Face buttons, both bumpers and triggers, Select and Start.
+pub const CONTINUE: u16 = 0xff09;
+pub const ACTIONS: u16 = UP | DOWN | CONTINUE;
 /// Bits per NPC in the persistent word. host/npc_dialogue.py refuses a chain
 /// longer than this can count, so a cursor always names a real conversation.
 pub const CURSOR_BITS: u32 = 2;
@@ -315,10 +317,6 @@ impl Convo {
         self.page = 0;
         self.release = self.previous & ACTIONS != 0;
     }
-    /// One tick. `in_range` is the cooked NPC whose talk trigger the hero body
-    /// is inside. Up or Down starts a conversation. Paging and closing
-    /// follow the tablet panel exactly, including holding the closing press
-    /// until it is released so it cannot also swing the nail.
     /// Whether one test holds now.
     fn holds(&self, npc: &NpcLines, cursors: &Cursors, progress: &impl Progress, test: Test) -> bool {
         let value = match test.pred {
@@ -389,12 +387,12 @@ impl Convo {
             if lines[id].scene != scene {
                 self.cancel();
                 event.closed = true;
-            } else if pressed & CIRCLE != 0 || (pressed & CROSS != 0 && self.page + 1 >= pages) {
+            } else if pressed & CONTINUE != 0 && self.page + 1 >= pages {
                 self.regain_control(lines);
                 self.cancel();
                 event.closed = true;
                 event.shop = conversation.shop;
-            } else if pressed & CROSS != 0 {
+            } else if pressed & CONTINUE != 0 {
                 self.page += 1;
                 event.advanced = true;
             }
@@ -621,6 +619,7 @@ mod tests {
     fn paused_input_is_sampled_without_spending_the_recovery_timers() {
         let (mut convo, mut cursors, mut pd) = (Convo::new(), Cursors::new(), Plain::default());
         assert!(open(&mut convo, &mut cursors, 1, 1001).opened);
+        assert!(convo.step(&LINES, &mut cursors, &mut pd, 1, None, true, CROSS).advanced);
         assert!(convo.step(&LINES, &mut cursors, &mut pd, 1, None, true, CIRCLE).closed);
         for _ in 0..90 {
             convo.paused_input(0);
@@ -657,6 +656,26 @@ mod tests {
     }
 
     #[test]
+    fn prompt_continue_advances_once_per_edge_and_cannot_skip_a_story_write() {
+        // Select, Start, triggers, bumpers, Triangle, Circle, Cross and Square.
+        for key in [1, 8, 0x100, 0x200, 0x400, 0x800, 0x1000, CIRCLE, CROSS, 0x8000] {
+            let (mut c, mut cursors, mut pd) = (Convo::new(), Cursors::new(), Plain::default());
+            assert!(open(&mut c, &mut cursors, 1, 1001).opened);
+            for direction in [UP, DOWN, 0x20, 0x80] {
+                c.step(&LINES, &mut cursors, &mut pd, 1, None, true, direction);
+                assert!(c.open() && c.page == 0);
+            }
+            let next = c.step(&LINES, &mut cursors, &mut pd, 1, None, true, key);
+            assert!(next.advanced && !next.closed && !next.shop, "button {key:#x}");
+            assert_eq!(cursors.get(0), 1);
+            assert!(!c.step(&LINES, &mut cursors, &mut pd, 1, None, true, key).closed);
+            c.step(&LINES, &mut cursors, &mut pd, 1, None, true, 0);
+            assert!(c.step(&LINES, &mut cursors, &mut pd, 1, None, true, key).closed);
+            assert!(c.consumes_actions());
+        }
+    }
+
+    #[test]
     fn dialogue_end_only_locks_casting_until_three_tenths() {
         for button in [CIRCLE, CROSS] {
             let (mut convo, mut cursors, mut pd) = (Convo::new(), Cursors::new(), Plain::default());
@@ -685,10 +704,13 @@ mod tests {
         let (mut convo, mut cursors, mut pd) = (Convo::new(), Cursors::new(), Plain::default());
         let mut poll = |c: &mut Convo, id, bits| c.step(&TWO, &mut cursors, &mut pd, 1, Some(id), true, bits);
         assert!(poll(&mut convo, 1001, UP).opened);
+        assert!(poll(&mut convo, 1001, CROSS).advanced);
         assert!(poll(&mut convo, 1001, CIRCLE).closed);
         poll(&mut convo, 1001, 0);
         assert!(convo.prompt.is_none());
         assert!(poll(&mut convo, 177, DOWN).opened);
+        assert!(poll(&mut convo, 177, CROSS).advanced);
+        assert!(poll(&mut convo, 177, 0x8000).advanced);
         assert!(poll(&mut convo, 177, CIRCLE).closed);
         poll(&mut convo, 1001, 0);
         assert!(!poll(&mut convo, 1001, UP).opened);
@@ -710,6 +732,7 @@ mod tests {
             assert!(!poll(true, button).opened);
             poll(true, 0);
             assert!(poll(true, button).opened, "fresh press {button:#x}");
+            assert!(poll(true, button | CROSS).advanced);
             assert!(poll(true, button | CIRCLE).closed);
             for _ in 0..32 {
                 assert!(!poll(true, button).opened);
@@ -903,7 +926,7 @@ mod tests {
     }
 
     #[test]
-    fn leaving_the_scene_or_pressing_circle_closes_and_holds_the_press() {
+    fn leaving_the_scene_or_pressing_circle_on_the_last_page_closes_and_holds_the_press() {
         let mut cursors = Cursors::new();
         let mut convo = Convo::new();
         open(&mut convo, &mut cursors, 1, 1001);
@@ -915,6 +938,7 @@ mod tests {
         assert!(!convo.open());
         convo.step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, 0);
         open(&mut convo, &mut cursors, 1, 1001);
+        assert!(convo.step(&LINES, &mut cursors, &mut Plain::default(), 1, None, true, CROSS).advanced);
         assert!(
             convo
                 .step(&LINES, &mut cursors, &mut Plain::default(), 1, Some(1001), true, CIRCLE | 0x8000)
@@ -1118,14 +1142,10 @@ mod tests {
             assert_eq!((cursors.get(0), pd.fields[0]), (1, 1), "Meet writes as it is entered");
             convo.step(&ISELDA, &mut cursors, &mut pd, 67, Some(8), true, 0);
             let e = convo.step(&ISELDA, &mut cursors, &mut pd, 67, Some(8), true, close);
-            if close == CROSS {
-                assert!(e.advanced && !e.closed && !e.shop, "the first page is not the last");
-                convo.step(&ISELDA, &mut cursors, &mut pd, 67, Some(8), true, 0);
-                let e = convo.step(&ISELDA, &mut cursors, &mut pd, 67, Some(8), true, CROSS);
-                assert!(e.closed && e.shop);
-            } else {
-                assert!(e.closed && e.shop);
-            }
+            assert!(e.advanced && !e.closed && !e.shop, "the first page is not the last");
+            convo.step(&ISELDA, &mut cursors, &mut pd, 67, Some(8), true, 0);
+            let e = convo.step(&ISELDA, &mut cursors, &mut pd, 67, Some(8), true, close);
+            assert!(e.closed && e.shop);
         }
         // Met: `Convo 1` closes with the box.
         let (mut convo, mut cursors, mut pd) = (Convo::new(), Cursors::from_bits(1), Plain::default());
