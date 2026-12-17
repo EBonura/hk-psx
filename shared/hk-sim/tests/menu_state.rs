@@ -338,3 +338,19 @@ fn the_cheats_page_ends_with_the_unlock_action_and_back() {
     tap(&mut m, CROSS);
     assert_eq!((m.page, m.selected), (Page::Main, 3));
 }
+
+#[test]
+fn the_prompt_and_its_proportional_label_stay_together_inside_the_screen() {
+    for label in ["Inspect", "Rest", "Enter", "Ascend", "Descend", "Shop", "Listen", "Travel"] {
+        let width: i16 = label.bytes().map(|c| caps_glyph(c).unwrap().3).sum();
+        for x in -64..=384 {
+            let (centre, left) = prompt_layout(x, label);
+            assert!(left >= 4 && left + width <= 316, "{label} at {x} spans {left} + {width}");
+            assert!((24..=296).contains(&centre), "keep the ornament visible");
+            assert_eq!(left + width / 2, centre, "{label} at {x}");
+            if (40..=280).contains(&x) {
+                assert_eq!(i32::from(centre), x, "keep the original marker when it fits");
+            }
+        }
+    }
+}

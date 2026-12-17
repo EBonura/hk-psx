@@ -811,16 +811,7 @@ pub(crate) fn coin(x: i16, y: i16) {
         p.wh = 12 | (12 << 16);
     }
 }
-/// Capitals for the menu buttons and headings (TrajanPro-Bold, as the original's): `value` upper
-/// cased, letters, digits and % only, a space as a gap.
-pub(crate) fn caps_width(value: &str) -> i16 {
-    value
-        .bytes()
-        .map(|b| crate::menu::state::caps_glyph(b).map_or(CAPS_SPACE, |g| g.3))
-        .sum()
-}
-/// A space between capitals.
-pub(crate) const CAPS_SPACE: i16 = 6;
+pub(crate) use crate::menu::state::{caps_width, CAPS_SPACE};
 pub(crate) fn caps_text(x: i16, y: i16, value: &str, gain: u8) {
     let color = packet::TEXTURED_RECT | packet::SEMI_TRANSPARENT | u32::from(faded(gain)) * 0x0001_0101;
     let mut x = x;
@@ -1709,11 +1700,10 @@ fn draw_prompt(camera: (i32, i32), p: [i32; 2], label: &'static str, fade: u8, o
     let y = 120 - psx_math::int32::mul_shr_i32((p[1] - camera.1) >> 8, crate::KNIGHT_SCALE as i32, 20);
     let y = y.clamp(32, 220) as i16;
     if crate::dialogue_art::prompt_prepared() {
-        let x = x.clamp(24, 296) as i16;
+        let (x, left) = crate::menu::state::prompt_layout(x, label);
         unsafe { FADE = fade };
         unfurl(DIALOGUE_PROMPT, x - DIALOGUE_PROMPT.2 as i16 / 2, y - DIALOGUE_PROMPT.3 as i16 / 2, open);
-        // Trajan capitals advance about 8 px.
-        caps_text(x - label.len() as i16 * 4, y - 10, label, 0x80);
+        caps_text(left, y - 10, label, 0x80);
         unsafe { FADE = 128 };
         return;
     }

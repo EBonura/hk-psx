@@ -7,8 +7,6 @@ pub const LEFT: u16 = 1 << 7;
 pub const START: u16 = 1 << 3;
 pub const CIRCLE: u16 = 1 << 13;
 pub const CROSS: u16 = 1 << 14;
-/// Brightness steps either side of the picture as drawn, and the screen
-/// position's reach either side of centre in pixels (display.rs).
 // The font image's layout (host/hk-cook/src/font_strip.rs): where it sits in VRAM, the body glyph
 // cells, the capitals and the Geo coin's cell.
 include!("../../data/font_layout.rs");
@@ -22,6 +20,28 @@ pub fn caps_glyph(b: u8) -> Option<(usize, usize, usize, i16)> {
     let (col, row) = (i % CAPS_PER_ROW, i / CAPS_PER_ROW);
     Some((GLYPH_U0 + col * CAPS_W, CAPS_V0 + row * CAPS_H, CAPS_W, CAPS_ADVANCES[i] as i16))
 }
+/// Measure the Trajan capitals with the same advances and gaps as caps_text.
+pub(crate) fn caps_width(value: &str) -> i16 {
+    value
+        .bytes()
+        .map(|b| caps_glyph(b).map_or(CAPS_SPACE, |g| g.3))
+        .sum()
+}
+/// A space between capitals.
+pub(crate) const CAPS_SPACE: i16 = 6;
+/// Centre of the prompt ornament and left edge of its label.
+pub(crate) fn prompt_layout(x: i32, label: &str) -> (i16, i16) {
+    // Keep the ornament's 24-pixel inset and the same four-pixel text
+    // margin as the plain panel. Odd advances put the extra pixel on the right.
+    let width = caps_width(label);
+    let half = width / 2;
+    let left = 24.max(4 + half);
+    let right = 296.min(316 - (width - half));
+    let centre = x.clamp(i32::from(left), i32::from(right)) as i16;
+    (centre, centre - half)
+}
+/// Brightness steps either side of the picture as drawn, and the screen
+/// position's reach either side of centre in pixels (display.rs).
 pub const BRIGHT_STEPS: i8 = 5;
 pub const SCREEN_RANGE: i8 = 16;
 /// Word aligned so that the opening movies' mailbox (intro.rs) moves it in whole words.
