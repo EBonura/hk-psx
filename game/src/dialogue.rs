@@ -253,7 +253,7 @@ fn closing() -> bool {
             return false;
         }
         (CLOSE, NO_ICON) = (gone.min(18) as u8 + 1, true);
-        ornate_frame(LAST_ROWS.into(), Under::Stop, None);
+        ornate_frame(LAST_ROWS.into(), Under::Stop, false);
         (CLOSE, NO_ICON) = (0, false);
         true
     }
@@ -1121,18 +1121,18 @@ fn save_notice(ui: crate::save_ui::Ui) {
         Ui::Idle => {}
         // Seated at a bench. The source saves silently; this port asks first.
         Ui::Ask(row) => {
-            let y = ornate_frame(3, Under::Nothing, None);
+            let y = ornate_frame(3, Under::Nothing, false);
             centered(y, "Save game?");
             rows(row, y + ORNATE_PITCH);
         }
         Ui::Format(row) => {
-            let y = ornate_frame(4, Under::Nothing, None);
+            let y = ornate_frame(4, Under::Nothing, false);
             centered(y, "Memory card is not formatted.");
             centered(y + ORNATE_PITCH, "Format it and save?");
             rows(row, y + 2 * ORNATE_PITCH);
         }
         Ui::Saving { format, .. } => {
-            let y = ornate_frame(2, Under::Nothing, None);
+            let y = ornate_frame(2, Under::Nothing, true);
             centered(
                 y,
                 if format {
@@ -1147,11 +1147,11 @@ fn save_notice(ui: crate::save_ui::Ui) {
             // The box the Saving notice used, so the one replaces the other in place; the card write
             // between them stopped the frames, which must not read as the box closing.
             unsafe { SEEN = psx_rt::interrupts::vblank_count() };
-            let y = ornate_frame(1, Under::Nothing, None);
+            let y = ornate_frame(1, Under::Nothing, false);
             centered(y, "Game saved");
         }
         Ui::Failed(fault) => {
-            let y = ornate_frame(4, Under::Stop, None);
+            let y = ornate_frame(4, Under::Stop, false);
             centered(y, "Save failed");
             centered(y + ORNATE_PITCH, fault.message());
             centered(y + 2 * ORNATE_PITCH, fault.hint());
@@ -1301,13 +1301,13 @@ fn ornate_height(rows: i16, under: Under) -> i16 {
         + DIALOGUE_FLEUR_BOTTOM.3 as i16
 }
 /// The conversation box around `rows` lines: the fleurs, the arrow or the stop and the backboard,
-/// from `top` or, by default, near the top of the screen like the source's, so the speaker below
+/// near the top of the screen like the source's, so the speaker below
 /// stays in view; clear of the HUD's masks and Geo count above, and a full page of eight lines is
 /// exactly what the screen holds from there. Returns the y of the first line, which the caller
 /// draws (`ORNATE_PITCH` apart).
 #[inline(never)]
 #[cfg_attr(not(test), optimize(size))]
-fn ornate_frame(rows: i16, under: Under, top: Option<i16>) -> i16 {
+fn ornate_frame(rows: i16, under: Under, immediate: bool) -> i16 {
     use crate::dialogue_art::{
         DIALOGUE_ARROW, DIALOGUE_FLEUR_BOTTOM, DIALOGUE_FLEUR_TOP, DIALOGUE_STOP, ICON_H, ICON_W,
     };
@@ -1321,11 +1321,14 @@ fn ornate_frame(rows: i16, under: Under, top: Option<i16>) -> i16 {
             128 - ramp(CLOSE - 1, 0, 18)
         } else {
             LAST_ROWS = rows as u8;
-            ramp(up_age(0), 0, 30)
+            // A card write stalls rendering before a fresh box can fade in.
+            // Keep its age current but draw the warning (or plain fallback) at once.
+            let age = up_age(0);
+            if immediate { 128 } else { ramp(age, 0, 30) }
         }
     };
     unsafe { FADE = opening };
-    let top = top.unwrap_or_else(|| 52.min(240 - total).max(40));
+    let top = 52.min(240 - total).max(40);
     // A frame whose working set lacks the ornaments (the view behind has claimed the whole
     // cache) gets a plain box of the same size, so the lines sit where they would.
     if !crate::dialogue_art::prepared() {
@@ -1412,7 +1415,7 @@ fn ornate_keyed(lines: &[&str], more: bool, page: usize) {
     };
     let total: usize = lines.iter().map(|l| l.len()).sum();
     unsafe { NO_ICON = (typed as usize) < total };
-    let first = ornate_frame(rows, if more { Under::Arrow } else { Under::Stop }, None);
+    let first = ornate_frame(rows, if more { Under::Arrow } else { Under::Stop }, false);
     unsafe { TYPED = typed };
     for (i, line) in lines.iter().enumerate() {
         text(160 - width(line) / 2, first + i as i16 * ORNATE_PITCH, line);
@@ -1425,7 +1428,7 @@ fn ornate_keyed(lines: &[&str], more: bool, page: usize) {
 /// The conversation box for a caller that draws its own `rows` lines (Cornifer's question, the
 /// map notice, the Shaman's spell): returns the y of the first line, `ORNATE_PITCH` per row.
 pub(crate) fn panel_box(rows: i16) -> i16 {
-    ornate_frame(rows, Under::Nothing, None)
+    ornate_frame(rows, Under::Nothing, false)
 }
 /// Where the pause screens put their pieces: the crest, the list under it and
 /// the flourish under that, all centred. The HUD's masks and Geo count sit above.

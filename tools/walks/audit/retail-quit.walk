@@ -1,0 +1,34 @@
+name retail-quit
+title Retail pause list to Quit, cancel twice, then confirm and continue
+max_ticks 12000
+sync poll
+card town-continue.mcd
+include ../title-continue.walk
+check dirtmouth HK_PAUSED == 0 ; HK_GEO_WALLET == 6 ; HK_SAVE_WRITES == 0 ; HK_CHEATS == 0
+hold start until HK_PAUSED == 1 timeout 60
+press up rest 45
+press cross rest 55
+check asked HK_PAUSED == 1 ; HK_SAVE_UI == 0 ; HK_GAME_MODE == 1
+press circle rest 45
+check cancelled HK_PAUSED == 1 ; HK_SAVE_WRITES == 0 ; HK_GAME_MODE == 1
+press cross rest 45
+press down rest 45
+check no-selected HK_PAUSED == 1 ; HK_SAVE_UI == 0
+press cross rest 55
+check declined HK_PAUSED == 1 ; HK_SAVE_WRITES == 0 ; HK_GAME_MODE == 1 ; HK_SAVE_UI == 0
+press circle rest 55
+check resumed HK_PAUSED == 0 ; HK_SAVE_WRITES == 0 ; HK_CHEATS == 0
+hold start until HK_PAUSED == 1 timeout 60
+press up rest 45
+press cross rest 55
+check asked-again HK_PAUSED == 1 ; HK_SAVE_UI == 0 ; HK_GAME_MODE == 1
+hold cross until HK_SAVE_UI == 3 timeout 60
+wait 4
+check saving HK_SAVE_UI == 3 ; HK_SAVE_WRITES == 0
+# Inspect both images for the actual warning. The state alone cannot prove visibility.
+wait 8
+check during HK_SAVE_UI == 3 ; HK_SAVE_WRITES == 0 ; HK_SAVE_ERRORS == 0
+wait until HK_GAME_MODE == 0 timeout 900
+check restarted HK_PAUSED == 0
+include ../title-continue.walk
+check continued HK_SAVE_LOADED == 1 ; HK_GEO_WALLET == 6 ; HK_PAUSED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0

@@ -538,9 +538,10 @@ pub fn render(
     );
     // The journal page's one portrait, the same way.
     crate::journal::append_needed(game.paused, &game.pause_menu.journal, &mut needed, &mut needed_len);
-    // The text panel's ornaments: like the board, they yield to the view.
+    // Quit keeps simulation paused but replaces the list with the card notice.
+    let show_pause = game.paused && !game.quitting;
     crate::dialogue_art::append_needed(
-        if !game.paused {
+        if !show_pause {
             if crate::dialogue::panel_up(game.save_ui) {
                 crate::dialogue_art::Art::Panel
             } else if crate::dialogue::prompt_up() {
@@ -763,7 +764,7 @@ pub fn render(
         camera,
         game.geo.wallet(),
         // The quit's "Saving" notice in place of the pause list it was chosen from.
-        (game.paused && !game.quitting).then_some((&game.pause_menu, &game.settings)),
+        show_pause.then_some((&game.pause_menu, &game.settings)),
         vitals.max_health.saturating_add(game.vitals.blue_health),
         game.save_ui,
     );
