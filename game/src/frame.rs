@@ -988,7 +988,7 @@ pub fn interact(
         pad.bits(),
     ));
     // Latch before either tablets or speakers can consume a final Start or Select.
-    let owned_by_panel = dialogue::open();
+    let owned_by_panel = dialogue::open() || game.shop_screen.open;
     dialogue::tick(r.scene, &game.player, PARAMS, can_inspect, pad.bits());
     // npc_control's own range trigger, cooked into the bank of the view that
     // holds the NPC's art: the hero body inside it is what UP answers.

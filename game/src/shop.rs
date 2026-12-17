@@ -793,8 +793,11 @@ use crate::charms::{CIRCLE as BACK, CROSS as CONFIRM, DOWN, UP};
 /// The nail, which the shelf never reads but must not release into. Held with
 /// the rest below so a press that closed the shop cannot also swing it, which
 /// is the same hold `npc_state::Convo` keeps for the conversation panel.
+#[path = "page_buttons.rs"]
+mod page_buttons;
+#[cfg(test)]
 const NAIL: u16 = 0x8000;
-const ACTIONS: u16 = UP | DOWN | CONFIRM | BACK | NAIL;
+const ACTIONS: u16 = UP | DOWN | page_buttons::CONTINUE;
 impl Screen {
     pub const fn new() -> Self {
         Self {
@@ -964,16 +967,16 @@ impl Screen {
             return event;
         }
         let counter = &COUNTERS[self.counter];
-        // A conversation over the counter: Cross turns the page, Circle ends it.
+        // The conversation runs to CONVO_FINISH before handing control to the shelf.
         if let Some((talk, page)) = self.talk {
             let last = page as usize + 1 >= talk_pages(talk).len();
-            if (!in_region && !self.anchored) || pressed & BACK != 0 || (pressed & CONFIRM != 0 && last && !self.talk_shelf) {
+            if (!in_region && !self.anchored) || (pressed & page_buttons::CONTINUE != 0 && last && !self.talk_shelf) {
                 self.cancel();
                 event.closed = true;
                 unsafe {
                     HK_SHOP_CLOSED += 1;
                 }
-            } else if pressed & CONFIRM != 0 {
+            } else if pressed & page_buttons::CONTINUE != 0 {
                 self.talk = if last { None } else { Some((talk, page + 1)) };
                 event.moved = true;
             }
@@ -1842,6 +1845,32 @@ mod tests {
             tick(&mut screen, CONFIRM, &mut geo, &mut state, &mut charms);
         }
         assert!(!screen.open && screen.talk.is_none());
+    }
+
+    #[test]
+    fn circle_and_nail_advance_the_intro_but_circle_still_cancels_the_shelf() {
+        for key in [BACK, NAIL, 8, 1] {
+            fields::clear();
+            let (mut geo, mut state, mut charms) = (100_000, State::new(), Charms::new());
+            let mut screen = Screen::new();
+            screen.counter = ISELDA;
+            open(&mut screen, &mut geo, &mut state, &mut charms);
+            let intro = TALK_INTRO[ISELDA].unwrap();
+            for page in 0..talk_pages(intro).len() {
+                assert_eq!(screen.talk, Some((intro, page as u8)));
+                tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
+                for _ in 0..3 {
+                    tick(&mut screen, key, &mut geo, &mut state, &mut charms);
+                    assert!(screen.open);
+                }
+            }
+            assert!(screen.talk.is_none());
+            for _ in 0..=UP_TICKS {
+                tick(&mut screen, 0, &mut geo, &mut state, &mut charms);
+            }
+            assert!(tick(&mut screen, BACK, &mut geo, &mut state, &mut charms).closed);
+            assert_eq!(geo, 100_000);
+        }
     }
 
     #[test]
