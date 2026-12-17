@@ -381,7 +381,7 @@ mod wake_tests {
     use hk_sim::{hero_attack::Source, Cast, FireballParams, HeroAttacks, HeroHit, Player, ONE};
 
     use crate::NAIL_POLYGONS as POLYS;
-    use super::super::blade_clash;
+    use crate::clash::overlaps as blade_clash;
 
     #[test]
     fn parry_uses_tink_shape_not_damage_or_bounding_box() {

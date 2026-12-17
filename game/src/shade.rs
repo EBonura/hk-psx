@@ -369,7 +369,16 @@ impl World {
     fn overlap(a: [i32; 4], b: [i32; 4]) -> bool {
         a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
     }
-    /// The Slash child's box, mirrored with the facing.
+    /// resources.assets:5782. The Slash child's PolygonCollider2D after
+    /// local scale and translation (Q16), mirrored with the root.
+    fn blade([x, y]: [i32; 2], facing: i32) -> [[i32; 2]; 5] {
+        const SLASH_POINTS: [[i32; 2]; 5] = [
+            [-158686, -14494], [66686, 1114], [-85735, -63111],
+            [-175453, -56808], [-209589, -39414],
+        ];
+        SLASH_POINTS.map(|[dx, dy]| [x - facing * dx, y + dy])
+    }
+    /// Broad phase for DamageHero only. The diagonal blade leaves empty corners.
     fn slash_box(position: [i32; 2], facing: i32) -> [i32; 4] {
         let (x0, x1) = if facing < 0 {
             (position[0] + SLASH_BOUNDS[0], position[0] + SLASH_BOUNDS[2])
@@ -386,11 +395,13 @@ impl World {
     /// `nail_clash_tink`: the nail entering the live Slash parries it, once a
     /// Slash. The caller answers for the Knight (`NailParry` and the recoil).
     #[inline(never)]
-    pub fn parry(&mut self, slash: &hk_sim::HeroHit) -> bool {
+    pub fn parry(&mut self, slash: &hk_sim::HeroHit, player: &Player, scale: i32) -> bool {
         let Some(live) = self.live.as_mut() else {
             return false;
         };
-        if !live.control.slashing() || live.parried || !slash.hits(Self::slash_box(live.position, live.facing)) {
+        if !live.control.slashing() || live.parried
+            || !crate::clash::overlaps(&Self::blade(live.position, live.facing), slash, player, scale)
+        {
             return false;
         }
         live.parried = true;
@@ -509,7 +520,8 @@ impl World {
         if live.control.vulnerable()
             && (Self::overlap(Self::body(live.position), hero_body)
                 || (live.control.slashing()
-                    && Self::overlap(Self::slash_box(live.position, live.facing), hero_body)))
+                    && Self::overlap(Self::slash_box(live.position, live.facing), hero_body)
+                    && hk_sim::polygon_hits_box(&Self::blade(live.position, live.facing), hero_body)))
         {
             events.touched = Some(before);
         }
@@ -959,7 +971,7 @@ mod tests {
             recoil_ticks: 6, recoil_speed: ONE, bounce_ticks: 8,
             high_bounce_ticks: 10, bounce_speed: ONE, down_speed: -ONE,
         };
-        assert!(!w.parry(&hit), "no Slash is active");
+        assert!(!w.parry(&hit, &player, ONE), "no Slash is active");
         w.answer_nail(&hit, false, p, &mut response, &mut player);
         assert_eq!(response.bounce_left, p.bounce_ticks);
         assert!(w.strike_by(&hit, ONE));
@@ -1146,6 +1158,75 @@ mod tests {
             assert_eq!(words, len.div_ceil(4), "the code holds the whole frame");
         }
     }
+    mod hero {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/params.rs"));
+    }
+
+    fn hero_box(x: i32, y: i32) -> [i32; 4] {
+        let p = hero::PARAMS;
+        [x - p.half_width, y + p.bottom, x + p.half_width, y + p.top]
+    }
+
+    fn lunging(side: i32) -> World {
+        let mut w = World::new();
+        w.record_death(3, [0, 0], 10, 41);
+        w.enter_scene(3, Spells::default(), |_| false);
+        let x = side * 2 * ONE;
+        for _ in 0..900 {
+            w.tick([x, 0], hero_box(x, 0), 0, |_| unreachable!());
+            let live = w.live.as_ref().unwrap();
+            if live.control.slashing() {
+                assert_eq!(live.facing, side);
+                return w;
+            }
+        }
+        panic!("no Slash");
+    }
+
+    #[test]
+    fn shade_slash_excludes_the_empty_corners_above_and_below_the_tip() {
+        for side in [-1, 1] {
+            for (dy, expected) in [(-13, false), (18, false), (-8, true), (0, true)] {
+                let mut w = lunging(side);
+                let [x, y] = w.position().unwrap();
+                let at = [x + side * 3 * ONE, y + dy * ONE / 16];
+                let body = hero_box(at[0], at[1]);
+                let events = w.tick(at, body, 0, |_| unreachable!());
+                let at = w.position().unwrap();
+                assert!(w.live.as_ref().unwrap().control.slashing());
+                assert!(!World::overlap(World::body(at), body));
+                assert!(World::overlap(World::slash_box(at, side), body));
+                assert_eq!(events.touched.is_some(), expected, "side={side}, dy={dy}/16");
+            }
+        }
+    }
+
+    #[test]
+    fn shade_parry_needs_clash_tink_to_reach_the_blade() {
+        for side in [-1, 1] {
+            // Eighth-unit offsets from the Slash origin. At +1.5 only
+            // the underslung Tink reaches, even outside the nail's box.
+            for (kind, dx, dy, expected) in [
+                (0, 51, -5, false), (1, 51, -2, false),
+                (0, 19, 12, true), (1, 18, 12, true),
+                (2, 37, -7, false), (2, 37, -4, true),
+                (3, 36, -1, false), (3, 36, 2, true),
+            ] {
+                let mut w = lunging(side);
+                let [x, y] = w.position().unwrap();
+                let mut player = Player::spawn(x + side * dx * ONE / 8, y + dy * ONE / 8);
+                player.facing = -side;
+                let mut nail = hk_sim::Nail::default();
+                nail.active = true;
+                nail.age = hero::ATTACK_PARAMS.hit_start;
+                nail.kind = kind;
+                let hit = hk_sim::HeroHit::nail(&nail, hero::ATTACK_PARAMS, hero::NAIL_POLYGONS, &player, 5).unwrap();
+                assert_eq!(w.parry(&hit, &player, ONE), expected, "side={side}, kind={kind}, dx={dx}, dy={dy}");
+                assert!(!w.parry(&hit, &player, ONE));
+            }
+        }
+    }
+
     #[test]
     fn a_lunge_keeps_the_body_dangerous_above_the_slash() {
         for side in [-1, 1] {
@@ -1187,7 +1268,12 @@ mod tests {
         // The hero two units to the left and level: Fly, Position, Slash Antic, Slash.
         let hero = [-2 * ONE, 0];
         let body = [hero[0] - ONE / 4, hero[1] - ONE / 2, hero[0] + ONE / 4, hero[1] + ONE / 2];
-        let slash = hk_sim::HeroHit::spell_box(hk_sim::hero_attack::Source::Nail, [-30 * ONE, -30 * ONE, 30 * ONE, 30 * ONE], 5, 1);
+        let mut player = Player::spawn(hero[0], hero[1]);
+        player.facing = 1;
+        let mut nail = hk_sim::Nail::default();
+        nail.active = true;
+        nail.age = hero::ATTACK_PARAMS.hit_start;
+        let slash = hk_sim::HeroHit::nail(&nail, hero::ATTACK_PARAMS, hero::NAIL_POLYGONS, &player, 5).unwrap();
         let mut parries = 0;
         let mut slashing = 0;
         for _ in 0..900 {
@@ -1196,7 +1282,7 @@ mod tests {
             if live.control.slashing() {
                 slashing += 1;
             }
-            if w.parry(&slash) {
+            if w.parry(&slash, &player, ONE) {
                 assert!(w.live.as_ref().unwrap().control.slashing());
                 parries += 1;
             }
@@ -1204,7 +1290,7 @@ mod tests {
                 break;
             }
         }
-        assert!(slashing > 1, "the Slash lasts several ticks");
+        assert_eq!(slashing, 5, "the Slash lasts .083 seconds");
         assert_eq!(parries, 1, "one parry a Slash");
     }
     #[test]

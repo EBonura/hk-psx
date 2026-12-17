@@ -44,7 +44,8 @@ ChaseObjectV2 adds 0.16 along the direction, both clamped to 4 units/s. After
 cast falls straight through to Position: DistanceFly holds 3 units out while always
 levelling with the hero's y (`targetsHeight`), and a hero within 5 units and
 0.2 of the Shade's own height triggers Slash Antic, a half-second wind-up,
-then an 8 units/s lunge whose damage box is live for the Slash state alone.
+then an 8 units/s lunge whose five-point damage polygon is live for the five
+ticks of the Slash state alone.
 Drifting more than 25 units (`Max Roam`) from the spawn retreats and resets it
 to Idle: the iTween takes it back over 1 s on easeInOutCubic, and its collider
 is off from Retreat Start to Retreat Reset, so it can neither be hit nor hurt
@@ -67,6 +68,9 @@ The Knight responds separately. The root is on layer 11 without a
 NonBouncer or BigBouncer. NailSlash checks that collider on trigger entry
 and stay even during damage evasion. The player can pogo off its body
 without parrying the Slash child. Only the child grants parry invulnerability.
+Its nail_clash_tink FSM checks the layer-16 Clash Tink contour against the
+same blade. Slash and AltSlash have distinct damage and Tink contours, so
+a parry can also occur just beyond the edge of the damage polygon.
 
 The lethal update runs the corpse's Death Start. It returns the pool to the
 wallet and clears the saved record even when the pool is empty. The SOUL

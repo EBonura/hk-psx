@@ -46,6 +46,31 @@ class MarkerTests(unittest.TestCase):
         match = re.search(r'const LAKE_BOX: .*? = \[([^\]]+)\]', guest)
         self.assertEqual(bounds, [int(v) for v in match[1].split(',')])
 
+    def test_slash_polygon_matches_the_installed_prefab(self):
+        import ast
+        import re
+        import shade
+        resources = self.source.file('resources.assets')
+        gid, transform = shade._child(self.source, resources, shade.SHADE, 'Slash')
+        obj, components = shade._components(self.source, resources, gid)
+        self.assertFalse(obj['m_IsActive'])
+        shape = self.source.read(shade._one(components, 'PolygonCollider2D'))
+        self.assertTrue(shape['m_IsTrigger'])
+        self.assertEqual(shape['m_Offset'], {'x': 0., 'y': 0.})
+        self.assertEqual(transform['m_LocalRotation'], {'x': 0., 'y': 0., 'z': 0., 'w': 1.})
+        shade._check_parry(self.source, components)
+        path, = shape['m_Points']['m_Paths']
+        expected = [[shade.q16(transform['m_LocalPosition'][axis] +
+                               p[axis] * transform['m_LocalScale'][axis])
+                     for axis in 'xy'] for p in path]
+        guest = (ROOT / 'game/src/shade.rs').read_text()
+        match = re.search(r'const SLASH_POINTS: .*? = (\[.*?\]);', guest, re.S)
+        self.assertEqual(ast.literal_eval(match[1]), expected)
+        cooked = (ROOT / 'data/shade.rs').read_text()
+        bounds = re.search(r'const SLASH_BOUNDS:.*?=(\[.*?\]);', cooked)
+        self.assertEqual(ast.literal_eval(bounds[1]),
+                         [f(coords) for f in (min, max) for coords in zip(*expected)])
+
     def test_lake(self):
         rows = self.markers('Fungus1_26')
         self.assertEqual([(m['source'], m['special']) for m in rows], [('level154:771', 1)])

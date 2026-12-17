@@ -998,6 +998,8 @@ mod disc {
     }
 }
 #[allow(clippy::all, unexpected_cfgs)] // game source, linted with the game
+#[path = "../../../game/src/clash.rs"]
+mod clash;
 #[path = "../../../game/src/enemies.rs"]
 mod enemies;
 /// The one placement every fixture that does not need its own stands at.

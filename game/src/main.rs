@@ -37,6 +37,7 @@ mod card_diag;
 mod bench;
 mod boss_fx;
 mod camera;
+mod clash;
 mod enemies;
 mod exit_fade;
 mod focus_audio;
@@ -877,7 +878,7 @@ fn parry_shade(
     let Some(hit) = attacks.slash() else {
         return;
     };
-    let parried = shade.parry(hit);
+    let parried = shade.parry(hit, player, hero_params::current().slash_scale);
     if parried {
         nail_parry(player);
     }

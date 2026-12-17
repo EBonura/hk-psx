@@ -7964,28 +7964,6 @@ fn block_hit(actor: &Actor, spec: &ActorSpec, cardinal: u8, player: &Player) {
     crate::scene_sfx::nail_reject([actor.x, actor.y]);
     crate::fx::raise(actor.scene, crate::fx::TINK | usize::from(cardinal), at);
 }
-/// NailSlash.Awake's layer-16 Clash Tink child. Only the vertical triggers
-/// coincide with the damage polygon. The lateral triggers inherit the same
-/// pivot, scale and facing as Slash / AltSlash (resources.assets children
-/// 6555 and 6494, Q16). Like HeroHit, a wall attack uses mirrored Slash.
-fn blade_clash(blade: &[[i32; 2]], hit: &hk_sim::HeroHit, player: &hk_sim::Player, scale: i32) -> bool {
-    const SIDE_TINK: [[[i32; 2]; 6]; 2] = [
-        [[-134010, 53067], [-201635, 9815], [-214901, -45742], [-184019, -79381], [-17050, -111949], [21478, 82638]],
-        [[-83043, 67297], [-184750, 24618], [-211877, -33413], [-166791, -83707], [-27076, -110685], [14369, 64592]],
-    ];
-    let kind = hit.kind as usize;
-    if kind >= 2 {
-        return crate::world::polygons_overlap(blade, hit.points());
-    }
-    let pivot = crate::charms::NAIL_PIVOTS[kind];
-    let mut tink = SIDE_TINK[kind];
-    for p in &mut tink {
-        let [x, y] = hk_sim::hero_attack::scaled(*p, pivot, scale);
-        *p = [player.x - hit.facing * x, player.y + y];
-    }
-    crate::world::polygons_overlap(blade, &tink)
-}
-
 /// Shared by the level45 Mawlek and the Greenpath knights. Spike Hit
 /// Effect (resources.assets:20550) and DamageHero use the same blade.
 #[inline(never)]
@@ -7997,7 +7975,7 @@ fn blade_contact(
     scale: i32,
     parried: &mut bool,
 ) -> (bool, bool) {
-    let parry = !*parried && slash.is_some_and(|hit| blade_clash(blade, hit, player, scale));
+    let parry = !*parried && slash.is_some_and(|hit| crate::clash::overlaps(blade, hit, player, scale));
     if parry {
         *parried = true;
         crate::nail_parry(player);
