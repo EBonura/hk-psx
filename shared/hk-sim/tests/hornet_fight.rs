@@ -138,7 +138,7 @@ fn thorns_hurt_and_kill_her_as_the_nail_does_without_being_the_nail() {
         r.tick_with(None, Some(Strike { polygon: &poly, kind: 0, damage: 3, facing: 0, magnitude: 3 * ONE / 2 }));
         assert!(!r.f.reached, "the strike is not the nail's");
         let new = &r.effects[before..];
-        assert!(!new.iter().any(|e| matches!(e, Effect::Tink)));
+        assert!(!new.iter().any(|e| matches!(e, Effect::Tink { .. })));
         assert!(!new.iter().any(|e| matches!(e, Effect::Struck { attack: AttackType::Nail, .. })));
         if new.iter().any(|e| matches!(e, Effect::Struck { attack: AttackType::Generic, .. })) {
             assert!(r.f.health.dead || r.f.health.hp == hp - 3, "hp {hp} -> {}", r.f.health.hp);
@@ -170,7 +170,7 @@ fn vengeful_spirit_hurts_and_kills_her_as_the_nail_does_without_being_the_nail()
         r.tick_all(None, None, Some(Strike { polygon: &ball, kind: 0, damage: 15, facing: -1, magnitude: 3 * ONE / 2 }));
         assert!(!r.f.reached, "the ball is not the nail");
         let new = &r.effects[before..];
-        assert!(!new.iter().any(|e| matches!(e, Effect::Tink)));
+        assert!(!new.iter().any(|e| matches!(e, Effect::Tink { .. })));
         assert!(!new.iter().any(|e| matches!(e, Effect::Struck { attack: AttackType::Nail | AttackType::Generic, .. })));
         if new.iter().any(|e| matches!(e, Effect::Struck { attack: AttackType::Spell, .. })) {
             assert!(r.f.health.dead || r.f.health.hp == hp - 15, "hp {hp} -> {}", r.f.health.hp);
@@ -246,6 +246,76 @@ fn the_corpse_tree_alone_runs_to_its_end() {
     }
     let off = c.tree().block().inactive(0);
     eprintln!("alone: {:?} pd {:?} inactive {}", seen, c.pd, off);
+}
+
+#[test]
+fn needle_sparks_open_back_toward_the_knight_on_the_struck_face() {
+    use hk_sim::hornet_fight::needle_spark;
+    let bounds = [10, 20, 30, 22];
+    assert_eq!(needle_spark(bounds, [4, 21], 0, 1), (0, [10, 21]));
+    assert_eq!(needle_spark(bounds, [38, 21], 1, -1), (2, [30, 21]));
+    assert_eq!(needle_spark(bounds, [12, 9], 2, 1), (1, [12, 20]));
+    assert_eq!(needle_spark(bounds, [12, 31], 3, 1), (3, [12, 22]));
+    assert_eq!(needle_spark(bounds, [12, 21], 3, 1), (3, [12, 21]));
+}
+
+#[test]
+fn a_nail_can_recoil_and_pogo_on_the_thrown_needle_without_damaging_hornet() {
+    use hk_sim::fsm3_world::flag;
+    let mut r = Run::new();
+    r.hero[0] = 27 * ONE;
+    // Let the live tree choose Throw and detach the needle. Follow its
+    // trigger with a small test polygon, away from the boss's own collider.
+    for _ in 0..60 * 180 {
+        r.tick(None);
+        let w = &r.f.boss.world;
+        if w.ent[8].on(flag::COLLIDER) && w.active_in_hierarchy(8)
+            && (w.world_of(8).0[0] - w.world_of(0).0[0]).abs() > 4 * ONE
+        {
+            break;
+        }
+    }
+    let hp = r.f.health.hp;
+    let begin = r.effects.len();
+    let mut response = hk_sim::NailResponse::new();
+    let mut knight = hk_sim::Player::spawn(r.hero[0], r.hero[1]);
+    let params = hk_sim::NailResponseParams {
+        recoil_ticks: 11, recoil_speed: 245760, bounce_ticks: 15, high_bounce_ticks: 17,
+        bounce_speed: 12 * ONE, down_speed: 0,
+    };
+    for tick in 0..=15 {
+        let w = &r.f.boss.world;
+        assert!(w.ent[8].on(flag::COLLIDER) && w.active_in_hierarchy(8), "needle inactive at {tick}");
+        let [x, y, _] = w.world_of(8).0;
+        assert!((x - w.world_of(0).0[0]).abs() > 2 * ONE);
+        let d = ONE / 16;
+        let poly = [[x - d, y - d], [x + d, y - d], [x + d, y + d], [x - d, y + d]];
+        let before = r.effects.len();
+        // Exercise the independent callbacks, including a downward contact
+        // during cooldown. This is a collision probe, not a controller replay.
+        let kind = match tick { 4 => 3, 15 => 2, _ => 0 };
+        let hit = Strike { polygon: &poly, kind, damage: 5, facing: 1, magnitude: ONE };
+        r.tick((!matches!(tick, 2 | 14)).then_some(hit));
+        let fresh = matches!(tick, 0 | 15);
+        let tink = r.effects[before..].iter().any(|e| matches!(e, Effect::Tink { .. }));
+        assert_eq!(tink, fresh, "tink on tick {tick}");
+        assert_eq!(r.f.reached, fresh || tick == 4, "nail response on tick {tick}");
+        if fresh {
+            assert!(r.effects[before..].contains(&Effect::Shake { average: false }));
+        }
+        if r.f.reached {
+            knight.vy = ONE;
+            response.contact(params, u16::from(kind), hit.facing, &mut knight);
+            match kind {
+                0 => assert_eq!(response.recoil_direction, -1),
+                3 => assert_eq!(response.bounce_left, params.bounce_ticks),
+                2 => assert_eq!(knight.vy, params.down_speed),
+                _ => unreachable!(),
+            }
+        }
+    }
+    assert_eq!(r.f.health.hp, hp);
+    assert!(!r.effects[begin..].iter().any(|e| matches!(e, Effect::Struck { .. })));
 }
 
 #[test]

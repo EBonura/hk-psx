@@ -66,16 +66,15 @@ pub enum Effect {
     Struck { hp: i32, attack: AttackType },
     /// The corpse sent `HORNET LEAVE`: the Cloak Corpse starts to fall.
     CloakLeaves,
-    /// The arena's battle gates close (`BG CLOSE`, from the Encounter) or open (`HORNET KILLED`).
+    /// The arena's battle gates close on BG CLOSE and the port opens them on departure.
     GatesClose,
     GatesOpen,
     /// `EnemyKillShake` (average: false) or `AverageShake`.
     Shake { average: bool },
     /// The boss died: the corpse tree has been spawned.
     Died,
-    /// The nail struck the thrown needle's `Needle Tink` (a TinkEffect: `sword_hit_reject`). The effect spawns
-    /// near the Knight and plays at full level, so no position rides with it.
-    Tink,
+    /// Needle Tink places Block Hit v2 on the struck face of its trigger.
+    Tink { bounds: [i32; 4] },
 }
 
 /// Object 8 is `Needle Tink`, the Needle's child (hk-fsm boss `hornet_inputs`). `Setup and Follow` moves it to the
@@ -107,6 +106,19 @@ pub struct Strike<'a> {
     pub damage: i32,
     pub facing: i32,
     pub magnitude: i32,
+}
+
+/// TinkEffect.OnTriggerEnter2D with useNailPosition off. The slash's
+/// transform supplies the other coordinate. Return quarter turns and origin.
+pub fn needle_spark(bounds: [i32; 4], nail: [i32; 2], kind: u8, facing: i32) -> (usize, [i32; 2]) {
+    let [left, bottom, right, top] = bounds;
+    let [x, y] = nail;
+    match kind {
+        2 => (1, [x, bottom.max(y)]),
+        3 => (3, [x, top.min(y)]),
+        _ if facing > 0 => (0, [left, y]),
+        _ => (2, [right, y]),
+    }
 }
 
 /// What the world gave the fight this tick.
@@ -151,7 +163,9 @@ pub struct Fight {
     invincible: bool,
     /// Simulation ticks since `begin`.
     pub tick: u32,
-    /// This tick's strike reached her collider (landed, blocked or inside her evasion window).
+    needle_overlap: bool,
+    needle_wait: u8,
+    /// The Knight's nail gets a recoil or pogo response. Only Struck grants SOUL.
     pub reached: bool,
 }
 
@@ -178,6 +192,8 @@ impl Fight {
             recoil_speed: 0,
             invincible: false,
             tick: 0,
+            needle_overlap: false,
+            needle_wait: 0,
             reached: false,
         }
     }
@@ -245,6 +261,7 @@ impl Fight {
         let hero_body = input.hero_body;
         self.update_triggers(hero_body);
         self.count_animations();
+        self.needle_contact(input.strike, sink);
         if let Some(s) = input.strike {
             self.strike(&s, sink);
         }
@@ -364,17 +381,35 @@ impl Fight {
     }
 
     #[cfg_attr(target_arch = "mips", optimize(size))]
-    /// A nail strike against the boss's HealthManager and the needle's TinkEffect.
+    /// level132:100264 TinkEffect is an enter callback with a quarter-second
+    /// cooldown. NailSlash independently bounces on layer 17 even during stay.
+    fn needle_contact(&mut self, nail: Option<Strike<'_>>, sink: &mut impl FnMut(Effect)) {
+        self.needle_wait = self.needle_wait.saturating_sub(1);
+        let was_inside = core::mem::take(&mut self.needle_overlap);
+        let Some(s) = nail else { return };
+        let w = &self.boss.world;
+        let tink = &w.ent[NEEDLE_TINK as usize];
+        if !tink.on(flag::COLLIDER) || !tink.on(flag::TRIGGER) || !w.active_in_hierarchy(NEEDLE_TINK) {
+            return;
+        }
+        let bounds = world_box(w, NEEDLE_TINK);
+        if crate::polygon_hits_box(s.polygon, bounds) {
+            self.needle_overlap = true;
+            self.reached = s.kind == 3;
+            if !was_inside && self.needle_wait == 0 {
+                self.needle_wait = 15;
+                self.reached = true;
+                sink(Effect::Shake { average: false });
+                sink(Effect::Tink { bounds });
+            }
+        }
+    }
+
+    #[cfg_attr(target_arch = "mips", optimize(size))]
+    /// A nail strike against the boss's HealthManager.
     fn strike(&mut self, s: &Strike<'_>, sink: &mut impl FnMut(Effect)) {
         // level132's Encounter is on Hero Detector (13), which excludes Attack (17).
         // Its two Attack Detect children send ATTACKED only for the Hero Spell tag.
-        let w = &self.boss.world;
-        let tink = &w.ent[NEEDLE_TINK as usize];
-        if tink.on(flag::COLLIDER) && tink.on(flag::TRIGGER) && w.active_in_hierarchy(NEEDLE_TINK)
-            && crate::polygon_hits_box(s.polygon, world_box(w, NEEDLE_TINK))
-        {
-            sink(Effect::Tink);
-        }
         let e = self.boss.world.ent[0];
         if self.phase == Phase::Dying || !e.on(flag::COLLIDER) || !self.boss.world.active_in_hierarchy(0) {
             return;

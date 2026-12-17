@@ -345,8 +345,14 @@ pub fn tick<'a>(
             if let Some(&(_, _, owner)) = FLINGS.iter().find(|p| p.0 == tree && p.1 == prefab) {
                 queue(Raise { owner: owner as u16, tree, object: ANYWHERE, at });
             }
-        } else if let Effect::Tink = e {
+        } else if let Effect::Tink { bounds } = e {
             crate::scene_sfx::tink();
+            if let Some(slash) = input.strike {
+                let [dx, dy] = crate::charms::NAIL_PIVOTS[slash.kind as usize];
+                let nail = [input.hero[0] - slash.facing * dx, input.hero[1] + dy];
+                let (turn, at) = hf::needle_spark(bounds, nail, slash.kind, slash.facing);
+                crate::fx::raise(scene, crate::fx::TINK | turn, at);
+            }
         } else if let Effect::Audio { clip, .. } = e {
             sound(tree, clip);
         } else if let Effect::Music { .. } = e {
