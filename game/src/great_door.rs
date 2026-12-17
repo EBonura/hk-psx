@@ -127,9 +127,18 @@ impl World {
     pub fn hits(&self) -> u8 {
         self.hits
     }
-    /// Save Game restore: the recorded hit count, no pending transition or entry.
+    /// Tutorial_01 level6:12857 saves only Activated. The local Hits counter
+    /// and the cracked poses go away when the scene is loaded again. Keep the
+    /// existing card field, using the final hit count to represent an open door.
+    fn persistent_hits(hits: u8) -> u8 {
+        let last = PARAMS.stage_hits[2];
+        if hits >= last { last } else { 0 }
+    }
+    pub fn saved_hits(&self) -> u8 {
+        Self::persistent_hits(self.hits)
+    }
     pub fn restore(&mut self, hits: u8) {
-        self.hits = hits.min(PARAMS.stage_hits[2]);
+        self.hits = Self::persistent_hits(hits);
         self.publish();
     }
     pub fn pending(&self) -> bool {

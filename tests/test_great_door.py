@@ -51,6 +51,17 @@ fn main() {
   assert_eq!(s.damage,match hit {
    4=>Some(Damage::FastChips),8=>Some(Damage::DoorPieces),_=>None,
   });
+  // PersistentBoolItem restores Activated. Hits and partial damage poses are FSM locals.
+  let mut reloaded=World::new();
+  assert_eq!(w.saved_hits(),if hit==13 {13} else {0});
+  reloaded.restore(w.saved_hits());
+  assert_eq!(reloaded.hits(),w.saved_hits());
+  reloaded.restore(w.hits());
+  assert_eq!(reloaded.hits(),if hit==13 {13} else {0},"restored after hit {hit}");
+  assert_eq!(reloaded.opened(),hit==13);
+  assert!(!reloaded.pending());
+  assert_eq!(reloaded.frame(0,(POSITION[0],POSITION[1])),if hit==13 {None} else {Some(10)});
+  assert_eq!(reloaded.strike(0,&polygon).hit,hit<13);
   if hit==13 {break;}
   for _ in 0..8 {assert_eq!(w.strike(0,&polygon),Strike::default());assert!(!w.tick(0));}
   assert!(!w.strike(0,&polygon).hit);assert!(!w.tick(0));

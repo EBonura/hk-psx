@@ -1403,7 +1403,7 @@ fn save_record(
         facing,
         region: region as u32,
         geo: game.geo.wallet(),
-        door_hits: game.door.hits(),
+        door_hits: game.door.saved_hits(),
         shade: game.shade.record(),
         sequence: 0,
         version: 6,
