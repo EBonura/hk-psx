@@ -837,8 +837,10 @@ pub fn strike(life: &mut World, scene: usize, polygon: &[[i32; 2]]) -> Strike {
 
 /// Return the strike, the ball centre if it opened the cocoon, and the number
 /// of leading hits from the nail. Only those hits play its slash impact.
+/// Keep both guarded strikes in frame::simulate, the resident caller of
+/// World::strike_with recorded in host/module_edges.json.
 #[cfg(not(test))]
-#[inline(never)]
+#[inline(always)]
 pub fn strike_lifeblood(
     life: &mut World,
     scene: usize,
