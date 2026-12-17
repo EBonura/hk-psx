@@ -36,6 +36,22 @@ class MarkerTests(unittest.TestCase):
         self.assertEqual(len(tail), 10)
         self.assertEqual(tail[-1], (4 << 16, 10 << 16))
 
+    def test_init_faces_hero_once_and_lake_overrides_it(self):
+        import shade
+        from focus import action_fields
+        resources = self.source.file('resources.assets')
+        fsm = self.source.read(resources.objects[shade.SHADE_FSM])['fsm']
+        for name in ('Init', 'Fly', 'Position', 'Fireball Pos'):
+            data = shade._state_actions(fsm, name)['actionData']
+            i, = (i for i, action in enumerate(data['actionNames'])
+                  if action.endswith('.FaceObject') and data['actionEnabled'][i])
+            values = action_fields(data, i, objects=True)
+            fields = ['objectA', 'objectB', 'spriteFacesRight', 'everyFrame', 'playNewAnimation']
+            self.assertEqual([shade._scalar(values[k]) for k in fields],
+                             ['Self', 'Hero', False, name != 'Init', name != 'Init'])
+        lake, = shade._fields(fsm, 'Lake', 'SetScale')
+        self.assertEqual(shade._scalar(lake['x']), 1.)
+
     def test_lake_trigger_matches_the_installed_prefab(self):
         import re
         import shade

@@ -329,6 +329,7 @@ impl World {
         &mut self,
         scene: usize,
         spatial: bool,
+        hero_x: i32,
         spells: impl FnOnce() -> Spells,
         lake_at: impl FnOnce([i32; 2]) -> bool,
     ) {
@@ -337,6 +338,12 @@ impl World {
         // Keep the initial loan check for a Shade that has yet to spawn.
         if !spatial || !self.active_here() {
             self.enter_scene(scene, spells(), lake_at);
+            if let Some(live) = &mut self.live {
+                if matches!(live.alert, Alert::Circle) {
+                    live.control.face_at_spawn(hero_x);
+                    live.facing = live.control.facing();
+                }
+            }
         }
     }
 
@@ -973,6 +980,31 @@ mod tests {
         }
     }
     #[test]
+    fn init_faces_the_knight_once_without_a_phantom_turn_but_lake_forces_left() {
+        for (entry_x, lake, expected) in [(ONE, false, 1), (-ONE, false, -1), (0, false, -1), (ONE, true, -1)] {
+            let mut w = World::new();
+            w.record_death(3, [0; 2], 10, 70);
+            w.select_view(3, false, entry_x, Spells::default, |_| lake);
+            let live = w.live.as_ref().unwrap();
+            assert_eq!(live.facing, expected);
+            assert_eq!(live.control.facing(), expected);
+            assert_eq!(live.clip, CLIP_IDLE);
+            // Crossing the marker while still idle does not rerun Init.
+            w.select_view(3, true, -entry_x, Spells::default, |_| lake);
+            assert_eq!(w.live.as_ref().unwrap().facing, expected);
+            let x = expected * 2 * ONE;
+            w.tick([x, 0], hero_box(x, 0), 0, |_| unreachable!());
+            assert_eq!(w.live.as_ref().unwrap().clip, CLIP_STARTLE);
+            for _ in 0..=hk_sim::shade::STARTLE_TICKS {
+                w.tick([x, 0], hero_box(x, 0), 0, |_| unreachable!());
+            }
+            assert_eq!(w.live.as_ref().unwrap().clip, CLIP_FLY);
+            w.tick([-x, 0], hero_box(-x, 0), 0, |_| unreachable!());
+            assert_eq!(w.live.as_ref().unwrap().clip, CLIP_TURNTOFLY);
+        }
+    }
+
+    #[test]
     fn crossing_a_view_preserves_a_wounded_shade_but_reentering_the_scene_respawns_it() {
         let mut w = World::new();
         let arena = 62;
@@ -980,14 +1012,14 @@ mod tests {
         let dx = at[0] + ONE;
         let hit = [[at[0] - ONE, at[1]], [dx, at[1]], [at[0], at[1] + ONE]];
         w.record_death(arena, at, 10, 70);
-        w.select_view(arena, false, Spells::default, |_| false);
+        w.select_view(arena, false, dx, Spells::default, |_| false);
         assert!(w.strike(&hit, 5));
         let player = [dx, at[1]];
         w.tick(player, hero_box(dx, at[1]), 0, |_| unreachable!());
         let seed = w.seed;
         let before = w.position();
         let age = w.live.as_ref().unwrap().age;
-        w.select_view(arena, true, Spells::default, |_| false);
+        w.select_view(arena, true, dx, Spells::default, |_| false);
         let live = w.live.as_ref().unwrap();
         assert_eq!(live.hp, 5);
         assert_eq!(live.age, age);
@@ -995,18 +1027,18 @@ mod tests {
         assert_eq!(w.seed, seed);
         assert!(!w.strike(&hit, 5), "hit immunity spans a view boundary");
         assert_eq!(w.record().hp, 10, "the stored death still carries full health");
-        w.select_view(3, false, Spells::default, |_| false);
+        w.select_view(3, false, dx, Spells::default, |_| false);
         assert!(!w.active_here());
-        w.select_view(arena, false, Spells::default, |_| false);
+        w.select_view(arena, false, dx, Spells::default, |_| false);
         assert_eq!(w.live.as_ref().unwrap().hp, 10);
         assert_eq!(w.position(), Some(at));
         assert!(w.strike(&hit, 10));
         assert_eq!(w.tick(player, hero_box(dx, at[1]), 0, |_| unreachable!()).returned_geo, 70);
-        w.select_view(arena, true, Spells::default, |_| false);
+        w.select_view(arena, true, dx, Spells::default, |_| false);
         assert!(w.active_here(), "the corpse still plays after recovery");
         assert_eq!(w.tick(player, hero_box(dx, at[1]), 0, |_| unreachable!()).returned_geo, 0);
         w.record_death(arena, player, 15, 23);
-        w.select_view(arena, false, Spells::default, |_| false);
+        w.select_view(arena, false, dx, Spells::default, |_| false);
         assert_eq!(w.position(), Some(player));
         assert_eq!(w.live.as_ref().unwrap().hp, 15);
         assert_eq!(w.record().geo_pool, 23);
@@ -1467,7 +1499,7 @@ mod tests {
         assert!(cast, "a Shade with a cast and Vengeful Spirit casts");
         // Shot toward the side the Shade faces, which is the hero's (FaceObject every frame).
         let ball = w.ball.unwrap();
-        w.select_view(3, true, || panic!("crossing cannot replenish SP"), |_| unreachable!());
+        w.select_view(3, true, 0, || panic!("crossing cannot replenish SP"), |_| unreachable!());
         assert_eq!(w.ball.unwrap().position(), ball.position());
         assert_eq!(w.live.as_ref().unwrap().control.spells().mp, 0);
         let shade_x = w.live.as_ref().unwrap().position[0];

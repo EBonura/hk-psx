@@ -210,7 +210,12 @@ impl Shade {
     pub fn facing(self) -> i32 {
         self.facing
     }
-    /// The Slash child's damage box is only live during the Slash state.
+    /// Init's one-shot FaceObject uses the initial positions without a turn
+    /// animation. Special Type / Lake overrides it with the default left.
+    pub fn face_at_spawn(&mut self, hero_x: i32) {
+        self.facing = if hero_x > self.start[0] { 1 } else { -1 };
+    }
+    /// The Slash child's damage polygon is only live during the Slash state.
     pub fn slashing(self) -> bool {
         self.phase == Phase::Slash
     }

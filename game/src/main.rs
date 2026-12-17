@@ -1504,7 +1504,7 @@ fn main() {
             scene_ticks_scene = r.scene;
         }
         // The Shade's `Init` reads its casts and Fireball Level from PlayerData.
-        game.shade.select_view(r.scene, spatial_target && !scene_ticks_scene_changed, || {
+        game.shade.select_view(r.scene, spatial_target && !scene_ticks_scene_changed, game.player.x, || {
             let pd = player_data::store();
             let byte = |f| pd.get(f).clamp(0, 255) as u8;
             hk_sim::shade::Spells {

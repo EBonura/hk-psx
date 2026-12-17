@@ -39,7 +39,10 @@ with a moving Shade's coordinates cannot recover its original marker.
 
 ## The Shade
 
-It spawns when the Knight enters the scene that recorded it. Outside the Lake, it stays idle until the
+It spawns when the Knight enters the scene that recorded it. Init faces the
+Knight once at placement. The Lake special case forces the original left
+facing instead. Fly, Position and Fireball Pos turn when the Knight crosses
+to the other side. Outside the Lake, the Shade stays idle until the
 hero is inside its 7.27-unit alert circle with a clear line of sight, then
 Startle and Fly: ChaseObject accelerates 0.2 per fixed step per axis and
 ChaseObjectV2 adds 0.16 along the direction, both clamped to 4 units/s. After
