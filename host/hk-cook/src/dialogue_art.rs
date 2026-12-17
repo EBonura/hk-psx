@@ -537,6 +537,32 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires the supplied Unity installation"]
+    fn negative_bearings_do_not_light_the_far_edge_of_a_cell() {
+        use crate::font_strip as font;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let source = Source::from_doctor(&root).unwrap();
+        let body = font_data(&source, &source.file("resources.assets").unwrap(), "Perpetua").unwrap();
+        let caps = font_data(&source, &source.file("sharedassets0.assets").unwrap(), "TrajanPro-Bold").unwrap();
+        let strip = font::cook(&body.1, &caps.1, &[0; 144]).unwrap();
+        let poem = font::cook_poem(&body.1).unwrap();
+        for ch in b"4_bhnpu" {
+            let i = usize::from(*ch - b' ');
+            let x = font::GLYPH_U0 + i % font::PER_ROW * font::CELL_W;
+            let y = i / font::PER_ROW * font::ROW_PITCH;
+            let mut ink = 0;
+            for row in 0..font::CELL_H {
+                let start = (y + row) * 256 + x;
+                let pixels = &strip.preview[start..start + font::CELL_W];
+                ink += pixels.iter().filter(|&&p| p > 0).count();
+                assert_eq!(pixels[font::CELL_W - 1], 0, "{} row {row}", char::from(*ch));
+                assert_eq!(poem.body[i][(row + 1) * font::POEM_BODY_W - 1], 0);
+            }
+            assert!(ink > 0);
+        }
+    }
+
+    #[test]
     fn coverage_is_a_monotone_ramp_from_transparent_to_white() {
         assert_eq!(level(0, 255), 0);
         assert_eq!(level(255, 255), 15);

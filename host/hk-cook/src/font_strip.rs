@@ -215,11 +215,18 @@ fn cells(font: &Font, chars: &[char], em: f32, w: usize, h: usize, base: f32, tr
         }
         advances.push(ia as u8);
         let shift = (a.round() - a) / 2.0;
-        let cov = font.coverage(ch, em, &fit, shift, base, w, h);
+        // Negative side bearings can put a contour left of x=0. The rasterizer
+        // indexes a flat coverage buffer, so that edge can land at the end of
+        // the preceding row. Rasterize with a gutter and crop by row.
+        const PAD: usize = 4;
+        let stride = w + 2 * PAD;
+        let cov = font.coverage(ch, em, &fit, shift + PAD as f32, base, stride, h);
         let mut cell = vec![0u8; w * h];
-        for (j, v) in cov.iter().enumerate() {
-            // Row 0 stays blank.
-            cell[j] = if j < w { 0 } else { level(*v) };
+        // Row 0 stays blank.
+        for (row, src) in cell.chunks_exact_mut(w).zip(cov.chunks_exact(stride)).skip(1) {
+            for (dst, &coverage) in row.iter_mut().zip(&src[PAD..PAD + w]) {
+                *dst = level(coverage);
+            }
         }
         out.push(cell);
     }
