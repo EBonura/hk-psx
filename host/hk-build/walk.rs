@@ -29,6 +29,7 @@
 //!                                        every pass), at most N passes and T ticks (psoxide-gate 358eae9a "Loops and blocks"); a fight
 //!                                        is one round of reactions in a loop instead of N copies. No probe, check, card or reboot inside
 //! def        NAME EXPRESSION             name an expression; `$NAME` stands for it in later lines
+//! def        NAME blocker-dead SOURCE    the dead bit for one Elder Baldur, e.g. level50:4585
 //! hold       BUTTONS for N               hold for N ticks
 //! rounds     NAME N ... end              issue the same block N times, preserving every hold and wait, even after victory
 //! repeat     N press BUTTONS [for H] [rest R]
@@ -1002,6 +1003,32 @@ fn dodge(out: &mut String, label: &str, floor: Option<(f64, f64)>) {
 /// The standing expressions of `walk-prelude.walk`, defined before every script.
 const PRELUDE: &str = include_str!("walk-prelude.walk");
 
+/// The guest ORs a bit for each Elder Baldur, in the cook's placement order.
+/// Scene admission can change that order. Match the level-qualified source,
+/// and refuse stale metadata instead of mistaking another room's kill for this one.
+fn blocker_mask(report: &str, guest: &str, source: &str) -> Result<u32> {
+    let data: serde_json::Value = serde_json::from_str(report).map_err(|e| e.to_string())?;
+    let rows = data["blockers"].as_array().filter(|rows| rows.len() <= 8)
+        .ok_or("invalid blocker table")?;
+    let mut entries = String::new();
+    let mut found = None;
+    for (index, row) in rows.iter().enumerate() {
+        let scene = row["scene"].as_u64().ok_or("missing blocker scene")?;
+        let actor = row["source"].as_str().ok_or("missing blocker source")?;
+        let id = actor.split_once(':').and_then(|(_, n)| n.parse::<u32>().ok())
+            .ok_or("invalid blocker source")?;
+        let _ = write!(entries, "({scene},{id}),");
+        if actor == source && found.replace(1u32 << index).is_some() {
+            return Err(format!("duplicate blocker {source}"));
+        }
+    }
+    let expected = format!("pub static SOURCES:&[(u16,u32)]=&[{entries}];");
+    if !guest.lines().any(|line| line == expected) {
+        return Err("blocker-terrain.json disagrees with data/blocker_terrain.rs".into());
+    }
+    found.ok_or_else(|| format!("unknown blocker {source}"))
+}
+
 /// `def NAME EXPRESSION` names an expression; a later `$NAME` is replaced with it in parentheses (longest names
 /// first, so `$roller_x` is not read as `$roller`). The `def` lines themselves are dropped.
 fn definitions(text: &str) -> Result<String> {
@@ -1034,6 +1061,13 @@ fn definitions(text: &str) -> Result<String> {
                 return Err(format!("line {}: `{name}` is a standing definition of walk-prelude.walk; pick another name", index + 1));
             }
             let mut body = body.trim().to_string();
+            if let Some(source) = body.strip_prefix("blocker-dead ") {
+                let read = |name: &str| std::fs::read_to_string(crate::root().join(name))
+                    .map_err(|e| format!("{name}: {e}"));
+                let mask = blocker_mask(&read(".hkpsx/blocker-terrain.json")?,
+                                        &read("data/blocker_terrain.rs")?, source.trim())?;
+                body = format!("(u32(HK_BLOCKERS_DEAD) & {mask}) != 0");
+            }
             for (known, text) in &defs {
                 body = body.replace(&format!("${known}"), &format!("({text})"));
             }
@@ -1617,6 +1651,37 @@ mod tests {
             let expression = format!("expr = \"(u8(HK_MODULE_RESIDENT + {}) & {mask}) == {mask}\"", id / 8);
             assert!(out.lines().any(|s| s == expression), "{out}");
             println!("{line} -> {expression}");
+        }
+    }
+
+    #[test]
+    fn crossroads_baldur_does_not_accept_the_mound_kill() {
+        let defs = include_str!("../../tools/walks/baldur-defs.walk");
+        let source = defs.lines().find_map(|l| l.strip_prefix("def dead blocker-dead ")).unwrap();
+        let cross = r#"{"scene":19,"source":"level50:4585"}"#;
+        let mound = r#"{"scene":44,"source":"level76:14853"}"#;
+        for (a, b, table, cross_bit, mound_bit) in [
+            (cross, mound, "(19,4585),(44,14853),", 1, 2),
+            (mound, cross, "(44,14853),(19,4585),", 2, 1),
+        ] {
+            let report = format!(r#"{{"blockers":[{a},{b}]}}"#);
+            let guest = format!("pub static SOURCES:&[(u16,u32)]=&[{table}];");
+            let mask = blocker_mask(&report, &guest, source).unwrap();
+            assert_eq!(mask, cross_bit);
+            assert_eq!(mound_bit & mask, 0);
+            assert_ne!((mound_bit | cross_bit) & mask, 0);
+            assert!(blocker_mask(&report, &guest, "level76:4585").is_err());
+            assert!(blocker_mask(&report, &guest.replace("4585", "4586"), source).is_err());
+            assert!(blocker_mask(&report.replace(mound, cross), &guest, source).unwrap_err().contains("duplicate"));
+        }
+        for script in [
+            include_str!("../../tools/walks/chain-new-game-to-greenpath.walk"),
+            include_str!("../../tools/walks/walk-greenpath-west.walk"),
+            include_str!("../../tools/walks/walk-baldur-spell.walk"),
+            include_str!("../../tools/walks/walk-pigeon-tree.walk"),
+        ] {
+            assert!(script.contains("loop baldur until expr $dead "));
+            assert!(!script.contains("HK_BLOCKERS_DEAD"));
         }
     }
 

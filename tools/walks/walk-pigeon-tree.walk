@@ -14,7 +14,7 @@ press cross
 wait until HK_GAME_MODE == 1 timeout 1200
 include baldur-defs.walk
 include crossroads-11-alt.walk
-loop baldur until expr u32(HK_BLOCKERS_DEAD) != 0 max 400 timeout 9000
+loop baldur until expr $dead max 400 timeout 9000
 include baldur-round.walk
 end
 heal
