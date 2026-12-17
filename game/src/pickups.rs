@@ -1,7 +1,7 @@
 //! Chests and pickups (host/pickups.py).
 //!
 //! A chest opens to a nail hit with the Knight inside its `Hero Region`,
-//! flings its Geo and frees the item it holds. A shiny is taken with UP (or DOWN for the Cloak) inside
+//! flings its Geo and frees the item it holds. A shiny is taken with UP or DOWN inside
 //! its `Inspect Region`; a heart or vessel piece on touch. The `Key Giver`'s
 //! City Crest waits for `falseKnightDefeated`; the Egg Sac's Rancid Egg for its corpse's
 //! `Burst` this visit (`release`). Opened chests and taken pickups
@@ -68,7 +68,7 @@ pub struct Pickup {
     pub local: u8,
     pub position: [i32; 2],
     pub reach: [i32; 4],
-    /// Heart and vessel pieces are taken on contact; a shiny on UP.
+    /// Heart and vessel pieces are taken on contact, a shiny on UP or DOWN.
     pub touch: bool,
     pub grant: Grant,
     /// The local id of the chest it waits in, or NO_CHEST.
@@ -326,6 +326,15 @@ impl World {
     ) {
         self.collect_pad(body, true, up, false, false_knight_defeated, arena_won, taken)
     }
+    /// The two inspect templates (sharedassets6:1069 and sharedassets100:16)
+    /// listen for fresh UP or DOWN before CanInspect. Sample both while paused
+    /// or otherwise blocked so holding a direction never queues a collection.
+    pub fn sample_inspect(&mut self, up: bool, down: bool) -> bool {
+        let held = u8::from(up) | (u8::from(down) << 1);
+        let pressed = held & !self.inspect_held;
+        self.inspect_held = held;
+        pressed != 0
+    }
     /// One tick of pickups. Pass both directions even while inspection is blocked.
     #[inline(never)]
     #[cfg_attr(not(test), optimize(size))]
@@ -339,14 +348,7 @@ impl World {
         arena_won: bool,
         mut taken: impl FnMut(&'static Pickup),
     ) {
-        // level132:5141 listens for either WasPressed before CanInspect. Keep
-        // the existing eligible-UP edge for other shinies in the same byte.
-        const UP: u8 = 1;
-        const DOWN: u8 = 2;
-        const ELIGIBLE_UP: u8 = 4;
-        let held = (u8::from(up) * UP) | (u8::from(down) * DOWN) | (u8::from(up && can_inspect) * ELIGIBLE_UP);
-        let pressed = held & !self.inspect_held;
-        self.inspect_held = held;
+        let pressed = self.sample_inspect(up, down);
         let mut kneel = None;
         let mut prompt = None;
         for (slot, p) in self
@@ -386,8 +388,7 @@ impl World {
                 } else if self.kneel.is_none() {
                     prompt = Some([spec.position[0], spec.position[1] + PROMPT_RISE]);
                 }
-                let buttons = if spec.after_hornet { UP | DOWN } else { ELIGIBLE_UP };
-                if !spec.touch && can_inspect && pressed & buttons != 0 && self.kneel.is_none() && kneel.is_none() {
+                if !spec.touch && can_inspect && pressed && self.kneel.is_none() && kneel.is_none() {
                     // `START INSPECT`: the Cloak takes the big-item branch.
                     kneel = Some(Kneel {
                         slot: slot as u8,
@@ -428,9 +429,11 @@ impl World {
             self.approach = None;
             return None;
         }
-        if k.cloak && k.ticks == 0 {
-            // level132:5141 shares its origin with the shiny. Move To Offset
-            // is 0.25 units either side, Move Hero waits at most one second.
+        if k.ticks == 0 {
+            // Each inspect region shares the shiny origin. Move To Offset
+            // is 0.25 units either side. Use sharedassets6:1069's one-second
+            // escape from blocked terrain also for the older Journal template
+            // (sharedassets100:16), which otherwise waits for position forever.
             if let Some(walk) = &mut self.approach {
                 if !walk.finished_after(x, 60) {
                     return None;
@@ -474,6 +477,7 @@ impl World {
     pub fn kneeling(&self) -> bool {
         self.kneel.is_some()
     }
+    #[cfg(test)]
     pub fn inspecting_cloak(&self) -> bool {
         self.kneel.is_some_and(|k| k.cloak)
     }

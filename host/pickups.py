@@ -6,7 +6,7 @@ Two source families:
   `Spawn Items` flings the Geo its `Geo Small/Med/Large` name and activates the
   `Shiny Item` under its `Item` child). Tutorial_01's holds Fury of the Fallen;
   Crossroads_10's is the False Knight's 200 Geo.
-- `Shiny Control` (UP inside `Inspect Region` takes it; the instance's own
+- `Shiny Control` (UP or DOWN inside `Inspect Region` takes it; the instance's own
   routing says what it gives, read by `items._shiny_grant`), and the heart and
   vessel pieces (`Heart Container Control`, `Vessel Fragment Control`), taken
   on touch through their circle collider. The `Key Giver`'s shiny (the City

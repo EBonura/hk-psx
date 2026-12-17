@@ -951,7 +951,7 @@ pub fn interact(
     // during Button Down Time, when inventory and interaction remain legal.
     let spell_locked = game.focus.locks_control() || game.cast.locks_control() || game.player.casting();
     let can_inspect = !crossing
-        && !game.pickups.inspecting_cloak()
+        && !game.pickups.kneeling()
         && !game.paused
         && !game.door.pending()
         && !game.vitals.dead
@@ -1106,26 +1106,33 @@ pub fn interact(
             || crate::shaman::open()
             || game.shop_screen.talk.is_some(),
     );
-    // The Cloak also answers DOWN. Keep direction edges independent of CanInspect.
-    game.pickups.hornet_defeated = persist::player(persist::HORNET_1_DEFEATED) && !crate::enemies::cloak_waiting();
-    game.pickups.hunter_met = crate::hunter::spat();
-    game.pickups.collect_pad(
-        body,
-        can_inspect && !dialogue::open() && !game.shop_screen.open,
-        presses.is_held(button::UP),
-        presses.is_held(button::DOWN),
-        persist::player(persist::FALSE_KNIGHT_DEFEATED),
-        crate::enemies::arena_piece_ready(),
-        |p| take_pickup(r.scene, p),
-    );
-    // Shiny Control grants at its own state (after Big Get Flash for the Cloak).
-    if let Some(p) = game.pickups.inspect_tick(
-        game.player.x,
-        game.player.facing,
-        !game.vitals.can_control(),
-        game.vitals.dead || game.vitals.hazard_pending,
-    ) {
-        take_pickup(r.scene, p);
+    // Keep direction edges independent of CanInspect. While paused even
+    // touch pickups wait for simulation to resume.
+    let up = presses.is_held(button::UP);
+    let down = presses.is_held(button::DOWN);
+    if game.paused {
+        game.pickups.sample_inspect(up, down);
+    } else {
+        game.pickups.hornet_defeated = persist::player(persist::HORNET_1_DEFEATED) && !crate::enemies::cloak_waiting();
+        game.pickups.hunter_met = crate::hunter::spat();
+        game.pickups.collect_pad(
+            body,
+            can_inspect && !dialogue::open() && !game.shop_screen.open,
+            up,
+            down,
+            persist::player(persist::FALSE_KNIGHT_DEFEATED),
+            crate::enemies::arena_piece_ready(),
+            |p| take_pickup(r.scene, p),
+        );
+        // Shiny Control grants at its own state (after Big Get Flash for the Cloak).
+        if let Some(p) = game.pickups.inspect_tick(
+            game.player.x,
+            game.player.facing,
+            !game.vitals.can_control(),
+            game.vitals.dead || game.vitals.hazard_pending,
+        ) {
+            take_pickup(r.scene, p);
+        }
     }
     if paid > 0 {
         game.geo.take(paid, geo::GEO_PARAMS);
@@ -1173,7 +1180,7 @@ pub fn interact(
     // Start and Select must not cover a card question, warning or failure.
     // The write countdown assumes each presented frame shows the warning.
     if game.save_ui.menu_edge(start, &mut game.start_held)
-        && !game.pickups.inspecting_cloak()
+        && !game.pickups.kneeling()
         && !owned_by_panel
         && !dialogue::open()
         && !game.shop_screen.open
@@ -1195,7 +1202,7 @@ pub fn interact(
     // works. (Asleep, waking or getting off, the bench holds control and he is not seated.)
     let can_open = game.vitals.can_control()
         && !spell_locked
-        && !game.pickups.inspecting_cloak()
+        && !game.pickups.kneeling()
         && !game.vitals.needs_death_respawn()
         && game.player.dash_left == 0
         && !game.door.pending()
@@ -1816,10 +1823,10 @@ pub fn simulate(
         hazard_respawn(game, target);
     } else if !game.vitals.dead {
         let door_exit = game.door.tick(r.scene);
-        // The Cloak's inspect FSM keeps control from Take Control through
-        // Big Get Flash, the card and Collect Normal 3, until END INSPECT.
-        let cloak_locked = game.pickups.inspecting_cloak();
-        let read_consumes = cloak_locked || dialogue::consumes_actions() || game.shop_screen.consumes_actions();
+        // Both inspect templates own control until END INSPECT, including
+        // the Cloak's Big Get Flash and its ability card.
+        let pickup_locked = game.pickups.kneeling();
+        let read_consumes = pickup_locked || dialogue::consumes_actions() || game.shop_screen.consumes_actions();
         // Hornet's RelinquishControl makes CanInput false in both CanCast
         // and CanFocus. Keep sampling the buttons through the lock so an
         // R1 held across RegainControl cannot look like a new press.
@@ -1993,7 +2000,7 @@ pub fn simulate(
         game.player.dash_input(
             hero_params::get(game.settings.cheats).movement(PARAMS, game.player.grounded),
             pad.is_held(input::bind::DASH)
-                && !cloak_locked
+                && !pickup_locked
                 && game.vitals.can_control()
                 && !locked_for_dash(&game.focus, &game.door, &game.bench)
                 && !game.player.hard_landing()

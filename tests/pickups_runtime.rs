@@ -73,14 +73,75 @@ fn reentering_after_hornet_skips_the_fall_and_offers_the_unclaimed_cloak_once() 
 }
 
 #[test]
-fn down_does_not_take_the_city_crest() {
+fn city_crest_requires_a_fresh_direction_after_false_knight() {
     let Some(spec) = pickups::PICKUPS.iter().find(|p| p.after_false_knight) else { return };
-    let mut w = pickups::World::new();
-    w.enter_scene(spec.scene as usize, &|_| false);
-    w.collect_pad(spec.reach, true, false, true, true, true, |_| unreachable!());
-    assert!(!w.kneeling());
-    w.collect_pad(spec.reach, true, true, false, true, true, |_| unreachable!());
-    assert!(w.kneeling());
+    // level46:264 Key Giver waits for FK DEATH, then inspect (496)
+    // listens for both buttons. Holding one into the unlock is not a press.
+    for up in [false, true] {
+        let mut w = pickups::World::new();
+        w.enter_scene(spec.scene as usize, &|_| false);
+        for won in [false, true] {
+            w.collect_pad(spec.reach, true, up, !up, won, true, |_| unreachable!());
+            assert!(!w.kneeling());
+        }
+        w.collect_pad(spec.reach, true, false, false, true, true, |_| unreachable!());
+        w.collect_pad(spec.reach, true, up, !up, true, true, |_| unreachable!());
+        assert!(w.kneeling(), "up={up}");
+        assert!(!w.inspecting_cloak());
+    }
+}
+
+#[test]
+fn every_inspectable_shiny_uses_the_same_approach_across_view_changes() {
+    for spec in pickups::PICKUPS.iter().filter(|p| !p.touch) {
+        for side in [-1, 1] {
+            let mut w = pickups::World::new();
+            let scene = usize::from(spec.scene);
+            w.enter_scene(scene, &|id| usize::from(spec.chest) == id);
+            if spec.released_by != 0 {
+                pickups::release(spec.released_by);
+            }
+            w.hornet_defeated = true;
+            w.hunter_met = true;
+            let sample = |w: &mut pickups::World, free, press| {
+                w.collect_pad(spec.reach, free, press && side < 0, press && side > 0, true, true, |_| unreachable!());
+            };
+            for _ in 0..40 {
+                w.tick_chests(|_| unreachable!());
+                sample(&mut w, true, false);
+            }
+            sample(&mut w, false, true);
+            sample(&mut w, true, true);
+            assert!(!w.kneeling(), "held through a control lock in {scene}");
+            sample(&mut w, true, false);
+            sample(&mut w, true, true);
+            let mut x = spec.position[0] + side * 5000;
+            for tick in 0..8 {
+                // The same scene, even during a walk, cannot reseat the item.
+                w.enter_scene(scene, &|_| panic!("unexpected restore"));
+                assert!(w.inspect_tick(x, side, false, false).is_none());
+                let walk = w.approach.expect("the kneel skipped Check Proximity");
+                assert_eq!(walk.pose(), if tick < 2 { (false, tick) } else { (true, tick - 2) });
+                x += walk.direction() * (npc_state::WALK_SPEED / 60);
+            }
+            let mut grants = 0;
+            for tick in 1..=160 {
+                w.enter_scene(scene, &|_| unreachable!());
+                if let Some(item) = w.inspect_tick(x, -side, false, false) {
+                    assert_eq!(item.grant, spec.grant);
+                    if spec.after_false_knight {
+                        assert_eq!(tick, 45);
+                    }
+                    grants += 1;
+                }
+            }
+            assert_eq!(grants, 1, "scene {scene}");
+            assert!(!w.kneeling());
+            sample(&mut w, true, false);
+            sample(&mut w, true, true);
+            assert!(!w.kneeling(), "a taken shiny cannot repeat in scene {scene}");
+        }
+    }
 }
 
 #[test]
