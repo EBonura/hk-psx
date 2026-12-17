@@ -19,8 +19,8 @@
 //! press. Fade Back takes 3.5 s including 3 s of easing. A direction (except
 //! Down), jump or attack then starts Prostrate Rise, which owns the controls
 //! until its 21 frames finish.
-//! Not shown: the cutscene knight and its orbs, the flash and the Shaman's
-//! talk animation (he idles).
+//! The room's Airborne, Fall and Land stand in for the cutscene Knight.
+//! Missing: his special sprites, orbs and wave, and the Shaman's talk animation.
 use crate::persist;
 pub use crate::shade::Clip;
 /// One frame in the map page: its texels, palette (index into
@@ -70,22 +70,24 @@ pub const FADE_TICKS: u16 = 180; // Fade Back: EaseColor 3
 const WAIT_FOR_INPUT_TICKS: u16 = 210; // Fade Back: Wait 3.5 runs alongside EaseColor
 const GET_UP_TICKS: u16 = 21 * 60 / 12; // resources.assets:20600 Prostrate Rise
 
+#[cfg(not(test))]
+use crate::PARAMS;
+#[cfg(test)]
+mod hero {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/params.rs"));
+}
+#[cfg(test)]
+use hero::PARAMS;
+
+// Child y=0.77 plus level76:9310 offset −0.5078125, half-height 0.76.
+const CUTSCENE_BOTTOM: i32 = -32625;
+const FLOOR_Y: i32 = 7 << 16;
+
 /// The pickup positions Fireball Getter at the hero, then releases its own
 /// Knight at the end of Collect Magical 3. Over the whole orb trigger the
 /// only layer-8 support is the flat y=7 floor. See test_spell_fall_source.
 fn spell_fall_ticks(body_top: i32) -> u16 {
-    #[cfg(not(test))]
-    use crate::PARAMS;
-    #[cfg(test)]
-    mod hero {
-        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/params.rs"));
-    }
-    #[cfg(test)]
-    use hero::PARAMS;
-
-    // Child y=0.77 plus level76:9310 offset −0.5078125, half-height 0.76.
-    let floor_contact = (7 << 16) + 32625;
-    let mut gap = (body_top - PARAMS.top - floor_contact) * 1000;
+    let mut gap = (body_top - PARAMS.top + CUTSCENE_BOTTOM - FLOOR_Y) * 1000;
     // Fixed 50 Hz semi-implicit gravity, 60 × 0.75 / 50² = 0.018
     // units per step squared. Use thousandths of Q16 to avoid drift.
     let (mut drop, mut steps) = (0, 0);
@@ -174,8 +176,9 @@ pub enum Phase {
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct Event {
     pub opened: bool,
-    pub shake: bool,
+    pub orb_taken: bool,
     pub big_shake: bool,
+    pub land: bool,
     pub wake: bool,
     pub set_respawns: bool,
     pub risen: bool,
@@ -240,6 +243,42 @@ impl Shaman {
     }
     pub fn rumbling(&self) -> bool {
         matches!(self.phase, Some(Phase::Absorb(t)) if (180..ABSORB_TICKS).contains(&t))
+    }
+    /// Vengeful Spirit's Get relinquishes control, zeros motion and
+    /// disables gravity on the real hero while the cutscene actor falls.
+    pub fn hold_hero(&self, p: &mut hk_sim::Player, jump: bool) -> bool {
+        if !matches!(self.phase, Some(Phase::Absorb(_) | Phase::Black(0))) {
+            return false;
+        }
+        p.vy = 0;
+        p.jumping = false;
+        p.was_jump = jump;
+        p.jump_queuing = false;
+        p.double_jumping = false;
+        p.dash_left = 0;
+        p.wall_locked = false;
+        p.wall_sliding = false;
+        true
+    }
+    /// The room has Airborne, Fall and Land, not the Collect Magical clips.
+    /// Place the proxy's feet on the cutscene collider without moving the
+    /// real body, its camera target, or its ordinary landing audio trigger.
+    pub fn spell_pose(&self, y: i32) -> Option<(usize, u32, i32)> {
+        let Some(Phase::Absorb(t)) = self.phase else { return None };
+        let land = self.black_at - LAND_TICKS;
+        if t >= land {
+            return Some((4, u32::from(t - land), FLOOR_Y - PARAMS.bottom));
+        }
+        let start = ABSORB_TICKS + GET_TICKS;
+        let top = y + CUTSCENE_BOTTOM - PARAMS.bottom;
+        if t < start {
+            return Some((2, u32::from(t), top));
+        }
+        // Accumulated distance at the nearest 50 Hz physics sample.
+        let age = t - start;
+        let n = (i32::from(age) * 5 + 3) / 6;
+        let drop = (n * (n + 1) * (9 << 16) + 500) / 1000;
+        Some((3, u32::from(age), top - drop))
     }
     /// Which Shaman stands in the Mound: the Meeting one before the spell, the
     /// Trapped one after it until `shaman` reaches 4, the Killed Blocker one at 4
@@ -336,7 +375,7 @@ impl Shaman {
                     self.orb = false;
                     self.black_at = ABSORB_TICKS + GET_TICKS + spell_fall_ticks(body[3]) + LAND_TICKS;
                     self.phase = Some(Phase::Absorb(0));
-                    event.shake = true;
+                    event.orb_taken = true;
                     return event;
                 }
                 let Some(who) = self.present(pd) else {
@@ -432,6 +471,7 @@ impl Shaman {
             }
             Some(Phase::Absorb(t)) => {
                 event.big_shake = t + 1 == ABSORB_TICKS;
+                event.land = t + 1 + LAND_TICKS == self.black_at;
                 self.phase = Some(if t + 1 >= self.black_at {
                     Phase::Black(0)
                 } else {
@@ -573,6 +613,12 @@ mod live {
     pub fn prevents_cast() -> bool {
         me().prevents_cast()
     }
+    pub fn hold_hero(p: &mut hk_sim::Player, jump: bool) -> bool {
+        me().hold_hero(p, jump)
+    }
+    pub fn spell_pose(y: i32) -> Option<(usize, u32, i32)> {
+        me().spell_pose(y)
+    }
     pub fn paused(bits: u16) {
         me().paused(bits)
     }
@@ -657,7 +703,7 @@ mod live {
         if event.opened {
             crate::audio::ui_confirm();
         }
-        if event.shake {
+        if event.orb_taken {
             crate::camera::request(crate::camera::Shake::Kill);
         }
         if me().rumbling() {
@@ -665,6 +711,11 @@ mod live {
         }
         if event.big_shake {
             crate::camera::request(crate::camera::Shake::Big);
+        }
+        if event.land {
+            // Check Fall 14190 plays hero_land_hard at full volume.
+            // Use the resident mono variant, without a second scene row.
+            crate::audio::hard_land();
         }
         event
     }
@@ -850,8 +901,9 @@ mod tests {
         let f = s.step(pd, SHAMAN_SCENE, body, true, 0, |_| true);
         Event {
             opened: e.opened || f.opened,
-            shake: e.shake || f.shake,
+            orb_taken: e.orb_taken || f.orb_taken,
             big_shake: e.big_shake || f.big_shake,
+            land: e.land || f.land,
             wake: e.wake || f.wake,
             set_respawns: e.set_respawns || f.set_respawns,
             risen: e.risen || f.risen,
@@ -913,7 +965,7 @@ mod tests {
         s.cancel();
         s.paused(UP);
         assert!(s.orb());
-        assert!(s.step(&mut pd, SHAMAN_SCENE, at(ORB_TRIGGER), false, UP, |_| true).shake);
+        assert!(s.step(&mut pd, SHAMAN_SCENE, at(ORB_TRIGGER), false, UP, |_| true).orb_taken);
     }
     #[test]
     fn the_killed_blocker_shaman_opens_the_gate_and_then_says_opened() {
@@ -1016,11 +1068,41 @@ mod tests {
         for (hero_y, fall) in [(696430, 23), (832701, 29)] {
             let (mut s, mut pd) = (Shaman::new(), Pd(2, 0));
             let body = [1260000, hero_y - 91136, 1292768, hero_y - 7168];
-            assert!(s.step(&mut pd, SHAMAN_SCENE, body, false, 0, |_| true).shake);
+            let mut hero = hk_sim::Player::spawn(1276384, hero_y);
+            hero.jumping = true;
+            hero.vy = 9 << 16;
+            hero.jump_queuing = true;
+            assert!(!s.hold_hero(&mut hero, false));
+            assert_eq!(hero.vy, 9 << 16);
+            assert!(s.step(&mut pd, SHAMAN_SCENE, body, false, 0, |_| true).orb_taken);
+            assert!(s.hold_hero(&mut hero, true));
+            assert!(hero.was_jump && !hero.jumping && !hero.jump_queuing);
+            let start_y = hero_y - 32625 + 91136;
+            assert_eq!(s.spell_pose(hero.y), Some((2, 0, start_y)));
             let black = 300 + 45 + fall + 10;
+            let mut last_y = start_y;
             for t in 1..=black + 120 {
                 // Only the touch position matters, even if the real hero moves.
                 let e = s.step(&mut pd, SHAMAN_SCENE, [0; 4], false, 0, |_| true);
+                assert_eq!(s.hold_hero(&mut hero, false), t <= black);
+                assert_eq!((hero.x, hero.y, hero.vy), (1276384, hero_y, 0));
+                assert!(!hero.grounded);
+                assert_eq!(e.land, t == black - 10, "landing sound at {t}");
+                if t < black {
+                    let (clip, age, y) = s.spell_pose(hero.y).unwrap();
+                    assert!(y <= last_y);
+                    if t < 345 {
+                        assert_eq!((clip, age, y), (2, t, start_y));
+                    } else if t < black - 10 {
+                        assert_eq!((clip, age), (3, t - 345));
+                        assert!(y > 549888);
+                    } else {
+                        assert_eq!((clip, age, y), (4, t - (black - 10), 549888));
+                    }
+                    last_y = y;
+                } else {
+                    assert_eq!(s.spell_pose(hero.y), None);
+                }
                 assert_eq!(e.big_shake, t == 300, "BigShake at {t}");
                 assert_eq!(s.rumbling(), (180..300).contains(&t), "RumblingMed at {t}");
                 assert_eq!(s.shade() == 255, t >= black, "Black at {t}");
@@ -1035,7 +1117,7 @@ mod tests {
         for button in [CROSS, CIRCLE, SQUARE] {
             let (mut s, mut pd) = (Shaman::new(), Pd(2, 0));
             let orb = at(ORB_TRIGGER);
-            assert!(s.step(&mut pd, SHAMAN_SCENE, orb, false, 0, |_| true).shake);
+            assert!(s.step(&mut pd, SHAMAN_SCENE, orb, false, 0, |_| true).orb_taken);
             // at(ORB_TRIGGER) takes 23 physics steps (28 simulated ticks).
             for tick in 1..=503 {
                 let event = s.step(&mut pd, SHAMAN_SCENE, orb, false, 0, |_| true);
@@ -1106,7 +1188,7 @@ mod tests {
         }
         // Into the orb.
         let e = s.step(&mut pd, SHAMAN_SCENE, at(ORB_TRIGGER), true, 0, |_| true);
-        assert!(e.shake);
+        assert!(e.orb_taken);
         assert!(!s.orb());
         for _ in 0..383 {
             assert!(!s.step(&mut pd, SHAMAN_SCENE, near, true, 0, |_| true).wake);
@@ -1162,7 +1244,7 @@ mod tests {
         let orb = at(ORB_TRIGGER);
         for earned in [false, true] {
             let (mut s, mut pd) = (Shaman::new(), Pd(2, 0));
-            assert!(s.step(&mut pd, SHAMAN_SCENE, orb, true, 0, |_| true).shake);
+            assert!(s.step(&mut pd, SHAMAN_SCENE, orb, true, 0, |_| true).orb_taken);
             for _ in 0..383 + BLACK_TICKS - 1 {
                 assert!(!s.step(&mut pd, SHAMAN_SCENE, orb, false, 0, |_| true).set_respawns);
             }
@@ -1174,7 +1256,7 @@ mod tests {
             s.idle(SHAMAN_SCENE + 1, 0);
             s.step(&mut pd, SHAMAN_SCENE, [0; 4], true, 0, |_| true);
             assert_eq!(s.orb(), !earned);
-            assert_eq!(s.step(&mut pd, SHAMAN_SCENE, orb, true, 0, |_| true).shake, !earned);
+            assert_eq!(s.step(&mut pd, SHAMAN_SCENE, orb, true, 0, |_| true).orb_taken, !earned);
         }
     }
     #[test]

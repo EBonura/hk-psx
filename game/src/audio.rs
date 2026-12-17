@@ -574,7 +574,7 @@ pub fn hurt() {
 }
 /// The hard landing, on a pool voice at a boss's weight (a rustle never cuts it). Its clip
 /// runs up to the footsteps' clip, the next one in the bank.
-fn hard_land() {
+pub(crate) fn hard_land() {
     if !ready() {
         return;
     }

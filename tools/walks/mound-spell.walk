@@ -13,7 +13,10 @@ wait until HK_SHAMAN_STATE == 1 timeout 600    # the summon is over and the orb 
 wait until HK_SHAMAN_PHASE == 0 timeout 600
 walk 19.5 tol 0.3                              # under the orb (box x 19.1 .. 19.9, y 10.5 .. 11.3)
 hold cross until HK_SHAMAN_PHASE == 4 timeout 60   # jump into it: the pickup takes the Knight
-wait until HK_SHAMAN_PHASE == 6 timeout 900    # absorb, black, the get-item message
+# The real hero must stay suspended while the separate actor absorbs the spell.
+wait 45
+check spell-held HK_SHAMAN_PHASE == 4 ; expr i32(HK_PLAYER_Y) >= 696430 && i32(HK_PLAYER_Y) <= 832701 ; HK_SPELL_EARNED == 0
+wait until HK_SHAMAN_PHASE == 6 timeout 855    # absorb, black, the get-item message
 press cross rest 10                            # early tap, before Msg Control Detect
 check spell-message-locked HK_SHAMAN_PHASE == 6 ; HK_SPELL_EARNED == 1
 wait until HK_SHAMAN_PHASE == 10 timeout 500

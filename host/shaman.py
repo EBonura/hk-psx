@@ -18,8 +18,8 @@ What the source does, read out of the scene and asserted below:
   On a scene entry `Check Summoned` moves 1 to 2 and switches the orb on for
   1 and 2.
 * The orb (`Vengeful Spirit` FSM) waits for the hero in its trigger, then hides
-  the hero and plays `Knight Get Fireball`: 3 s of rumble, 2 s more, a flash
-  and a fall (`Get Fireball`), then `Check Fall`: black, the hero lying
+  the hero and plays `Knight Get Fireball`: 3 s of charge, 2 s of rumble,
+  Collect Magical 3, a fall and landing, then `Check Fall`: black, the hero lying
   `Prostrate` on the ground under (46, 8.2) facing right, `AddMPCharge(100)`,
   a 2 s wait, distinct death and hazard points, `hasSpell` and `fireballLevel` 1,
   the game saved (the port requires manual confirmation), the get-item message
@@ -449,8 +449,9 @@ def cook():
                   'pages': {k: len(v) for k, v in pages.items()},
                   'sha256': hashlib.sha256(OUTPUT_RS.read_bytes()).hexdigest(),
                   'not_reproduced': ['the Talk clips (the Shaman idles while speaking)', 'the summon particles and the orb idle particles',
-                                     'the Knight Get Fireball cutscene knight and its orbs, flash and wave',
-                                     'the Bone Gate\'s opening clip and sound (it is drawn shut, then gone)',
+                                     'Collect Magical sprites (Airborne, Fall and Land stand in), orbs, wave and camera zoom',
+                                     'spell pickup, boom and message audio (the Land cue uses the resident mono hard landing)',
+                                     'the Bone Gate opening sound',
                                      'Shaman Killed Blocker\'s Talk clips and turn to the Knight (he idles)']})
     print(f'Shaman: wakes at {wake} with {soul} SOUL, {sum(len(v) for v in pages.values())} pages', flush=True)
 

@@ -43,6 +43,23 @@ class ShamanTests(unittest.TestCase):
             row, = shaman._action(state, action)
             return row[key]['value'] if isinstance(row[key], dict) else row[key]
 
+        self.assertEqual(field(get, 'SetGravity2dScale', 'gravityScale'), 0)
+        self.assertFalse(field(get, 'SetMeshRenderer', 'active'))
+        self.assertEqual(shaman._action(get, 'SetGravity2dScale')[0]['gameObject']['gameObject']['name'], 'Hero')
+        self.assertEqual(shaman._action(get, 'SetMeshRenderer')[0]['gameObject']['gameObject']['name'], 'Hero')
+        # The authored Land and the resident hardLanding are separate
+        # assets. Check that the resident mono version still lines up.
+        land = fall['Land']['actionData']
+        i = land['paramName'].index('audioClip')
+        ref = land['fsmObjectParams'][land['paramDataPos'][i]]['value']
+        original = source.read(source.ref(sc.file, ref))
+        mono = source.read(source.file('resources.assets').objects[1215])
+        self.assertEqual((original['m_Name'], mono['m_Name']), ('hero_land_hard', 'hero_land_hard mono test'))
+        for key in ('m_Length', 'm_Frequency'):
+            self.assertEqual(original[key], mono[key])
+        for key in ('pitchMin', 'pitchMax', 'volume'):
+            self.assertEqual(field(fall['Land'], 'AudioPlayerOneShotSingle', key), 1)
+        self.assertEqual(field(fall['Land'], 'AudioPlayerOneShotSingle', 'delay'), 0)
         self.assertEqual([field(states[s], 'Wait', 'time') for s in ('Start', 'Rumble')], [3, 2])
         self.assertEqual(field(states['Rumble'], 'SetFsmBool', 'variableName'), 'RumblingMed')
         self.assertTrue(field(states['Rumble'], 'SetFsmBool', 'setValue'))

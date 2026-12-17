@@ -355,11 +355,12 @@ pub fn render(
     // before it (the world and the HUD): every one of those pixels ends black
     // whatever it was, so the scenery passes under it are not drawn.
     let veiled = shaman::shade() == 255;
+    let spell_actor = shaman::spell_pose(game.player.y);
     // The bench owns the body first, then an ability, then the room clip.
     let kneel = pickups::kneel_frame(game.pickups, game.region_id);
     // Thorns of Agony's counter takes the body after the death and the bench, as its pose did; its parts are asked
     // for below, and the Knight's own frame stays the fallback when the cache has no room for them.
-    let (pose, thorns) = if game.bench.animation().is_some() || kneel.is_some() {
+    let (pose, thorns) = if game.bench.animation().is_some() || kneel.is_some() || spell_actor.is_some() {
         (None, None)
     } else if let Some(p) = game.death_pose().or_else(|| game.bench.ability_animation()) {
         (Some(p), None)
@@ -373,7 +374,9 @@ pub fn render(
             None,
         )
     };
-    let body_frame = if let Some(f) = kneel {
+    let body_frame = if let Some((clip, age, _)) = spell_actor {
+        clip_frame(room, clip, age)
+    } else if let Some(f) = kneel {
         f
     } else if let Some((clip, age)) = game.bench.animation() {
         clip_frame(room, clip, age)
@@ -676,7 +679,12 @@ pub fn render(
                 tint,
             ),
             (None, None) => {
-                draw_frame(room, body_frame, &game.player, camera, tint);
+                // During Get Fireball only the cutscene actor moves.
+                let body_camera = match spell_actor {
+                    Some((_, _, y)) => (camera.0, camera.1 + game.player.y - y),
+                    None => camera,
+                };
+                draw_frame(room, body_frame, &game.player, body_camera, tint);
                 1
             }
         };
@@ -1039,6 +1047,12 @@ pub fn interact(
         shaman::paused(pad.bits());
     } else if crate::modules::loaded(crate::modules::SHAMAN) {
         let event = shaman::tick(r.scene, body, can_inspect && !dialogue::open(), pad.bits(), &mut game.state);
+        if event.orb_taken {
+            // Orb contact: HeroController.RelinquishControl resets attacks,
+            // bounce and recoil before the cutscene owns the body.
+            game.nail = Nail::new();
+            game.nail_response = hk_sim::NailResponse::new();
+        }
         if event.wake {
             game.wake = true;
         }
@@ -1447,6 +1461,8 @@ fn wake(game: &mut Game) {
     let [x, y] = shaman::WAKE_AT;
     audio::reset_movement();
     game.player = Player::spawn(x, y);
+    // Check Fall calls SetBackOnGround. This is not another landing.
+    game.player.grounded = true;
     game.player.facing = 1;
     game.nail = Nail::new();
     game.nail_response = hk_sim::NailResponse::new();
@@ -2213,6 +2229,8 @@ pub fn simulate(
         }
         if game.door.apply_entry(&mut game.player) {
             // Source entry owns position/animation while input is locked.
+        } else if shaman::hold_hero(&mut game.player, pad.is_held(button::CROSS)) {
+            // Only the separate cutscene actor is subject to gravity.
         } else if thorns_holding() {
             // `Thorn Counter`: `SetPosition` and a zero `SetVelocity2d` every frame and no gravity, so not even a
             // recoil moves him until `Counter End`.
