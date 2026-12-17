@@ -906,14 +906,7 @@ mod nail_data {
     include!("../data/params.rs");
 }
 
-/// The broad sweep below can start inside solid terrain and force a downward swing
-/// while grounded. Approach the Mound barricades from their actual entry sides,
-/// using only movement, jump and the unmodified nail. This isolates each approach
-/// from enemies and the route between them.
-#[test]
-#[ignore = "requires the local Shaman Temple scene bank and room packs"]
-fn mound_planks_yield_to_the_starting_nail() {
-    use nail_data::{ATTACK_PARAMS, NAIL_POLYGONS, PARAMS};
+fn mound_packs() -> (usize, Vec<(Region, Vec<u8>)>) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let data = std::fs::read_to_string(root.join("data/shaman.rs")).unwrap();
     let scene: usize = data.lines().find_map(|l| l.strip_prefix("pub const SHAMAN_SCENE:usize="))
@@ -927,6 +920,97 @@ fn mound_planks_yield_to_the_starting_nail() {
         let room = std::fs::read(root.join(format!("data/regions/chunk_{id}.hk"))).unwrap();
         (world::resident(id - 1).unwrap(), room)
     }).collect();
+    (scene, packs)
+}
+
+/// One life and one terrain state from the regenerated wake floor to the Baldur corridor.
+/// No prior plank damage, warps or edge overrides. This exercises traversal
+/// only; contact with enemies, spell combat and the exit still need guest runs.
+#[test]
+#[ignore = "requires the local Shaman Temple scene bank and room packs"]
+fn mound_wake_to_baldur() {
+    use nail_data::{ATTACK_PARAMS, NAIL_POLYGONS, PARAMS};
+    let (scene, packs) = mound_packs();
+    let mut state = State::new();
+    // WAKE_AT from the regenerated Shaman marker. The bench releases control grounded.
+    let mut player = Player::spawn(3014656, 550543);
+    player.grounded = true;
+    let mut nail = Nail::new();
+    let mut count = 0;
+    let mut ticks = 0;
+    let mut run = |dir: i32, frames: u32, jump: u32, delay: u32, attack: Option<(u32,i32)>| {
+        for t in 0..frames {
+            let (region, pack) = packs.iter().find(|(r,_)| world::contains(r.bounds, player.x, player.y))
+                .unwrap_or_else(|| panic!("outside Mound on tick {ticks}"));
+            let room = hk_format::Room::parse(pack).unwrap();
+            {
+                let (edges, edge) = state.knight_reader(region, &room, &[]);
+                player.step(PARAMS, if t < delay {0} else {dir}, t < jump, edges, edge);
+            }
+            let (press, vertical) = attack.map_or((false, 0), |(start, aim)| {
+                (t >= start && (t-start) % 27 == 0, aim)
+            });
+            count += u32::from(nail.tick(ATTACK_PARAMS, press, vertical, &mut player));
+            let body = [player.x - PARAMS.half_width, player.y + PARAMS.bottom,
+                        player.x + PARAMS.half_width, player.y + PARAMS.top];
+            swing(&mut state, region, &nail, ATTACK_PARAMS, NAIL_POLYGONS, &player, count, body);
+            let bank = world::bank_region(region).unwrap();
+            assert_eq!(world::hazard_contact(bank, &player, PARAMS), None, "hazard on tick {ticks}");
+            ticks += 1;
+        }
+    };
+    // Direction, duration, jump hold, steering delay, optional (first strike, aim).
+    // Strike the east barricade, then jump and cut the ceiling from below.
+    run(0, 30, 0, 0, None);
+    run(1, 238, 0, 0, None);
+    run(1, 80, 0, 0, Some((0, 0)));
+    for (dir, frames, jump) in [
+        (1,211,0), (1,48,34), (0,20,0), (1,31,24), (0,30,0),
+        (1,2,0), (1,38,24), (0,26,0), (1,21,0),
+    ] { run(dir, frames, jump, 0, None); }
+    run(0, 60, 22, 0, Some((12, 1)));
+    run(1, 12, 12, 9, None);
+    for (dir, frames, jump) in [
+        (0,40,0), (-1,30,24), (0,30,0), (-1,6,0), (-1,25,12), (0,25,0), (-1,3,0),
+    ] { run(dir, frames, jump, 0, None); }
+    // Rise before steering around the low shelf. Finish the climb, then turn west.
+    run(-1, 39, 39, 23, None);
+    for (dir, frames, jump) in [
+        (0,21,0), (1,32,32), (0,28,0), (-1,31,31), (0,29,0), (-1,38,38), (0,22,0),
+        (-1,25,5), (0,20,0), (-1,82,34), (0,20,0), (-1,64,28), (0,30,0),
+    ] { run(dir, frames, jump, 0, None); }
+    // Two stacked floor planks. Double back through the lower tunnel.
+    run(0, 27, 1, 0, Some((0, -1)));
+    run(0, 60, 1, 0, Some((0, -1)));
+    for (dir, frames, jump) in [
+        (1,34,0), (1,39,16), (0,20,0), (1,6,0), (1,40,16), (0,50,0), (-1,134,0),
+        (-1,27,12), (0,30,0), (-1,46,34), (0,25,0), (-1,4,0), (-1,37,20), (0,30,0),
+        (1,27,24), (0,35,0), (1,2,0), (1,27,16), (0,35,0), (-1,39,20), (0,30,0),
+        (-1,4,0), (-1,50,20), (0,25,0), (-1,61,34), (0,25,0), (-1,40,16),
+        (0,40,0), (1,18,0), (1,42,12), (0,50,0),
+    ] { run(dir, frames, jump, 0, None); }
+    // Drop through the last plank into the corridor facing the Elder Baldur.
+    run(0, 30, 1, 0, Some((0, -1)));
+    run(0, 60, 0, 0, None);
+    run(-1, 99, 0, 0, None);
+    let broken: Vec<_> = (0..world::BREAKABLES_PER_SCENE)
+        .filter(|&n| state.broken(scene * world::BREAKABLES_PER_SCENE + n)).collect();
+    assert_eq!(broken, [7, 9, 10, 25, 28, 29, 30, 35, 37]);
+    let (x, y) = (player.x as f64 / 65536., player.y as f64 / 65536.);
+    eprintln!("Mound {ticks} ticks, {count} swings, {broken:?} at {x:.3},{y:.3}");
+    assert!(player.grounded && player.facing == -1);
+    assert!((55.2..55.4).contains(&x) && (21.3..21.5).contains(&y));
+}
+
+/// The broad sweep below can start inside solid terrain and force a downward swing
+/// while grounded. Approach the Mound barricades from their actual entry sides,
+/// using only movement, jump and the unmodified nail. This isolates each approach
+/// from enemies and the route between them.
+#[test]
+#[ignore = "requires the local Shaman Temple scene bank and room packs"]
+fn mound_planks_yield_to_the_starting_nail() {
+    use nail_data::{ATTACK_PARAMS, NAIL_POLYGONS, PARAMS};
+    let (scene, packs) = mound_packs();
     let q = |v: f64| (v * 65536.).round() as i32;
     let units = |v: i32| f64::from(v) / 65536.;
     for (x, y, dir, vertical, owners) in [
