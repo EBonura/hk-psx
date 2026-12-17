@@ -2,6 +2,19 @@
 //! departure follows two source NextFrame events after an instant blackout.
 //! The 2.5 second delay belongs to the destination entry, not this departure.
 use hk_format::Room;
+
+/// EnterScene follows the destination gate. A Door Control exit (UP, side 5)
+/// into left1 starts outside the floor like a rightward side exit. The cook
+/// requires a left or door destination for that source. An actual door
+/// arrival instead plays Exit Door To Idle in place, even from a side exit.
+pub fn walk_in_direction(side: u8, enters_door: bool) -> Option<i32> {
+    match (side, enters_door) {
+        (1, false) => Some(-1),
+        (2 | 5, false) => Some(1),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Params {
     pub stage_hits: [u8; 3],

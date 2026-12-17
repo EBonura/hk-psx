@@ -104,6 +104,23 @@ fn main() {
  }
  assert_eq!(walks,RETURN_ENTRY.walk as i32);assert_eq!(player.animation,1);
  assert!(!w.tick(0));assert!(!w.pending());assert!(!w.apply_entry(&mut player));
+ // Door Control uses UP for the departure. The destination left1 owns
+ // gravity through the entry walk even when x starts outside the floor.
+ assert_eq!(walk_in_direction(1,false),Some(-1));
+ assert_eq!(walk_in_direction(2,false),Some(1));
+ for side in 0..=5 {assert_eq!(walk_in_direction(side,true),None);}
+ for side in [0,3,4] {assert_eq!(walk_in_direction(side,false),None);}
+ for (scene,y) in [(44,550543),(82,222863)] {
+  let mut door=World::new();
+  let mut knight=hk_sim::Player::spawn(-98304,y);
+  door.begin_gate_entry(scene,walk_in_direction(5,false).expect("UP to left1"));
+  for _ in 1..ENTRY.settle+ENTRY.lead+ENTRY.walk {
+   assert!(!door.tick(scene));assert!(door.apply_entry(&mut knight));
+   assert!(knight.grounded);assert_eq!((knight.y,knight.vy,knight.facing),(y,0,1));
+  }
+  assert_eq!(knight.x,-98304+28*(ENTRY.speed/60));
+  assert!(knight.x>2*65536);assert!(!door.tick(scene));assert!(!door.pending());
+ }
  // Later forward entries are repeatable, but do not repeat the initial delay.
  w.begin_gate_entry(TARGET_SCENE,1);unsafe {assert_eq!(HK_GREAT_DOOR_ENTRY_WAIT,(ENTRY.settle+ENTRY.lead+ENTRY.walk)as u32);}
  for _ in 0..ENTRY.settle+ENTRY.lead+ENTRY.walk {assert!(!w.tick(TARGET_SCENE));}

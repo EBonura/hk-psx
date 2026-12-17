@@ -54,6 +54,17 @@ class GateCensusTests(unittest.TestCase):
         self.assertEqual(here['dropped_gates'], [])
         self.assertEqual([(g['target_scene'], g['side']) for g in resolved], [(1, 5)])
 
+    def test_door_arrival_cannot_silently_infer_a_wrong_walk_direction(self):
+        for entry in ('right1', 'top1'):
+            with self.subTest(entry=entry):
+                here = {'scene_id': 0, 'scene_name': 'A', 'file': 'level1', 'gates': [
+                    gate('door1', 'B', entry, door_control={'target_scene': 'B', 'entry_point': entry})]}
+                there = {'scene_id': 1, 'scene_name': 'B', 'file': 'level2', 'gates': [gate(entry, 'A', 'door1')]}
+                with mock.patch.object(world, 'locate_region', return_value=0), \
+                        mock.patch.object(world, 'entry_ground_y', return_value=1.0), \
+                        self.assertRaisesRegex(ValueError, 'expected left or door entry'):
+                    world.resolve_gates({'scenes': [here, there], 'regions': []}, [], here)
+
     def test_a_side_exit_into_a_door_carries_the_door_entry_bit(self):
         # Room_Charm_Shop's left1 leads to Crossroads_04's door_charmshop: the Knight enters at a door, with no walk-in.
         here = {'scene_id': 0, 'scene_name': 'A', 'file': 'level1', 'gates': [gate('left1', 'B', 'door1')]}

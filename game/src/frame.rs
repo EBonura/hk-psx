@@ -3442,13 +3442,9 @@ fn take_gate(
                 .begin_gate_entry(g.target_scene, if g.target_scene == 0 { -1 } else { 1 });
         }
         game.player.grounded = true;
-    } else if (g.side == 1 || g.side == 2) && !g.enters_door {
-        // A side exit walks in through the destination's opposite gate; one that leads to a door
-        // (Room_Charm_Shop left1 into Crossroads_04's door_charmshop) does not: GatePosition.door
-        // stands the Knight at the door (`enters_door`, the last branch).
-        game.door
-            .begin_gate_entry(g.target_scene, if g.side == 2 { 1 } else { -1 });
-        game.player.facing = if g.side == 2 { 1 } else { -1 };
+    } else if let Some(dir) = great_door::walk_in_direction(g.side, g.enters_door) {
+        game.door.begin_gate_entry(g.target_scene, dir);
+        game.player.facing = dir;
         game.player.grounded = true;
     } else if g.enters_door {
         game.door.begin_door_entry(g.target_scene);

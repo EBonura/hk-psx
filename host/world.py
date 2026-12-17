@@ -635,6 +635,11 @@ def resolve_gates(report, regions, scene):
         # source side: bit 3 of the side nibble (game/src/world.rs `Gate::enters_door`).
         if destination['name'].startswith('door'):
             side |= DOOR_ENTRY
+        elif side == 5 and not destination['name'].startswith('left'):
+            # Door Control exits use UP, not a lateral source trigger. The guest
+            # infers a rightward walk for their non-door arrivals. Do not admit
+            # another destination kind until the arrival direction is encoded.
+            raise ValueError(f'gate {gate["source"]}: Door Control into {destination["name"]}, expected left or door entry')
         elif side in (1, 2) and not destination['name'].startswith(('left', 'right')):
             # The guest reads a side gate's entry word as the respawn marker (frame.rs take_gate).
             raise ValueError(f'gate {gate["source"]}: a side gate into {destination["name"]}, not a side or door entry')
