@@ -1047,6 +1047,10 @@ pub fn interact(
         shaman::paused(pad.bits());
     } else if crate::modules::loaded(crate::modules::SHAMAN) {
         let event = shaman::tick(r.scene, body, can_inspect && !dialogue::open(), pad.bits(), &mut game.state);
+        if event.summon {
+            // Meet's Turn Hero? faces the incoming spell on either approach.
+            game.player.facing = -1;
+        }
         if event.orb_taken {
             // Orb contact: HeroController.RelinquishControl resets attacks,
             // bounce and recoil before the cutscene owns the body.
@@ -2819,7 +2823,8 @@ pub fn simulate(
             // HeroController's look state: it runs while `hero_state` is idle,
             // and attacking, jumping, dashing or losing control resets it. A conversation whose
             // Conversation Control has `Hero Look` holds LookUp or LookDown while it is open (`Box Down`: the end clip).
-            let convo_look = dialogue::hero_look();
+            let (shaman_look, shaman_end) = shaman::hero_look();
+            let convo_look = if shaman_look { 1 } else { dialogue::hero_look() };
             let control = !locked
                 && game.vitals.can_control()
                 && game.vitals.recoil_velocity(VITAL_PARAMS).is_none();
@@ -2843,7 +2848,8 @@ pub fn simulate(
             // HeroAnimationController: the look clips belong to a standing Knight only.
             game.look.tick(
                 if convo_look != 0 { convo_look } else { game.camera.look_anim() },
-                convo_look != 0 || (idle && !game.nail.active && game.focus.animation().is_none()) || game.look.ending(),
+                convo_look != 0 || shaman_end || game.look.ending()
+                    || (idle && !game.nail.active && game.focus.animation().is_none()),
             );
         }
         if game.shade.active_here() {

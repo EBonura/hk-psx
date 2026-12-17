@@ -12,6 +12,7 @@ wait until HK_SHAMAN_PHASE == 1 timeout 120
 check meeting-stance expr abs(i32(HK_PLAYER_X) - 1569589) >= 131072 && abs(i32(HK_PLAYER_X) - 1569589) < 137626 ; expr (i32(HK_PLAYER_X) > 1569589 && i32(HK_PLAYER_FACING) < 0) || (i32(HK_PLAYER_X) < 1569589 && i32(HK_PLAYER_FACING) > 0)
 include mound-pages.walk
 wait until HK_SHAMAN_PHASE == 2 timeout 120
+check spell-facing expr i32(HK_PLAYER_FACING) < 0
 wait until HK_SHAMAN_STATE == 1 timeout 600    # the summon is over and the orb is out
 wait until HK_SHAMAN_PHASE == 0 timeout 600
 walk 19.5 tol 0.3                              # under the orb (box x 19.1 .. 19.9, y 10.5 .. 11.3)

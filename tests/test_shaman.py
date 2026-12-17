@@ -7,6 +7,44 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ShamanTests(unittest.TestCase):
     @unittest.skipUnless(Path(os.environ.get('HKD', ''), 'hollow_knight_Data').is_dir(), 'needs HKD')
+    def test_shaman_speaker_and_hero_facing(self):
+        import sys
+        sys.path.insert(0, str(ROOT / 'host'))
+        import shaman
+        from focus import fsm_variables
+        from npc_sources import _component
+        source = shaman.Source(Path(os.environ['HKD'], 'hollow_knight_Data'))
+        sc = shaman.Scene(source, shaman.Catalog(source).files[shaman.SCENE])
+        for name, scale, turn in [(shaman.MEETING, 1, True), (shaman.TRAPPED, -1, False),
+                                  (shaman.KILLED, 1, True)]:
+            owner = shaman._gid(sc, name)
+            self.assertEqual(sc.world(sc.go_transform[owner])[0][0], scale)
+            self.assertEqual(_component(sc, owner, 'tk2dSprite')['_scale']['x'], 1)
+            npc = shaman._fsm(sc, owner, 'npc_control')
+            variables = fsm_variables(npc)
+            self.assertFalse(variables['Always Faces Hero'] or variables['Sprite Faces Right'])
+            self.assertEqual(variables['Turns To Speak'], turn)
+            if turn:
+                turning = {s['name']: s for s in npc['states']}
+                for move, value in [('Turn Self R', -1), ('Turn Back', 1)]:
+                    scale_x, = shaman._action(turning[move], 'SetScale')
+                    self.assertEqual(scale_x['x']['value'], value)
+            control = shaman._fsm(sc, owner, 'Conversation Control')
+            states = {s['name']: s for s in control['states']}
+            for actor, line in shaman.STATE_KEYS:
+                if actor != name:
+                    continue
+                clips = [a['clipName']['value'] for a in shaman._action(states[line], 'Tk2dPlayAnimation')
+                         if a['gameObject']['gameObject']['name'] == 'Hero']
+                self.assertEqual(clips, ['LookUp'] if name == shaman.MEETING or line == 'Opened' else [])
+            if name == shaman.MEETING:
+                hero = states['Turn Hero?']
+                self.assertEqual(shaman._action(hero, 'FloatCompare')[0]['greaterThan'], 'LOOK END')
+                self.assertEqual(shaman._action(hero, 'CallMethodProper')[0]['methodName']['value'], 'FaceLeft')
+                end, = shaman._action(states['Hero Lookend'], 'Tk2dPlayAnimation')
+                self.assertEqual(end['clipName']['value'], 'LookUpEnd')
+
+    @unittest.skipUnless(Path(os.environ.get('HKD', ''), 'hollow_knight_Data').is_dir(), 'needs HKD')
     def test_shaman_check_proximity(self):
         import sys
         sys.path.insert(0, str(ROOT / 'host'))

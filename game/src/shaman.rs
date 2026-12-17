@@ -109,6 +109,15 @@ pub enum Who {
     /// `Shaman Killed Blocker`, behind the gate while `shaman` is 4 or 5.
     Killed,
 }
+impl Who {
+    pub fn at(self) -> [i32; 2] {
+        match self {
+            Self::Meeting => MEETING_AT,
+            Self::Trapped => TRAPPED_AT,
+            Self::Killed => KILLED_AT,
+        }
+    }
+}
 
 pub trait Player {
     fn fireball(&self) -> u8;
@@ -176,6 +185,7 @@ pub enum Phase {
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct Event {
     pub opened: bool,
+    pub summon: bool,
     pub orb_taken: bool,
     pub big_shake: bool,
     pub land: bool,
@@ -196,11 +206,32 @@ pub struct Shaman {
     release: bool,
     listen_pause: [u8; 3],
     cast_pause: u8,
+    /// Check Proximity walks out on the same side npc_control latched.
+    hero_on_right: bool,
     /// `Shaman Killed Blocker` has stood this visit: his `Check Active` does not run again before the next entry,
     /// so he stays after his own `Open Gate Dial` sets 6, and a talk then says `Opened`.
     killed_here: bool,
 }
 impl Shaman {
+    /// The Hero LookUp action appears only in these level76 conversations
+    /// (14121 and 14220). In particular Open Gate Dial is not Opened.
+    pub fn hero_look(&self) -> bool {
+        matches!(
+            self.phase,
+            Some(Phase::Talk(Talk::Meet | Talk::Summoned1 | Talk::Summoned2 | Talk::OpenedGate, _))
+        )
+    }
+    /// Turn Hero? sends LOOK END only if already facing left. The summon
+    /// locks movement, so idle alone cannot start LookUpEnd on this tick.
+    pub fn hero_look_end(&self) -> bool {
+        self.hero_on_right && self.phase == Some(Phase::Summon(0))
+    }
+    /// 2080 is placed at scale X -1 with Turns To Speak off. 1835 and
+    /// 2861 turn back at Summon and Convo End respectively.
+    pub fn mirrored(&self, who: Who) -> bool {
+        who == Who::Trapped
+            || (self.hero_on_right && matches!(self.phase, Some(Phase::Talk(..) | Phase::Gate(_))))
+    }
     pub const fn new() -> Self {
         Self {
             phase: None,
@@ -212,6 +243,7 @@ impl Shaman {
             release: false,
             listen_pause: [0; 3],
             cast_pause: 0,
+            hero_on_right: false,
             killed_here: false,
         }
     }
@@ -425,6 +457,7 @@ impl Shaman {
                                 _ => Talk::OpenedGate,
                             },
                         };
+                        self.hero_on_right = body[0] + body[2] > 2 * who.at()[0];
                         self.phase = Some(Phase::Talk(talk, 0));
                     }
                 }
@@ -445,6 +478,7 @@ impl Shaman {
                 }
                 // `Open gate`: FindGameObject("Bone Gate"), OPEN to it, then its wait.
                 event.open_gate = self.phase == Some(Phase::Gate(0));
+                event.summon = self.phase == Some(Phase::Summon(0));
             }
             Some(Phase::Gate(t)) => {
                 self.phase = Some(if t + 1 >= GATE_TICKS {
@@ -612,6 +646,10 @@ mod live {
     pub fn open() -> bool {
         me().open()
     }
+    pub fn hero_look() -> (bool, bool) {
+        let s = me();
+        (s.hero_look(), s.hero_look_end())
+    }
     pub fn consumes_actions() -> bool {
         me().consumes_actions()
     }
@@ -630,11 +668,7 @@ mod live {
     /// The Trapped and Killed actors have different centres in the same
     /// listening area. Check Proximity uses the current speaker's Self X.
     pub fn prompt_x() -> Option<i32> {
-        Some(match me().prompt? {
-            Who::Meeting => MEETING_AT[0],
-            Who::Trapped => TRAPPED_AT[0],
-            Who::Killed => KILLED_AT[0],
-        })
+        Some(me().prompt?.at()[0])
     }
     pub fn cancel() {
         me().cancel()
@@ -689,7 +723,7 @@ mod live {
                     }
                 }
             }
-            if now == Some(Phase::Summon(0)) && before != now {
+            if event.summon {
                 sfx::voice_one(sfx::SHAMAN_CHARGING_SPELL);
             }
             if now == Some(Phase::Appear(0)) && before != now {
@@ -737,24 +771,15 @@ mod live {
         event
     }
     /// What the Mound shows this frame: the Shaman's frame and where, and the orb.
-    fn visible(scene: usize, age: u32) -> [Option<(usize, [i32; 2])>; 2] {
+    fn visible(scene: usize, age: u32) -> [Option<(usize, [i32; 2], bool)>; 2] {
         if scene != SHAMAN_SCENE {
             return [None, None];
         }
         let s = me();
-        let shaman = s.present(&Store).map(|who| {
-            (
-                s.frame(who, age),
-                match who {
-                    Who::Meeting => MEETING_AT,
-                    Who::Trapped => TRAPPED_AT,
-                    Who::Killed => KILLED_AT,
-                },
-            )
-        });
-        [shaman, s.orb().then_some((ORB_FRAME, ORB_AT))]
+        let shaman = s.present(&Store).map(|who| (s.frame(who, age), who.at(), s.mirrored(who)));
+        [shaman, s.orb().then_some((ORB_FRAME, ORB_AT, false))]
     }
-    /// Draw what `visible` names, unmirrored at its cooked world point.
+    /// Reflect about the transform origin, not the centre of the sprite.
     #[inline(never)]
     pub fn draw(scene: usize, age: u32, camera: (i32, i32)) -> u32 {
         let mut drawn = 0;
@@ -763,10 +788,13 @@ mod live {
             return 0;
         }
         let tpage = TexturePage::new(MAP_PAGE_XY.0, MAP_PAGE_XY.1, TextureDepth::Bit4).uv_word(0);
-        for (index, at) in visible(scene, age).into_iter().flatten() {
+        for (index, at, mirror) in visible(scene, age).into_iter().flatten() {
             let f = &SHAMAN_FRAMES[index];
             let (u, v) = (f.u as u8, f.v as u8);
-            let b = f.bounds;
+            let mut b = f.bounds;
+            if mirror {
+                (b[0], b[2]) = (-b[2], -b[0]);
+            }
             let world = [[b[0], b[3]], [b[2], b[3]], [b[0], b[1]], [b[2], b[1]]];
             let vertices = world.map(|[wx, wy]| {
                 let (px, py) = (at[0] + wx, at[1] + wy);
@@ -783,6 +811,7 @@ mod live {
                 continue;
             }
             let right = (f.u + f.w - 1) as u8;
+            let (u, right) = if mirror { (right, u) } else { (u, right) };
             let bottom = (f.v + f.h - 1) as u8;
             let clut = Clut::new(MAP_CLUT_XY[f.clut].0, MAP_CLUT_XY[f.clut].1).uv_word();
             let template = QuadTextured::with_material(
@@ -918,6 +947,7 @@ mod tests {
         let f = s.step(pd, SHAMAN_SCENE, body, true, 0, |_| true);
         Event {
             opened: e.opened || f.opened,
+            summon: e.summon || f.summon,
             orb_taken: e.orb_taken || f.orb_taken,
             big_shake: e.big_shake || f.big_shake,
             land: e.land || f.land,
@@ -925,6 +955,35 @@ mod tests {
             set_respawns: e.set_respawns || f.set_respawns,
             risen: e.risen || f.risen,
             open_gate: e.open_gate || f.open_gate,
+        }
+    }
+    #[test]
+    fn hero_looks_only_in_the_authored_shaman_exchanges() {
+        for (start, spell, trigger, talk, look) in [
+            (0, 0, MEETING_TRIGGER, Talk::Meet, true),
+            (2, 0, MEETING_TRIGGER, Talk::Summoned2, true),
+            (2, 1, TRAPPED_TRIGGER, Talk::Trapped1, false),
+            (3, 1, TRAPPED_TRIGGER, Talk::Trapped2, false),
+            (4, 1, KILLED_TRIGGER, Talk::KilledBlocker1, false),
+            (5, 1, KILLED_TRIGGER, Talk::KilledBlocker2, false),
+        ] {
+            let (mut s, mut pd, near) = (Shaman::new(), Pd(start, spell), at(trigger));
+            assert!(!s.hero_look());
+            assert!(run(&mut s, &mut pd, near, UP).opened);
+            assert_eq!(s.phase, Some(Phase::Talk(talk, 0)));
+            for page in 1..=talk.pages().len() {
+                assert_eq!(s.hero_look(), look, "{talk:?}");
+                let e = run(&mut s, &mut pd, near, CROSS);
+                assert_eq!(e.summon, talk == Talk::Meet && page == talk.pages().len());
+            }
+            assert!(!s.hero_look());
+        }
+        let mut s = Shaman::new();
+        for (talk, look) in [(Talk::Summoned1, true), (Talk::OpenGate, false), (Talk::OpenedGate, true)] {
+            s.phase = Some(Phase::Talk(talk, 0));
+            assert_eq!(s.hero_look(), look);
+            s.cancel();
+            assert!(!s.hero_look());
         }
     }
     #[test]
