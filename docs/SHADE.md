@@ -48,7 +48,12 @@ then an 8 units/s lunge whose damage box is live for the Slash state alone.
 Drifting more than 25 units (`Max Roam`) from the spawn retreats and resets it
 to Idle: the iTween takes it back over 1 s on easeInOutCubic, and its collider
 is off from Retreat Start to Retreat Reset, so it can neither be hit nor hurt
-the Knight on the way. Contact and the Slash each deal 1.
+the Knight on the way. Contact and the Slash each deal 1. The Hollow Shade
+body (resources.assets:4541) stays active as Shade Control enables its
+separate Slash child (5782). The body's upper edge is 0.20 units above
+the origin and the Slash reaches only 0.017 there. The guest checks both
+volumes and reports one contact if either touches. The parent HealthManager
+has enemyType 3, so nail hits do not grant SOUL.
 
 The lethal update runs the corpse's Death Start. It returns the pool to the
 wallet and clears the saved record even when the pool is empty. The SOUL

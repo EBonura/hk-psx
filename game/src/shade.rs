@@ -423,15 +423,14 @@ impl World {
         if live.hit_cooldown > 0 {
             live.hit_cooldown -= 1;
         }
-        if live.control.vulnerable() {
-            let box_ = if live.control.slashing() {
-                Self::slash_box(live.position, live.facing)
-            } else {
-                Self::body(live.position)
-            };
-            if Self::overlap(box_, hero_body) {
-                events.touched = Some(before);
-            }
+        // Slash enables the child's DamageHero trigger. The parent's
+        // DamageHero stays active, including the strip above that trigger.
+        if live.control.vulnerable()
+            && (Self::overlap(Self::body(live.position), hero_body)
+                || (live.control.slashing()
+                    && Self::overlap(Self::slash_box(live.position, live.facing), hero_body)))
+        {
+            events.touched = Some(before);
         }
         // Hollow Shade Death, Death Start: EndSoulLimiter, AddGeoQuietly,
         // clear geoPool and shadeScene. Only the corpse survives the hit.
@@ -920,6 +919,39 @@ mod tests {
             let mut words = 0;
             crate::unpack::decode_words(code, len, |_| words += 1);
             assert_eq!(words, len.div_ceil(4), "the code holds the whole frame");
+        }
+    }
+    #[test]
+    fn a_lunge_keeps_the_body_dangerous_above_the_slash() {
+        for side in [-1, 1] {
+            let mut w = World::new();
+            w.record_death(3, [0, 0], 10, 41);
+            w.enter_scene(3, Spells::default(), |_| false);
+            let x = side * 2 * ONE;
+            for _ in 0..900 {
+                w.tick([x, 0], [x - ONE / 4, -ONE / 2, x + ONE / 4, ONE / 2], 0, |_| unreachable!());
+                if w.live.as_ref().unwrap().control.slashing() {
+                    break;
+                }
+            }
+            let live = w.live.as_ref().unwrap();
+            assert!(live.control.slashing());
+            let [x, y] = live.position;
+            let facing = live.facing;
+            let above = [x - ONE / 4, y + ONE / 10, x + ONE / 4, y + 2 * ONE];
+            assert!(World::overlap(World::body([x, y]), above));
+            assert!(!World::overlap(World::slash_box([x, y], facing), above));
+            let hit = w.tick([x, y + ONE], above, 0, |_| unreachable!());
+            assert!(w.live.as_ref().unwrap().control.slashing());
+            assert_eq!(hit.touched, Some(x), "the body still hurts during Slash");
+
+            let [x, y] = w.position().unwrap();
+            let ahead = x + facing * 2 * ONE;
+            let reach = [ahead - ONE / 4, y - ONE, ahead + ONE / 4, y + ONE];
+            assert!(!World::overlap(World::body([x, y]), reach));
+            let hit = w.tick([ahead, y], reach, 0, |_| unreachable!());
+            assert_eq!(hit.touched, Some(x), "the Slash child also hurts");
+            assert_eq!(w.record().geo_pool, 41);
         }
     }
     #[test]
