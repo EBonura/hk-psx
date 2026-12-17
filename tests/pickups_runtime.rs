@@ -55,6 +55,81 @@ fn down_does_not_take_the_city_crest() {
 }
 
 #[test]
+fn cloak_approach_walks_away_then_turns_before_hero_down() {
+    let Some(spec) = pickups::PICKUPS.iter().find(|p| p.after_hornet) else { return };
+    let x = spec.position[0];
+    for side in [-1, 1] {
+        let mut w = pickups::World::new();
+        w.enter_scene(spec.scene as usize, &|_| false);
+        w.hornet_defeated = true;
+        w.collect(spec.reach, true, true, true, |_| unreachable!());
+        let mut at = x + side * 5000;
+        for tick in 0..8 {
+            assert!(w.inspect_tick(at, side, false, false).is_none());
+            let walk = w.approach.expect("the kneel skipped Check Proximity");
+            assert_eq!(walk.pose(), if tick < 2 { (false, tick) } else { (true, tick - 2) });
+            assert_eq!(walk.facing(), if tick < 2 { side } else { -side });
+            at += walk.direction() * (npc_state::WALK_SPEED / 60);
+        }
+        assert!((at - x) * side >= 16384);
+        for _ in 0..104 {
+            assert!(w.inspect_tick(at, -side, false, false).is_none());
+            assert!(w.approach.is_none());
+        }
+        assert_eq!(w.inspect_tick(at, -side, false, false).unwrap().grant, spec.grant);
+    }
+}
+
+#[test]
+fn blocked_cloak_walk_times_out_and_damage_cancels_the_approach() {
+    let Some(spec) = pickups::PICKUPS.iter().find(|p| p.after_hornet) else { return };
+    let at = spec.position[0] + 5000;
+    let mut w = pickups::World::new();
+    w.enter_scene(spec.scene as usize, &|_| false);
+    w.hornet_defeated = true;
+    w.collect(spec.reach, true, true, true, |_| unreachable!());
+    assert!(w.inspect_tick(at, -1, false, false).is_none());
+    assert_eq!(w.approach.unwrap().direction(), 1);
+    assert!(w.inspect_tick(at, 1, true, false).is_none());
+    assert!(!w.kneeling() && w.approach.is_none());
+    w.collect(spec.reach, false, true, true, |_| unreachable!());
+    w.collect(spec.reach, true, true, true, |_| unreachable!());
+    for _ in 0..60 {
+        assert!(w.inspect_tick(at, 1, false, false).is_none());
+        assert_eq!(w.approach.unwrap().direction(), 1);
+    }
+    for _ in 0..6 {
+        assert!(w.inspect_tick(at, 1, false, false).is_none());
+        assert_eq!(w.approach.unwrap().direction(), 0);
+        assert_eq!(w.approach.unwrap().facing(), -1);
+    }
+    assert!(w.inspect_tick(at, -1, false, false).is_none());
+    assert!(w.kneeling() && w.approach.is_none());
+}
+
+#[test]
+fn cloak_flash_survives_a_hit_but_never_grants_on_death() {
+    let Some(spec) = pickups::PICKUPS.iter().find(|p| p.after_hornet) else { return };
+    let at = spec.position[0] + 32768;
+    for abort in [false, true] {
+        let mut w = pickups::World::new();
+        w.enter_scene(spec.scene as usize, &|_| false);
+        w.hornet_defeated = true;
+        w.collect(spec.reach, true, true, true, |_| unreachable!());
+        for tick in 1..105 {
+            assert!(w.inspect_tick(at, -1, tick >= 46, abort && tick == 75).is_none());
+        }
+        let granted = w.inspect_tick(at, -1, true, false);
+        assert_eq!(granted.is_some(), !abort);
+        if abort {
+            w.collect(spec.reach, false, true, true, |_| unreachable!());
+            w.collect(spec.reach, true, true, true, |_| unreachable!());
+            assert!(w.inspecting_cloak());
+        }
+    }
+}
+
+#[test]
 fn cloak_grant_follows_big_get_flash_and_hero_up_waits_for_the_panel() {
     use pickups::{World, PICKUPS};
     let Some(spec) = PICKUPS.iter().find(|p| p.after_hornet) else {
@@ -65,8 +140,8 @@ fn cloak_grant_follows_big_get_flash_and_hero_up_waits_for_the_panel() {
     w.hornet_defeated = true;
     w.collect(spec.reach, true, true, true, |_| panic!("UP must only start inspection"));
     assert!(w.inspecting_cloak());
-    // A cancelled attempt must not strand an ungranted ability.
-    for _ in 0..75 {
+    // Hero Down still listens for damage up to the flash boundary.
+    for _ in 0..44 {
         assert!(w.kneel_tick(false).is_none());
     }
     assert!(w.kneel_tick(true).is_none());
@@ -83,7 +158,7 @@ fn cloak_grant_follows_big_get_flash_and_hero_up_waits_for_the_panel() {
     for tick in 1..=560 {
         dialogue::card_tick(if tick == 501 { npc_state::CROSS } else { 0 });
         assert!(dialogue::card_modal());
-        assert!(w.kneel_tick(false).is_none());
+        assert!(w.kneel_tick(tick == 150).is_none());
         assert!(w.kneeling());
     }
     for tick in 0..25 {

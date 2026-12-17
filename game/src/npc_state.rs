@@ -188,9 +188,14 @@ impl Approach {
     }
 
     pub fn finished(&mut self, x: i32) -> bool {
+        self.finished_after(x, MOVE_TIMEOUT)
+    }
+
+    /// Use the caller's Move Hero timeout without changing the walk animation clock.
+    pub fn finished_after(&mut self, x: i32, move_ticks: u8) -> bool {
         if self.remaining != 0 {
             self.remaining -= 1;
-            if self.arrived(x) {
+            if self.arrived(x) || MOVE_TIMEOUT - self.remaining >= move_ticks {
                 self.remaining = 0;
             }
             // Already facing the counter: nothing to turn.

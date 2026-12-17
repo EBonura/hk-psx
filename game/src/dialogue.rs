@@ -546,7 +546,7 @@ pub fn npc_gone(scene: usize, source: u32) -> bool {
         && !crate::player_data::store().flag(crate::player_data::ZOTE_RESCUED_BUZZER);
     zote || crate::sly::gone(scene, source) || crate::mapper::gone(scene, source)
 }
-pub use npc_state::WALK_SPEED as NPC_WALK_SPEED;
+pub use npc_state::{Approach, WALK_SPEED as NPC_WALK_SPEED};
 
 /// Where the Knight stands before a prompt outside the NPC tables answers (host/npc_dialogue.py `cook_approaches`): the object's
 /// x in 1/64 unit and its y, `Move To Offset` in 1/32, and the side (1 left, 2 right) or a counter (4, 8 facing right).
@@ -616,11 +616,11 @@ pub fn npc_motion() -> Option<(i32, i32)> {
     walking().map(|walk| (walk.direction(), walk.facing())).or_else(crate::jiji::motion)
 }
 
-pub fn approach_pose() -> Option<(usize, u32)> {
+pub fn approach_pose(pickup: Option<Approach>) -> Option<(usize, u32)> {
     if let Some(age) = crate::jiji::walk_age() {
         return crate::ability_art::ready(crate::ability_art::WALK).then_some((crate::ability_art::WALK, age));
     }
-    let (turn, age) = walking()?.pose();
+    let (turn, age) = pickup.or_else(walking)?.pose();
     let clip = if turn { crate::ability_art::TURN } else { crate::ability_art::WALK };
     crate::ability_art::ready(clip).then_some((clip, age))
 }

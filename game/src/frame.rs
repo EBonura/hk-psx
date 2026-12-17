@@ -368,7 +368,7 @@ pub fn render(
     } else {
         (
             ability_pose(&game.player, &game.dream, &game.cast)
-                .or_else(dialogue::approach_pose)
+                .or_else(|| dialogue::approach_pose(game.pickups.approach))
                 .or_else(|| game.look.pose()),
             None,
         )
@@ -1106,7 +1106,12 @@ pub fn interact(
         |p| take_pickup(r.scene, p),
     );
     // Shiny Control grants at its own state (after Big Get Flash for the Cloak).
-    if let Some(p) = game.pickups.kneel_tick(!game.vitals.can_control()) {
+    if let Some(p) = game.pickups.inspect_tick(
+        game.player.x,
+        game.player.facing,
+        !game.vitals.can_control(),
+        game.vitals.dead || game.vitals.hazard_pending,
+    ) {
         take_pickup(r.scene, p);
     }
     if paid > 0 {
@@ -2128,7 +2133,9 @@ pub fn simulate(
             locked,
         );
         let locked = locked || game.dream.locks_control();
-        let npc_motion = dialogue::npc_motion();
+        let npc_motion = game.pickups.approach
+            .map(|walk| (walk.direction(), walk.facing()))
+            .or_else(dialogue::npc_motion);
         let axis = i32::from(pad.is_held(button::RIGHT)) - i32::from(pad.is_held(button::LEFT));
         // Keep the action lock (including jump and dash). Only the map FSM
         // can request a horizontal step through the normal terrain sweep.
@@ -2185,9 +2192,13 @@ pub fn simulate(
             game.player.grounded = true;
             game.player.jumping = false;
             game.player.was_jump = pad.is_held(button::CROSS);
-        } else if game.pickups.kneeling() && game.vitals.recoil_velocity(VITAL_PARAMS).is_none() {
+        } else if game.pickups.kneeling()
+            && game.pickups.approach.is_none()
+            && game.player.grounded
+            && game.vitals.recoil_velocity(VITAL_PARAMS).is_none()
+        {
             // Kneeling to a shiny: `Hero Down` stops the Knight where he stands.
-            game.player.grounded = true;
+            // A hit during the Cloak flash can still leave him airborne.
             game.player.jumping = false;
             game.player.was_jump = pad.is_held(button::CROSS);
         } else if let Some((vx, vy)) = game.vitals.recoil_velocity(VITAL_PARAMS) {

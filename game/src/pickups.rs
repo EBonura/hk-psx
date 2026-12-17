@@ -21,6 +21,10 @@
 //! rests against the chest), and pickup sounds.
 #[cfg(not(test))]
 use hk_format::Room;
+#[cfg(not(test))]
+use crate::dialogue::Approach;
+#[cfg(test)]
+use crate::npc_state::Approach;
 
 #[derive(Clone, Copy)]
 pub struct Chest {
@@ -166,6 +170,7 @@ pub struct World {
     pickups: [Option<PickupState>; MAX_PICKUPS],
     inspect_held: u8,
     kneel: Option<Kneel>,
+    pub(crate) approach: Option<Approach>,
     /// `hornet1Defeated`, set by the caller each tick before `collect_pad`.
     pub hornet_defeated: bool,
     /// `metHunter`, set the same way.
@@ -190,6 +195,7 @@ impl World {
             pickups: [None; MAX_PICKUPS],
             inspect_held: 0,
             kneel: None,
+            approach: None,
             hornet_defeated: false,
             hunter_met: false,
         }
@@ -367,21 +373,44 @@ impl World {
             PROMPT = prompt.filter(|_| self.kneel.is_none());
         }
     }
-    /// One tick of the kneel. `hurt` is a hit this tick: during `Hero Down`
-    /// it gives the item back (`HERO DAMAGED` returns to `Idle`), later it
-    /// ends the kneel (`Finish`). Returns the shiny taken this tick.
-    #[inline(never)]
+    #[cfg(test)]
     pub fn kneel_tick(&mut self, hurt: bool) -> Option<&'static Pickup> {
+        // Kneel-only fixtures already face the item outside the approach interval.
+        let index = self.pickups[usize::from(self.kneel?.slot)]?.index;
+        self.inspect_tick(PICKUPS[index as usize].position[0] + 32768, -1, hurt, false)
+    }
+    /// One tick of approach and collection. Death and hazard resets always
+    /// interrupt. Normal hits go to the states that listen for HERO DAMAGED.
+    #[inline(never)]
+    pub fn inspect_tick(&mut self, x: i32, facing: i32, hurt: bool, abort: bool) -> Option<&'static Pickup> {
         let mut k = self.kneel?;
         let p = self.pickups[usize::from(k.slot)].as_mut()?;
         let spec = &PICKUPS[p.index as usize];
-        if hurt {
+        // level132:5138 listens in Hero Down and Hero Up, but neither Big Get
+        // Flash nor Dash. The inspect region's own damage reset cannot cancel those.
+        if abort || (hurt && !(k.cloak && (KNEEL_DOWN..=FLASH_END).contains(&k.ticks))) {
             if k.cloak && k.ticks < FLASH_END {
                 // Never lose an interrupted, ungranted ability.
                 p.phase = Held::Ready;
             }
             self.kneel = None;
+            self.approach = None;
             return None;
+        }
+        if k.cloak && k.ticks == 0 {
+            // level132:5141 shares its origin with the shiny. Move To Offset
+            // is 0.25 units either side, Move Hero waits at most one second.
+            if let Some(walk) = &mut self.approach {
+                if !walk.finished_after(x, 60) {
+                    return None;
+                }
+                self.approach = None;
+            } else {
+                self.approach = Approach::start(0, x, facing, spec.position[0], 1 << 14, 0);
+                if self.approach.is_some() {
+                    return None;
+                }
+            }
         }
         // Shiny Control's Dash waits for GET ITEM MSG END. Hold the last
         // Collect Normal 2 pose through the card's Down state.
@@ -410,7 +439,7 @@ impl World {
         }
         None
     }
-    /// Whether the kneel owns the Knight (no input, no movement).
+    /// Whether the pickup owns the Knight, including the scripted approach.
     pub fn kneeling(&self) -> bool {
         self.kneel.is_some()
     }
@@ -419,6 +448,9 @@ impl World {
     }
     /// The kneel's frame, relative to the pickup frames: (block first, index).
     fn kneel_pose(&self) -> Option<u16> {
+        if self.approach.is_some() {
+            return None;
+        }
         let k = self.kneel?;
         let &(_, first, held) = KNEELS.iter().find(|r| usize::from(r.0) == self.scene)?;
         if held {
