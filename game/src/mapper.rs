@@ -184,6 +184,7 @@ impl Convo {
         bits: u16,
         geo: u32,
         map_button: u16,
+        continue_page: impl Fn(&[&str]) -> bool,
     ) -> Event {
         let pressed = bits & !self.previous;
         self.previous = bits;
@@ -233,7 +234,9 @@ impl Convo {
         let site = &SITES[self.site];
         let affordable = geo >= site.price;
         self.step = match step {
-            Step::Pages(talk, page) if pressed & page_buttons::CONTINUE != 0 => {
+            Step::Pages(talk, page)
+                if pressed & page_buttons::CONTINUE != 0 && continue_page(talk.pages(site)[page]) =>
+            {
                 if page + 1 < talk.pages(site).len() {
                     Some(Step::Pages(talk, page + 1))
                 } else {
@@ -406,6 +409,7 @@ mod live {
             bits,
             geo,
             crate::game_map::MAP_BUTTON,
+            crate::dialogue::continue_page,
         );
         unsafe {
             HK_CORNIFER_TALKS += u32::from(event.opened);
@@ -541,8 +545,8 @@ mod tests {
     const CROSSROADS: usize = 0;
     const GREENPATH: usize = 1;
     fn press_at(c: &mut Convo, pd: &mut Pd, site: usize, bits: u16, geo: u32) -> Event {
-        let e = c.step(pd, SITES[site].scene, true, true, bits, geo, 0x100);
-        c.step(pd, SITES[site].scene, true, true, 0, geo, 0x100);
+        let e = c.step(pd, SITES[site].scene, true, true, bits, geo, 0x100, |_| true);
+        c.step(pd, SITES[site].scene, true, true, 0, geo, 0x100, |_| true);
         e
     }
     fn press(c: &mut Convo, pd: &mut Pd, bits: u16, geo: u32) -> Event {
@@ -555,11 +559,35 @@ mod tests {
         }
     }
     #[test]
+    fn accelerating_the_last_line_never_confirms_the_purchase() {
+        for site in [CROSSROADS, GREENPATH] {
+            let (mut c, mut pd) = (Convo::new(), Pd(0));
+            let price = SITES[site].price;
+            press_at(&mut c, &mut pd, site, UP, price);
+            for (page, &text) in MEET.iter().enumerate() {
+                let mut tick = |c: &mut Convo, bits, ready| c.step(
+                    &mut pd, SITES[site].scene, true, true, bits, price, 0x100,
+                    |lines| { assert_eq!(lines, text); ready },
+                );
+                assert!(!tick(&mut c, CROSS, false).bought);
+                assert!(!tick(&mut c, CROSS, true).bought);
+                assert_eq!(c.step, Some(Step::Pages(Talk::Meet, page)));
+                tick(&mut c, 0, true);
+                assert!(!tick(&mut c, CROSS, true).bought);
+                tick(&mut c, 0, true);
+            }
+            assert_eq!(c.step, Some(Step::YesNo(0)));
+            assert!(!pd.get(SITES[site].map));
+            assert!(c.step(&mut pd, SITES[site].scene, true, true, CROSS, price, 0x100,
+                |_| panic!("Yes/No is separate from speech")).bought);
+        }
+    }
+    #[test]
     fn a_cancel_never_latches_from_a_pad_seen_in_another_room() {
         // Cornifer's room: a button is down at the last tick the conversation is stepped. The Knight leaves
         // for a room where the module is not loaded (only `idle` runs) with that button let go.
         let (mut c, mut pd) = (Convo::new(), Pd(0));
-        c.step(&mut pd, SITES[CROSSROADS].scene, true, true, CROSS, 0, 0x100);
+        c.step(&mut pd, SITES[CROSSROADS].scene, true, true, CROSS, 0, 0x100, |_| true);
         c.idle(0);
         c.cancel();
         assert!(!c.consumes_actions(), "the stale pad was cross; the Knight let go rooms ago");
@@ -580,10 +608,10 @@ mod tests {
             for page in 0..MEET.len() {
                 assert_eq!(c.step, Some(Step::Pages(Talk::Meet, page)));
                 for _ in 0..3 {
-                    let e = c.step(&mut pd, scene, true, true, key, 100, 0x100);
+                    let e = c.step(&mut pd, scene, true, true, key, 100, 0x100, |_| true);
                     assert!(!e.bought && e.paid == 0);
                 }
-                c.step(&mut pd, scene, true, true, 0, 100, 0x100);
+                c.step(&mut pd, scene, true, true, 0, 100, 0x100, |_| true);
             }
             assert_eq!(c.step, Some(Step::YesNo(0)), "key {key:x}");
             assert!(!press(&mut c, &mut pd, CIRCLE, 100).bought);
@@ -683,7 +711,7 @@ mod tests {
         let (mut c, mut pd) = (Convo::new(), Pd(0));
         press_at(&mut c, &mut pd, CROSSROADS, UP, 100);
         assert!(c.open());
-        c.step(&mut pd, SITES[GREENPATH].scene, true, true, 0, 100, 0x100);
+        c.step(&mut pd, SITES[GREENPATH].scene, true, true, 0, 100, 0x100, |_| true);
         assert!(!c.open());
     }
     #[test]

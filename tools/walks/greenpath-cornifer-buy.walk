@@ -12,7 +12,7 @@ check yes-no HK_CORNIFER_STEP == 2 ; HK_CORNIFER_SOLD == 0 ; HK_GEO_WALLET == 20
 press cross rest 30
 check bought HK_CORNIFER_SOLD == 1 ; HK_CORNIFER_STEP == 3 ; HK_GEO_WALLET == 140 ; HK_CORNIFER_MAPS == 2 ; expr (u32(HK_WORLD_PLAYER) & 0x10000) != 0
 press cross rest 30                            # Map Input: jump
-loop iselda-mention until HK_CORNIFER_STEP == 0 max 8 timeout 1600
+loop iselda-mention until HK_CORNIFER_STEP == 0 max 12 timeout 1600
 press cross rest 30
 end
 check closed HK_CORNIFER_STEP == 0 ; HK_CORNIFER_SOLD == 1
