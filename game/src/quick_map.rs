@@ -1,17 +1,26 @@
 //! Map Control on the source Knight (object 3916). The map owns all
 //! actions while open. Only its Walk Left and Walk Right states steer.
 pub const WALK_SPEED: i32 = 4 << 16; // Map Control's Walk Speed, not the NPC walk speed.
-// While released, HOLD + remaining ticks encodes Check Double's 0.25 s wait.
 const DOUBLE: u8 = 15;
 const HOLD: u8 = 6; // Button Down Time, 0.1 seconds at 60 Hz.
 const OPEN: u8 = 15; // Map Open, 3 frames at 12 Hz.
 const TURN: u8 = 7; // Map Turn, 2 frames at 18 Hz, rounded up.
+const AWAY: u8 = 10; // Map Away, 2 frames at 12 Hz.
+
+#[derive(Clone, Copy, PartialEq)]
+enum Button {
+    Ready,
+    Spent,
+    CheckDouble,
+    LongHold,
+    Close,
+    LongClose,
+    DoubleFail,
+}
 
 pub struct Quick {
     pub open: bool,
-    release: bool,
-    // Before opening this counts up to HOLD, afterwards it counts down
-    // through the opening animation or a turn. No extra resident state.
+    button: Button,
     ticks: u8,
     turning: i8,
 }
@@ -19,52 +28,71 @@ pub struct Quick {
 impl Quick {
     pub const NEW: Self = Self {
         open: false,
-        release: false,
+        button: Button::Ready,
         ticks: 0,
         turning: 0,
     };
 
-    pub fn cancel(&mut self) {
-        self.release |= self.open || (self.ticks != 0 && self.ticks < HOLD);
-        self.close();
+    fn closing(&self) -> bool {
+        matches!(self.button, Button::Close | Button::LongClose | Button::DoubleFail)
     }
 
-    fn close(&mut self) {
-        self.open = false;
-        self.ticks = 0;
-        self.turning = 0;
+    pub fn locks_control(&self) -> bool {
+        self.open || self.closing()
+    }
+
+    pub fn cancel(&mut self) {
+        let down = self.open
+            || matches!(self.button, Button::Spent | Button::DoubleFail)
+            || (self.button == Button::Ready && self.ticks != 0);
+        self.reset(down);
+    }
+
+    fn reset(&mut self, down: bool) {
+        *self = Self::NEW;
+        if down {
+            self.button = Button::Spent;
+        }
     }
 
     /// True once on entry to the quick map (open) or the inventory shortcut (closed).
     pub fn tick(&mut self, down: bool, grounded: bool, can_open: impl FnOnce() -> bool) -> bool {
-        if !down {
-            if !self.open && self.ticks != 0 && !self.release {
-                if self.ticks < HOLD {
-                    self.ticks = HOLD + DOUBLE;
-                    return false;
-                }
-                if self.ticks > HOLD + 1 {
-                    self.ticks -= 1;
-                    return false;
-                }
-            }
-            self.release = false;
-            self.close();
-        } else if self.open {
+        use Button::*;
+        if self.open {
             if !grounded {
-                self.cancel();
+                self.reset(down);
+            } else if !down {
+                // Close Map hides the overlay immediately. Regain Control waits
+                // for Map Away. Only Open time <= 0.25 s takes Extra Check.
+                self.button = if self.button == LongHold { LongClose } else { Close };
+                self.open = false;
+                self.ticks = AWAY;
+                self.turning = 0;
             }
-        } else if !self.release {
-            if self.ticks > HOLD {
-                self.release = true;
-                self.close();
-                return can_open();
+        } else if self.closing() || self.button == CheckDouble {
+            if down {
+                if matches!(self.button, Close | CheckDouble) {
+                    self.reset(true);
+                    return can_open();
+                }
+                self.button = DoubleFail;
             }
+            self.ticks -= 1;
+            if self.ticks == 0 {
+                self.reset(down);
+            }
+        } else if !down {
+            if self.ticks != 0 {
+                self.button = CheckDouble;
+                self.ticks = DOUBLE;
+            } else {
+                self.button = Ready;
+            }
+        } else if self.button != Spent {
             // Inactive listens for wasPressed. A rejected press cannot
             // turn into another one merely because control returns.
             if (self.ticks == 0 || self.ticks == HOLD - 1) && !can_open() {
-                self.release = true;
-                self.close();
+                self.reset(true);
                 return false;
             }
             self.ticks += 1;
@@ -88,6 +116,7 @@ impl Quick {
             self.ticks = 0;
         }
         if self.ticks == 0 {
+            self.button = Button::LongHold;
             if axis == 0 || axis == facing || self.turning != 0 {
                 self.turning = 0;
                 return axis;
@@ -186,6 +215,30 @@ mod tests {
             }
             for t in 1..=8 {
                 assert_eq!(q.tick(true, true, || cancelled || t > 1), cancelled && t == HOLD);
+            }
+        }
+    }
+
+    #[test]
+    fn close_hides_the_overlay_but_retains_control_until_map_away_ends() {
+        for frames in [1, 15, 16, 30] {
+            for gap in 1..=11 {
+                let mut q = opened();
+                for _ in 0..frames {
+                    q.walk(1, 1);
+                }
+                for t in 1..=gap {
+                    assert!(!q.tick(false, true, || unreachable!()));
+                    assert!(!q.open);
+                    assert_eq!(q.locks_control(), t <= 10);
+                    assert_eq!(q.walk(1, 1), 0);
+                }
+                let shortcut = frames <= 15 && gap <= 10;
+                assert_eq!(q.tick(true, true, || true), shortcut);
+                assert!(!q.open);
+                for t in 2..=16 {
+                    assert_eq!(q.tick(true, true, || true), t == HOLD && gap > 10);
+                }
             }
         }
     }

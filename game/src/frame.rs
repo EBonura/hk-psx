@@ -972,7 +972,7 @@ pub fn interact(
             && (!game.nail.active || !game.player.attack_recovering)
             && (!game.bench.locks_control() || game.bench.resting())
             && !game.shop_screen.open
-            && !dialogue::open()
+            && !dialogue::other_panel_open()
             && !game.save_ui.modal(),
         game.player.grounded,
     );

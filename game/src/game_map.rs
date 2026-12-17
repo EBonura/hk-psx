@@ -241,8 +241,9 @@ pub fn upload(blob: &[u8], checkpoint: fn()) {
         READY = true;
     }
 }
+/// Map Control owns input until Regain Control, even after hiding the map.
 pub fn open() -> bool {
-    unsafe { QUICK.open }
+    unsafe { (&*&raw const QUICK).locks_control() }
 }
 /// A hit, a death, a scene gate: `Cancel All`.
 pub fn cancel() {
@@ -477,7 +478,7 @@ pub fn prepare(scene: usize, hero: [i32; 2], pane: Option<u8>) {
         SHOW_BACKDROP = false;
         SCENE = scene;
     }
-    if !open() && pane.is_none() {
+    if !unsafe { QUICK.open } && pane.is_none() {
         return;
     }
     unsafe {
