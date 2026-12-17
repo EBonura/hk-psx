@@ -39,6 +39,8 @@ pub fn card_hold(
 
 const ITEM_TOP_TICKS: u16 = 150;
 const ITEM_BOT_AND_STOP_TICKS: u16 = 180 + 15;
+// Top Up schedules spell_information_screen after 0.75 s.
+const ITEM_SOUND_TICKS: u16 = 45;
 
 /// Msg Control sends UP to the name in Top Up. Press, Msg 1, Msg 2 and
 /// Button first receive UP in Bot Up. Keep the full panel height throughout.
@@ -77,30 +79,33 @@ pub(super) fn reset() {
 pub fn card_modal() -> bool {
     unsafe { HK_CARD_HELD != 0 }
 }
-pub fn card_tick(bits: u16) {
+/// Returns true on the tick that plays the big item's information cue.
+pub fn card_tick(bits: u16) -> bool {
     if !card_modal() {
-        return;
+        return false;
     }
     unsafe {
         let pressed = bits & !CARD_PREV;
         CARD_PREV = bits;
         HK_CARD_WAIT = HK_CARD_WAIT.saturating_sub(1);
         if HK_CARD_WAIT != 0 {
-            return;
+            return matches!(CARD_PHASE, CardPhase::GetItem)
+                && HK_CARD_WAIT == ITEM_TOP_TICKS + ITEM_BOT_AND_STOP_TICKS - ITEM_SOUND_TICKS;
         }
         if !matches!(CARD_PHASE, CardPhase::Closing) {
             if pressed & (npc_state::CROSS | npc_state::CIRCLE | CARD_SQUARE) == 0 {
-                return;
+                return false;
             }
             if matches!(CARD_PHASE, CardPhase::GetItem) {
                 // Down waits one second before Done sends GET ITEM MSG END.
                 CARD_PHASE = CardPhase::Closing;
                 HK_CARD_WAIT = 60;
-                return;
+                return false;
             }
         }
         HK_CARD_HELD = 0;
     }
+    false
 }
 
 #[cfg(test)]
@@ -112,9 +117,9 @@ mod item_card_tests {
         for button in [npc_state::CROSS, npc_state::CIRCLE, CARD_SQUARE] {
             get_item_card(&["Cloak", "Dash"]);
             assert!(visible_lines().is_empty());
-            card_tick(0);
-            for _ in 1..149 {
-                card_tick(button);
+            assert!(!card_tick(0));
+            for tick in 2..=149 {
+                assert_eq!(card_tick(button), tick == 45, "Top Up tick {tick}");
             }
             assert!(visible_lines().is_empty());
             card_tick(button);
@@ -132,7 +137,7 @@ mod item_card_tests {
             card_tick(button);
             assert_eq!(visible_lines(), &["Dash"]);
             for _ in 0..59 {
-                card_tick(0);
+                assert!(!card_tick(0));
             }
             assert!(card_modal());
             card_tick(0);
@@ -151,6 +156,9 @@ mod item_card_tests {
         assert_eq!(unsafe { HK_CARD_WAIT }, 0);
         card_hold("Charm", &["Description"], 345, (0, 0));
         assert_eq!(visible_lines(), &["Description"]);
+        for _ in 0..345 {
+            assert!(!card_tick(0));
+        }
         // Standard screens still close on the press, without a Down state.
         card_hold("Shard", &[], 2, (1, 4));
         card_tick(0);

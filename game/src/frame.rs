@@ -1031,7 +1031,9 @@ pub fn interact(
     if crate::modules::loaded(crate::modules::HORNET_ART) {
         crate::enemies::hornet::convo_tick(pad.bits());
     }
-    dialogue::card_tick(pad.bits());
+    if dialogue::card_tick(pad.bits()) {
+        scene_sfx::play(scene_sfx::SPELL_INFORMATION_SCREEN);
+    }
     // The Shaman's conversation and pickup are room logic in the `shaman` module his rooms carry.
     if crate::modules::loaded(crate::modules::SHAMAN) {
         let event = shaman::tick(r.scene, body, can_inspect && !dialogue::open(), pad.bits(), &mut game.state);

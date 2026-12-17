@@ -2259,13 +2259,14 @@ pub const EVENTS: &[Event] = &[
         106,
         None,
     ),
+    // Msg Control's Top Up also plays this for the Journal and Cloak.
     ev(
         "spell_information_screen",
         "resources.assets",
         1221,
         "spell_information_screen",
         3000,
-        &["scene", "Crossroads_33", "Fungus1_06"],
+        &["scene", "Crossroads_33", "Fungus1_06", "Fungus1_08", "Fungus1_04"],
         107,
         None,
     ),
@@ -5842,6 +5843,16 @@ pub fn main(root: &Path, source_dir: Option<&Path>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_get_item_cards_keep_the_information_sound_alongside_the_maps() {
+        let sound = EVENTS.iter().find(|e| e.name == "spell_information_screen").unwrap();
+        assert_eq!((sound.file, sound.path_id), ("resources.assets", 1221));
+        assert_eq!(sound.place.first(), Some(&"scene"));
+        for room in ["Crossroads_33", "Fungus1_06", "Fungus1_08", "Fungus1_04"] {
+            assert!(sound.place.contains(&room), "missing information sound in {room}");
+        }
+    }
 
     fn ambience(ceiling: i64) -> J {
         // Stem 0 at 100..200, stem 1 at 300..400; the ring (ceiling) at 500.
