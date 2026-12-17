@@ -498,6 +498,7 @@ pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<Strin
         Rounds(u32),
     }
     let mut blocks = String::new();
+    let mut block_names = std::collections::BTreeSet::new();
     let mut reactions = Reactions::default();
     // Reserve the generated prefix only in scripts that do not already use it.
     let share = !text.contains("walk-shared-");
@@ -788,10 +789,19 @@ pub fn compile_from(text: &str, setup: &Setup, start: StartSync) -> Result<Strin
                 if inner.contains("checkpoint") || inner.contains("[step.card]") {
                     return Err(located(format!("loop {loop_name}: a loop body holds no probe, check, card or reboot")));
                 }
+                // A return visit may include the same sequence of named hops again.
+                // Gate names span the entire journey, even across a cold reboot.
+                // Keep the report label and bind each call to its own compiled body.
+                let mut block_name = loop_name.clone();
+                let mut visit = 1;
+                while !block_names.insert(block_name.clone()) {
+                    visit += 1;
+                    block_name = format!("{loop_name}-{visit}");
+                }
                 // The body's steps are the block's: `[[step]]` and `[step.X]` become `[[block.step]]` and `[block.step.X]`.
-                let _ = writeln!(blocks, "\n[[block]]\nname = \"{}\"", escape(&loop_name));
+                let _ = writeln!(blocks, "\n[[block]]\nname = \"{}\"", escape(&block_name));
                 blocks.push_str(&inner.replace("[[step]]", "[[block.step]]").replace("[step.", "[block.step."));
-                let call = format!("\n[[step]]\nlabel = \"{}\"\nblock = \"{}\"\n", escape(&loop_label), escape(&loop_name));
+                let call = format!("\n[[step]]\nlabel = \"{}\"\nblock = \"{}\"\n", escape(&loop_label), escape(&block_name));
                 body.push_str(&call);
                 match run {
                     Run::Guard(cond) => write_cond(&mut body, "step.when", &cond, None),
@@ -2077,6 +2087,19 @@ mod tests {
             assert!(compile_text(&format!("name t\nrounds phase {count}\nwait 2\nend\n")).is_err());
         }
         assert!(compile_text("name t\nrounds phase 2\nprobe p x\nend\n").is_err());
+    }
+
+    #[test]
+    fn a_return_trip_can_repeat_named_blocks_without_redirecting_calls() {
+        let toml = compile_text(
+            "name t\nrounds hop 2\nwait 3\nend\nrounds hop-2 1\nwait 4\nend\nreboot\nloop hop until x ge 5 max 3 timeout 60\nwait 8\nend\n",
+        )
+        .unwrap();
+        assert_eq!(toml.matches("name = \"hop\"").count(), 1);
+        assert_eq!(toml.matches("block = \"hop\"").count(), 2);
+        assert!(toml.contains("name = \"hop-2\"\n\n[[block.step]]\nlabel = \"wait 4\""), "{toml}");
+        assert!(toml.contains("name = \"hop-3\"\n\n[[block.step]]\nlabel = \"wait 8\""), "{toml}");
+        assert!(toml.contains("block = \"hop-3\"\nmax_iter = 3"), "{toml}");
     }
 
     #[test]
