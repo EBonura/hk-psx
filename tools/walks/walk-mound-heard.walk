@@ -7,13 +7,13 @@ wait 12
 press up
 wait until HK_SHAMAN_PHASE == 1 timeout 120
 check trapped HK_SHAMAN_STATE == 3 ; HK_SHAMAN_TALKS == 2 ; HK_DEATHS == 0
-press circle
+include mound-pages.walk
 wait until HK_SHAMAN_PHASE == 0 timeout 120
 wait 18
 press up
 wait until HK_SHAMAN_PHASE == 1 timeout 120
 check repeat HK_SHAMAN_TALKS == 3 ; HK_SHAMAN_STATE == 3
-press circle
+include mound-pages.walk
 wait until HK_SHAMAN_PHASE == 0 timeout 120
 hold right until x ge 45.75 timeout 80
 wait 6

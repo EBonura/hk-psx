@@ -44,6 +44,6 @@ wait 16
 check return y ge 8 ; y le 9 ; HK_DEATHS == 0 ; HK_CHEATS == 0
 press up
 wait until HK_SHAMAN_PHASE == 1 timeout 180
-press circle
+include mound-pages.walk
 wait until HK_SHAMAN_STATE == 6 timeout 300
 check released HK_SHAMAN_STATE == 6 ; expr $mound_dead ; HK_DEATHS == 0 ; HK_HEALTH >= 1 ; HK_CHEATS == 0

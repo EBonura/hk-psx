@@ -7,7 +7,7 @@ include mound-elder.walk
 # On r15 the original wide trigger stays active following Open Gate Dial.
 # If Up succeeds from the shaft, record the failure, close and test nearby too.
 wait until HK_SHAMAN_PHASE == 1 timeout 120
-press circle
+include mound-pages.walk
 wait until HK_SHAMAN_PHASE == 0 timeout 210
 wait 15
 check exterior x ge 44 ; HK_SHAMAN_STATE == 6
@@ -15,7 +15,7 @@ press up
 wait 15
 check distant HK_SHAMAN_PHASE == 0
 if HK_SHAMAN_PHASE == 1
-press circle
+include mound-pages.walk
 wait until HK_SHAMAN_PHASE == 0 timeout 120
 end
 hold left until x le 39.5 timeout 130
@@ -23,7 +23,7 @@ wait 15
 press up
 wait until HK_SHAMAN_PHASE == 1 timeout 120
 check close x ge 38 ; x le 40 ; HK_SHAMAN_STATE == 6 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_SAVE_WRITES == 0
-press circle
+include mound-pages.walk
 wait until HK_SHAMAN_PHASE == 0 timeout 180
 hold left until x le 37 timeout 140
 check west-side x le 38 ; y ge 8 ; HK_SHAMAN_STATE == 6 ; HK_DEATHS == 0 ; HK_HEALTH >= 1 ; HK_CHEATS == 0

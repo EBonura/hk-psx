@@ -1,0 +1,5 @@
+# One new Circle edge per page. Stop before the first non-dialogue action.
+loop shaman-pages until expr u32(HK_SHAMAN_PHASE) != 1 max 8 timeout 960
+press circle
+wait until expr (u32(HK_SIM_PAD) & 8192) == 0 timeout 60
+end

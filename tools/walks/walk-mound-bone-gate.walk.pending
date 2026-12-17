@@ -14,12 +14,12 @@ check shut x lt 42 ; HK_BONE_GATE_OPEN == 0
 hold left until x le 38 timeout 300           # back into his box (x 32.66 .. 45.88)
 press up
 wait until HK_SHAMAN_PHASE == 1 timeout 120
-press circle                                   # KILLED_BLOCKER_1 closes into the gate
+include mound-pages.walk
 wait until HK_SHAMAN_PHASE == 9 timeout 120
 wait until HK_BONE_GATE_OPEN == 1 timeout 120
 wait until HK_SHAMAN_PHASE == 1 timeout 120    # SHAMAN_OPEN_GATE
 check opened HK_SHAMAN_STATE == 6 ; HK_BONE_GATE_OPENS == 1 ; HK_BONE_GATE_OPEN == 1
-press circle
+include mound-pages.walk
 wait until HK_SHAMAN_PHASE == 0 timeout 120
 hold right until x ge 44 timeout 300
 check through x ge 44 ; HK_SHAMAN_STATE == 6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
