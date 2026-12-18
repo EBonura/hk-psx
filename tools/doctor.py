@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Discover Windows Hollow Knight in CrossOver; no third-party packages required."""
+"""Discover Windows Hollow Knight in CrossOver (macOS) or Steam Proton (Linux); no third-party packages required."""
 
 import argparse
 import json
@@ -40,7 +40,28 @@ def steam_libraries():
                             bottle / "dosdevices" / (drive.lower() + ":"))
                     if base.is_dir():
                         roots.append(base.joinpath(*re.split(r"[\\/]", relative)))
+    if sys.platform.startswith("linux"):
+        roots.extend(linux_steam_libraries())
     return list(dict.fromkeys(p.expanduser().resolve() for p in roots))
+
+
+def linux_steam_libraries():
+    """Native Linux Steam, whose Proton runs the same Windows depot (hollow_knight.exe)."""
+    home = Path.home()
+    roots = []
+    for root in (home / ".local/share/Steam", home / ".steam/steam",
+                 home / ".var/app/com.valvesoftware.Steam/.local/share/Steam"):
+        if not root.is_dir():
+            continue
+        roots.append(root)
+        metadata = root / "steamapps/libraryfolders.vdf"
+        if metadata.is_file():
+            text = metadata.read_text(errors="replace")
+            for value in re.findall(r'"path"\s+"((?:\\.|[^"\\])*)"', text):
+                library = Path(value.replace('\\\\', '\\'))
+                if library.is_dir():
+                    roots.append(library)
+    return roots
 
 
 def data_directory(install):
@@ -102,7 +123,7 @@ def main():
         except OSError as error:
             installs.append({"install": str(install), "layout_detected": False, "error": str(error)})
     report = {
-        "schema_version": 2, "app_id": APP_ID, "source_platform": "Windows (CrossOver)",
+        "schema_version": 2, "app_id": APP_ID, "source_platform": "Windows (Steam Proton)" if sys.platform.startswith("linux") else "Windows (CrossOver)",
         "note": "Layout discovery only. Steam completion and asset integrity are not verified.",
         "installs": installs,
         "host_tools": {name: shutil.which(name) for name in
@@ -114,7 +135,7 @@ def main():
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2) + "\n")
     found = any(item["layout_detected"] for item in installs)
-    print("Windows Hollow Knight layout detected." if found else "No Windows Hollow Knight layout detected in CrossOver. Use --hollow-knight with its host path; macOS installs are excluded.")
+    print("Windows Hollow Knight layout detected." if found else "No Windows Hollow Knight layout detected in CrossOver or Linux Steam. Use --hollow-knight with its host path; macOS installs are excluded.")
     for item in installs:
         print(f"  Source: {item['install']}")
         if item.get("unity_version_candidates"):

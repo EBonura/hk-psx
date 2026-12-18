@@ -1381,13 +1381,15 @@ fn build(root: &Path, options: &Options, mode: BuildMode) -> Result<()> {
     // the intro stage reads) come out of this stage; the title art cooked next carries the advances. A fifth
     // of a second, so it runs every build, and before the intro stage on a fresh data directory.
     rust_step(root, "dialogue-art")?;
-    let intro = intro_stage(root, intro_plan(options, shipping_guest()))?;
     let pgo = mode == BuildMode::Pgo;
     // The title styles' backgrounds and logos, which the title art cooked next is made from.
     rust_step(root, "title-style")?;
     menu_cached(root, options.recook)?;
     phase("asset stage");
     let asset_hit = assets_cached(root, options.recook)?;
+    // After the asset stage: the intro's prompt is laid out with the glyph advances read_points.py
+    // writes there (data/read_points.rs), which a fresh data directory does not have before it.
+    let intro = intro_stage(root, intro_plan(options, shipping_guest()))?;
     phase("cook store publish");
     cook_store_publish(root, asset_hit);
     prelink::boundary(&mut prelink, prelink::At::Boundary)?;
@@ -1737,12 +1739,19 @@ fn pinned_frontend(root: &Path, options: &Options) -> Result<(PathBuf, String)> 
     // Its SDK component comes from the same checkout this build's SDK does.
     let sdk = format!("sdk={}", sdk_source(root, options).display());
     hydrate_components(&tree, &sdk)?;
+    // The package was renamed `psoxide-emulator` on 2026-10-16; `frontend` stayed as a second binary of
+    // it that runs `psoxide-emulator` beside it, so that package builds both and the path below holds.
+    let package = if tree.join("emu/crates/frontend/src/bin/frontend.rs").is_file() {
+        "psoxide-emulator"
+    } else {
+        "frontend"
+    };
     println!(
-        "+ cargo build --locked --release -p frontend (CARGO_TARGET_DIR={})",
+        "+ cargo build --locked --release -p {package} (CARGO_TARGET_DIR={})",
         target.display()
     );
     let status = Command::new("cargo")
-        .args(["build", "--locked", "--release", "-p", "frontend"])
+        .args(["build", "--locked", "--release", "-p", package])
         .env("CARGO_TARGET_DIR", &target)
         .current_dir(&tree)
         .status()?;
@@ -1822,6 +1831,16 @@ fn components_command(tree: &Path, sdk: &str) -> Result<(PathBuf, Vec<String>)> 
 /// installing `psoxide-components` first when the pin needs it and it is not
 /// there yet.
 fn hydrate_components(tree: &Path, sdk: &str) -> Result<()> {
+    // A pin whose components are all vendored (committed in the emulator, as from 2026-11) builds
+    // from the export as it is; hydrating would collide with the committed copies, which
+    // psoxide-components refuses ("Refusing to replace an owned file").
+    if let Ok(lock) = read_json(&tree.join("components.lock.json")) {
+        if let Some(components) = lock["components"].as_object() {
+            if !components.is_empty() && components.values().all(|c| c["vendored"] == true) {
+                return Ok(());
+            }
+        }
+    }
     let (program, args) = components_command(tree, sdk)?;
     if !program.is_absolute() {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();

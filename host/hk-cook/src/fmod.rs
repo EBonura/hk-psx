@@ -72,16 +72,19 @@ fn library_path(root: &Path) -> Result<PathBuf> {
             .map_err(|e| e.to_string())?
             .path()
             .join("site-packages/fmod_toolkit/libfmod");
-        let system = if cfg!(target_os = "macos") {
-            "Darwin"
+        // fmod_toolkit's layout (its importer.py): one universal Darwin/libfmod.dylib, and
+        // Linux/<arch>/libfmod.so per architecture.
+        let candidate = if cfg!(target_os = "macos") {
+            dir.join("Darwin/libfmod.dylib")
         } else {
-            "Linux"
+            let arch = match std::env::consts::ARCH {
+                "aarch64" => "arm64",
+                "arm" => "arm",
+                "x86" => "x86",
+                _ => "x86_64",
+            };
+            dir.join("Linux").join(arch).join("libfmod.so")
         };
-        let candidate = dir.join(system).join(if cfg!(target_os = "macos") {
-            "libfmod.dylib"
-        } else {
-            "libfmod.so"
-        });
         if candidate.is_file() {
             return Ok(candidate);
         }

@@ -245,7 +245,12 @@ mod tests {
     fn transparent_pixels_share_the_first_one_s_colour() {
         let px = [[7, 8, 9, 255], [4, 5, 6, 0], [7, 8, 9, 255], [1, 2, 3, 0]];
         let (palette, indices) = fast_octree(&px, 15);
-        assert_eq!(indices, [0, 1, 0, 1]);
-        assert_eq!(palette[1], [4, 5, 6, 0]);
+        // Both cells hold two texels, so which takes entry 0 is the sort's tie
+        // order (`sort_desc`: the C library's qsort on macOS, stable elsewhere);
+        // what matters is the grouping and the transparent entry's colour.
+        assert_eq!(indices[0], indices[2]);
+        assert_eq!(indices[1], indices[3]);
+        assert_ne!(indices[0], indices[1]);
+        assert_eq!(palette[indices[1] as usize], [4, 5, 6, 0]);
     }
 }
