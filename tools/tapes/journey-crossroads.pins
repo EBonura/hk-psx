@@ -1,0 +1,31 @@
+pacing = 1816
+frame_time = 257
+long_frames = 44
+journey = 2
+# Re-pinned 2026-10-30 (reward prompt commit): the open-loop count moved by one with a 176 byte code change (secret-c04 28 over 2 vblanks, 27 before; journey-crossroads 38 frames of 5+ vblanks, 37 before); frame time and the closed-loop journeys are unchanged.
+# Re-pinned 2026-10-31 (boss death effects, +256 bytes of code): frames of 5+ vblanks 36 on main bada89f, 39 here (the open-loop count moves with layout, as before); frame time 207 to 208 of 4,300 frames and 468 frames over 2 vblanks on both. The route does not reach a boss death.
+# Re-pinned 2026-11-02 (enemy-family pipeline, resident layout drift): frames of 5+ vblanks 43 on main 76de68d, 44 here; frame time 207 of 257 and 474 frames over 2 vblanks, the closed loop 10 of 10. The route crosses no room with a family actor and loads no actor_fsm module; the code before it moved (resident code -780 bytes).
+scene_gate = true
+# journey-crossroads continues from that save and crosses nine scene gates
+# to the Crossroads_47 stag bench: the well, the Crossroads_07 shaft to its
+# floor, Crossroads_33, 08, 13, 42 and 19, up through Crossroads_19's top
+# gate into the bottom of Crossroads_03 and out of its left2. The two
+# shorter ways are shut in the source on a fresh save (the Crossroads_33
+# sliding wall and Crossroads_03's toll gates), and the Crossroads_19 top
+# gate is the one this port could not take until its bottom-gate entry
+# stopped dropping the Knight back through the hole he came up.
+HK_SAVE_LOADED = 1
+# journey-kings' seven items (King's Pass, a sub-area, records no visit), then the Crossroads' title.
+HK_WORLD_RESTORED = 7
+HK_SCENE_GATE_LOADS = 9
+HK_SAVE_WRITES = 1
+HK_SAVE_ERRORS = 0
+HK_WORLD_ITEMS = 8
+HK_DEATHS = 0
+HK_REGION_ID = 535
+# Every arrival by a side gate stands the Knight on the ground (HeroController.EnterScene's
+# FindGroundPointY), so no walk-in ends above the floor: the largest fall from where an entry
+# ended to the ground is zero. It was 0.61 units (40,000) before the gate spawn was grounded.
+HK_GATE_ENTRIES = 7
+HK_GATE_ENTRY_DROP_MAX = 0
+startup_polls = 25

@@ -1,0 +1,6 @@
+# The title's Cheats page, cursor on its first row (a fragment, ahead of title-continue.walk). Every disc has this page; only a
+# development or test disc has a Cheats row in its pause list. RIGHT turns the cursor's cheat on, and row N is bit N of HK_CHEATS.
+hold down until HK_MENU_ROW == 3 timeout 4000  # the title's menu reads the pad
+press cross rest 6
+wait until HK_MENU_PAGE == 3 timeout 60
+hold up until HK_MENU_ROW == 0 timeout 600

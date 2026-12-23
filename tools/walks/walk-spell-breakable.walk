@@ -1,0 +1,21 @@
+name walk-spell-breakable
+title Vengeful Spirit breaks a Breakable as the nail does (Breakable.Hit, attack type Spell): from the Ancestral Mound card, earn the spell, then cast right along the floor at the Shaman's Breakables
+max_ticks 14000
+sync poll
+# mound-spell.mcd as in walk-mound-spell (mound-spell.walk earns the spell and leaves SOUL at 99). On the Mound's floor right of the
+# Shaman (x 28, y 8.4) stand `Shaman Fluffy` (33.7, 8.8) and `Shaman Generic 1` (36.4, 8.3) (Crossroads_ShamanTemple, level file of
+# the scene, read 11-30); the ball (40 units/s for 0.45 s) reaches past both. HK_SPELL_BREAKS counts the Breakables a spell broke,
+# HK_BREAK_COUNT every break (the walk swings no nail).
+card mound-spell.mcd
+wait 300
+press cross
+wait 40
+press cross
+wait until HK_GAME_MODE == 1 timeout 1200
+at 28 8.39
+include mound-spell.walk
+check spell-earned HK_SPELL_EARNED == 1 ; HK_SOUL >= 99 ; HK_SPELL_BREAKS == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+walk 28 tol 0.5                                # back beside the Shaman, on the floor left of the two Breakables
+press right for 2 rest 10                      # face right
+press r1 for 2 rest 60                         # Quick Cast: the ball flies right along the floor
+check spell-breaks HK_SPELL_BREAKS ge 1 ; expr u32(HK_BREAK_COUNT) == u32(HK_SPELL_BREAKS) ; HK_DEATHS == 0 ; HK_CHEATS == 0

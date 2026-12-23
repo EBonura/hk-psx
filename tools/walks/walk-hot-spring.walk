@@ -1,0 +1,10 @@
+name walk-hot-spring
+title Crossroads_30's hot spring (`Spa Region`): SOUL and masks come back while the Knight stands in the water (game/src/hot_spring.rs)
+max_ticks 3000
+sync poll
+# A seeded card: the Knight is dropped into the water with no SOUL. 90 ticks after he lands SOUL climbs 2 every 3 ticks.
+card hot-spring-30.mcd
+include title-continue.walk
+check start HK_REGION_ID == 391 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_SOUL == 0
+wait 200
+check healed HK_SOUL ge 60 ; HK_DEATHS == 0 ; HK_CHEATS == 0

@@ -1,0 +1,5 @@
+{"scenes": {
+ "Crossroads_10": {"id": 6, "package": "art_husks", "package_bytes": 36000, "palettes": 6, "reach": 8,
+  "actors": ["Zombie Barger", "Zombie Runner", "Zombie Hornhead"]},
+ "Crossroads_21": {"id": 18, "package": "art_leaper", "package_bytes": 12000, "palettes": 37, "views": "all",
+  "actors": ["level58:5640"], "lossless": true}}}

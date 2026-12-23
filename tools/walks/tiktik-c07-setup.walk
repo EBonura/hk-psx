@@ -1,0 +1,13 @@
+# Crossroads_07, the small platform at x 8.76 to 12.71, y 6.61 to 7.49 that Climber 7 (a Tiktik, level43:6858) circles (a fragment).
+# The walk boots its card (a seeded record in Crossroads_07, region 138) first. This turns on Invincibility and Pure
+# Nail from the title's Cheats page, so the Tiktik dies to the one swing the walk aims and its touch cannot knock the
+# Knight away. The cheats change no corpse rule.
+include title-cheats.walk
+press right rest 6                             # Invincibility on
+press down rest 6
+press right rest 6                             # Pure Nail on
+include title-cheats-done.walk
+include title-continue.walk
+check cheats HK_CHEATS == 3
+def tiktik any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 8 * 65536 && ax <= 13 * 65536 + 32768 && ay >= 6 * 65536 && ay <= 8 * 65536 + 6554)
+check tiktik-circles expr $tiktik

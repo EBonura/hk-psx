@@ -1,0 +1,30 @@
+name walk-quit-to-menu
+title Quit to Menu at Fungus1_31's Toll Machine: the pause list's last row saves (50 Geo paid first, so the record differs from the card), the program starts again at the title with no boot splash, and Continue comes back to that save
+max_ticks 12000
+sync poll
+# The Geo is changed by play, not by a cheat: a shipping disc has no Cheats row in its pause list. The same card and presses as
+# walk-toll-31-pay; Quit to Menu is the list's last row on every disc, so one UP from Resume reaches it.
+card toll-31-geo60.mcd
+include title-continue.walk
+wait 60
+check start HK_PAUSED == 0 ; HK_GEO_WALLET == 60 ; HK_TOLL_PAID == 0 ; HK_SAVE_WRITES == 0 ; HK_CHEATS == 0
+press up                                       # the machine's Yes/No box
+wait 20
+press cross                                    # Yes
+wait 120
+check paid HK_TOLL_PAID == 50 ; HK_GEO_WALLET == 10 ; HK_SAVE_WRITES == 0
+hold start until HK_PAUSED == 1 timeout 60     # the pause menu
+press up rest 3                                # Resume wraps to Quit to Menu
+press cross rest 3                             # Quit to Menu: `MODAL_QUIT_TO_MENU` asks first
+check asked HK_PAUSED == 1 ; HK_SAVE_WRITES == 0 ; HK_GAME_MODE == 1
+press cross rest 3                             # Yes: the save, then the program again
+wait until HK_GAME_MODE == 0 timeout 900       # a fresh program: every static is back to zero
+check restarted HK_PAUSED == 0
+hold down until HK_MENU_ROW == 1 timeout 4000  # the title's menu reads the pad again
+check title-back HK_GAME_MODE == 0 ; HK_PAUSED == 0
+hold up until HK_MENU_ROW == 0 timeout 600
+hold start until HK_MENU_PAGE == 4 timeout 600   # Start Game opens the profiles
+hold cross until expr u32(HK_WORLD_SFX + 12) >= 1 timeout 600   # profile 1: the quit's save
+wait until HK_GAME_MODE == 1 timeout 3000
+wait until HK_WALK_READY == 1 timeout 900
+check continued HK_SAVE_LOADED == 1 ; HK_GEO_WALLET == 10 ; HK_PAUSED == 0 ; HK_DEATHS == 0

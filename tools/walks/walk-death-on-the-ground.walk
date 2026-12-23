@@ -1,0 +1,28 @@
+name walk-death-on-the-ground
+title a death with no bench behind him: he wakes lying at his respawn place, the pause button does nothing until he is up, and works again after
+max_ticks 9000
+sync poll
+# walk-spike-death's card with `port.respawnOnGround` set (tools/seed_card.py hks6), as a RespawnTrigger of type 0 leaves it: he
+# wakes on the ground at the saved place, as after a death in a new game. The spikes of King's Pass take his five masks one by one.
+card spike-t01-ground.mcd
+include title-continue.walk
+check start HK_CHEATS == 0 ; HK_DEATHS == 0 ; HK_HEALTH == 5 ; HK_BENCH_RESTS == 0
+loop spikes until expr u32(HK_DEATHS) > 0 max 300 timeout 6000
+hold right for 20                              # each hit puts him back on the ledge before them
+end
+wait 6
+press start rest 6
+check shut-as-he-dies HK_PAUSED == 0 ; HK_DEATHS == 1
+wait 60
+press start rest 6
+check shut-in-the-dark HK_PAUSED == 0 ; HK_DEATHS == 1
+wait until HK_GROUND_WAKES == 1 timeout 3000
+press start rest 6
+check shut-lying HK_PAUSED == 0 ; HK_HEALTH == 5 ; HK_BENCH_WAKES == 0
+wait 60
+press start rest 6                             # the clip has 83 ticks of lying still, then he gets up
+check shut-longer HK_PAUSED == 0
+wait 240                                       # up (HK_WALK_READY keeps its old value through a respawn)
+check back HK_PAUSED == 0 ; HK_DEATHS == 1 ; HK_HEALTH == 5 ; HK_GROUND_WAKES == 1 ; HK_BENCH_WAKES == 0
+press start rest 6
+check opens HK_PAUSED == 1

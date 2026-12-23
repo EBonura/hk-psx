@@ -1,0 +1,25 @@
+name walk-fungus1-35-door
+title Stone Sanctuary's door both ways: Fungus1_34's door1 (UP) into Fungus1_35's left1, and left1 straight back out to the door
+max_ticks 12000
+sync poll
+# PENDING (saved as .walk.pending so walk-compile skips it; rename to .walk once the card exists). NEEDS ITS CARD from the integration cook (region ids of a new scene exist only after it): seed
+#   tools/seed_card.py --from-card fungus1-31-entry.mcd --output tools/cards/f35-from-34.mcd --scene 81 \
+#     --region <chunk_id of the Fungus1_34 view holding (101.5, 4.40)> --x 101.5 --y 4.400625 --facing 1
+# door1 is a `Door Control` door (side 5), its strip x 102.10 to 104.23 at y 3.03 to 3.25: UP with the body on it.
+# Arrivals: Fungus1_35 left1 at (0.5, 3.40); back through left1, Fungus1_34 door1 at (103.16, 4.40) (GatePosition.door,
+# the door's own x). Scene ids: Fungus1_34 81, Fungus1_35 82. Fungus1_35's three `Dream Gate`s load open
+# (host/breakables.py `dream_gates`).
+card f35-from-34.mcd
+include title-continue.walk
+check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_AMBIENCE_SCENE == 81
+walk 102.88
+wait 10
+press up
+wait until HK_AMBIENCE_SCENE == 82 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check in-35-from-34 x between 0 2 ; y between 3.2 3.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+probe gate-34-35 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+hold left until HK_AMBIENCE_SCENE == 81 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check back-at-door x between 102.2 104.2 ; y between 4.2 4.6 ; HK_DEATHS == 0
+probe gate-35-34 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS

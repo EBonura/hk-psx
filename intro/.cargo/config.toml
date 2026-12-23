@@ -1,0 +1,14 @@
+# Build this crate for the PlayStation 1, as game/.cargo/config.toml does.
+# Without the game's delay-slot flags: the intro is not frame-rate bound, and
+# the plain codegen leaves no load-delay hazards for the patcher to reroute.
+[build]
+target = "mipsel-sony-psx"
+target-dir = "target"
+
+[unstable]
+build-std = ["core"]
+build-std-features = ["compiler-builtins-mem"]
+
+# The program's exceptions to the SDK architecture gate (sdk/docs/GATE.md), at the repository root.
+[env]
+PSX_GATE_FILE = { value = "../psx-gate.toml", relative = true }

@@ -1,0 +1,58 @@
+name walk-mound-reload
+title Earn the Mound kill, refuse a save, accept a later save, then return after a power cycle
+include mound-start.walk
+include mound-approach.walk
+def after_kill u32(HK_SHAMAN_STATE) == 5
+include mound-elder.walk
+include mound-return.walk
+# No must leave both journal slots alone. Compare the first two snapshot files
+# with the seeded card, and the last snapshot with the card handed to reboot.
+# Use HK_MOUND_CARD with earned_mound_card to verify the new record directly.
+hold left until x le 15.35 timeout 300
+wait 30
+check bench x ge 14.5 ; x le 15.8 ; HK_SAVE_WRITES == 0 ; HK_DEATHS == 0
+press up
+wait until HK_SAVE_UI == 1 timeout 600
+wait 20
+check ask HK_HEALTH == 5 ; HK_SAVE_WRITES == 0 ; HK_SHAMAN_STATE == 6 ; expr $mound_dead
+snapshot
+press down
+wait 12
+press cross
+wait until HK_SAVE_UI == 0 timeout 900
+wait 60
+check declined HK_SAVE_WRITES == 0 ; HK_SAVE_ERRORS == 0
+snapshot
+press cross
+wait until HK_WALK_READY == 1 timeout 600
+# Get Off is followed by a separate bench reactivation delay.
+wait 90
+press up
+wait until HK_SAVE_UI == 1 timeout 600
+check again HK_SAVE_WRITES == 0 ; HK_SAVE_ERRORS == 0
+press cross
+wait until HK_SAVE_WRITES == 1 timeout 900
+wait until HK_SAVE_UI == 0 timeout 900
+check accepted HK_SAVE_WRITES == 1 ; HK_SAVE_ERRORS == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+snapshot
+reboot
+include continue-title.walk
+wait 120
+# On r15 the new record contains the dead Elder but its replay bit is still zero here.
+check load HK_SAVE_LOADED == 1 ; HK_WORLD_RESTORED >= 1 ; HK_GEO_WALLET == 152 ; HK_SAVE_WRITES == 0 ; HK_SHAMAN_STATE == 6 ; expr $mound_dead ; HK_CHEATS == 0 ; HK_DEATHS == 0
+hold right until x ge 39 timeout 360
+wait 20
+press up
+wait 30
+check absent HK_SHAMAN_PHASE == 0 ; HK_SHAMAN_STATE == 6 ; HK_DEATHS == 0
+hold right until x ge 44.3 timeout 90
+wait 8
+check passed x ge 44 ; HK_SHAMAN_STATE == 6 ; expr $mound_dead ; HK_DEATHS == 0 ; HK_CHEATS == 0
+# Enter the first upper view with Elder collision edges, then drop back below.
+# R15 only reports the saved kill from this point onward.
+hold right until x ge 49 timeout 100
+wait 15
+hold cross until y ge 11 timeout 60
+check high HK_REGION_ID == 661 ; expr $mound_dead ; HK_DEATHS == 0 ; HK_CHEATS == 0
+wait 80
+check low y le 10 ; expr $mound_dead ; HK_SHAMAN_STATE == 6 ; HK_DEATHS == 0 ; HK_SAVE_WRITES == 0

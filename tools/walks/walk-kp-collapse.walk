@@ -1,0 +1,25 @@
+name walk-kp-collapse
+title King's Pass's collapsing floor (collapse tute): the Knight walks onto it, it crumbles, breaks 0.4 s later and he drops through both slabs and lands hard
+max_ticks 9000
+sync poll
+# Seeded, not earned: tools/cards/kp-collapse.mcd (tools/seed_card.py --from-card tools/cards/secret-kp.mcd --scene 0
+# --region 52 --x 115.0 --y 63.39 --facing 1
+# --item 1:0:4:1): the Knight on the corridor floor (y 62) right of the last Tute Door, left
+# of the floor's trigger boxes (x 118.63 to 129.17 up to y 62.09, and a column x 121.92 to 123.0 up to 67.87).
+# The item is Tute Door 7 (state 4) broken, as it is for anyone standing here: its HIT fades `Secret Mask Top`, which
+# covers this corridor and the Knight in it, so without it the room draws black.
+card kp-collapse.mcd
+include title-continue.walk
+check standing HK_COLLAPSE_TOUCHES == 0 ; HK_COLLAPSES == 0 ; x between 114.5 115.5 ; y between 63.1 63.7 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+wait 150                                                # the room fades in from the load; the floor is seen before he steps on it
+hold right until HK_COLLAPSE_TOUCHES == 1 timeout 300   # onto the floor: `Crumble`
+check touched HK_COLLAPSES == 0 ; x between 117.0 119.5 ; y ge 63.0 ; HK_HARD_LANDINGS == 0
+wait until HK_COLLAPSES == 1 timeout 60                 # `Crumble`'s Wait 0.4
+check broken HK_COLLAPSES == 1 ; HK_COLLAPSE_TOUCHES == 1
+wait until y le 48.0 timeout 300                        # through both slabs
+wait until HK_WALK_READY == 1 timeout 300               # the forced hard landing's lock
+check landed HK_HARD_LANDINGS == 1 ; x between 117.0 120.5 ; y between 47.2 47.6 ; HK_DEATHS == 0
+show landed-at x y HK_HARD_LAND_SFX
+hold right until x ge 124.0 timeout 120                 # on along the ledge, under Tut_msk_02
+check onward HK_COLLAPSES == 1 ; HK_HARD_LANDINGS == 1 ; HK_DEATHS == 0
+wait 90                                                 # the aftermath, for the clip

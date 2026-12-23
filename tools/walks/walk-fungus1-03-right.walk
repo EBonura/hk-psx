@@ -1,0 +1,24 @@
+name walk-fungus1-03-right
+title Fungus1_03's right1 both ways: from Fungus1_17 (f03-from-17.mcd) left into Fungus1_03 and straight back out into Fungus1_17
+max_ticks 30000
+sync poll
+# Seeded records (tools/seed_card.py --from-card fungus1-31-entry.mcd, no cheat, Vengeful Spirit owned, 60 Geo):
+#   f03-from-17.mcd  --scene 57 --region 908  --x 2.0  --y 8.400625   --facing -1  (Fungus1_17, on the floor by its left1)
+# Arrival points are world.py's gate rule over the source (FindGroundPointY under the destination gate): Fungus1_03 right1
+# sets him down at (81.5, 17.40), Fungus1_03 left1 at (-1.5, 29.40), Fungus1_17 left1 at (-1.5, 8.40), Fungus1_31 right1 at (36.5, 115.40);
+# a side entry then walks him 3.87 units in.
+# Scene ids: Fungus1_17 57, Fungus1_31 63, Fungus1_03 68 (HK_AMBIENCE_SCENE is the scene the mixer entered).
+card f03-from-17.mcd
+include title-continue.walk
+check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_AMBIENCE_SCENE == 57
+hold left until HK_AMBIENCE_SCENE == 68 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+# The side-gate walk-in (HeroController.EnterScene: set down one unit outside right1 at 81.5, then 28 ticks at RUN_SPEED,
+# 3.87 units) stops him at 77.63 on the right1 ledge (floor y 16 from x 76 to 80), as in the original. Until 12-05 the cook
+# set him down one unit inside, the walk-in carried him off the ledge to the floor below and this walk climbed back up.
+check in-03-from-17 x between 77.0 78.3 ; y between 17.2 17.6 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+show gate-17-03 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS
+hold right until HK_AMBIENCE_SCENE == 57 timeout 900
+wait until HK_WALK_READY == 1 timeout 900
+check back-in-17 x between 1.8 3.0 ; y between 8.2 8.6 ; HK_DEATHS == 0
+show gate-03-17 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_PREFETCH_HIT_SECTORS

@@ -1,0 +1,18 @@
+name walk-thorn-slash
+title Greenpath's thorns answer the nail (`Slash Reaction`, game/src/frame.rs `thorn_answer`)
+max_ticks 4000
+sync poll
+# A seeded card (tools/seed_card.py from fungus1-06-entry.mcd): under the thorns of Fungus1_05
+card thorn-f05.mcd
+include title-continue.walk
+check start HK_CHEATS == 0 ; HK_DEATHS == 0
+wait 60
+check under HK_DEATHS == 0
+hold up for 6
+hold up+square for 4
+wait 3
+check struck HK_DEATHS == 0
+wait 6
+check bits HK_DEATHS == 0
+wait 12
+check falling HK_DEATHS == 0 ; HK_PARTICLES_DROPPED == 0

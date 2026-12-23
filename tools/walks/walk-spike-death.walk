@@ -1,0 +1,24 @@
+name walk-spike-death
+title King's Pass's spikes: `Knight Spike Death` stands in for the Knight, then he wakes at the checkpoint
+max_ticks 4000
+sync poll
+# A seeded card (tools/seed_card.py from fungus1-06-entry.mcd): beside the pit at x 168
+card spike-t01.mcd
+include title-continue.walk
+check start HK_CHEATS == 0 ; HK_DEATHS == 0
+hold right until expr u32(HK_HEALTH) < 5 timeout 300
+wait 4
+check struck HK_DEATHS == 0
+wait 10
+check pose HK_DEATHS == 0
+wait 12
+check fling HK_DEATHS == 0
+wait 14
+check late HK_DEATHS == 0
+wait 40
+check dark HK_DEATHS == 0
+wait 60
+check respawn HK_DEATHS == 0 ; HK_HEALTH == 4
+wait 150
+hold right for 20
+check control HK_DEATHS == 0 ; HK_HEALTH == 4

@@ -1,0 +1,272 @@
+{
+  "version": 1,
+  "note": "Critter families on the HKFSM03 kernel (shared/hk-sim pigeon_fsm.rs, hatcher_fsm.rs, aspid_fsm.rs, fat_fly_fsm.rs, acid_flyer_fsm.rs, mosquito_fsm.rs; host/hk-fsm critter.rs). A row names the controller kind whose placements it takes, the FSMs of the placement's tree (`on`: the child GameObject, empty for the root) in bank order, the tree clips that stand for the controller's clips (in the adapter's order), the events the adapter hands the tree and the states of the first FSM it reads (in its order), the child whose trigger volume is the hero's (`trigger_on`, null: none), the generated table the row's banks go to (`table`: data/<table>_fsm3.rs, `critter` unless named), and the switch: with `interpreter` true a dev build (feature dev-ram-8m) runs the tree instead of the hand-written controller. `every` on an FSM entry takes each FSM of that name on the object, in component order (the Acid Flyer's lead Tween). `sounds` true carries the names of the AudioClips the trees name (CritterFamily::sounds), for a row whose adapter presents its sounds.",
+  "families": [
+    {
+      "name": "pigeon",
+      "kind": "Pigeon",
+      "fsms": [
+        {
+          "on": "",
+          "name": "Pigeon"
+        },
+        {
+          "on": "Hero Range",
+          "name": "FSM"
+        },
+        {
+          "on": "Enemy Range",
+          "name": "FSM"
+        },
+        {
+          "on": "Waker",
+          "name": "Activate"
+        }
+      ],
+      "clips": [
+        "Idle 01",
+        "Idle 02",
+        "Idle 03",
+        "Fly"
+      ],
+      "events": [
+        "HERO CAST SPELL"
+      ],
+      "trigger_on": "Hero Range",
+      "interpreter": true
+    },
+    {
+      "name": "hatcher",
+      "kind": "Hatcher",
+      "table": "hatcher",
+      "fsms": [
+        {
+          "on": "",
+          "name": "Hatcher"
+        },
+        {
+          "on": "Alert Range New",
+          "name": "alert_range"
+        }
+      ],
+      "clips": [
+        "Fly",
+        "Fire"
+      ],
+      "events": [],
+      "states": [
+        "Initiate",
+        "Idle",
+        "Distance Fly",
+        "Hatched Max Check",
+        "Fire Anticipate",
+        "Fire"
+      ],
+      "trigger_on": "Alert Range New",
+      "interpreter": true,
+      "sounds": true
+    },
+    {
+      "name": "hatcher_baby",
+      "kind": "HatcherBaby",
+      "table": "hatcher",
+      "fsms": [
+        {
+          "on": "",
+          "name": "Control"
+        }
+      ],
+      "clips": [],
+      "events": [
+        "SPAWN",
+        "CENTIPEDE DEATH"
+      ],
+      "states": [
+        "Init",
+        "Inert",
+        "Chase",
+        "Death"
+      ],
+      "trigger_on": null,
+      "interpreter": true
+    },
+    {
+      "name": "aspid",
+      "kind": "Aspid",
+      "table": "aspid",
+      "fsms": [
+        {
+          "on": "",
+          "name": "spitter"
+        },
+        {
+          "on": "Unalert Range",
+          "name": "FSM"
+        }
+      ],
+      "clips": [
+        "Fly",
+        "TurnToFly",
+        "Fire Long"
+      ],
+      "events": [],
+      "states": [
+        "Alert",
+        "Distance Fly",
+        "Raycast",
+        "Raycast Check",
+        "Fly Back",
+        "Fire Anticipate",
+        "Fire",
+        "Fire Dribble"
+      ],
+      "trigger_on": "Unalert Range",
+      "interpreter": true,
+      "sounds": true
+    },
+    {
+      "name": "fat_fly",
+      "kind": "FatFly",
+      "table": "fat_fly",
+      "fsms": [
+        {
+          "on": "",
+          "name": "fat fly bounce"
+        },
+        {
+          "on": "",
+          "name": "Fatty Fly Attack"
+        }
+      ],
+      "clips": [
+        "Fly",
+        "Attack"
+      ],
+      "events": [
+        "TAKE DAMAGE"
+      ],
+      "states": [
+        "Initialise",
+        "Stopped"
+      ],
+      "trigger_on": null,
+      "interpreter": true
+    },
+    {
+      "name": "acid_flyer",
+      "kind": "AcidFlyer",
+      "table": "acid_flyer",
+      "fsms": [
+        {
+          "on": "",
+          "name": "Acid Flyer"
+        },
+        {
+          "on": "",
+          "name": "Tween",
+          "every": true
+        }
+      ],
+      "clips": [
+        "Fly",
+        "TurnToFly",
+        "Bounce"
+      ],
+      "events": [
+        "BLOCKED DOWN"
+      ],
+      "states": [
+        "Idle"
+      ],
+      "trigger_on": null,
+      "interpreter": true
+    },
+    {
+      "name": "mosquito",
+      "kind": "Mosquito",
+      "table": "mosquito",
+      "fsms": [
+        {
+          "on": "",
+          "name": "Mozzie"
+        }
+      ],
+      "clips": [
+        "Idle",
+        "TurnToIdle",
+        "Startle",
+        "Attack Antic",
+        "Attack",
+        "Death Air"
+      ],
+      "events": [],
+      "states": [
+        "Idle",
+        "Startle",
+        "Attack Antic",
+        "Pull Out",
+        "Recover"
+      ],
+      "trigger_on": null,
+      "interpreter": true
+    },
+    {
+      "name": "moss_walker",
+      "kind": "MossWalker",
+      "table": "moss_walker",
+      "fsms": [
+        {
+          "on": "",
+          "name": "Moss Walker"
+        },
+        {
+          "on": "Wake Range",
+          "name": "FSM"
+        }
+      ],
+      "clips": [
+        "Walk",
+        "Turn",
+        "Shake",
+        "Appear",
+        "Bury"
+      ],
+      "events": [],
+      "states": [
+        "Rest",
+        "Walking",
+        "Turn Check",
+        "Cancel Frame",
+        "Walk Start",
+        "Turn"
+      ],
+      "trigger_on": "Wake Range",
+      "interpreter": true
+    },
+    {
+      "name": "baldur",
+      "kind": "Baldur",
+      "table": "baldur",
+      "fsms": [
+        {
+          "on": "",
+          "name": "Roller"
+        }
+      ],
+      "clips": [
+        "Idle",
+        "Start",
+        "Roll",
+        "Stop"
+      ],
+      "events": ["RECOIL HORIZONTAL"],
+      "states": [
+        "Roll R",
+        "Roll L"
+      ],
+      "trigger_on": null,
+      "interpreter": true
+    },
+    {"name": "moss_charger", "kind": "MossCharger", "table": "moss_charger", "fsms": [{"on": "", "name": "Mossy Control"}], "clips": ["Appear", "Charge", "Disappear", "Stun", "Get Up", "TurnRun", "Escape"], "events": ["TAKE DAMAGE", "BLOCKED HIT"], "states": ["Hidden", "Charge", "Run L", "Run R", "In Air"], "trigger_on": null, "interpreter": true}
+  ]
+}

@@ -1,0 +1,26 @@
+name walk-door-read-faults
+title Fungus1_19 into Fungus1_11 on a disc that fails to read: the door ends in the room, the picture and the music carry on
+max_ticks 30000
+sync poll
+# The same door as walk-fungus1-11-gate. On a clean disc nothing fails and it is that walk again. For the faults,
+# run it on the gate with a faulty drive (PSOXIDE_CD_FAULTS); `log` prints each read, which gives the sectors A-B of
+# the door's reads on the disc at hand:
+#   log                 the clean run
+#   read@A-B*1          one failed read         read@A-B*20      twenty in a row
+#   bad@A-B*1           a wrong byte            lid@A-B=600      the lid open for ten seconds
+#   lid@tF=600          the same F VBlanks after power-on, in a room, with the music playing
+card f11-from-19.mcd
+# title-continue.walk with room for a load that takes a minute.
+include title-profiles.walk
+hold cross until expr u32(HK_WORLD_SFX + 12) >= 1 timeout 600
+wait until HK_GAME_MODE == 1 timeout 3000
+wait until HK_WALK_READY == 1 timeout 12000
+wait until HK_AMBIENCE_SCENE == 69 timeout 12000
+wait until HK_WALK_READY == 1 timeout 6000
+check arrived x between 38 44 ; y between 0 69 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_SCENE_GATE_LOADS ge 1
+show at-the-door HK_SCENE_GATE_TICKS HK_SCENE_GATE_RETRIES HK_SCENE_GATE_ERROR HK_SIM_TICKS HK_MUSIC_TRACK HK_MUSIC_READS HK_MUSIC_READ_SECTORS HK_MODULE_GATE_ART_MISSED
+wait 900
+show later HK_SIM_TICKS HK_MUSIC_READS HK_MUSIC_READ_SECTORS HK_MUSIC_READ_ERRORS HK_AUDIO_STREAM_REFILLS HK_AUDIO_STREAM_UNDERRUNS HK_MUSIC_FIFO_FILL HK_MUSIC_FIFO_MIN HK_AMBIENCE_PLAYING_MASK
+wait 900
+show last HK_SIM_TICKS HK_MUSIC_TRACK HK_MUSIC_READS HK_MUSIC_READ_SECTORS HK_MUSIC_READ_ERRORS HK_AUDIO_STREAM_REFILLS HK_AUDIO_STREAM_UNDERRUNS HK_MUSIC_FIFO_FILL HK_MUSIC_FIFO_MIN HK_AMBIENCE_PLAYING_MASK
+check music-again HK_MUSIC_FIFO_FILL ge 1 ; HK_DEATHS == 0

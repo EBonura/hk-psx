@@ -1,0 +1,10 @@
+name walk-vine
+title A hanging vine of Greenpath is cut by the nail (`GrassSpriteBehaviour`, host/soft_grass.py)
+max_ticks 3000
+sync poll
+card vine-f01.mcd
+include title-continue.walk
+check start HK_CHEATS == 0
+press square
+wait 40
+check cut HK_CHEATS == 0

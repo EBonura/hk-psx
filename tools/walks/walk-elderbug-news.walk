@@ -1,0 +1,50 @@
+name walk-elderbug-news
+title Elderbug's lines follow progress: the meeting, Sly's news once, History 1, the Greenpath hint once a scene load, then the generic line
+max_ticks 16000
+sync poll
+# Town `Elderbug` `Conversation Control`, `Convo Choice` (cooked as rows, host/npcs.py `choice_rows`): not met is the meeting
+# (`Meeting Choice`: Intro 3 when visitedCrossroads, else Intro 1, then Intro Main, which writes metElderbug); then, before
+# History 1, `Sly Rescued` once (slyRescued and not elderbugSpeechSly); then History 1 (elderbugHistory1); then, unless
+# `Given Hint` is set this scene load, `Hint Choice` sets it and, with hasSpell and not hasDash, says ELDERBUG_HINT_GREENPATH;
+# after that the generic line. HK_NPC_CONVERSATION is the cooked index plus one: 1 intro, 2 History 1, 3 generic, 4 Sly's
+# news, 13 the Greenpath hint (ELDERBUG_HINT_GREENPATH), 14 the intro after the Crossroads (.hkpsx/npc-lines.json
+# `choice` has the order; a row added ahead of a line moves its number).
+# A seeded card (tools/seed_card.py hks6 from town-shop.mcd, new-game PlayerData plus slyRescued=1, fireballLevel=1 and
+# currentArea=1, Dirtmouth's areaID, as a save at the Dirtmouth bench carries it): it proves the choice, not the rescue or
+# the spell. Without currentArea the Continue announces Dirtmouth with its first-visit title, and every NPC is inert for
+# the 7 s it is up (title_card::npcs_inert), longer than this whole walk.
+card town-elderbug-news.mcd
+include title-continue.walk
+check start HK_REGION_ID == 100 ; HK_NPC_MET == 0 ; HK_DEATHS == 0
+include talk-elderbug.walk
+check met HK_MET_ELDERBUG == 1
+walk 127.0
+wait 10
+press up rest 20
+wait until HK_NPC_SOURCE == 1001 timeout 240
+check news-open HK_NPC_SOURCE == 1001 ; HK_NPC_CONVERSATION == 4
+loop pages-news until HK_NPC_SOURCE == 0 max 32 timeout 900
+press cross rest 30
+end
+wait 10
+press up rest 20
+wait until HK_NPC_SOURCE == 1001 timeout 240
+check history-open HK_NPC_SOURCE == 1001 ; HK_NPC_CONVERSATION == 2
+loop pages-history until HK_NPC_SOURCE == 0 max 32 timeout 900
+press cross rest 30
+end
+wait 10
+press up rest 20
+wait until HK_NPC_SOURCE == 1001 timeout 240
+check hint-open HK_NPC_SOURCE == 1001 ; HK_NPC_CONVERSATION == 13
+loop pages-hint until HK_NPC_SOURCE == 0 max 32 timeout 900
+press cross rest 30
+end
+wait 10
+press up rest 20
+wait until HK_NPC_SOURCE == 1001 timeout 240
+check generic-after-hint HK_NPC_SOURCE == 1001 ; HK_NPC_CONVERSATION == 3
+loop pages-generic until HK_NPC_SOURCE == 0 max 32 timeout 900
+press cross rest 30
+end
+check done HK_DEATHS == 0 ; HK_CHEATS == 0

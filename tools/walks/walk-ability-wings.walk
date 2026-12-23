@@ -1,0 +1,27 @@
+name walk-ability-wings
+title Monarch Wings from the title's Cheats page on the Dirtmouth card: two jumps with a second press in the air each, the wings and the blue glow of each double jump; the art pack is waited for, not raced
+max_ticks 9000
+sync poll
+# Replaces the open-loop tape ability-wings (40 hand-inserted neutral polls, docs/REPIN-LOG.md). Same judgement:
+# HK_CHEATS 64 (Wings), HK_FX_RAISED >= 4 (wings and glow, twice) with HK_FX_LATE 0.
+card town-continue.mcd
+include title-cheats.walk
+repeat 6 press down rest 6                     # Wings
+press right rest 6
+include title-cheats-done.walk
+include title-continue.walk
+wait until HK_WALK_READY == 1 timeout 900
+check dirtmouth HK_FX_RAISED == 0 ; HK_FX_LATE == 0
+check wings HK_CHEATS == 64
+wait until resident ART_FX timeout 1800   # art_fx: carried, read in the background
+wait until HK_WALK_READY == 1 timeout 300
+hold cross for 14                              # the jump, then the second press in the air
+wait 16
+hold cross for 14
+wait until HK_WALK_READY == 1 timeout 600
+hold right+cross for 14
+wait 16
+hold cross for 14
+wait until HK_WALK_READY == 1 timeout 600
+wait 40
+check doubled HK_CHEATS == 64 ; HK_FX_RAISED >= 4 ; HK_FX_LATE == 0 ; HK_POSE_ART_LATE == 0 ; HK_DEATHS == 0

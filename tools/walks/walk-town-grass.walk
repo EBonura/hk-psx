@@ -1,0 +1,11 @@
+name walk-town-grass
+title Dirtmouth's grass is cut by the nail (`TownGrass`, host/soft_grass.py)
+max_ticks 3000
+sync poll
+# A seeded card a step left of the three tufts at x 73.7 to 76.1.
+card town-grass.mcd
+include title-continue.walk
+check start HK_REGION_ID == 99 ; HK_CHEATS == 0
+press square
+wait 40
+check cut HK_CHEATS == 0

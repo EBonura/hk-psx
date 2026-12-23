@@ -1,0 +1,7 @@
+name walk-mound-elder
+title Earn Vengeful Spirit, defeat the Mound Elder Baldur and return to the Snail Shaman
+include mound-start.walk
+include mound-approach.walk
+def after_kill u32(HK_SHAMAN_STATE) == 5
+include mound-elder.walk
+include mound-return.walk

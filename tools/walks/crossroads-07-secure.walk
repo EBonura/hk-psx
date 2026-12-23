@@ -1,0 +1,342 @@
+# The climb of Crossroads_07 to its ledge at y 37.6, closed over every floor of the room and over the three ledges a fall through the
+# shaft lands on in Crossroads_33 (that room's own hops, crossroads-33-up.walk). The names are crossroads-07-up.walk's.
+# Two nail recoils can knock the Knight off the upper ledge. On that
+# outcome re-climb the same shaft before attempting the exit.
+loop c7-secure until expr $u && !$cu_any max 5 timeout 45000
+loop c7-climb until expr $u max 600 timeout 15000
+# floor s1, below the shaft in Crossroads_33: y 39.39, x 16.8 .. 19.2; hop right to s0
+if expr $s1
+fight 2 17.4 18.61
+end
+if expr $s1
+snipe
+heal
+end
+if expr $s1
+hold left until expr $px <= 1149501 || !$s1x timeout 500
+hold right until expr $px >= 1136394 || !$s1x timeout 500
+hold left until expr $px <= 1177682 || !$s1x timeout 500
+hold right until expr $px >= 1164575 || !$s1x timeout 500
+end
+if expr $s1 && abs($px - 1171128) <= 8520
+hold right+cross for 28
+hold right for 8
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+# floor s2: y 34.39, x 4.3 .. 19.0; hop right to s1
+if expr $s2
+fight 2 4.81 18.68
+end
+if expr $s2
+snipe
+heal
+end
+if expr $s2
+hold left until expr $px <= 981729 || !$s2x timeout 500
+hold right until expr $px >= 968622 || !$s2x timeout 500
+hold left until expr $px <= 1009910 || !$s2x timeout 500
+hold right until expr $px >= 996803 || !$s2x timeout 500
+end
+if expr $s2 && abs($px - 1003356) <= 8520
+hold right+cross for 24
+hold right for 6
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+# floor s3: y 33.39, x 19.3 .. 21.2; hop left to s2
+if expr $s3
+fight 2 19.75 20.85
+end
+if expr $s3
+snipe
+heal
+end
+if expr $s3
+hold right until expr $px >= 1331692 || !$s3x timeout 500
+hold left until expr $px <= 1344799 || !$s3x timeout 500
+hold right until expr $px >= 1359872 || !$s3x timeout 500
+hold left until expr $px <= 1372979 || !$s3x timeout 500
+end
+if expr $s3 && abs($px - 1366426) <= 8520
+hold left+cross for 8
+hold left for 13
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+# floor s0, under the shaft: y 44.52; face right and jump out into Crossroads_07
+if expr $s0
+hold left until expr $px <= 1389363 || !$s0x timeout 500
+hold right until expr $px >= 1376256 || !$s0x timeout 500
+hold right for 3
+wait 4
+end
+if expr $s0 && abs($px - 1395917) <= 26214 && i32(HK_PLAYER_FACING) == 1
+hold cross for 30
+wait 60
+wait until HK_GAME_MODE == 1 timeout 1800
+wait until HK_WALK_READY == 1 timeout 600
+end
+# floor f7: y 33.48, x 23.83 .. 29.05; hop left to u
+if expr $f7
+fight 2 23.83 29.05
+end
+if expr $f7
+snipe
+heal
+end
+if expr $f7 && !$cu_right
+hold right until expr $px >= 1749811 || !$f7x timeout 500
+hold left until expr $px <= 1762918 || !$f7x timeout 500
+hold right until expr $px >= 1721631 || !$f7x timeout 500
+hold left until expr $px <= 1734738 || !$f7x timeout 500
+end
+if expr $f7 && !$cu_right && abs($px - 1728184) <= 8520
+hold left+cross for 24
+hold left for 13
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+# floor f6: y 29.29, x 32.13 .. 35.42; hop left to f7
+if expr $f6
+fight 2 32.13 35.42
+end
+if expr $f6
+snipe
+heal
+end
+if expr $f6
+hold right until expr $px >= 2148925 || !$f6x timeout 500
+hold left until expr $px <= 2162033 || !$f6x timeout 500
+hold right until expr $px >= 2120745 || !$f6x timeout 500
+hold left until expr $px <= 2133852 || !$f6x timeout 500
+end
+if expr $f6 && abs($px - 2127299) <= 8520
+hold left+cross for 28
+hold left for 14
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+# floor f5: y 25.48, x 23.83 .. 29.05; hop right to f6
+if expr $f5
+# The Climber that goes round this ledge: wait for it in the middle, strike only while it is on top and in reach.
+loop c7-f5-kill until expr !$cf5_any || !$f5x max 100000 timeout 3000
+hold up+square until expr !($ready && $of5_u) timeout 90
+hold left until expr !($ready && $of5_l && i32(HK_PLAYER_FACING) > 0) timeout 40
+hold square until expr !($ready && $of5_l) timeout 90
+hold right until expr !($ready && $of5_r && i32(HK_PLAYER_FACING) < 0) timeout 40
+hold square until expr !($ready && $of5_r) timeout 90
+hold left until expr !($cf5_hl && i32(HK_PLAYER_FACING) > 0) timeout 40
+hold square until expr !($ready && $cf5_hl) timeout 90
+hold right until expr !($cf5_hr && i32(HK_PLAYER_FACING) < 0) timeout 40
+hold square until expr !($ready && $cf5_hr) timeout 90
+if expr !$cf5_near && $f5 && $px < 1710490
+hold right for 2
+end
+if expr !$cf5_near && $f5 && $px > 1749811
+hold left for 2
+end
+wait 1
+end
+end
+if expr $f5 && !$cf5_any
+snipe
+heal
+end
+if expr $f5 && !$cf5_any
+hold right until expr $px >= 1802240 || !$f5x timeout 500
+hold left until expr $px <= 1815347 || !$f5x timeout 500
+hold right until expr $px >= 1830420 || !$f5x timeout 500
+hold left until expr $px <= 1843528 || !$f5x timeout 500
+end
+if expr $f5 && !$cf5_any && abs($px - 1836974) <= 8520
+hold right+cross for 20
+hold right for 12
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+# floor f4: y 20.74, x 32.14 .. 35.43; hop left to f5
+if expr $f4
+fight 2 32.14 35.43
+end
+if expr $f4
+snipe
+heal
+end
+if expr $f4 && !$cf5_right
+hold right until expr $px >= 2140406 || !$f4x timeout 500
+hold left until expr $px <= 2153513 || !$f4x timeout 500
+hold right until expr $px >= 2112225 || !$f4x timeout 500
+hold left until expr $px <= 2125332 || !$f4x timeout 500
+end
+if expr $f4 && !$cf5_right && abs($px - 2118779) <= 8520
+hold left+cross for 24
+hold left+square for 8
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+# floor f3: y 16.65, x 23.77 .. 29.14; hop right to f4
+if expr $f3
+# The Climber that goes round this ledge: wait for it in the middle, strike only while it is on top and in reach.
+loop c7-f3-kill until expr !$cf3_any || !$f3x max 100000 timeout 3000
+hold up+square until expr !($ready && $of3_u) timeout 90
+hold left until expr !($ready && $of3_l && i32(HK_PLAYER_FACING) > 0) timeout 40
+hold square until expr !($ready && $of3_l) timeout 90
+hold right until expr !($ready && $of3_r && i32(HK_PLAYER_FACING) < 0) timeout 40
+hold square until expr !($ready && $of3_r) timeout 90
+hold left until expr !($cf3_hl && i32(HK_PLAYER_FACING) > 0) timeout 40
+hold square until expr !($ready && $cf3_hl) timeout 90
+hold right until expr !($cf3_hr && i32(HK_PLAYER_FACING) < 0) timeout 40
+hold square until expr !($ready && $cf3_hr) timeout 90
+if expr !$cf3_near && $f3 && $px < 1710490
+hold right for 2
+end
+if expr !$cf3_near && $f3 && $px > 1749811
+hold left for 2
+end
+wait 1
+end
+end
+if expr $f3 && !$cf3_any
+snipe
+heal
+end
+if expr $f3 && !$cf3_any
+hold right until expr $px >= 1658061 || !$f3x timeout 500
+hold left until expr $px <= 1671168 || !$f3x timeout 500
+hold right until expr $px >= 1686241 || !$f3x timeout 500
+hold left until expr $px <= 1699348 || !$f3x timeout 500
+end
+if expr $f3 && !$cf3_any && abs($px - 1692795) <= 8520
+hold right+cross for 34
+hold right for 13
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+# floor f2: y 11.4, x 16.03 .. 21.39; hop right to f3
+if expr $f2
+fight 2 16.03 21.39
+end
+if expr $f2
+snipe
+heal
+end
+if expr $f2 && !$cf3_left
+hold right until expr $px >= 1209795 || !$f2x timeout 500
+hold left until expr $px <= 1222902 || !$f2x timeout 500
+hold right until expr $px >= 1237975 || !$f2x timeout 500
+hold left until expr $px <= 1251082 || !$f2x timeout 500
+end
+if expr $f2 && !$cf3_left && abs($px - 1244529) <= 8520
+hold right+cross for 34
+hold right for 5
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+# floor f1: y 8.88, x 9.11 .. 12.4; hop right to f2
+if expr $f1
+# The Climber that goes round this ledge: wait for it in the middle, strike only while it is on top and in reach.
+loop c7-f1-kill until expr !$cf1_any || !$f1x max 100000 timeout 3000
+hold up+square until expr !($ready && $of1_u) timeout 90
+hold left until expr !($ready && $of1_l && i32(HK_PLAYER_FACING) > 0) timeout 40
+hold square until expr !($ready && $of1_l) timeout 90
+hold right until expr !($ready && $of1_r && i32(HK_PLAYER_FACING) < 0) timeout 40
+hold square until expr !($ready && $of1_r) timeout 90
+hold left until expr !($cf1_hl && i32(HK_PLAYER_FACING) > 0) timeout 40
+hold square until expr !($ready && $cf1_hl) timeout 90
+hold right until expr !($cf1_hr && i32(HK_PLAYER_FACING) < 0) timeout 40
+hold square until expr !($ready && $cf1_hr) timeout 90
+if expr !$cf1_near && $f1 && $px < 714342
+hold right for 2
+end
+if expr !$cf1_near && $f1 && $px > 753664
+hold left for 2
+end
+wait 1
+end
+end
+if expr $f1 && !$cf1_any
+snipe
+heal
+end
+if expr $f1 && !$cf1_any
+hold right until expr $px >= 765460 || !$f1x timeout 500
+hold left until expr $px <= 778568 || !$f1x timeout 500
+hold right until expr $px >= 793641 || !$f1x timeout 500
+hold left until expr $px <= 806748 || !$f1x timeout 500
+end
+if expr $f1 && !$cf1_any && abs($px - 800195) <= 8520
+hold right+cross for 28
+hold right for 21
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+# floor f0: y 4.39, x 4.75 .. 17.66; hop left to f1
+if expr $f0
+fight 2 4.75 17.66
+end
+if expr $f0
+snipe
+heal
+end
+if expr $f0 && !$cf1_ends
+hold right until expr $px >= 1139016 || !$f0x timeout 500
+hold left until expr $px <= 1152123 || !$f0x timeout 500
+hold right until expr $px >= 1110835 || !$f0x timeout 500
+hold left until expr $px <= 1123942 || !$f0x timeout 500
+end
+if expr $f0 && !$cf1_ends && abs($px - 1117389) <= 8520
+hold left+cross for 24
+hold left for 11
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+# floor a: y 4.39, x 22.2 .. 30.3; hop left to f0
+if expr $a
+fight 2 22.2 30.3
+end
+if expr $a
+snipe
+heal
+end
+if expr $a
+hold right until expr $px >= 1510605 || !$ax timeout 500
+hold left until expr $px <= 1523712 || !$ax timeout 500
+hold right until expr $px >= 1482424 || !$ax timeout 500
+hold left until expr $px <= 1495532 || !$ax timeout 500
+end
+if expr $a && abs($px - 1488978) <= 8520
+hold left+cross for 16
+hold left for 25
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+wait 3
+end
+wait 5
+wait until HK_GAME_MODE == 1 timeout 1800
+wait until HK_WALK_READY == 1 timeout 300
+# The Climber that goes round this ledge: wait for it in the middle, strike only while it is on top and in reach.
+loop c7-u-kill until expr !$cu_any || !$ux max 100000 timeout 3000
+hold up+square until expr !($ready && $ou_u) timeout 90
+hold left until expr !($ready && $ou_l && i32(HK_PLAYER_FACING) > 0) timeout 40
+hold square until expr !($ready && $ou_l) timeout 90
+hold right until expr !($ready && $ou_r && i32(HK_PLAYER_FACING) < 0) timeout 40
+hold square until expr !($ready && $ou_r) timeout 90
+hold left until expr !($cu_hl && i32(HK_PLAYER_FACING) > 0) timeout 40
+hold square until expr !($ready && $cu_hl) timeout 90
+hold right until expr !($cu_hr && i32(HK_PLAYER_FACING) < 0) timeout 40
+hold square until expr !($ready && $cu_hr) timeout 90
+if expr !$cu_near && $u && $px < 1238630
+hold right for 2
+end
+if expr !$cu_near && $u && $px > 1277952
+hold left for 2
+end
+wait 1
+end
+if expr $px > 1343488
+hold left for 14
+end
+wait until HK_WALK_READY == 1 timeout 300
+end

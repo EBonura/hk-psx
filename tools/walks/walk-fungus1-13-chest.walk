@@ -1,0 +1,14 @@
+name walk-fungus1-13-chest
+title Fungus1_13's Geo chest opened from a seeded card beside it (15 small, 4 medium, 2 large Geo)
+max_ticks 6000
+sync poll
+# f13-chest.mcd: --scene 74 --region 1171 --x 173.0 --y 27.400625 --facing 1 (the floor left of the Chest at 175.85, 27.83; body x 174.68 to 177.13).
+def in_f13 u32(HK_AMBIENCE_SCENE) == 74
+card f13-chest.mcd
+include title-continue.walk
+check start expr $in_f13 ; HK_CHESTS_OPENED == 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold right until x ge 173.6 timeout 120
+press square
+wait until HK_CHESTS_OPENED ge 1 timeout 240
+wait 120
+show opened HK_CHESTS_OPENED

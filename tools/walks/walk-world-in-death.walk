@@ -1,0 +1,23 @@
+name walk-world-in-death
+title a death beside a Crawlid in Crossroads_01: it walks on through his death, nothing is struck, paid or recorded, his Shade keeps his Geo where he fell and he wakes with the room put back
+max_ticks 12000
+sync poll
+# A seeded card (tools/seed_card.py --from-card spike-t01.mcd --scene 2 --region 107 --x 8.5 --y 5.6 --facing=1 --geo 25): `Crawler 1`'s
+# ledge, 25 Geo, no cheat. He walks into it without striking until it kills him.
+card crawlid-c01.mcd
+include title-continue.walk
+check start HK_CHEATS == 0 ; HK_DEATHS == 0 ; HK_ENEMY_KILLS == 0
+loop until-dead until expr u32(HK_DEATHS) > 0 max 200 timeout 6000
+hold left until expr u32(HK_DEATHS) > 0 || (u32(HK_WALK_POLLS) & 127) == 0 timeout 180
+hold right until expr u32(HK_DEATHS) > 0 || (u32(HK_WALK_POLLS) & 127) == 64 timeout 180
+end
+check killing-tick HK_DEATHS == 1 ; HK_ENEMY_KILLS == 0
+# It killed him from under a unit away. The hit stop holds both for 24 ticks, then it walks on past where he lies.
+wait 80
+check dying HK_DEATHS == 1 ; expr i32(HK_ACT) - i32(HK_PLAYER_X) < -131072 || i32(HK_ACT) - i32(HK_PLAYER_X) > 131072
+wait 60
+check dying-later HK_DEATHS == 1 ; HK_ENEMY_KILLS == 0 ; HK_ENEMY_HITS == 0 ; HK_JOURNAL_KILLS == 0 ; HK_SHADE_PRESENT == 0
+wait until HK_HEALTH == 5 timeout 600
+wait until HK_WALK_READY == 1 timeout 3000
+# He wakes on its ledge, so this is read before it can reach him again.
+check respawned HK_DEATHS == 1 ; HK_HEALTH == 5 ; HK_ENEMY_KILLS == 0 ; HK_ENEMY_HITS == 0 ; HK_SHADE_PRESENT == 1 ; HK_SHADE_GEO_POOL == 25 ; HK_GEO_WALLET == 0

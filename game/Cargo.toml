@@ -1,0 +1,103 @@
+[package]
+name = "hk-psx"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+[features]
+emulator-telemetry = ["psx-telemetry/emit"]
+# Console probes for the music transport instead of the game (audio_probe.rs).
+audio-probe = []
+# Memory card diagnostics for a console (card_diag.rs): a CARD DIAG page after the
+# title and a two-line state overlay in play. A diagnostic disc only, never shipped.
+card-diag = []
+# The per-tick HK_TRACE block (trace.rs) for the replay harness: 512 bytes of RAM and
+# 1,260 of code that the shipped disc has no use for. No in-tree tool reads it yet.
+trace = []
+# Measurement builds only: the frame's packet use (render.rs HK_PACKET_*), to size render::PACKETS.
+buf-peaks = []
+# Measurement builds only: pin the scenery trimming on or off (render::begin_frame), to cost both states of `trim_policy`.
+trim-force-on = []
+trim-force-off = []
+# Proof builds only: break particles step in every game tick and not once a picture for the ticks since the last one, so
+# a picture depends on its tick alone.
+proof-ticks = []
+# Seamless-transition study: scripted gate tour and per-phase gate timing.
+# Gate phase timing (HK_GATE_LOG) in an otherwise ordinary build, for walking routes.
+gate-log = ["psx-cdstream/trace"]
+# Drive-event ring (HK_EVENT_LOG) for diagnosing one gate; 2 KB of BSS.
+gate-events = ["gate-log"]
+gate-tour = ["gate-log"]
+# Tour builds only: prefetch the tour's next scene instead of predicting it.
+prefetch-oracle = ["gate-tour"]
+# Tour builds only: walk the Knight to each listed gate instead of standing (real predictor).
+tour-walk = ["gate-tour"]
+
+# The original's HeroLight behind the Knight and the hero vignette
+# (hero_light.rs). On the 49 builder routes the two together cost 0.71% of
+# presented fps on average and 3.90% at worst (boss-fight); the palette
+# grade is free and always on.
+default = ["hero-light", "hero-vignette", "original-latency", "load-log"]
+hero-light = []
+hero-vignette = []
+# The original's one-frame walk/jump latency in the Knight's simulation
+# (input.rs hero_latency); menus stay immediate. The route tapes are encoded
+# for it; a build without it needs the tapes as of e3cbd87.
+original-latency = []
+# Per-tick poll ordinal and consumer, for re-encoding route tapes (input.rs).
+tick-log = []
+# Greenpath's Hornet (enemies/hornet.rs): the boss tier of the FSM kernel and her fight, in the Fungus1_04 room module. The build
+# turns it on when the Hornet postpass has written data/hornet_art.rs.
+hornet = ["hk-sim/boss"]
+# Scene-load poll telemetry (input.rs HK_LOAD_LOG): per load, the poll count when it
+# resumed and when gameplay was published, which is how a route's neutral ticks are measured.
+load-log = []
+# The opening movies on a new game (intro.rs): the player travels as a blob in the boot art chunk, which only a
+# build with this feature (HK_INTRO=1, `cargo hk-build build --intro`) reads.
+intro = []
+# Route input (menu.rs skip_drop): holding L1 R1 L2 R2 while a save slot is chosen starts a new game on
+# King's Pass's ledge instead of with the drop from the top gate, which is where every recorded route tape begins.
+# Test discs only (HK_GUEST_FEATURES=route-input, the disc `cargo hk-build validate` plays); a shipping build
+# has no such input.
+route-input = []
+# Times each actor bank part decode with Timer2 (system clock / 8): HK_ACTOR_BANK_DECODE_TICKS and _MAX. Diagnostic discs only.
+bank-timing = []
+# A dev kit's 8 MiB of RAM (HK_DEV_RAM=8, host/dev_ram.py: buffers linked above 2 MiB). main stops at once on a
+# retail console's mirrored 2 MiB. Development discs only, never shipped.
+dev-ram-8m = ["walk-lockstep"]
+# Walk lockstep (input.rs): once a walk holds L3+R3 at a gameplay poll, each gameplay pad poll is taken by the
+# tick that consumes it, so a closed-loop walk reacts to the state of the tick before, whatever the layout's frame
+# times. Development discs only (dev-ram-8m turns it on); a shipping build compiles none of it.
+walk-lockstep = []
+[dependencies]
+psx-math = { path = "../.psoxide/sdk/crates/psx-math" }
+psx-fx = { path = "../.psoxide/sdk/crates/psx-fx" }
+psx-display = { path = "../.psoxide/sdk/crates/psx-display" }
+psx-residency = { path = "../.psoxide/sdk/crates/psx-residency" }
+# 384 trampoline words (game/.cargo/config.toml): with every delay-slot filler search on, the
+# resident image of main 50c8e5d1 already used about 250 of the old 256 (49 sites) and one more
+# six-word site filled it; psx-rt's default holds 96. 512 bytes of RAM buy room for 22 more sites.
+psx-rt = { path = "../.psoxide/sdk/crates/psx-rt" }
+psx-tick = { path = "../.psoxide/sdk/crates/psx-tick" }
+psx-gpu = { path = "../.psoxide/sdk/crates/psx-gpu" }
+psx-pad = { path = "../.psoxide/sdk/crates/psx-pad" }
+psx-vram = { path = "../.psoxide/sdk/crates/psx-vram" }
+psx-telemetry = { path = "../.psoxide/sdk/crates/psx-telemetry" }
+psx-pack = { path = "../.psoxide/sdk/crates/psx-pack" }
+psx-spu = { path = "../.psoxide/sdk/crates/psx-spu" }
+psx-mc = { path = "../.psoxide/sdk/crates/psx-mc" }
+psx-splash = { path = "../.psoxide/sdk/crates/psx-splash" }
+# The scene core (CORE-ABI.md): the embedded core image, `__core_boot` (the EXE's entry) and the calls to the
+# window's jump table. Linked with psoxide-core.ld (host/build_guest.py).
+psx-core = { path = "../.psoxide/sdk/crates/psx-core", features = ["link"] }
+# The handoff block's scene-private area (intro.rs).
+psx-scene-abi = { path = "../.psoxide/sdk/crates/psx-scene-abi" }
+
+hk-format = {path="../shared/hk-format"}
+hk-sim = {path="../shared/hk-sim"}
+hk-cache = {path="../shared/hk-cache"}
+# `core-cd`: the XA player's waited drive commands go through the scene core's CD slot, so psx-io's polled
+# command layer is not linked (CORE-ABI.md); its calls never run on a scratchpad stack (input.rs `checkpoint_scratch`).
+psx-io = { path = "../.psoxide/sdk/crates/psx-io", features = ["core-cd"] }
+psx-cdstream = { path = "../.psoxide/sdk/crates/psx-cdstream" }
+psx-hw = { path = "../.psoxide/crates/psx-hw" }
+psx-fmv = { path = "../.psoxide/sdk/crates/psx-fmv" }

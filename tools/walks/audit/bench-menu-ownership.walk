@@ -1,0 +1,28 @@
+name bench-menu-ownership
+title A card question and write notice own the pad until dismissal
+max_ticks 6000
+sync poll
+include ../continue-47.walk
+wait until HK_WALK_READY == 1 timeout 300
+press up
+wait until HK_SAVE_UI == 1 timeout 600
+wait 60
+check question HK_PAUSED == 0 ; HK_SAVE_UI == 1 ; HK_SAVE_WRITES == 0
+# The second press in each pair gives a failing guest a chance to return
+# to the question and exercise the remaining independent checks.
+press start rest 30
+check start-during-question HK_PAUSED == 0 ; HK_SAVE_UI == 1
+press start rest 30
+press select rest 30
+check select-during-question HK_PAUSED == 0 ; HK_SAVE_UI == 1
+press select rest 30
+check still-asking HK_PAUSED == 0 ; HK_SAVE_UI == 1 ; HK_SAVE_WRITES == 0
+hold cross until HK_SAVE_UI == 3 timeout 120
+press start
+check start-during-write HK_PAUSED == 0
+wait until HK_SAVE_WRITES ge 1 timeout 900
+check wrote-once HK_PAUSED == 0 ; HK_SAVE_WRITES == 1 ; HK_SAVE_ERRORS == 0 ; HK_CHEATS == 0
+wait until HK_SAVE_UI == 0 timeout 900
+hold start until HK_PAUSED == 1 timeout 60
+press circle rest 10
+check resumed HK_PAUSED == 0 ; HK_SAVE_WRITES == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0

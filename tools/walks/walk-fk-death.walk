@@ -1,0 +1,21 @@
+name walk-fk-death
+title a death to the False Knight: he fights on over the body, nothing is struck, paid or won, and the arena is put back at the wake
+max_ticks 20000
+sync poll
+# boss-fight.mcd: on the arena's floor. The Knight runs in and out under him without striking until he is dead.
+card boss-fight.mcd
+include title-continue.walk
+check start HK_CHEATS == 0 ; HK_DEATHS == 0 ; HK_FK_HP == 65
+loop until-dead until expr u32(HK_DEATHS) > 0 max 400 timeout 15000
+hold left until expr u32(HK_DEATHS) > 0 || i32(HK_PLAYER_X) < 851968 timeout 600
+hold right until expr u32(HK_DEATHS) > 0 || i32(HK_PLAYER_X) > 1441792 timeout 600
+end
+check killing-tick HK_DEATHS == 1
+# After the 24 ticks of the hit stop he moves again: his state changes within his longest idle.
+wait 24
+wait until expr u32(HK_FK_PHASE) == 2 timeout 140
+wait 40
+check dying HK_DEATHS == 1 ; HK_FK_HP == 65 ; HK_FK_DEATHS == 0 ; HK_ENEMY_HITS == 0 ; HK_ENEMY_KILLS == 0
+wait until HK_HEALTH == 5 timeout 600
+wait until HK_WALK_READY == 1 timeout 3000
+check respawned HK_DEATHS == 1 ; HK_FK_DEATHS == 0 ; HK_FK_HP == 65 ; HK_ENEMY_KILLS == 0 ; HK_JOURNAL_KILLS == 0 ; HK_SHADE_PRESENT == 1

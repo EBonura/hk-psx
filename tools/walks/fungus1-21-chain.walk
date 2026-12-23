@@ -1,0 +1,137 @@
+# Fungus1_21 from the drop in the top hall (x 9, y 54) down through its tiers to the west gate (x 0, y 12 to 16) into Fungus1_04.
+# Planned with hk-walkplan room on the disc (HK_WALKPLAN_MARGIN=0.4, sync poll) with the whole run before it as the pre, 2026-11-03.
+at 9.00 54.00
+walk 10.38
+drop 13.70 44.39
+fight 4 2.75 15.69
+snipe
+guard 2
+retreat 2.75 15.69
+heal
+clear c21-h002-arc 20.480 40.240 2.75 15.69
+loop c21-h002 until expr (abs(i32(HK_PLAYER_X) - 1342177) <= 58982 || (i32(HK_PLAYER_X) >= 1290404 && i32(HK_PLAYER_X) <= 1457521)) && abs(i32(HK_PLAYER_Y) - 2637169) <= 19661 max 3 timeout 900
+walk 15.64
+walk 15.21   # run-up
+walk 15.64   # take-off
+hold right+cross for 8
+hold right for 27
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+fight 4 20.29 21.64
+snipe
+guard 2
+retreat 20.29 21.64
+heal
+clear c21-h003-arc 30.160 25.390 20.29 21.64
+loop c21-h003 until expr (abs(i32(HK_PLAYER_X) - 1976566) <= 58982 || (i32(HK_PLAYER_X) >= 140902 && i32(HK_PLAYER_X) <= 2939290)) && abs(i32(HK_PLAYER_Y) - 1663959) <= 19661 max 3 timeout 900
+walk 21.03
+walk 20.60   # run-up
+walk 21.03   # take-off
+hold right+cross for 5
+hold right for 61
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+include fungus1-21-duel.walk
+wait until HK_WALK_READY == 1 timeout 300
+fight 4 2.75 44.25
+snipe
+guard 2
+retreat 2.75 44.25
+heal
+clear c21-h004-arc 40.260 25.390 2.75 44.25
+loop c21-h004 until expr (abs(i32(HK_PLAYER_X) - 2638479) <= 58982 || (i32(HK_PLAYER_X) >= 140902 && i32(HK_PLAYER_X) <= 2939290)) && abs(i32(HK_PLAYER_Y) - 1663959) <= 19661 max 3 timeout 900
+walk 31.82
+walk 31.39   # run-up
+walk 31.82   # take-off
+hold right+cross for 34
+hold right for 27
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+fight 4 2.75 44.25
+snipe
+guard 2
+retreat 2.75 44.25
+heal
+clear c21-h005-arc 45.380 30.390 2.75 44.25
+loop c21-h005 until expr (abs(i32(HK_PLAYER_X) - 2974024) <= 58982 || (i32(HK_PLAYER_X) >= 2931425 && i32(HK_PLAYER_X) <= 3162112)) && abs(i32(HK_PLAYER_Y) - 1991639) <= 19661 max 3 timeout 900
+walk 39.83   # run-up
+walk 40.26   # take-off
+hold right+cross for 28
+hold right for 9
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+fight 4 45.33 47.65
+snipe
+guard 2
+retreat 45.33 47.65
+heal
+clear c21-h006-arc 48.700 17.390 45.33 47.65
+loop c21-h006 until expr (abs(i32(HK_PLAYER_X) - 3191603) <= 58982 || (i32(HK_PLAYER_X) >= 3130655 && i32(HK_PLAYER_X) <= 4413194)) && abs(i32(HK_PLAYER_Y) - 1139671) <= 19661 max 3 timeout 900
+walk 45.38   # take-off
+hold right+cross for 8
+hold right for 16
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+fight 4 48.37 66.74
+snipe
+guard 2
+retreat 48.37 66.74
+heal
+walk 47.87
+drop 45.52 15.39
+fight 4 16.28 47.23
+snipe
+guard 2
+retreat 16.28 47.23
+heal
+# The bottom tier (x 15.7 to 47.8, y 15.39) has a Moss Charger: both cold boots with tick data (c14-ngh-1 tick 81276, c19-cold-3 tick
+# 85252) lost a mask to it at x 39.7, landing the first of four planned hops in its run (it came up at x 32.9 with him at 42.5 and
+# charges at 0.15 a tick), and so met Hornet on three masks. The floor is one piece, so it is crossed as Fungus1_10's charger floor
+# is (fungus1-10-chain.walk, d10-moss): he walks west and jumps straight up whenever anything not buried is within 7.5 units ahead or
+# 3 behind at his height, letting the charge pass under him, until he stands at the run-up of the hop down (x 20.22).
+def c21_charge any(i in 0..33: let ax = i32($row), dx = ax - i32(HK_PLAYER_X), dy = i32($row + 4) - i32(HK_PLAYER_Y) in $live && ax != 2147483647 && (i < 32 ? i32(HK_ACT_BURIED + 8 * i) : 2147483647) == 2147483647 && abs(dy) <= 163840 && dx >= -491520 && dx <= 196608)
+loop c21-moss until expr i32(HK_PLAYER_X) <= 1325138 && u32(HK_WALK_READY) == 1 max 12 timeout 1800
+hold left until expr $c21_charge || i32(HK_PLAYER_X) <= 1325138 timeout 400
+if expr $c21_charge
+hold cross for 34
+end
+wait until HK_WALK_READY == 1 timeout 300
+end
+# No fight on this floor after the crossing: run c20-c21-rest-new had the fight words walk him back east into the charger's second run (a mask at x 25.1).
+heal
+clear c21-h012-arc 9.280 10.390 16.28 47.23
+loop c21-h012 until expr (abs(i32(HK_PLAYER_X) - 608174) <= 58982 || (i32(HK_PLAYER_X) >= 568852 && i32(HK_PLAYER_X) <= 776602)) && abs(i32(HK_PLAYER_Y) - 680919) <= 19661 max 3 timeout 900
+walk 20.22   # run-up
+walk 19.79   # take-off
+hold left+cross for 34
+hold left for 42
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+fight 4 9.28 11.25
+snipe
+guard 2
+retreat 9.28 11.25
+heal
+clear c21-h013-arc 2.080 13.390 9.28 11.25
+loop c21-h013 until expr (abs(i32(HK_PLAYER_X) - 136315) <= 58982 || (i32(HK_PLAYER_X) >= -15073 && i32(HK_PLAYER_X) <= 278528)) && abs(i32(HK_PLAYER_Y) - 877527) <= 19661 max 3 timeout 900
+walk 9.71   # run-up
+walk 9.28   # take-off
+hold left+cross for 34
+hold left for 18
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+fight 4 0.37 3.65
+snipe
+guard 2
+retreat 0.37 3.65
+heal
+walk 0.98
+hold left until expr abs(i32(HK_PLAYER_X) - 6193152) <= 327680 && abs(i32(HK_PLAYER_Y) - 2123407) <= 196608 timeout 900
+wait until HK_GAME_MODE == 1 timeout 1800

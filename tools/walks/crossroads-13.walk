@@ -1,0 +1,39 @@
+# Crossroads_13 (the Barger, the Buzzers and three Goams): in at the left gate, a pit to jump, then a stair
+# of drops and hops down and to the right, out of the right-hand gate. The Goams are waited out one at a
+# time (HK_WALK_GOAM_LEFT and _RIGHT: ticks left in the nearest one's Down window). Hop recipes from the journey-crossroads
+# replay.
+at 0.5 12.4
+guard 3
+walk 7.5
+leap 8.15 right 62 16.4 12.39 cross 24               # over the pit, from just short of the edge on the run
+guard 3
+drop 25.3 9.39                                       # off the ledge, onto the step below
+leap 25.26 right 60 33.55 6.39 cross 24              # over the first Goam
+guard 3
+stand 35.9                                           # the ledge before the second Goam: stepped in, a realtime walk overshot it to 36.26 into the pit (12-16)
+wait until HK_WALK_GOAM_RIGHT ge 45 timeout 900
+drop 38.75 4.39
+wait until HK_WALK_GOAM_RIGHT ge 58 timeout 900      # the third Goam's window opens: a wall stops him here, so over it
+at 38.75 4.39
+# Over the third Goam: up past its top before crossing, then down on the strip beside it. The strip is inside the
+# Goam's hurt box (x 42.45 to 44.62) and its Down window is 60 ticks, so the hop's usual 6 tick rest after landing
+# is left out: with it the next jump started 59 ticks after the 58 tick wait above and the Goam caught him
+# on the edge of the strip.
+hold right+cross until expr i32(HK_PLAYER_X) + (i32(HK_INPUT_PENDING) - 1) * 9065 >= 2650931 timeout 60
+hold cross until expr i32(HK_PLAYER_Y) >= 419430 && u32(HK_INPUT_PENDING) == 1 timeout 120
+hold right until expr i32(HK_PLAYER_X) + (i32(HK_INPUT_PENDING) - 1) * 9065 >= 2909798 timeout 150
+wait until y between 4.24 4.54 timeout 180
+at 44.4 4.39
+hop 46.2 6.39                                        # straight on up the step before the Goam comes up again
+at 46.55 6.39
+guard 30
+leap 48.35 right 60 56.65 6.39 cross 24 strike       # catch the Buzzer that closes after the guard, before take-off
+guard 3
+leap 56.75 right 33 61.31 9.39 cross 24
+leap 61.31 right 48 68.0 12.39 cross 24
+guard 3
+walk 70.75
+leap 70.75 right 40 78.36 13.39 cross 24
+guard 3
+hold right until HK_SCENE_LOADS ge 8 timeout 1200    # out of the right-hand gate
+wait until HK_GAME_MODE == 1 timeout 1800

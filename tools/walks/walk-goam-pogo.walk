@@ -1,0 +1,21 @@
+name walk-goam-pogo
+title A down slash on a Goam whose collider is on bounces the Knight off it, unhurt, with its TinkEffect's tink
+max_ticks 4000
+sync poll
+# Crossroads_42 (level71): every `Worm` is layer 17 with a BoxCollider2D, DamageHero and TinkEffect and no NonBouncer, so
+# NailSlash.OnTriggerEnter2D bounces the Knight off one on a down slash while `Worm Control` has its collider on (off in
+# `Down`, on from `Burst`). The Goam at x 75.5 sits in the pit after the ledge the Knight stands on. He waits for it to go
+# down, then for its `Burst` (HK_WALK_GOAM_RIGHT 0: the collider is on), walks off the ledge and down-slashes as he falls
+# onto it. HK_GOAM_POGOS counts the bounces (props.rs `goam_struck`), HK_TINKS the TinkEffect answers.
+# A seeded card (tools/seed_card.py from secret-c04.mcd: scene 33, region 491, x 72.7, y 4.39, facing right): it proves
+# the Goam, not the route to it.
+# Still points for frames: the tick HK_GOAM_POGOS turns 1 (the bounce) and plus 4 (the Block Hit v2 spark under him).
+card goam-c42.mcd
+include title-continue.walk
+wait until HK_WALK_GOAM_RIGHT ge 20 timeout 600          # the Goam is down
+wait until HK_WALK_GOAM_RIGHT == 0 timeout 120           # its Burst: the collider is on
+hold right until x ge 74.6 timeout 90                    # off the ledge, over its pit
+loop pogo until HK_GOAM_POGOS ge 1 max 10 timeout 90
+press down+square for 2 rest 3
+end
+check bounced HK_GOAM_POGOS ge 1 ; HK_TINKS ge 1 ; HK_HEALTH == 5 ; HK_DEATHS == 0 ; HK_CHEATS == 0

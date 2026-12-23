@@ -1,0 +1,31 @@
+name walk-mound-recovery
+title Lose the first Mound fight, wake at the death marker and hear both trapped conversations
+# On the seeded r15 route this reaches the Elder with one mask and 104 Geo.
+# The cook used by r15 still reuses the spell pickup for death. Keep this
+# pending until a new disc proves the separate marker and the left-facing wake.
+include mound-start.walk
+include mound-approach.walk
+# Leave the pad neutral for the Roller. Return control without a card write.
+check before HK_DEATHS == 0 ; HK_GEO_WALLET == 104 ; HK_SHAMAN_STATE == 2
+wait until HK_DEATHS == 1 timeout 1500
+wait 690
+wait until HK_WALK_READY == 1 timeout 2400
+wait 90
+check wake HK_DEATHS == 1 ; HK_HEALTH == 5 ; HK_SHADE_PRESENT == 1 ; HK_SHADE_GEO_POOL == 104 ; HK_GEO_WALLET == 0 ; HK_SHAMAN_STATE == 2 ; HK_BLOCKERS_DEAD == 0 ; HK_CHEATS == 0 ; HK_SAVE_WRITES == 0
+# level76 death marker x 47.378, facing left. The hazard point is separate.
+check marker x ge 47.37 ; x le 47.39 ; y ge 8.37 ; y le 8.42 ; expr i32(HK_PLAYER_FACING) < 0
+hold left until x le 44.1 timeout 120
+wait 10
+press up
+wait until HK_SHAMAN_PHASE == 1 timeout 120
+check trapped HK_SHAMAN_TALKS == 2 ; HK_SHAMAN_STATE == 3 ; HK_DEATHS == 1
+include mound-pages.walk
+wait until HK_SHAMAN_PHASE == 0 timeout 180
+wait 15
+press up
+wait until HK_SHAMAN_PHASE == 1 timeout 120
+check repeat HK_SHAMAN_TALKS == 3 ; HK_SHAMAN_STATE == 3 ; HK_DEATHS == 1 ; HK_CHEATS == 0 ; HK_SAVE_WRITES == 0
+include mound-pages.walk
+wait until HK_SHAMAN_PHASE == 0 timeout 180
+hold right until x ge 52 timeout 130
+check retry HK_DEATHS == 1 ; HK_BLOCKERS_DEAD == 0 ; HK_SHAMAN_STATE == 3 ; HK_SHADE_PRESENT == 1 ; HK_SAVE_WRITES == 0

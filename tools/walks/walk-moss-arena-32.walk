@@ -1,0 +1,19 @@
+name walk-moss-arena-32
+title Fungus1_32's lock arena: the Knight crosses Battle Scene v2's trigger, both Bone Gates shut and Moss Knight B wakes, he kills it, two seconds later the gates open and he walks out east
+max_ticks 24000
+sync poll
+# A seeded card (tools/seed_card.py from fungus1-31-bench.mcd: scene 64, region 1048, the floor at (40, 3.39) right of the dormant
+# Moss Knight B at x 35.6) with Vengeful Spirit. It proves the arena and the fight, not the way to it. The trigger is x 45.2 to 48.4.
+card moss-arena-32.mcd
+include title-continue.walk
+check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ARENA_GATE_CLOSES == 0 ; HK_ENEMY_KILLS == 0
+walk 46.6
+wait until HK_ARENA_GATE_CLOSES >= 1 timeout 300
+check sealed HK_ARENA_GATE_CLOSES == 1 ; expr (u32(HK_ARENA_GATES) & 786432) == 786432 ; HK_DEATHS == 0
+loop mk-fight until expr u32(HK_ARENA_GATE_OPENS) >= 1 || u32(HK_DEATHS) > 0 max 400 timeout 18000
+fight 1 19.0 54.0
+wait 2   # a pass with no foe left takes no time: the gates open 90 to 120 ticks after the kill, inside max 400
+end
+check opened HK_ARENA_GATE_OPENS >= 1 ; HK_ENEMY_KILLS >= 1 ; HK_DEATHS == 0 ; expr (u32(HK_ARENA_GATES) & 786432) == 0
+walk 58.0
+check out x ge 57.5 ; HK_DEATHS == 0 ; HK_CHEATS == 0

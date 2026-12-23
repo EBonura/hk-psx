@@ -1,0 +1,17 @@
+name walk-moss-gate-21
+title Fungus1_21's gate 15: shut from load; the Knight walks into the dormant Moss Knight's Wake Range, it wakes, he kills it, the gate opens a second and a half later and he walks through
+max_ticks 24000
+sync poll
+# A seeded card (tools/seed_card.py from fungus1-31-bench.mcd: scene 61, region 984, the floor at (66, 24.39) west of the Battle
+# Scene's knight at x 76 and its gate at x 79.9). It proves the gate and the fight, not the way to it.
+card moss-gate-21.mcd
+include title-continue.walk
+check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ENEMY_KILLS == 0 ; expr (u32(HK_ARENA_GATES) & 32768) == 32768
+walk 73.0
+loop mk-fight until expr u32(HK_ARENA_GATE_OPENS) >= 1 || u32(HK_DEATHS) > 0 max 400 timeout 18000
+fight 1 64.5 79.0
+wait 2   # a pass with no foe left takes no time: the gates open 90 to 120 ticks after the kill, inside max 400
+end
+check opened HK_ARENA_GATE_OPENS >= 1 ; HK_ENEMY_KILLS >= 1 ; HK_DEATHS == 0 ; expr (u32(HK_ARENA_GATES) & 32768) == 0
+walk 84.0
+check through x ge 83.5 ; HK_DEATHS == 0 ; HK_CHEATS == 0

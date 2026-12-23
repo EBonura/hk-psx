@@ -1,0 +1,32 @@
+name walk-baldur-left
+title Fungus1_28's left-facing Elder Baldur (Blocker 2, level155:8136): it opens, spits its goop and Rollers to the left (Left launch: Shot Origin -2.76, X Speed -1..-15) and dies to Vengeful Spirit and the nail, closed loop, no cheat
+max_ticks 40000
+sync poll
+# A seeded card is needed: hk-walkplan finds no way into the corridor between the two Blockers from either left gate without
+# dash (f-rooms3 notes). Seed it from crossroads-11-alt-east.mcd (Vengeful Spirit) on the corridor floor west of Blocker 2's
+# Attack Range (x 83.4 to 92.4) and east of Blocker 1's Alert Range (x 66.4 to 81.6), facing right:
+#   tools/seed_card.py --from-card crossroads-11-alt-east.mcd --scene 79 --region <the Fungus1_28 view holding x 82.5> --x 82.5 --y <floor> --facing 1
+# (scene 79 as walk-fungus1-28-gate numbers Fungus1_28; region and floor height from data/regions.json of the build that runs it).
+card f28-corridor.mcd
+include title-continue.walk
+check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_BLOCKERS_DEAD == 0 ; HK_AMBIENCE_SCENE == 79
+# Rollers come from the right, rolling left (Roller Assign: Moving Right = Facing Right, false here).
+def rx $roller_x
+def ry $roller_y
+def rfar $roller && i32(HK_PLAYER_X) - $rx > 5 * 65536 && i32(HK_PLAYER_X) - $rx < 25 * 65536 && abs($ry - i32(HK_PLAYER_Y)) <= 2 * 65536
+def rnear $roller && abs($rx - i32(HK_PLAYER_X)) <= 7 * 65536 && abs($ry - i32(HK_PLAYER_Y)) <= 2 * 65536
+def castable u32(HK_SOUL) >= 66 && !$rnear && i32(HK_PLAYER_FACING) > 0 && u32(HK_WALK_READY) == 1
+loop baldur-left until expr u32(HK_BLOCKERS_DEAD) != 0 || u32(HK_DEATHS) > 0 max 400 timeout 30000
+strike
+hold right until expr !($rnear && u32(HK_SOUL) < 66) timeout 200
+hold left until expr u32(HK_BLOCKERS_DEAD) != 0 || $rnear || i32(HK_PLAYER_X) <= 5373952 timeout 300   # stay outside its shell
+hold right until expr u32(HK_BLOCKERS_DEAD) != 0 || $rnear || i32(HK_PLAYER_X) >= 5406720 timeout 300
+strike
+hold circle until expr !($focus && u32(HK_HEALTH) <= 4) timeout 240
+wait until HK_FOCUS_LOCKED == 0 timeout 120
+hold right until expr i32(HK_PLAYER_FACING) > 0 || $rnear timeout 40
+hold circle until expr !$castable || (u32(HK_INPUT_POLLS) & 7) == 0 timeout 30
+wait until HK_WALK_READY == 1 timeout 120
+wait 6
+end
+check baldur-left-dead HK_BLOCKERS_DEAD != 0 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HEALTH >= 1

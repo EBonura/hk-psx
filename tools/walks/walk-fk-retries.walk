@@ -1,0 +1,18 @@
+name walk-fk-retries
+title three lives against the False Knight, stood still in the same place each time: his opening moves are not the same on every retry
+max_ticks 30000
+sync poll
+# boss-fight.mcd wakes him on the arena's floor at x 12. Each life walks to x 14 and stands there, so only the False Knight's own
+# rolls can make two lives differ. The moves are read from a tick log of HK_FK_PHASE; the walk proves that the three lives were had.
+card boss-fight.mcd
+include title-continue.walk
+check start HK_CHEATS == 0 ; HK_DEATHS == 0 ; HK_FK_HP == 65
+hold right until x ge 14 timeout 600
+wait until HK_DEATHS == 1 timeout 9000
+wait until HK_HEALTH == 5 timeout 900
+hold right until x ge 14 timeout 2000
+wait until HK_DEATHS == 2 timeout 9000
+wait until HK_HEALTH == 5 timeout 900
+hold right until x ge 14 timeout 2000
+wait until HK_DEATHS == 3 timeout 9000
+check lives HK_CHEATS == 0 ; HK_FK_HP == 65 ; HK_ENEMY_HITS == 0

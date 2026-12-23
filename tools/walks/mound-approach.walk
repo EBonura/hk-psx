@@ -1,0 +1,332 @@
+# Break through the east barricade and climb to the ceiling.
+check awake x ge 45 ; y ge 8
+# The corridor's Baldurs are struck as they come into reach instead of being walked into.
+loop east1 until expr $px >= 5157683 max 400 timeout 1500
+hold right until expr $px >= 5157683 || $foe_right timeout 480   # x 78.7
+strike
+wait 1
+end
+hold right+square for 4
+hold right for 23
+hold right+square for 4
+hold right for 23
+hold right+square for 4
+hold right until x ge 89 timeout 120
+check wall x ge 88 ; HK_DEATHS == 0
+loop east2 until expr $px >= 7798784 max 600 timeout 2400
+hold right until expr $px >= 7798784 || $foe_right timeout 420   # x 119
+strike
+wait 1
+end
+check first-rise x ge 118 ; y ge 5 ; HK_DEATHS == 0
+# A foe that hovers near but out of the nail's reach is not waited for: ninety rounds, then on with the climb.
+# Up the east side by the ledge he stands on, not by the count of jumps: the Vengefly that patrols here (level76:14795) and the Climber
+# above knock him down to any of them. Every pass takes the jumps upwards from wherever he came down.
+loop east-climb until expr u32(HK_WALK_READY) == 1 && $py >= 3080192 max 400 timeout 15000
+wait 1
+if expr u32(HK_HEALTH) <= 2
+heal
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 340132 && $py <= 366346   # the corridor floor
+hold right until expr $px >= 7798784 || u32(HK_WALK_READY) == 0 || (u32(HK_WALK_POLLS) & 255) == 0 timeout 300
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 340132 && $py <= 366346   # the first rise
+hold right+cross for 34
+hold right until expr $px >= 8244429 || u32(HK_WALK_READY) == 1 timeout 200
+wait until HK_WALK_READY == 1 timeout 300
+wait 6
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 602276 && $py <= 628490 && $px > 8283750   # the floor under the ledges: to its left end
+hold left until expr $px <= 8277197 || u32(HK_WALK_READY) == 0 || (u32(HK_WALK_POLLS) & 255) == 0 timeout 300
+wait 6
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 602276 && $py <= 628490   # its left end
+hold right+cross for 24
+hold right until expr $px >= 8454144 || u32(HK_WALK_READY) == 1 timeout 200
+wait until HK_WALK_READY == 1 timeout 300
+wait 6
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 927334 && $py <= 953549   # the narrow ledge
+hold right+cross for 24
+hold right until expr $px >= 8814592 || u32(HK_WALK_READY) == 1 timeout 200
+wait until HK_WALK_READY == 1 timeout 300
+wait 6
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 1192100 && $py <= 1218314   # under the planks: strike them, then up beside them
+hold right until expr $px >= 9011200 || u32(HK_WALK_READY) == 0 || (u32(HK_WALK_POLLS) & 255) == 0 timeout 300
+hold cross for 12
+hold cross+up+square for 10
+wait 40
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 1192100 && $py <= 1218314   # the hop beside them
+hold right until expr $px >= 9011200 || u32(HK_WALK_READY) == 0 || (u32(HK_WALK_POLLS) & 255) == 0 timeout 300
+hold cross for 10
+hold right+cross for 3
+wait until HK_WALK_READY == 1 timeout 300
+wait 6
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 1323172 && $py <= 1349386   # the shelf: the Vengefly comes for him here
+rounds vfly 90
+if expr $foe_near && $py >= 1323827
+snipe
+if expr $px < 9032826   # back after a recoil
+hold right for 2
+end
+if expr $px > 9059041
+hold left for 2
+end
+wait 2
+end
+end
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 1323172 && $py <= 1349386   # off the shelf
+stand 138.50
+wait 4
+hold left+cross for 30
+hold left until expr $px <= 8788378 || u32(HK_WALK_READY) == 1 timeout 200
+wait until HK_WALK_READY == 1 timeout 300
+wait 6
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 1650852 && $py <= 1677066   # the next one
+rounds vfly2 90
+if expr $foe_near && $py >= 1651507
+snipe
+if expr $px < 8760852   # back after a recoil
+hold right for 2
+end
+if expr $px > 8787066
+hold left for 2
+end
+wait 2
+end
+end
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 1650852 && $py <= 1677066   # off it
+hold left until expr $px <= 8735949 || u32(HK_WALK_READY) == 0 || (u32(HK_WALK_POLLS) & 255) == 0 timeout 300
+hold left+cross for 12
+hold left until expr $px <= 8486912 || u32(HK_WALK_READY) == 1 timeout 200
+wait until HK_WALK_READY == 1 timeout 300
+wait 6
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 1781924 && $py <= 1808138   # straight up before steering
+stand 129.45
+hold cross for 23
+hold left+cross for 16
+wait until HK_WALK_READY == 1 timeout 300
+wait 6
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 2099773 && $py <= 2125988   # strike what comes near, then the leap with a pogo in it
+hold right+square for 2
+wait 7
+hold right+cross for 29
+hold down+square for 4
+hold right until expr $px >= 8663859 || u32(HK_WALK_READY) == 1 timeout 200
+wait until HK_WALK_READY == 1 timeout 300
+wait 6
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 2445148 && $py <= 2471363   # left
+hold left+cross for 31
+wait until HK_WALK_READY == 1 timeout 300
+wait 6
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 2788557 && $py <= 2814771   # and over the top
+hold left+cross for 38
+wait until HK_WALK_READY == 1 timeout 300
+wait 6
+end
+end
+check top x le 124 ; y ge 47 ; HK_DEATHS == 0
+# Reach the stacked floor planks. Get airborne before each downward attack.
+hold left+cross for 5
+hold left until x le 119.5 timeout 40
+wait 20
+hold left+cross for 34
+hold left until x le 108.2 timeout 120
+wait 20
+hold left+cross for 28
+hold left until x le 99.4 timeout 100
+wait 30
+check double x ge 98 ; x le 100 ; y ge 40
+hold down+cross for 2
+hold down+square for 5
+wait 31
+hold down+cross for 2
+hold down+square for 5
+wait 58
+check tunnel y ge 31 ; y le 32 ; HK_DEATHS == 0
+# Restore two masks and reserve one cast for the lower corridor.
+hold circle until HK_HEALTH ge 4 timeout 300
+wait 20
+loop tun1 until expr $px >= 6789529 max 300 timeout 900
+hold right until expr $px >= 6789529 || $foe_right timeout 80   # x 103.6
+strike
+wait 1
+end
+hold right+cross for 16
+loop tun3 until expr $px >= 7136870 max 300 timeout 900
+hold right until expr $px >= 7136870 || $foe_right timeout 60   # x 108.9
+strike
+wait 1
+end
+wait 20
+loop tun2 until expr !$foe_near max 150 timeout 900
+snipe
+wait 2
+end
+# A tunnel that cost masks (c19 came out of it on two): Focus back to four while SOUL still keeps the corridor's cast.
+hold circle until expr u32(HK_HEALTH) >= 4 || u32(HK_SOUL) < 66 timeout 400
+wait 20
+hold right until x ge 109.8 timeout 100
+hold right+cross for 16
+hold right until x ge 115.3 timeout 80
+wait 50
+hold left for 5
+press r1 for 4
+wait 33
+# What the cast left standing is met with the nail, not walked into (c19 died at x 102.5 here on its last mask).
+loop low1 until expr $px <= 6373376 max 300 timeout 900
+hold left until expr $px <= 6373376 || $foe_left timeout 220   # x 97.25
+strike
+wait 1
+end
+check lower y ge 24 ; y le 25 ; HK_DEATHS == 0
+# Up the west side by the ledge he stands on, not by the count of jumps: the Vengeflies here knock him off, and the spikes
+# below put him back beside the step (x 94.25). Every pass takes the jumps upwards from wherever he came down.
+loop west-climb until expr u32(HK_WALK_READY) == 1 && $py >= 2818048 max 400 timeout 9000
+wait 1
+if expr u32(HK_WALK_READY) == 1 && $py >= 1585316 && $py <= 1611530            # the corridor floor
+rounds floor1 90
+if expr $foe_near
+snipe
+wait 2
+end
+end
+if expr u32(HK_HEALTH) <= 2
+heal
+end
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 1585316 && $py <= 1611530            # up the step, from right beside it: a jump from further out only reaches its foot
+hold left until expr $px <= 6114509 timeout 240   # x 93.3, against its side
+wait 4
+hold left+cross for 12
+hold left for 6
+wait until HK_WALK_READY == 1 timeout 300
+wait 6
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 1650852 && $py <= 1677066 && $px >= 6048973   # to the far end of the step
+hold left+cross for 11
+wait until HK_WALK_READY == 1 timeout 300
+wait 6
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 1650852 && $py <= 1677066
+hold left+cross for 34
+hold left until expr $px <= 5701632 || u32(HK_WALK_READY) == 1 timeout 200
+wait until HK_WALK_READY == 1 timeout 300
+wait 6
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 1928724 && $py <= 1954939
+hold left until expr $px <= 5672141 || $py < 1926758 timeout 60
+hold left+cross for 27
+# The platform ends near x 81.0: stop over it, not on its lip (x 81.29 fell past it, c4-mound-s1 tick 5177).
+hold left until expr $px <= 5311693 || u32(HK_WALK_READY) == 1 timeout 200
+wait until HK_WALK_READY == 1 timeout 300
+wait 6
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 2112881 && $py <= 2139095
+hold right+cross for 24
+hold right until expr $px >= 5472256 || u32(HK_WALK_READY) == 1 timeout 200
+wait until HK_WALK_READY == 1 timeout 300
+wait 6
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 2454323 && $py <= 2480538
+rounds vfly3 90
+if expr $foe_near && $py >= 2451046
+snipe
+if expr $px < 5478809   # back to x 83.8 after a recoil
+hold right for 2
+end
+if expr $px > 5505024
+hold left for 2
+end
+wait 2
+end
+end
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 2454323 && $py <= 2480538
+stand 83.80
+hold right+cross for 22
+hold right until expr $px >= 5721293 || u32(HK_WALK_READY) == 1 timeout 200
+wait until HK_WALK_READY == 1 timeout 300
+wait 6
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 2669937 && $py <= 2696151
+rounds vfly4 90
+if expr $foe_near && $py >= 2667315
+snipe
+if expr $px < 5737021   # the platform's left end is near x 87.75: never step left here, only back right after a recoil
+hold right for 2
+end
+wait 2
+end
+end
+end
+if expr u32(HK_WALK_READY) == 1 && $py >= 2669937 && $py <= 2696151
+if expr $px < 5737021
+hold right for 2
+end
+hold left+cross for 25
+hold left until expr $px <= 5393613 || u32(HK_WALK_READY) == 1 timeout 200
+wait until HK_WALK_READY == 1 timeout 300
+wait 6
+end
+end
+check west y ge 43 ; HK_DEATHS == 0
+# Drop into the west nook. Break the last floor plank and approach from the right.
+hold left until x le 81.8 timeout 40
+hold left+cross for 20
+hold left until x le 74.9 timeout 80
+# Whatever walks this floor (level76:14804 stood where the jump lands) is met first, then the take-off again.
+loop west1 until expr !$foe_near max 400 timeout 2000   # a flyer can hover out of reach above the floor for a while before it comes down (p5)
+hold left until expr $foe_left || !$foe_near || $px <= 4423680 timeout 60   # no further than x 67.5
+snipe   # faces the foe, which can be behind him (p5: a crawler at x 70.7 stayed on his right while he struck left)
+wait 2
+end
+# Back to the take-off the landing gave (x 74.5 .. 74.9). The floor ends near x 75.2 over the original spike pit
+# (Cave Spikes 9, x 74.03 .. 91.25, y 19.14 .. 24.73): a walk right to 75.2 ran past the lip and into it (c4-mound-s4 tick 5964).
+stand 74.70
+wait 25
+hold left+cross for 34
+hold left for 24
+hold down+square for 4
+wait 25
+hold left+cross for 16
+loop nook1 until expr $px <= 3991142 max 200 timeout 600
+hold left until expr $px <= 3991142 || $foe_left timeout 80   # x 60.9
+strike
+wait 1
+end
+wait 40
+check nook y ge 34 ; y le 35 ; HK_DEATHS == 0
+# The nook's Baldur rests at x 62.41 (original Roller 4, level76:14802, contact damage 1 while curled): struck as the
+# corridor's are, not walked into (c4-mound-s5 tick 6177 took a mask on it).
+loop nook2 until expr $px >= 4128768 max 400 timeout 1500
+hold right until expr $px >= 4128768 || $foe_right timeout 480   # x 63
+strike
+wait 1
+end
+hold right until x ge 63 timeout 100
+hold right+cross for 12
+hold right until x ge 68.8 timeout 70
+wait 50
+hold down+cross for 2
+hold down+square for 5
+wait 80
+check pit y ge 21 ; y le 22 ; HK_DEATHS == 0
+# Recover in the shelter at the foot of the shaft before entering spit range, but only when it is needed:
+# every 33 SOUL kept is a cast the fight does not have to earn from a Roller.
+if expr u32(HK_HEALTH) <= 2
+heal
+end
+hold left until x le 62.9 timeout 120
+wait 8
+check elder x ge 61 ; x le 64 ; y ge 21 ; y le 22 ; HK_DEATHS == 0 ; HK_CHEATS == 0

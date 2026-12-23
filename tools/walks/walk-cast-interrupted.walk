@@ -1,0 +1,22 @@
+name walk-cast-interrupted
+title a fireball begun as the spikes of King's Pass take him: it never leaves, though he wakes with the button up, and the next press casts
+max_ticks 6000
+sync poll
+# walk-spike-death's card, with Infinite SOUL and the spell from the title's Cheats page.
+card spike-t01.mcd
+include title-cheats.walk
+repeat 2 press down rest 6
+press right rest 6                             # Infinite SOUL on
+repeat 8 press down rest 6
+press right rest 6                             # the spell on
+include title-cheats-done.walk
+include title-continue.walk
+wait 30
+check start HK_CHEATS == 1028 ; HK_DEATHS == 0 ; HK_HEALTH == 5 ; expr u32(HK_ABILITY_SFX + 20) == 0
+hold right for 20                              # the quick cast goes down on the tick the spikes reach him
+hold right+r1 for 2
+wait until expr u32(HK_HEALTH) < 5 timeout 30
+wait 200
+check no-ball expr u32(HK_ABILITY_SFX + 20) == 0 ; HK_HEALTH == 4 ; HK_DEATHS == 0
+press r1 for 2 rest 60
+check casts-again expr u32(HK_ABILITY_SFX + 20) == 1 ; HK_HEALTH == 4

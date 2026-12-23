@@ -1,0 +1,16 @@
+name walk-world-in-spikes
+title a spike death in Fungus1_34 with a Zombie Runner awake beside the bed: it runs on through the pose and the fade, and nothing it does is counted
+max_ticks 5000
+sync poll
+# A seeded card (tools/seed_card.py --from-card fungus1-31-entry.mcd --scene 81 --region 1305 --x 50.0 --y 5.2 --facing=-1): between the
+# spike bed (x 42.3 to 48.1) and `Zombie Runner` (x 52.7), which wakes to him.
+card f34-spikes.mcd
+include title-continue.walk
+check start HK_CHEATS == 0 ; HK_DEATHS == 0
+hold left until expr u32(HK_HEALTH) < 5 timeout 300
+wait 30
+# He was at 50.9 when the spikes took the Knight, and stops at the bed (48.7). HK_ACT slot 1.
+check dying HK_DEATHS == 0 ; HK_HEALTH == 4 ; expr i32(HK_ACT + 8) < 3244032
+wait until HK_WALK_READY == 1 timeout 300
+wait 60
+check respawned HK_DEATHS == 0 ; HK_HEALTH == 4 ; HK_ENEMY_KILLS == 0 ; HK_ENEMY_HITS == 0

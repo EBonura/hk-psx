@@ -1,0 +1,42 @@
+name walk-title-pages-new-game-to-hornet
+title the title pages (main list, Controls, both Cheats windows, Options, the save select) for their captures, then the whole run from a new game to Hornet beaten, in one plan
+max_ticks 270000
+sync poll
+needs intro
+hold down until HK_MENU_ROW == 1 timeout 4000  # the title's menu reads the pad
+hold up until HK_MENU_ROW == 0 timeout 600
+wait 30
+check title-main HK_MENU_PAGE == 0 ; HK_MENU_ROW == 0
+repeat 2 press down rest 6
+press cross rest 6
+wait 150
+check title-controls HK_MENU_PAGE == 2
+press start rest 6
+wait 20
+check back-to-main HK_MENU_PAGE == 0 ; HK_MENU_ROW == 2
+press down rest 6
+press cross rest 6
+repeat 4 press down rest 6
+wait 30
+check title-cheats-1 HK_MENU_PAGE == 3 ; HK_MENU_ROW == 4
+repeat 9 press down rest 6
+wait 30
+check title-cheats-2 HK_MENU_PAGE == 3 ; HK_MENU_ROW == 13
+repeat 2 press down rest 6                     # the unlock action, then Back
+press cross rest 6
+wait 20
+check back-to-main-2 HK_MENU_PAGE == 0 ; HK_MENU_ROW == 3
+repeat 2 press up rest 6
+press cross rest 6
+wait 150
+check title-options HK_MENU_PAGE == 1
+hold down until HK_MENU_ROW == 7 timeout 600   # Back, the last of the eight option rows
+press cross rest 6
+wait 20
+hold up until HK_MENU_ROW == 0 timeout 600
+hold start until HK_MENU_PAGE == 4 timeout 600   # Start Game opens the profiles
+wait 150
+check title-save-select HK_MENU_PAGE == 4
+include new-game-from-profiles.walk
+include chain-kings-to-greenpath.walk
+include chain-greenpath-to-hornet.walk

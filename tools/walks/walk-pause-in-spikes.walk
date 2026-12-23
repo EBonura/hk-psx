@@ -1,0 +1,18 @@
+name walk-pause-in-spikes
+title the pause button does nothing during a spike death nor while he gets up from it, and works again after
+max_ticks 4000
+sync poll
+# walk-spike-death's card.
+card spike-t01.mcd
+include title-continue.walk
+hold right until expr u32(HK_HEALTH) < 5 timeout 300
+wait 6
+press start rest 6
+check shut-as-struck HK_PAUSED == 0 ; HK_HEALTH == 4
+wait 40
+press start rest 6
+check shut-in-the-dark HK_PAUSED == 0 ; HK_HEALTH == 4
+wait 200
+check back HK_PAUSED == 0 ; HK_DEATHS == 0 ; HK_HEALTH == 4
+press start rest 6
+check opens HK_PAUSED == 1

@@ -1,0 +1,5 @@
+# Ordinary linker placement for the current no-PGO release.
+# On pinned emulator 0868022, the previous 23-symbol order moved cornifer-map
+# from 83 to 137 slow frames with the same card-fixed SDK and guest source.
+# Its exact list and the compared disc/map hashes are preserved in release scratch.
+# Add a new symbol order only after measuring the full route suite on its image.

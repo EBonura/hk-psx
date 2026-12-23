@@ -1,0 +1,52 @@
+# The back half of the walk to Hornet, from the bench save in Fungus1_31 just loaded by Continue (SOUL 0, full masks): the climb (31b), Fungus1_32,
+# Fungus1_20_v02 and 21 to Hornet, Hornet beaten fairly, the Cloak and the first dash. walk-new-game-to-hornet plays it after a power cycle at that
+# bench and walk-fungus1-31-bench-to-hornet plays it from the card such a run saved there, so the two are the same run from the same boot: the
+# chain cannot fail here while the segment passes (docs/ROUTES.md, "The walk to Hornet in two boots").
+check bench-loaded HK_SAVE_LOADED == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HEALTH >= 5 ; x between 26.5 28.2 ; y between 50.5 52.5
+include fungus1-31b-chain.walk
+include fungus1-32-chain.walk
+include fungus1-20v02-chain.walk
+show gate-20v02-21-baseline HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_MAP_RELOADS HK_BANK_AHEAD_USED HK_BANK_GATE_READS HK_SPLIT_GATES HK_PREFETCH_HIT_SECTORS HK_SPILL_RESTORED
+include fungus1-21-chain.walk
+# Load time of the gate into Hornet's arena (ADVERSARIAL-PASS2 row 16): HK_SPLIT_GATES +1 (two windows); HK_SPILL_RESTORED +1 when
+# the first window's remainder was spilled into Fungus1_21's spare VRAM pages ahead of the gate.
+show gate-21-04 HK_GATE_BLACK_CREDIT HK_SCENE_GATE_TICKS HK_MAP_RELOADS HK_BANK_AHEAD_USED HK_BANK_GATE_READS HK_SPLIT_GATES HK_PREFETCH_HIT_SECTORS HK_SPILL_RESTORED
+# Every kill on the way stopped the world for FreezeMoment(1) (EnemyDeathEffects' doKillFreeze, game/src/hit_stop.rs).
+check kill-stops expr u32(HK_ENEMY_KILLS) == 0 || (u32(HK_HIT_STOPS) >= 1 && u32(HK_HIT_STOP_TICKS) >= 4)
+wait until HK_WALK_READY == 1 timeout 300
+heal                                                                 # masks topped up as far as SOUL pays before her arena (no foe near this gate)
+include fungus1-04.walk
+wait until HK_HORNET_ENCOUNTERS == 1 timeout 300
+wait until expr u8(HK_HERO_LOCK) == 1 timeout 300                      # her greeting has taken hold of the Knight (the lock can come a few ticks after the encounter count)
+wait 37
+loop greeting until expr u8(HK_HERO_LOCK) == 0 max 100 timeout 1800   # A fresh Cross speeds up typing or advances a finished page. Wait for each release.
+press cross
+wait until expr (u32(HK_SIM_PAD) & 16384) == 0 timeout 60
+end
+wait until expr u8(HK_HERO_LOCK) == 0 timeout 900
+include hornet-defs.walk
+check sealed HK_HORNET_ENCOUNTERS == 1 ; HK_ARENA_GATE_CLOSES >= 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold left until x le 25.6 timeout 200                              # out of the right corner before she wakes: the gate she is sealed behind leaves the Knight at x 32.4, and her leaps pin him to that wall
+loop hornet-fight until expr u32(HK_HORNET_PHASE) >= 2 || u32(HK_DEATHS) > 0 max 25000 timeout 60000   # a round costs about 3 ticks, so the pass cap stays above the tick bound. 12-06: with her evasion at 0.2 s (one hit a swing) and both needle legs jumped, the fight from 1 mask ran past 30,000 ticks with her at 30 HP (b2h15)
+include hornet-round.walk
+end
+check survived-hornet HK_DEATHS == 0
+wait until HK_HORNET_PHASE == 3 timeout 900
+wait until expr u16(HK_HORNET_CLOAK_WAIT) == 0 timeout 900
+check hornet-gone HK_HORNET_HP == 0 ; HK_ARENA_GATE_OPENS >= 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HORNET_ENCOUNTERS == 1
+check card-and-kill-stop title-card HORNET ; expr u32(HK_HIT_STOPS) >= 3 && u32(HK_HIT_STOP_TICKS) >= 24   # her card, and her death's stops (game/src/hit_stop.rs)
+walk 23.2
+wait until HK_WALK_READY == 1 timeout 300
+repeat 3 press up rest 45
+wait until HK_CARD_HELD == 1 timeout 300
+check cloak expr (u32(HK_WORLD_PLAYER) & 67108868) == 67108868 ; HK_DEATHS == 0
+check no-item-banner expr u32(HK_TITLE_CARD) != 255                  # the Cloak is announced by its item panel alone: the corner item banner of a charm or relic pickup must not name it too
+check fx-before HK_FX_DASH_RAISED == 0
+wait until expr u16(HK_CARD_WAIT) == 0 timeout 500
+check cloak-held HK_CARD_HELD == 1
+press cross
+wait until HK_CARD_HELD == 0 timeout 150
+check pack-resident resident ART_FX   # art_fx was read while the panel was up
+include hornet-first-dash.walk
+include hornet-arena-exit.walk
+check no-card-no-cheat HK_CHEATS == 0 ; HK_DEATHS == 0 ; HK_INPUT_MISSED_VBLANKS == 0

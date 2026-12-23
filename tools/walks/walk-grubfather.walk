@@ -1,0 +1,28 @@
+name walk-grubfather
+title The Grubfather is drawn and plays his King Control clips: Beckon, Cheer, Gift twice, then Idle
+max_ticks 9000
+sync poll
+# Crossroads_38 `Grub King` FSM `King Control` (host/grubfather.py): with grubs saved and unpaid he beckons (`Beckon`) until
+# the Knight is within x 30..42, cheers once a scene load (`Cheer`, 70 ticks), `Cheer Pause` (`Idle`), then each `Gift
+# Anim` (`Gift`, the reward on its frame 4), `Recover` (the rest of `Gift`), `Recover Pause` (`Idle`), and `All Given`
+# (`Idle`) once every grub is paid. HK_GRUBFATHER_CLIP is the slot he was last drawn in plus one (1 Cry, 2 Idle, 3 Beckon,
+# 4 Cheer, 5 Gift), HK_GRUBFATHER_DRAWS the frames he has been drawn. A seeded card (tools/seed_card.py from secret-c04.mcd:
+# scene 30, view 470, x 26, two grub items): it proves his room, not the grubs.
+# Still points for frames: the tick HK_GRUBFATHER_PHASE turns 4 (Beckon), 5 (Cheer) plus 30, 7 (Gift) plus 25, 3.
+card grubfather-2.mcd
+include title-continue.walk
+wait until HK_WALK_READY == 1 timeout 300
+wait until HK_GRUBFATHER_PHASE == 4 timeout 120
+wait 10
+check beckons HK_GRUBFATHER_CLIP == 3 ; HK_GRUBFATHER_DRAWS gt 0 ; HK_GRUB_REWARDS_PAID == 0
+walk 34.0                                      # into his range
+wait until HK_GRUBFATHER_PHASE == 5 timeout 120
+wait 10
+check cheers HK_GRUBFATHER_CLIP == 4
+wait until HK_GRUBFATHER_PHASE == 7 timeout 200
+wait 5
+check gives HK_GRUBFATHER_CLIP == 5
+wait until HK_GRUB_REWARDS_PAID == 2 timeout 600
+wait until HK_GRUBFATHER_PHASE == 3 timeout 300
+wait 5
+check all-given HK_GRUBFATHER_CLIP == 2 ; HK_GRUB_REWARDS_PAID == 2 ; HK_DEATHS == 0 ; HK_CHEATS == 0

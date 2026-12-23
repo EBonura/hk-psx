@@ -1,0 +1,34 @@
+name walk-fk-shade
+title a death to the False Knight with Vengeful Spirit learned: his Shade waits in the arena beside him, is startled and casts there
+max_ticks 30000
+sync poll
+# fk-spell.mcd is boss-fight.mcd (on the arena's floor) with fireballLevel 1 (tools/seed_card.py hks6). `Set Shade` copies the level.
+card fk-spell.mcd
+include title-continue.walk
+check start HK_CHEATS == 0 ; HK_DEATHS == 0 ; HK_FK_HP == 65 ; HK_SHADE_PRESENT == 0
+loop until-dead until expr u32(HK_DEATHS) > 0 max 400 timeout 15000
+hold left until expr u32(HK_DEATHS) > 0 || i32(HK_PLAYER_X) < 851968 timeout 600
+hold right until expr u32(HK_DEATHS) > 0 || i32(HK_PLAYER_X) > 1441792 timeout 600
+end
+wait until HK_HEALTH == 5 timeout 900
+wait until HK_WALK_READY == 1 timeout 3000
+check waits HK_DEATHS == 1 ; HK_SHADE_PRESENT == 1 ; HK_SHADE_BALLS == 0 ; HK_FK_HP == 65
+# The Shade casts one time in five (walk-shade-spell.walk): wake it from under 6 units, then draw it out to 14 or more, whatever the
+# False Knight does about it. Each death leaves another Shade, so the pass starts over from where he wakes. Every move has a fixed
+# length: the False Knight stands in the way as often as not, and a hold to a place would never end.
+loop cast-cycle until expr u32(HK_SHADE_BALLS) >= 1 max 200 timeout 40000
+if expr i32(HK_PLAYER_X) < i32(HK_SHADE_X) - 393216
+hold right for 60
+end
+if expr i32(HK_PLAYER_X) > i32(HK_SHADE_X) + 393216
+hold left for 60
+end
+if expr i32(HK_PLAYER_X) >= i32(HK_SHADE_X) - 393216 && i32(HK_PLAYER_X) <= i32(HK_SHADE_X) + 393216
+wait 45
+hold left for 100
+wait 90
+end
+end
+check cast HK_SHADE_BALLS == 1 ; HK_SHADE_PRESENT == 1 ; HK_SHADE_KILLS == 0 ; HK_FK_DEATHS == 0
+wait 20
+check ball HK_SHADE_BALLS == 1

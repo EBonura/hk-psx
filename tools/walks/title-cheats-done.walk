@@ -1,0 +1,4 @@
+# Off the title's Cheats page by its last row (a fragment, after title-cheats.walk).
+hold down until HK_MENU_ROW == 15 timeout 600
+press cross rest 6                             # Back
+wait until HK_MENU_PAGE == 0 timeout 60

@@ -1,0 +1,3 @@
+# Power off and on, Continue: the title, Start Game, profile 1 (the save the bench wrote), the game loads where it saved.
+reboot
+include continue-title.walk

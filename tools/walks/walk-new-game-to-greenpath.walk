@@ -1,0 +1,5 @@
+name walk-new-game-to-greenpath
+title one run from a new game: the False Knight and the City Crest, the Ancestral Mound's spell, Crossroads_06's shortcut, Crossroads_33 and 07 back up to the Elder Baldur (killed with the spell), then west through Fungus1_01, 01b and 02 to the arrival in Fungus1_06
+max_ticks 120000
+sync poll
+include chain-new-game-to-greenpath.walk

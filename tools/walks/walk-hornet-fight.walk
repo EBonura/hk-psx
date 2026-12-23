@@ -1,0 +1,42 @@
+name walk-hornet-fight
+title Hornet beaten fairly, closed loop, from the seeded card at the Fungus1_04 entrance (SOUL 0, no cheat), then the Cloak
+max_ticks 70000
+sync poll
+# hornet-04-entry.mcd is a seeded record (docs/ROUTES.md): Fungus1_04 at the gate Fungus1_21 leads in by (x 94.5, y 32.4), Vengeful Spirit owned
+# (the walk casts none: SOUL goes to Focus). A card keeps no SOUL (the original zeroes it on a load too), so the fight starts at 0.
+# The fight is one round of reactions (hornet-round.walk, on the raw words of hornet-defs.walk) in a gate loop until she is dying: no cheat,
+# no invulnerability, the nail only. Needs a gate with loops (PSoXide-emulator 358eae9a).
+card hornet-04-entry.mcd
+include title-continue.walk
+wait 17                                       # phase-rest: the fight is chaotic in the rest before Fungus1_04 (phase class, docs/ROUTES.md). The old open-loop title (wait 300, press, wait 53, press) was tuned in frame sync, where inputs land on video frames; with poll sync (12-05) they land on game ticks and the Knight lost at Hornet HP 65 (lib-m8). Closed-loop title-continue.walk then 0, 5, 17, 47 and 53 win on lib-m8 and 31 loses; 17 is the shortest win (3259 ticks)
+include fungus1-04.walk
+wait until HK_HORNET_ENCOUNTERS == 1 timeout 300
+wait until expr u8(HK_HERO_LOCK) == 1 timeout 300                      # her greeting has taken hold of the Knight (the lock can come a few ticks after the encounter count)
+loop greeting until expr u8(HK_HERO_LOCK) == 0 max 14 timeout 1800   # her greeting holds the Knight: a press lands whenever its box is ready, not at a fixed phase
+press cross
+wait 45
+end
+wait until expr u8(HK_HERO_LOCK) == 0 timeout 900
+include hornet-defs.walk
+check sealed HK_HORNET_ENCOUNTERS == 1 ; HK_ARENA_GATE_CLOSES >= 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+hold left until x le 28.8 timeout 200                              # out of the right corner before she wakes: the gate she is sealed behind leaves the Knight at x 32.4, and her leaps pin him to that wall
+loop hornet-fight until expr u32(HK_HORNET_PHASE) >= 2 || u32(HK_DEATHS) > 0 max 25000 timeout 60000   # pass cap above the tick bound, as in fungus1-31-bench-to-hornet.walk
+include hornet-round.walk
+end
+wait until HK_HORNET_PHASE == 3 timeout 900
+wait until expr u16(HK_HORNET_CLOAK_WAIT) == 0 timeout 900
+check hornet-gone HK_HORNET_HP == 0 ; HK_ARENA_GATE_OPENS >= 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HORNET_ENCOUNTERS == 1
+# Her card (HORNET from data/title_cards.rs) showed as the fight began, and her death stopped the world: the kill's FreezeMoment(1) (4 ticks) and
+# the corpse's two FreezeMoment(0) in `Blow` (24 ticks, overlapping), game/src/hit_stop.rs.
+check card-and-kill-stop title-card HORNET ; expr u32(HK_HIT_STOPS) >= 3 && u32(HK_HIT_STOP_TICKS) >= 24
+walk 23.2
+wait until HK_WALK_READY == 1 timeout 300
+repeat 3 press up rest 45
+wait until HK_CARD_HELD == 1 timeout 300
+check cloak HK_WORLD_PLAYER == 67108868 ; HK_DEATHS == 0
+wait until expr u16(HK_CARD_WAIT) == 0 timeout 500
+check cloak-held HK_CARD_HELD == 1
+press cross
+wait until HK_CARD_HELD == 0 timeout 150
+check pack-resident resident ART_FX   # art_fx was read while the panel was up
+include hornet-first-dash.walk

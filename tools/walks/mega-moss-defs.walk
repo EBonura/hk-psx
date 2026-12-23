@@ -1,0 +1,34 @@
+# Fungus1_29's Massive Moss Charger as expressions over HK_MEGA_PHASE and its row of the foe table (HK_ACT): the boss publishes
+# no position word of its own (one would cost resident bytes), but it is the only foe in the arena (x 28..71, y 8.5..20; the
+# Knight stands at y 7.39 on its floor, the boss's origin at 9.82 when it is up). Phases (game/src/enemies/mega_moss_charger.rs):
+# 4 Submerge, 5 Submerge CD, 6 Hidden, 7 Emerge Pause, 8 Flip, 9 Emerge, 10 Charge, 11 hit push, 12 Leap Antic, 13 Leap Launch,
+# 14 In Air, 15 Dead. Behaviour (hk_sim::mega_moss_charger, from the FSM): it comes up 14 units to one side of the Knight
+# (APPEAR_DISTANCE), creeps toward him at a quarter speed for 24 ticks (Emerge), then charges at 18 units a second until terrain
+# stops it and sinks there (Submerge, 60 ticks, still hittable); or it leaps at him (21.6 across, 30 up, gravity 75), lands
+# about 17 units on from where it rose and sinks there. The charge's box is 8.2 wide and reaches 0.98 above its origin.
+def mk min(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax > 1835008 && ax < 4653056 && ay > 557056 && ay < 1310720 ? i : 32)
+def mph u32(HK_MEGA_PHASE)
+def mdx (let k = $mk in k < 32 ? i32(HK_ACT + 8 * k) - $px : 0)
+def mdy (let k = $mk in k < 32 ? i32(HK_ACT + 8 * k + 4) - $py : 0)
+def grounded u32(HK_WALK_READY) == 1
+# A charge has just begun (it starts 12.2 off): the only take-off that clears it is a full jump toward it at once (a jump in place
+# comes down on its back half), with a down slash on its back to stay up while it passes under.
+def charge_right $mph == 10 && $grounded && $mdx > 0 && $mdx < 14 * 65536
+def charge_left $mph == 10 && $grounded && $mdx < 0 && $mdx > -14 * 65536
+# Over its back: within 2 units across and its box (0.98 above its origin) under the Knight's feet (1.39 below his).
+def over abs($mdx) < 2 * 65536 && $mdy < -(2 * 65536 + 26214)
+# A leap: walk in under it toward where it rose (it passes 5.8 up over the Knight's path and lands behind him).
+def leap_right ($mph == 12 || $mph == 13 || $mph == 14) && $mdx > 2 * 65536
+def leap_left ($mph == 12 || $mph == 13 || $mph == 14) && $mdx < -2 * 65536
+# Sinking (or pushed back): strike from just outside its crouch box (4.4 a side), closing to 6 units first.
+def sinking ($mph == 4 || $mph == 11) && $mdy < 4 * 65536 && $mdy > -65536
+def mclose_right $sinking && $mdx > 6 * 65536 + 32768 && $mdx < 16 * 65536
+def mclose_left $sinking && $mdx < -(6 * 65536 + 32768) && $mdx > -16 * 65536
+def mhit_right $sinking && $ready && $mdx > 0 && $mdx <= 7 * 65536
+def mhit_left $sinking && $ready && $mdx < 0 && $mdx >= -7 * 65536
+# Under ground: back to the middle of the arena (49.4), so it can come up 14 units off on either side inside X Min 31.09..X Max 67.65.
+def hidden $mph >= 5 && $mph <= 8
+# Coming at the Knight (emerging, charging, or pushed back and about to charge again), and its front (4.3 from its origin) within
+# a swing's reach (3.2) but not yet on him (his body is 0.25 a side).
+def incoming ($mph == 9 || $mph == 10 || $mph == 11) && abs($mdx) > 3 * 65536
+def front_reach $mph == 10 && abs($mdx) <= 7 * 65536 + 13107 && abs($mdx) >= 4 * 65536 + 39321

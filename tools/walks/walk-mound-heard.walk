@@ -1,0 +1,23 @@
+name walk-mound-heard
+title Hear the trapped Shaman twice before defeating the Mound Elder and returning
+include mound-start.walk
+# After the trapped dialogue the corpse changes state 3 to 4.
+hold left until x le 44.35 timeout 80
+wait 12
+press up
+wait until HK_SHAMAN_PHASE == 1 timeout 120
+check trapped HK_SHAMAN_STATE == 3 ; HK_SHAMAN_TALKS == 2 ; HK_DEATHS == 0
+include mound-pages.walk
+wait until HK_SHAMAN_PHASE == 0 timeout 120
+wait 18
+press up
+wait until HK_SHAMAN_PHASE == 1 timeout 120
+check repeat HK_SHAMAN_TALKS == 3 ; HK_SHAMAN_STATE == 3
+include mound-pages.walk
+wait until HK_SHAMAN_PHASE == 0 timeout 120
+hold right until x ge 45.75 timeout 80
+wait 6
+include mound-approach.walk
+def after_kill u32(HK_SHAMAN_STATE) == 4
+include mound-elder.walk
+include mound-return.walk

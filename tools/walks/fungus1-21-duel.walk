@@ -1,0 +1,88 @@
+# The tier's awake Moss Knight (GO 915, patrolling from x 32.25) stands where the hop lands: the Knight fights it out on the tier
+# (east of x 16, which leaves the dormant knight at x 7.6 asleep) before going on.
+# Spacing (hk-de18, 12-18): the old round closed to the nail's reach and traded hits (five masks lost on c4, runs/c4-ngh-4 tick 81439 on).
+# `mkx`: the x of the tier's Moss Knight; `mkd`: how far right of the Knight it stands. He keeps it between 226099 and 255590 units off, steps
+# back when it is nearer, swings only from there and never at a raised shield.
+def mkx min(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 1048576 && ax <= 3112960 && ay >= 1572864 && ay <= 2162688 && u8(HK_ACT_GUARD + i) != 0 ? ax : 2147483647)
+def mkd ($mkx - $px)
+def mk_up any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 1048576 && ax <= 3112960 && ay >= 1572864 && ay <= 2162688 && u8(HK_ACT_GUARD + i) == 2)
+def mk_there $mkx != 2147483647
+def mk_near_r $mk_there && $mkd >= 0 && $mkd < 226099
+def mk_near_l $mk_there && $mkd < 0 && $mkd > -226099
+def mk_hit_r $mk_there && $mkd >= 226099 && $mkd <= 255590
+def mk_hit_l $mk_there && $mkd <= -226099 && $mkd >= -255590
+def mk_far_r $mk_there && $mkd > 255590
+def mk_far_l $mk_there && $mkd < -255590
+# Low on masks (two or fewer, SOUL for a heal): walk off until it is 9 units away, then Focus while it stays 4.5 off (the Fungus1_32
+# duel's rule, moss-knight-defs.walk; the old round here never healed and died holding 66 SOUL).
+def c21_low u32(HK_HEALTH) <= 2 && u32(HK_SOUL) >= 33 && u32(HK_WALK_READY) == 1
+def c21_want u32(HK_HEALTH) < u32(HK_HEALTH_MAX) && (u32(HK_SOUL) >= 33 || u32(HK_FOCUS_LOCKED) == 1) && (u32(HK_WALK_READY) == 1 || u32(HK_FOCUS_LOCKED) == 1)
+def c21_r9 $mk_there && $mkd >= 0 && $mkd <= 589824
+def c21_l9 $mk_there && $mkd < 0 && $mkd >= -589824
+def c21_in4 $mk_there && abs($mkd) <= 294912
+loop c21-moss-knight until expr !$mk_there || u32(HK_DEATHS) > 0 max 20000 timeout 18000
+# A charged Vengeful Spirit passes through the shield. Cast before retreating to heal.
+def mk_castable u32(HK_HEALTH) > 2 && $ready && u32(HK_SOUL) >= 33 && u32(HK_WALK_READY) == 1 && $mk_there && abs($mkd) <= 655360
+if expr $mk_castable && ($mkd >= 0)
+hold right until expr !($mk_castable && ($mkd >= 0) && i32(HK_PLAYER_FACING) < 0) timeout 10
+press circle for 3 rest 8
+wait until HK_NAIL_BUSY == 0 timeout 90
+end
+if expr $mk_castable && ($mkd < 0)
+hold left until expr !($mk_castable && ($mkd < 0) && i32(HK_PLAYER_FACING) > 0) timeout 10
+press circle for 3 rest 8
+wait until HK_NAIL_BUSY == 0 timeout 90
+end
+if expr $c21_low && $c21_r9 && $px > 1343488
+hold left until expr !$c21_r9 || $px <= 1146880 || (u32(HK_WALK_POLLS) & 127) == 0 timeout 200
+end
+if expr $c21_low && $c21_l9 && $px < 2621440
+hold right until expr !$c21_l9 || $px >= 2818048 || (u32(HK_WALK_POLLS) & 127) == 0 timeout 200
+end
+if expr $c21_want && u32(HK_HEALTH) <= 2 && !$c21_r9 && !$c21_l9
+hold circle until expr !($c21_want && !$c21_in4) timeout 360
+wait until HK_FOCUS_LOCKED == 0 timeout 120
+end
+# His slash winds up for 43 ticks (a quick one 20) and lunges two units: give him six while he winds up, and when the lunge
+# has brought him near and is over, step in and strike as he recovers. Farther off he spits at where the Knight stands: keep walking in.
+def mk_strikes any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 1048576 && ax <= 3112960 && ay >= 1572864 && ay <= 2162688 && u8(HK_ACT_GUARD + i) == 1)
+if expr $mk_strikes && $mkd >= 0 && $mkd < 399770 && $px > 1310720
+hold left until expr !$mk_strikes || $mkd >= 399770 || $px <= 1114112 timeout 200
+wait until expr !$mk_strikes || $mkd < 321126 timeout 600
+if expr $mkd >= 0 && $mkd < 321126
+wait 7
+hold right for 7
+hold square until expr !($ready && $mk_there && $mkd >= 0) timeout 60
+end
+end
+if expr $mk_strikes && $mkd < 0 && $mkd > -399770 && $px < 2621440
+hold right until expr !$mk_strikes || $mkd <= -399770 || $px >= 2831155 timeout 200
+wait until expr !$mk_strikes || $mkd > -321126 timeout 600
+if expr $mkd < 0 && $mkd > -321126
+wait 7
+hold left for 7
+hold square until expr !($ready && $mk_there && $mkd < 0) timeout 60
+end
+end
+if expr $mk_near_r && $px > 1114112
+hold left for 3
+end
+if expr $mk_near_l && $px < 2831155
+hold right for 3
+end
+if expr $ready && !$mk_up && !$mk_strikes && ($mk_hit_r || ($mk_near_r && $px <= 1114112))
+hold right until expr !($mk_there && $mkd >= 0 && i32(HK_PLAYER_FACING) < 0) timeout 10
+hold square until expr !($ready && $mk_there && $mkd >= 0) timeout 30
+end
+if expr $ready && !$mk_up && !$mk_strikes && ($mk_hit_l || ($mk_near_l && $px >= 2831155))
+hold left until expr !($mk_there && $mkd < 0 && i32(HK_PLAYER_FACING) > 0) timeout 10
+hold square until expr !($ready && $mk_there && $mkd < 0) timeout 30
+end
+if expr $mk_far_r && (!$mk_strikes || $mkd > 491520)
+hold right for 2
+end
+if expr $mk_far_l && (!$mk_strikes || $mkd < -491520)
+hold left for 2
+end
+wait 1
+end

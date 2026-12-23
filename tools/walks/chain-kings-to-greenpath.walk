@@ -1,0 +1,55 @@
+include kings-pass.walk
+include dirtmouth.walk
+include crossroads-01.walk
+include crossroads-07.walk
+include crossroads-33.walk
+include crossroads-08.walk
+include crossroads-13.walk
+include crossroads-42.walk
+include crossroads-19.walk
+include crossroads-03a.walk
+include crossroads-47a.walk
+include crossroads-47b.walk
+include crossroads-03b.walk
+include crossroads-21.walk
+include crossroads-10.walk
+include false-knight.walk
+include city-crest.walk
+include chest.walk
+check crest HK_FK_DEATHS == 1 ; HK_PICKUPS_TAKEN == 1 ; HK_CHESTS_OPENED == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; expr (u32(HK_WORLD_PLAYER) & 256) != 0
+include crest-exit.walk
+include crossroads-06.walk
+check before-mound HK_SAVE_WRITES == 2 ; HK_SAVE_ERRORS == 0
+check mound-arriving HK_HEALTH == 5 ; HK_INPUT_MISSED_VBLANKS == 0
+include mound-bench.walk
+def mound_writes u32(HK_SAVE_WRITES) == 3
+check mound-saved expr $mound_writes ; HK_SAVE_ERRORS == 0
+include mound-spell.walk
+check spell HK_SPELL_EARNED == 1 ; HK_SOUL >= 99 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+include mound-escape.walk
+include mound-rest.walk
+include mound-exit.walk
+wait until HK_WALK_READY == 1 timeout 300
+check spell-exit HK_SPELL_EARNED == 1 ; expr $mound_dead ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HEALTH >= 5 ; expr $mound_writes
+include crossroads-06-from-mound.walk
+wait 31   # phase-rest: from here to the Fungus1_31 bench the scripted fights turn on the tick they start. On disc d526089dc91e 7, 23 and 31 pass the whole run to Hornet's arena and out; 0 dies at the Fungus1_19 ledge under an Obble and 13 before the Elder Baldur is dead
+include crossroads-33-up.walk
+wait until HK_WALK_READY == 1 timeout 300
+include crossroads-07-up.walk
+wait until HK_WALK_READY == 1 timeout 300
+include baldur-defs.walk
+include crossroads-11-alt.walk
+loop baldur until expr $dead max 400 timeout 9000
+include baldur-round.walk
+end
+include baldur-last-roller.walk
+heal
+heal
+wait until HK_WALK_READY == 1 timeout 300
+check baldur-dead expr $dead ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HEALTH >= 1
+include crossroads-11-alt-west-chain.walk
+include fungus1-01-chain.walk
+include fungus1-01b-chain.walk
+include fungus1-02-chain.walk
+wait until HK_WALK_READY == 1 timeout 300
+check in-fungus1-06 x between 0 6 ; y between 14 19 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_HEALTH >= 1 ; HK_GEO_WALLET >= 40 ; HK_INPUT_MISSED_VBLANKS == 0

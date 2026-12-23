@@ -1,0 +1,15 @@
+name walk-door-read-message
+title The notice while a door's read keeps failing, or the lid is open (needs the faulty drive of walk-door-read-faults)
+max_ticks 30000
+sync poll
+# Not for a clean disc: it waits for the retries. Run it with read@A-B*20 (sectors A-B of the door, walk-door-read-faults).
+card f11-from-19.mcd
+# title-continue.walk with room for a load that takes a minute.
+include title-profiles.walk
+hold cross until expr u32(HK_WORLD_SFX + 12) >= 1 timeout 600
+wait until HK_LOAD_NOTICE != 0 timeout 3000
+check notice HK_LOAD_NOTICE ge 1 ; HK_DEATHS == 0
+wait until HK_AMBIENCE_SCENE == 69 timeout 12000
+wait until HK_WALK_READY == 1 timeout 6000
+wait 60
+check arrived x between 38 44 ; y between 0 69 ; HK_DEATHS == 0 ; HK_SCENE_GATE_RETRIES == 0

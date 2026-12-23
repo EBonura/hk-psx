@@ -1,0 +1,3 @@
+needs intro                                    # the opening movies are on the disc (a dev disc gets them from --intro)
+include title-profiles.walk
+include new-game-from-profiles.walk

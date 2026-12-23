@@ -1,0 +1,19 @@
+[package]
+name="hk-format"
+version="0.1.0"
+edition="2021"
+[workspace]
+[dependencies]
+psx-math = { path = "../../.psoxide/sdk/crates/psx-math" }
+[dev-dependencies]
+psx-fx = { path = "../../.psoxide/sdk/crates/psx-fx" }
+psx-hw = { path = "../../.psoxide/crates/psx-hw" }
+psx-pack = { path = "../../.psoxide/sdk/crates/psx-pack" }
+
+# The sequential scene proof exercises the guest decoder on all banks at
+# five budgets. Keep diagnostic checks on even for the one-byte schedule.
+[profile.scene-proof]
+inherits = "dev"
+opt-level = 2
+debug-assertions = true
+overflow-checks = true

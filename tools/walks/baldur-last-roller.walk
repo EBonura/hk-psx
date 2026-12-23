@@ -1,0 +1,8 @@
+# The Elder Baldur is dead but the last Roller he spat may still be out: Focus with it loose lost the SOUL and a mask to it. It is met with the
+# nail first, which pays SOUL for the Focus after it. A Roller that has stopped out of reach is left alone when the time is up.
+loop last-roller until expr !$roller max 120 timeout 900
+snipe
+strike
+wait 2
+end
+wait until HK_WALK_READY == 1 timeout 300

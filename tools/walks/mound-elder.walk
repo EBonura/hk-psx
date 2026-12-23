@@ -1,0 +1,84 @@
+# Live combat and the return dialogue, shared by New Game and seeded walks.
+# Keep the Mound kill separate from the Crossroads Elder. Both set bits in
+# HK_BLOCKERS_DEAD, and either one can be the first kill on the card.
+# The Knight may reach this fight with two masks and no SOUL, so every cast is
+# earned from three nail strikes on a Roller. He waits at x 70.5, east of every
+# Roller landing (56 to 68), faces the Roller, and strikes only one that is on
+# the floor within 3 units. With 33 SOUL and no Roller out he steps to 68.7 and
+# casts. Byte 63 of the Roller is its grounded flag (same static as $roller).
+def mound_dead blocker-dead level76:14853
+def rgap abs($roller_x - $px)
+def rleft $roller_x < $px
+def rdown u8(blocker_roller::ROLLER + 63) == 1
+def face i32(HK_PLAYER_FACING)
+def free u32(HK_WALK_READY) == 1 && $ready
+def over $mound_dead || u32(HK_DEATHS) > 0
+def turn_l $roller && $free && $rleft && $face > 0 && ($rgap <= 393216 || $px >= 4554752)
+def turn_r $roller && $free && !$rleft && $face < 0
+def blow $roller && $free && $rdown && $rgap <= 196608 && ($rleft ? $face < 0 : $face > 0)
+hold right until x ge 70.5 timeout 120
+hold left for 2
+loop mage until expr $over max 9000 timeout 9000
+if expr $free && $px < 4554752 && ($roller ? $rleft && $rgap > 393216 : u32(HK_SOUL) < 33)
+hold right until x ge 70.5 timeout 40
+end
+if expr $turn_l
+hold left for 2
+end
+if expr $turn_r
+hold right for 2
+end
+if expr $blow
+hold square for 2
+end
+if expr !$roller && $free && u32(HK_SOUL) >= 33 && ($px > 4505600 || $face > 0)
+hold left for 2
+end
+if expr !$roller && $free && u32(HK_SOUL) >= 33 && $px <= 4505600 && $face < 0
+hold r1 for 4
+wait 31
+end
+if expr !$roller && $free && u32(HK_SOUL) < 33 && $px >= 4554752 && $face > 0
+hold left for 2
+end
+wait 1
+end
+# A Roller spat during the last cast outlives the Elder: finish it before walking west.
+loop sweep until expr !$roller || u32(HK_DEATHS) > 0 max 3000 timeout 3000
+if expr $turn_l
+hold left for 2
+end
+if expr $turn_r
+hold right for 2
+end
+if expr $blow
+hold square for 2
+end
+wait 1
+end
+check victory expr $mound_dead ; HK_DEATHS == 0 ; HK_HEALTH >= 1 ; HK_CHEATS == 0
+# Walk past the fallen Elder. Break the three shaft planks from above.
+wait 40
+hold left until x le 46.33 timeout 280
+wait 18
+check shaft y ge 20 ; y le 21 ; expr $after_kill
+hold down+cross for 2
+hold down+square for 5
+wait 35
+hold down+cross for 2
+hold down+square for 5
+wait 35
+hold down+cross for 2
+hold down+square for 5
+wait 35
+wait 48
+hold left until x le 44.9 timeout 40
+wait 16
+check return y ge 8 ; y le 9 ; HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_BONE_GATE_OPEN == 0 ; HK_BONE_GATE_OPENS == 0
+press up
+wait until HK_SHAMAN_PHASE == 1 timeout 180
+include mound-pages.walk
+wait until HK_SHAMAN_STATE == 6 timeout 300
+# Open Gate Dial starts at 60 ticks, but the slab needs 62.
+wait until HK_BONE_GATE_OPEN == 1 timeout 120
+check released HK_SHAMAN_STATE == 6 ; expr $mound_dead ; HK_DEATHS == 0 ; HK_HEALTH >= 1 ; HK_CHEATS == 0 ; HK_BONE_GATE_OPENS == 1

@@ -1,0 +1,64 @@
+{
+  "note": "Captured from a tools/replay_cue.py run of the tape below against the real disc. tests/test_boss_sim.py replays the same tape through tools/boss_sim.py and asserts the fight it predicts is this one. See capture() in tools/boss_sim.py to regenerate after a disc change.",
+  "tape": "tools/tapes/boss-wave.pxtape",
+  "tape_sha256": "9a28d80b27ccf63b738650ac151b599c9af92cd8ce098eee9e2e59a3b0e31a8b",
+  "hero_died_at_poll": null,
+  "disc_sha256": {
+    "Hollow Knight (hk-psx).bin": "9704347da78211fd395a3056531763ba3736640e727a42cf769c2d6f916d8e83",
+    "Hollow Knight (hk-psx).cue": "1182082d7a19db0e0825a4758f23d94e7f26dcdcd023805d6d7f8e359f2dbcea",
+    "game.exe": "af6d3bd82877e5b6954b5aef1190a0971b305e9c3f466f733d7d4c763e7a5bfa"
+  },
+  "completed": true,
+  "faults": [],
+  "hero_start": {
+    "poll": 372,
+    "x": 786432,
+    "y": 1798268
+  },
+  "final": {
+    "HK_CHEATS": 0,
+    "HK_DEATHS": 0,
+    "HK_HEALTH": 1,
+    "HK_FK_STAGGERS": 0,
+    "HK_FK_CONVERSIONS": 0,
+    "HK_FK_DEATHS": 0,
+    "HK_FK_ARENA": 2,
+    "HK_INPUT_FAULT": 0,
+    "HK_FK_HP": 65,
+    "HK_FK_HEAD_HP": 40,
+    "HK_FK_ACTIVATED": 0,
+    "HK_ARENA_GATE_CLOSES": 1,
+    "HK_ARENA_GATE_OPENS": 0,
+    "HK_FK_BARRELS": 0,
+    "HK_FK_BARRELS_BROKEN": 0,
+    "HK_SOUL": 0,
+    "HK_FK_WAVES": 4,
+    "HK_FK_WAVE_HITS": 1
+  },
+  "transitions": {
+    "fk_hp": [],
+    "head_hp": [],
+    "health": [
+      [
+        962,
+        5,
+        4
+      ],
+      [
+        1297,
+        4,
+        3
+      ],
+      [
+        2358,
+        3,
+        2
+      ],
+      [
+        2553,
+        2,
+        1
+      ]
+    ]
+  }
+}

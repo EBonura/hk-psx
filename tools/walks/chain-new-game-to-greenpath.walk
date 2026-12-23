@@ -1,0 +1,4 @@
+# The first half of the milestone walk to Hornet: no seeded wallet, no card, no cheat, every step waits on game state. Each fragment is the planned one of
+# the room; the walk checks the Geo, masks and SOUL it arrives with so the second half (Fungus1_06 to the Hornet fight) knows what it starts from.
+include new-game.walk
+include chain-kings-to-greenpath.walk

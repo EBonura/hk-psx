@@ -1,0 +1,402 @@
+{
+  "version": 1,
+  "families": [
+    {
+      "name": "plant_trap",
+      "id": 0,
+      "name_prefixes": [
+        "Plant Trap"
+      ],
+      "components": [
+        "HealthManager",
+        "DamageHero",
+        "EnemyDeathEffects",
+        "PersistentBoolItem",
+        "tk2dSprite",
+        "tk2dSpriteAnimator"
+      ],
+      "fsms": [
+        {
+          "on": "",
+          "name": "Plant Trap Control",
+          "digest": "77db3f68b414e86cc96bd4e9371dd22fd37c63f71e75bc03ae4d11b9394c9aed"
+        },
+        {
+          "on": "",
+          "name": "damages_enemy",
+          "digest": "0cf78d2ffc598d284f59bae5312e1f62499034dd4c612daef02e063a6e150b4b",
+          "inert": "an enemy-versus-enemy damage relay: it forwards a hit by another enemy as TakeDamage. No Greenpath situation has an enemy strike a Plant Trap, so the port runs no tree for it (29 of the 43 actions of the original)."
+        },
+        {
+          "on": "Detector",
+          "name": "Detect Hero",
+          "digest": "8859c138276a536fae08c9e4e325872a2977dae34b83e48377743eb0bb7fc120"
+        }
+      ],
+      "trigger_child": "Detector",
+      "rest": "Retract",
+      "clips": [
+        "Retract",
+        "Snap Ready",
+        "Snap",
+        "Death"
+      ],
+      "limitations": [
+        "Dropped as inert plumbing: damages_enemy (see host/enemy_families.json).",
+        "The Ready Grass particles are not presented. The ready bite (plant_trap_bite_new) plays where the scene's bank had room for its spare row."
+      ],
+      "runtime": 32
+    },
+    {
+      "name": "plant_turret",
+      "id": 1,
+      "name_prefixes": [
+        "Plant Turret"
+      ],
+      "exclude_prefixes": [
+        "Plant Turret Right"
+      ],
+      "components": [
+        "HealthManager",
+        "EnemyDeathEffects",
+        "FSMActivator",
+        "CircleCollider2D",
+        "tk2dSprite",
+        "tk2dSpriteAnimator"
+      ],
+      "fsms": [
+        {
+          "on": "",
+          "name": "Plant Turret",
+          "digest": "ba4fc22006d1dff25ebc2b6c24de01cffb1902f67eb5fcfdee547d3a676d6119"
+        },
+        {
+          "on": "Spit Effect",
+          "name": "FSM",
+          "digest": "cc4d4809795ffc13d5628bf06b0fdd128d889a52cab132f74db297a17e443278",
+          "inert": "The Spit Effect emitter plays the three source frames once and expires at tick nine, implementing deactivate_after_anim."
+        }
+      ],
+      "activator": true,
+      "trigger_child": null,
+      "turns": true,
+      "body": "circle",
+      "points": [
+        "Shot Spawn",
+        "Spit Effect"
+      ],
+      "vary": [
+        "Distance Max"
+      ],
+      "unread_initials": [
+        "Angle To Hero"
+      ],
+      "shot": "plant_turret",
+      "rest": "Sleep",
+      "clips": [
+        "Sleep",
+        "Wake",
+        "Idle",
+        "Shoot",
+        "Hide",
+        "Death"
+      ],
+      "limitations": [
+        "The Spit Effect uses the firing angle at launch for its nine-tick lifetime.",
+        "Cover and Under detach at Initialise. The scenery pass keeps both at their original offsets about the turret plane. The wake and spit sounds play where the scene's bank had room for their spare rows.",
+        "The spinning body plays its hiss and emits steam for 1.5 to 2 seconds before the pop and final burst. Floor contact holds the landing angle. Acid cancels the pop, plays the splash and dissolves the body. Angular contact impulses, acid particles and exact transparency remain open.",
+        "iTweenRotateTo starts on the state's entry frame; iTween's own Start may begin it a frame later."
+      ],
+      "runtime": 144
+    },
+    {
+      "name": "lazy_flyer",
+      "id": 2,
+      "name_prefixes": [
+        "Lazy Flyer Enemy"
+      ],
+      "components": [
+        "HealthManager",
+        "DamageHero",
+        "BoxCollider2D",
+        "tk2dSprite",
+        "tk2dSpriteAnimator"
+      ],
+      "fsms": [
+        {
+          "on": "",
+          "name": "Lazy Flyer",
+          "digest": "c781ea1a57c03d2d4f4c354ea977998da9f67922fac60f4251d8b82fce0c6d18"
+        }
+      ],
+      "trigger_child": null,
+      "moves": true,
+      "scaled": true,
+      "scale_x": 1.0,
+      "body": "box",
+      "rest": "Fly",
+      "clips": [
+        "Fly",
+        "Turn"
+      ],
+      "limitations": [
+        "A kinematic body moved by its velocity with no terrain contact, as its Rigidbody2D (kinematic, gravity 0) has none.",
+        "The corpse (EnemyDeathEffects' corpse prefab) is not presented: the Aluba is gone when it dies.",
+        "Its flight and turn sounds are not presented."
+      ],
+      "runtime": 48
+    },
+    {
+      "name": "acid_walker",
+      "id": 3,
+      "name_prefixes": [
+        "Acid Walker"
+      ],
+      "components": [
+        "HealthManager",
+        "DamageHero",
+        "Rigidbody2D",
+        "BoxCollider2D",
+        "BigBouncer",
+        "FSMActivator",
+        "tk2dSprite",
+        "tk2dSpriteAnimator"
+      ],
+      "fsms": [
+        {
+          "on": "",
+          "name": "Acid Walker",
+          "digest": "f0250fa50e81cd70a5b08b976f2e570c401bcac4e1dac38c94dd50203a981441"
+        },
+        {
+          "on": "Wall Range",
+          "name": "Detect Terrain",
+          "digest": "db1ced7789b6be7484f5fb21d796784827cb3533cdc326e642388a20b0c4ffb8"
+        },
+        {
+          "on": "Enemy Range",
+          "name": "FSM",
+          "digest": "a4dad0ec8d733e2dd5da33816857478f15fc54cf4c2e45eb09c6d720e5b8a4ae"
+        },
+        {
+          "on": "Shell",
+          "name": "FSM",
+          "digest": "5d515741550ac53c245ea3ebbb36cedd39415e7139ac20003ef1115fa7a37564",
+          "inert": "deparent_and_follow: the Shell leaves the object's hierarchy and sets its position to the object's every frame; its start state's both branches lead to Follow 2, which keeps the Shell's own scale 1. The adapter puts the Shell's box at the object's position, unmirrored (Family::shell)."
+        },
+        {
+          "on": "Shell",
+          "name": "Des",
+          "digest": "ec82e2f99d468f623018b3d76a2a0f0d474f640e01cae53ecb1790cb63bf6e85",
+          "inert": "destroy_if_gameobject_null: the Shell destroys itself once its parent is gone. The Shell is part of the object's actor here, so it goes when the object dies."
+        },
+        {
+          "on": "Shell",
+          "name": "Block Bounce",
+          "digest": "d0e6f40022ab97897eba2e74db176e5efda68cc400666343b75648f79160c419",
+          "inert": "forwards the Shell's BLOCKED DOWN (its HealthManager blocks every direction) to the object: the adapter hands the object's tree BLOCKED DOWN for a down-slash blocked on the Shell (FsmActor::blocked_down)."
+        }
+      ],
+      "trigger_child": null,
+      "terrain_child": "Wall Range",
+      "shell_child": "Shell",
+      "activator": true,
+      "moves": true,
+      "gravity": true,
+      "body": "boxes",
+      "blocks_from": 4,
+      "rest": "Walk",
+      "clips": [
+        "Walk",
+        "Turn",
+        "BounceToWalk"
+      ],
+      "limitations": [
+        "The body is the box that bounds the root's two BoxCollider2Ds; the terrain solver moves it under gravity with the tree's horizontal speed, and a wall it meets stops it without zeroing that speed.",
+        "Enemy Range (layer Enemy Detector, which meets only Enemies) sees no other enemy: the Enemy Range bool stays false.",
+        "The Shell blocks every nail hit (HealthManager invincible from every direction) and gives the hero an ordinary bounce from above; its Block Hit effect is not presented and its own evasion window is not kept.",
+        "FSMActivator's staggered start is not kept: the trees start on the first step.",
+        "The corpse (EnemyDeathEffects' corpse prefab) is not presented: the Acid Walker and its Shell are gone when it dies.",
+        "The walk loop (acid_walker_walk_loop) plays where the scene's bank had room for its spare row, on the scene's one loop voice, which the loudest looping source of a frame holds."
+      ],
+      "runtime": 48
+    },
+    {
+      "name": "grass_hopper",
+      "id": 4,
+      "name_prefixes": [
+        "Grass Hopper"
+      ],
+      "components": [
+        "HealthManager",
+        "DamageHero",
+        "Rigidbody2D",
+        "BoxCollider2D",
+        "FSMActivator",
+        "Recoil"
+      ],
+      "fsms": [
+        {
+          "on": "",
+          "name": "Crazy Hopper",
+          "digest": "e5e21dcbf276c2ceb19d4884de63bd9a69cec08faa12807b41ddab7b934bba15"
+        },
+        {
+          "on": "",
+          "name": "FSM",
+          "only_actor": "Grass Hopper (3)",
+          "digest": "accf20b1e4481f57dc2fea1d261a70ac1862b851b53a2149d4c6e84fa5d105e5",
+          "inert": "Deactivate on GRIMMKIN SPAWN, identical to the Moss Charger gate. The Grimm Troupe quest cannot start on this route."
+        },
+        {
+          "on": "Sprite",
+          "name": "Damage Flash",
+          "digest": "99e68963d8d90d1455de141264af8f45d4accdfaac707e99232a6277c3fecdd1",
+          "inert": "SpriteFlash's infected flash when hit (SendMessage flashInfected): the guest's own hit flash stands in"
+        }
+      ],
+      "trigger_child": null,
+      "sprite_child": "Sprite",
+      "activator": true,
+      "moves": true,
+      "gravity": true,
+      "scaled": true,
+      "body": "boxes",
+      "rest": "Land",
+      "clips": [
+        "Land",
+        "Jump Antic",
+        "Jump"
+      ],
+      "limitations": [
+        "Grass Hopper (3) needs its separate deactivation tree if the Grimm Troupe quest is added.",
+        "No corpse: the Death Air and Death Land clips are not bound, so a killed hopper is gone at once.",
+        "The Grass Trail particles (SetParticleEmissionRate) and the jump sound (AudioPlayerOneShotSingle) are not presented.",
+        "The body is the terrain solver's box under the tree's velocity and gravity scale; a ceiling or floor contact is read from the solver's stop, not from Unity's contact normals."
+      ],
+      "runtime": 60
+    },
+    {
+      "name": "plant_turret_right",
+      "id": 5,
+      "name_prefixes": [
+        "Plant Turret Right"
+      ],
+      "components": [
+        "HealthManager",
+        "EnemyDeathEffects",
+        "FSMActivator",
+        "CircleCollider2D",
+        "tk2dSprite",
+        "tk2dSpriteAnimator"
+      ],
+      "fsms": [
+        {
+          "on": "",
+          "name": "Plant Turret",
+          "digest": "c76ef9598a93d88ba7070db8723d8f7fabf23a59f80b206d98f48deb6c175e33"
+        },
+        {
+          "on": "Spit Effect",
+          "name": "FSM",
+          "digest": "cc4d4809795ffc13d5628bf06b0fdd128d889a52cab132f74db297a17e443278",
+          "inert": "The Spit Effect emitter plays the three source frames once and expires at tick nine, implementing deactivate_after_anim."
+        },
+        {
+          "on": "Alert Range",
+          "name": "FSM",
+          "digest": "f08e6377fc13eb812f35f5f179a2329b9d0b0497a80e4f2da58eacf2c2d25b3b"
+        },
+        {
+          "on": "Alert Range",
+          "name": "Deparent",
+          "digest": "398736dcfb95294ef297d8bd8d352feaa07a9b883b934f6572e9ba8d9e8eb219"
+        }
+      ],
+      "activator": true,
+      "trigger_child": null,
+      "detached_trigger": "Alert Range",
+      "turns": true,
+      "body": "circle",
+      "points": [
+        "Shot Spawn",
+        "Spit Effect",
+        "Alert Range"
+      ],
+      "vary": [
+        "Distance Max"
+      ],
+      "unread_initials": [
+        "Angle To Hero"
+      ],
+      "shot": "plant_turret",
+      "rest": "Sleep",
+      "clips": [
+        "Sleep",
+        "Wake",
+        "Idle",
+        "Shoot",
+        "Hide",
+        "Death"
+      ],
+      "limitations": [
+        "The Spit Effect uses the firing angle at launch for its nine-tick lifetime.",
+        "Cover and Under detach at Initialise. The scenery pass keeps both at their original offsets about the turret plane. The wake and spit sounds play where the scene's bank had room for their spare rows.",
+        "The spinning body plays its hiss and emits steam for 1.5 to 2 seconds before the pop and final burst. Floor contact holds the landing angle. Acid cancels the pop, plays the splash and dissolves the body. Angular contact impulses, acid particles and exact transparency remain open.",
+        "iTweenRotateTo starts on the state's entry frame; iTween's own Start may begin it a frame later."
+      ],
+      "runtime": 240,
+      "expected_placements": 1
+    },
+    {
+      "name": "prayer_slug",
+      "id": 6,
+      "name_prefixes": [
+        "Prayer Slug"
+      ],
+      "components": [
+        "HealthManager",
+        "Rigidbody2D",
+        "BoxCollider2D",
+        "FSMActivator",
+        "PersistentBoolItem",
+        "tk2dSprite",
+        "tk2dSpriteAnimator"
+      ],
+      "fsms": [
+        {
+          "on": "",
+          "name": "Control",
+          "digest": "f1f55df39e219a6bb700b2c77c8089c82b4bf5bec8eaf93d4d1dd1146efbef66"
+        },
+        {
+          "on": "Wake Region",
+          "name": "FSM",
+          "digest": "26bff7b382f956a177c2de4de13a21be0428f11bd4f56ec381be3f39a9cb5ec6"
+        }
+      ],
+      "trigger_child": "Wake Region",
+      "activator": true,
+      "moves": true,
+      "gravity": true,
+      "body": "placement_box",
+      "expected_placements": 2,
+      "after_flag": "falseKnightDefeated",
+      "rest": "Idle Up",
+      "clips": [
+        "Idle Up",
+        "Startle",
+        "Run",
+        "Bounce",
+        "Idle ToDown",
+        "Idle ToUp"
+      ],
+      "limitations": [
+        "Admitted only with HK_POST_BOSS_SCENES=1: Crossroads_10_boss_defeated is merged into Crossroads_10 for its enemies alone; the Prayer Room's art, candles and the False Knight's corpse are not shown.",
+        "The first slug alone has a CircleCollider2D trigger. Only the solid root boxes and Wake Region triggers are modeled.",
+        "Its sounds, the Dream Return path (the dream nail is out of scope) and the death clip's sound are not presented."
+      ],
+      "runtime": 80
+    }
+  ]
+}

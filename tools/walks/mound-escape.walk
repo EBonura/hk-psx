@@ -1,0 +1,9 @@
+# From the spell award, with no optional Trapped talk, through the required
+# east climb and Elder fight. Reach the bench from the west side of the slab.
+include mound-approach.walk
+def after_kill u32(HK_SHAMAN_STATE) == 5
+include mound-elder.walk
+include mound-return.walk
+hold left until x le 15.35 timeout 300
+wait 30
+check mound-west x between 14.5 15.8 ; HK_SHAMAN_STATE == 6 ; expr $mound_dead ; HK_DEATHS == 0 ; HK_CHEATS == 0

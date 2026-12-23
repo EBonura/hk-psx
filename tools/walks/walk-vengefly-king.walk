@@ -1,0 +1,71 @@
+name walk-vengefly-king
+title Fungus1_20_v02's Vengefly King, the Zote rescue: the Knight climbs to the block under the hanging King, wakes it with a nail from below, Zote drops and is seen falling and landing beside him, the Knight fights the King on the block until it dies, the rescue is written and the corpse goes
+max_ticks 44000
+sync poll
+# A seeded card (tools/seed_card.py from fungus1-31-bench.mcd: scene 65, region 1064, the floor at (44, 3.39) under the King at
+# (48.1, 20.09)) with Vengeful Spirit. It proves the fight and the rescue, not the way to it (the route crosses on the floor).
+card vk-rescue.mcd
+include title-continue.walk
+check start HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ENEMY_KILLS == 0 ; HK_VK_PHASE == 0 ; HK_VK_RESCUED == 0
+include vk-climb.walk
+check under HK_DEATHS == 0 ; HK_VK_PHASE == 0 ; x between 47.6 48.6 ; y between 13.2 13.6
+# `Hanging` waits for TAKE DAMAGE alone: a full jump and an upward slash at its top reach the King's box.
+# A pass ends the moment the King wakes, so `woken` is the frame Zote leaves its jaws (`Unfurl`'s CreateObject).
+loop vk-wake until expr u32(HK_VK_PHASE) != 0 || u32(HK_DEATHS) > 0 max 8 timeout 1500
+hold cross for 26
+hold up+square for 4
+wait until expr u32(HK_VK_PHASE) != 0 || u32(HK_WALK_READY) == 1 timeout 300
+end
+check woken HK_VK_PHASE >= 1 ; HK_VK_ZOTE_LANDED == 0 ; HK_DEATHS == 0 ; HK_VK_RESCUED == 0
+# Zote falls on gravity 1 (`Zote Buzzer Control`: `Fall` hands straight to `Land`, whose clip plays as he drops) from just
+# under the King to the block, about 6 units: the Knight drifts right out from under him on the way down so he shows.
+hold right for 14
+check zote-falling HK_VK_ZOTE_LANDED == 0 ; HK_VK_PHASE >= 1 ; HK_DEATHS == 0
+wait until HK_VK_ZOTE_LANDED == 1 timeout 600
+wait 4
+check zote-landed HK_VK_ZOTE_LANDED == 1 ; HK_DEATHS == 0
+wait until HK_WALK_READY == 1 timeout 300
+# The King hovers 13 units off and 5 above, so the block's fight meets it on its swoops (down to y 14.3) and its summons.
+wait until expr u32(HK_VK_PHASE) >= 5 || u32(HK_DEATHS) > 0 timeout 900   # its intro roar holds the Knight (the original's Roar Lock), so the fight starts once the roar is over
+loop vk-fight until expr u32(HK_VK_PHASE) >= 13 || u32(HK_DEATHS) > 0 max 4000 timeout 36000
+fight 1 40.30 54.70
+snipe
+wait 2
+end
+check killed HK_VK_PHASE >= 13 ; HK_VK_RESCUED == 1 ; HK_DEATHS == 0
+wait until HK_VK_PHASE == 14 timeout 600
+check blown HK_VK_PHASE == 14 ; HK_VK_ZOTE_LANDED == 1 ; HK_VK_RESCUED == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0
+
+# sharedassets148.assets:190 Save waits 480 ticks, then Stand takes 35; the corpse blew at 300.
+walk 47.83
+press up rest 10
+check waiting HK_NPC_SOURCE == 0 ; HK_NPC_OPENED == 0
+wait 230
+# Scene bank event counters 214..216 are Stand, Buzzer 1 and Buzzer 2 (four bytes per counter).
+check get-up expr u32(HK_SCENE_SFX + 860) == 1
+# Zote Buzzer Convo is spawned after Stand. Its npc_control spends the next frame and 1 s in Init.
+wait 61
+# The first talk writes zote=2 on entry. Buzzer 1 B is its second page; Buzzer 2 repeats thereafter.
+press up rest 20
+wait until HK_NPC_SOURCE == 35 timeout 240
+check zote-first HK_NPC_SOURCE == 35 ; HK_NPC_CONVERSATION == 1 ; HK_NPC_PAGE == 0 ; HK_NPC_TITLE == 0
+check first-voice expr u32(HK_SCENE_SFX + 864) == 1 && u32(HK_SCENE_SFX + 868) == 0
+loop first-zote until HK_NPC_PAGE == 1 max 10 timeout 600
+press cross rest 30
+end
+check zote-intro HK_NPC_SOURCE == 35 ; HK_NPC_PAGE == 1 ; HK_NPC_TITLE == 66
+loop finish-zote until HK_NPC_SOURCE == 0 max 20 timeout 600
+press cross rest 8
+end
+check zote-close HK_NPC_SOURCE == 0 ; HK_NPC_TITLE == 0
+# An early repeat during Regain Control's half-second pause must not queue another conversation.
+press up rest 45
+check zote-pause HK_NPC_SOURCE == 0 ; HK_NPC_OPENED == 1
+press up rest 20
+wait until HK_NPC_SOURCE == 35 timeout 240
+check zote-repeat HK_NPC_SOURCE == 35 ; HK_NPC_CONVERSATION == 2 ; HK_NPC_PAGE == 0 ; HK_NPC_OPENED == 2 ; HK_NPC_TITLE == 66
+check repeat-voice expr u32(HK_SCENE_SFX + 864) == 1 && u32(HK_SCENE_SFX + 868) == 1
+loop repeat-zote until HK_NPC_SOURCE == 0 max 16 timeout 900
+press cross rest 30
+end
+check rescued HK_NPC_SOURCE == 0 ; HK_NPC_TITLE == 0 ; HK_VK_RESCUED == 1 ; HK_DEATHS == 0 ; HK_CHEATS == 0

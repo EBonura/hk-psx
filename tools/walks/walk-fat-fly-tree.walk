@@ -1,0 +1,34 @@
+name walk-fat-fly-tree
+title a Fungus1_31 Fat Fly on its original fat fly bounce and Fatty Fly Attack trees (dev build, host/critter_families.json fat_fly switched on): seeded on the ledge beside it, it bounces, charges and fires its four shots while the Knight fights, closed loop, no cheat
+max_ticks 12000
+sync poll
+# The `dev` lines need a development build (HK_DEV_RAM=8) with the row's "interpreter" set true: they prove that the tree drives
+# the family. A shipping disc has no such tree, its hand-written controller drives the family, and there the other checks judge
+# that controller. fatfly-f31.mcd is a seeded record (tools/seed_card.py, from fungus1-31-entry.mcd): it proves the room's fight,
+# not the way to it. Seated on the small ledge (x 8.8 to 11.4, y 24.34) beside Fat Fly (6) (spawn 11.45, 25.33). (Fungus1_19's Fat
+# Flies were tried first: on its floor at y 0 the camera sits at its scene-bottom clamp and the Knight stands at the screen's
+# bottom edge, behind the foreground, so a clip there does not show him.)
+card fatfly-f31.mcd
+wait 300
+press cross
+wait 40
+press cross
+wait until HK_GAME_MODE == 1 timeout 1200
+wait until HK_WALK_READY == 1 timeout 600
+check seated HK_DEATHS == 0 ; HK_CHEATS == 0
+wait 240
+show idle HK_HEALTH HK_ENEMY_HITS HK_INPUT_POLLS
+dev show idle-dev HK_WALKER_TREE_TICKS
+# Rounds of strikes where he stands and jumps at it, for a fixed time: the loop ends on a kill, two masks or the time. It aims at
+# him once and then only bounces off what it touches, so how long it stays away is its path's doing.
+loop fat-fly-round until expr u32(HK_ENEMY_KILLS) >= 1 || u32(HK_HEALTH) <= 2 || u32(HK_SIM_TICKS) >= 8000 max 1500 timeout 9000
+  guard 1
+  snipe
+  wait until HK_WALK_READY == 1 timeout 300
+  wait 4
+end
+wait 60
+show fought HK_HEALTH HK_ENEMY_HITS HK_ENEMY_KILLS HK_INPUT_POLLS
+dev show fought-dev HK_WALKER_TREE_TICKS
+check fat-fly-tree HK_DEATHS == 0 ; HK_CHEATS == 0 ; HK_ENEMY_HITS ge 1
+dev check fat-fly-tree-driven HK_WALKER_TREE_TICKS ge 300

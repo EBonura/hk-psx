@@ -1,0 +1,41 @@
+pacing = 1657
+frame_time = 243
+long_frames = 91
+missed_vblanks = 1
+journey = 1
+scene_gate = true
+# The journey: Start Game to the False Knight and back, on one card and
+# four power cycles, with no fixture anywhere. See JOURNEY for the order
+# and tools/tapes/journey-*.route for what each segment presses.
+# 
+# journey-kings starts a new game on an empty card, climbs King's Pass,
+# breaks the Great Door into Dirtmouth and saves at the Dirtmouth bench.
+# The six walls it breaks on the way are persistent breakables, so the
+# save is 166 + 6 * 4 = 190 bytes. Invincibility carries it past the
+# King's Pass Crawlers, whose knockback knocks every open-loop climb off
+# its route (ledger, route coverage); CHEATS 1 says so rather than hiding it.
+HK_SAVE_LOADED = 0
+HK_CHEATS = 1
+HK_GREAT_DOOR_OPENED = 1
+# Every one of the door's 13 accepted hits answered with the source's Hit reaction
+# (nail impact, camera shake, art recoil), not only the stage changes and the sound.
+HK_GREAT_DOOR_FX = 13
+# Every ordinary breakable it breaks (HK_BREAK_COUNT) asked the camera for EnemyKillShake.
+HK_BREAK_SHAKES = 21
+# The save notice went up and came down: the write was accepted and no failure is left on screen.
+HK_SAVE_UI = 0
+HK_SCENE_GATE_LOADS = 1
+HK_BENCH_RESTS = 1
+HK_SAVE_WRITES = 1
+HK_SAVE_ERRORS = 0
+# Seven world items: the six walls and Dirtmouth's visited title. King's Pass is a sub-area (its title has
+# no visited bool in the original's AreaTitleController list), so it is not recorded. The HKS6 record
+# (docs/SAVE.md: a new game is 60 bytes, the header and the PlayerData entries that differ from their
+# defaults, then the item list) is 60 + 7 * 4 + the two PlayerData fields this run sets (6 bytes each) = 100.
+# HKS5 wrote 166 + 7 * 4 = 194 for the same state.
+HK_SAVE_BYTES = 100
+HK_WORLD_ITEMS = 7
+HK_WORLD_OVERFLOW = 0
+HK_DEATHS = 0
+HK_REGION_ID = 100
+startup_polls = 25

@@ -1,0 +1,6 @@
+# Out of her arena once she is beaten. While the fight is on, Battle Gate A stands at x 11.26..15.00, floor to ceiling: a Knight west of it
+# on the floor has left through the open gate. The east side is a wall seven units high behind Battle Gate (1), so west is the only way
+# out on foot. It leads to Fungus1_25, which is not admitted (docs/HORNET.md), so this is as far as a walk can go.
+wait until HK_WALK_READY == 1 timeout 300
+walk 9
+check exit-west x between 8.5 9.5 ; y between 28 29 ; HK_DEATHS == 0 ; HK_ROOM_LOAD_ERROR == 0 ; HK_CD_STREAM_ERROR == 0

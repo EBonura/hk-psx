@@ -1,0 +1,13 @@
+name walk-platform-dust
+title A landing on one of Crossroads_07's lift platforms sheds its dust (`LiftPlatform`, game/src/platforms.rs `landed`)
+max_ticks 3000
+sync poll
+# A seeded card in the air over the platform at (10.74, 71.31).
+card platform-c07.mcd
+include title-continue.walk
+check start HK_CHEATS == 0
+press cross
+wait until HK_WALK_READY == 0 timeout 60
+wait until HK_WALK_READY == 1 timeout 240
+wait 10
+check landed HK_CHEATS == 0 ; HK_PARTICLES_DROPPED == 0

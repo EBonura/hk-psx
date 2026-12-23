@@ -1,0 +1,121 @@
+# Crossroads_07 from the arrival at the bottom (x 23.0 y 4.39 once he has climbed out of the shaft) up the room's ledges to the one at y 37.6 and left
+# along the passage to the gate into Crossroads_11_alt (arrival x 119.5, y 12.4).
+# The climb is one closed loop over the room's floors: each pass looks at the floor the Knight stands on and makes that floor's
+# hop (the take-offs and jump lengths hk-walkplan room planned), so a fall is climbed again from wherever it ends, the bottom included. Four ledges
+# have a Climber that goes round them clockwise at 2 units a second (original Crossroads_07 Climbers, speed 2, box 1.09 x 0.92): a hop onto such a
+# ledge waits until the Climber is not coming to the landing, and on the ledge the Knight waits in the middle and strikes it only while it is on
+# top and in reach (a swing at a Climber under the ledge is wasted, and the old fixed rounds ran out while it was down there).
+at 23.00 4.39
+def ax (abs($py - 287703) <= 9830 && $px >= 1402470 && $px <= 2038170)
+def a ($ax && u32(HK_WALK_READY) == 1)
+def f0x (abs($py - 287703) <= 9830 && $px >= 258867 && $px <= 1209795)
+def f0 ($f0x && u32(HK_WALK_READY) == 1)
+def f1x (abs($py - 581960) <= 9830 && $px >= 544604 && $px <= 865075)
+def f1 ($f1x && u32(HK_WALK_READY) == 1)
+def f2x (abs($py - 747110) <= 9830 && $px >= 998113 && $px <= 1454244)
+def f2 ($f2x && u32(HK_WALK_READY) == 1)
+def f3x (abs($py - 1091174) <= 9830 && $px >= 1505362 && $px <= 1962148)
+def f3 ($f3x && u32(HK_WALK_READY) == 1)
+def f4x (abs($py - 1359217) <= 9830 && $px >= 2053898 && $px <= 2374369)
+def f4 ($f4x && u32(HK_WALK_READY) == 1)
+def f5x (abs($py - 1669857) <= 9830 && $px >= 1509294 && $px <= 1956250)
+def f5 ($f5x && u32(HK_WALK_READY) == 1)
+def f6x (abs($py - 1919549) <= 9830 && $px >= 2053243 && $px <= 2373714)
+def f6 ($f6x && u32(HK_WALK_READY) == 1)
+def f7x (abs($py - 2194145) <= 9830 && $px >= 1509294 && $px <= 1956250)
+def f7 ($f7x && u32(HK_WALK_READY) == 1)
+def ux (abs($py - 2464809) <= 9830 && $px >= 943718 && $px <= 1468006)
+def u ($ux && u32(HK_WALK_READY) == 1)
+def cf1_any any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 534774 && ax <= 873595 && ay >= 392561 && ay <= 530186)
+def cf1_right any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 534774 && ax <= 873595 && ay >= 392561 && ay <= 530186 && (ay >= 471204 || ax > 794952))
+def cf1_left any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 534774 && ax <= 873595 && ay >= 392561 && ay <= 530186 && (ax < 705167 || (ay >= 471204 && ax < 743506)))
+def cf1_ends any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 534774 && ax <= 873595 && ay >= 392561 && ay <= 530186 && (ay >= 471204 || ax > 794952 || ax < 659292))
+def cf1_hl any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 534774 && ax <= 873595 && ay >= 392561 && ay <= 530186 && ay >= 461373 && ax - $px < 0 && ax - $px >= -199885)
+def cf1_hr any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 534774 && ax <= 873595 && ay >= 392561 && ay <= 530186 && ay >= 461373 && ax - $px >= 0 && ax - $px <= 199885)
+def of1_l any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && !(ax >= 534774 && ax <= 873595 && ay >= 392561 && ay <= 530186) && (let dx = ax - $px, dy = ay - $py in dx < 0 && dx >= -209715 && dy >= -157286 && dy <= 104858))
+def of1_r any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && !(ax >= 534774 && ax <= 873595 && ay >= 392561 && ay <= 530186) && (let dx = ax - $px, dy = ay - $py in dx >= 0 && dx <= 209715 && dy >= -157286 && dy <= 104858))
+def of1_u any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && !(ax >= 534774 && ax <= 873595 && ay >= 392561 && ay <= 530186) && (let dx = ax - $px, dy = ay - $py in abs(dx) <= 91750 && dy >= 19661 && dy <= 183501))
+def cf1_near any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 534774 && ax <= 873595 && ay >= 392561 && ay <= 530186 && ay >= 461373 && abs(ax - $px) <= 275251)
+def cf3_any any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 1496842 && ax <= 1968701 && ay >= 901775 && ay <= 1039401)
+def cf3_right any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 1496842 && ax <= 1968701 && ay >= 901775 && ay <= 1039401 && (ay >= 980419 || ax > 1890058))
+def cf3_left any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 1496842 && ax <= 1968701 && ay >= 901775 && ay <= 1039401 && (ax < 1667236 || (ay >= 980419 && ax < 1772093)))
+def cf3_ends any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 1496842 && ax <= 1968701 && ay >= 901775 && ay <= 1039401 && (ay >= 980419 || ax > 1890058 || ax < 1621361))
+def cf3_hl any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 1496842 && ax <= 1968701 && ay >= 901775 && ay <= 1039401 && ay >= 970588 && ax - $px < 0 && ax - $px >= -199885)
+def cf3_hr any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 1496842 && ax <= 1968701 && ay >= 901775 && ay <= 1039401 && ay >= 970588 && ax - $px >= 0 && ax - $px <= 199885)
+def of3_l any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && !(ax >= 1496842 && ax <= 1968701 && ay >= 901775 && ay <= 1039401) && (let dx = ax - $px, dy = ay - $py in dx < 0 && dx >= -209715 && dy >= -157286 && dy <= 104858))
+def of3_r any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && !(ax >= 1496842 && ax <= 1968701 && ay >= 901775 && ay <= 1039401) && (let dx = ax - $px, dy = ay - $py in dx >= 0 && dx <= 209715 && dy >= -157286 && dy <= 104858))
+def of3_u any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && !(ax >= 1496842 && ax <= 1968701 && ay >= 901775 && ay <= 1039401) && (let dx = ax - $px, dy = ay - $py in abs(dx) <= 91750 && dy >= 19661 && dy <= 183501))
+def cf3_near any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 1496842 && ax <= 1968701 && ay >= 901775 && ay <= 1039401 && ay >= 970588 && abs(ax - $px) <= 275251)
+def cf5_any any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 1496842 && ax <= 1968701 && ay >= 1480458 && ay <= 1618084)
+def cf5_right any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 1496842 && ax <= 1968701 && ay >= 1480458 && ay <= 1618084 && (ay >= 1559101 || ax > 1890058))
+def cf5_left any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 1496842 && ax <= 1968701 && ay >= 1480458 && ay <= 1618084 && (ax < 1667236 || (ay >= 1559101 && ax < 1772093)))
+def cf5_ends any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 1496842 && ax <= 1968701 && ay >= 1480458 && ay <= 1618084 && (ay >= 1559101 || ax > 1890058 || ax < 1621361))
+def cf5_hl any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 1496842 && ax <= 1968701 && ay >= 1480458 && ay <= 1618084 && ay >= 1549271 && ax - $px < 0 && ax - $px >= -199885)
+def cf5_hr any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 1496842 && ax <= 1968701 && ay >= 1480458 && ay <= 1618084 && ay >= 1549271 && ax - $px >= 0 && ax - $px <= 199885)
+def of5_l any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && !(ax >= 1496842 && ax <= 1968701 && ay >= 1480458 && ay <= 1618084) && (let dx = ax - $px, dy = ay - $py in dx < 0 && dx >= -209715 && dy >= -157286 && dy <= 104858))
+def of5_r any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && !(ax >= 1496842 && ax <= 1968701 && ay >= 1480458 && ay <= 1618084) && (let dx = ax - $px, dy = ay - $py in dx >= 0 && dx <= 209715 && dy >= -157286 && dy <= 104858))
+def of5_u any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && !(ax >= 1496842 && ax <= 1968701 && ay >= 1480458 && ay <= 1618084) && (let dx = ax - $px, dy = ay - $py in abs(dx) <= 91750 && dy >= 19661 && dy <= 183501))
+def cf5_near any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 1496842 && ax <= 1968701 && ay >= 1480458 && ay <= 1618084 && ay >= 1549271 && abs(ax - $px) <= 275251)
+def cu_any any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 992215 && ax <= 1464074 && ay >= 2275410 && ay <= 2413036)
+def cu_right any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 992215 && ax <= 1464074 && ay >= 2275410 && ay <= 2413036 && (ay >= 2354053 || ax > 1385431))
+def cu_left any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 992215 && ax <= 1464074 && ay >= 2275410 && ay <= 2413036 && (ax < 1162609 || (ay >= 2354053 && ax < 1267466)))
+def cu_ends any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 992215 && ax <= 1464074 && ay >= 2275410 && ay <= 2413036 && (ay >= 2354053 || ax > 1385431 || ax < 1116733))
+def cu_hl any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 992215 && ax <= 1464074 && ay >= 2275410 && ay <= 2413036 && ay >= 2344223 && ax - $px < 0 && ax - $px >= -199885)
+def cu_hr any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 992215 && ax <= 1464074 && ay >= 2275410 && ay <= 2413036 && ay >= 2344223 && ax - $px >= 0 && ax - $px <= 199885)
+def ou_l any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && !(ax >= 992215 && ax <= 1464074 && ay >= 2275410 && ay <= 2413036) && (let dx = ax - $px, dy = ay - $py in dx < 0 && dx >= -209715 && dy >= -157286 && dy <= 104858))
+def ou_r any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && !(ax >= 992215 && ax <= 1464074 && ay >= 2275410 && ay <= 2413036) && (let dx = ax - $px, dy = ay - $py in dx >= 0 && dx <= 209715 && dy >= -157286 && dy <= 104858))
+def ou_u any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && !(ax >= 992215 && ax <= 1464074 && ay >= 2275410 && ay <= 2413036) && (let dx = ax - $px, dy = ay - $py in abs(dx) <= 91750 && dy >= 19661 && dy <= 183501))
+def cu_near any(i in 0..32: let ax = i32(HK_ACT + 8 * i), ay = i32(HK_ACT + 8 * i + 4) in ax != 2147483647 && ax >= 992215 && ax <= 1464074 && ay >= 2275410 && ay <= 2413036 && ay >= 2344223 && abs(ax - $px) <= 275251)
+# The ledges under the shaft in Crossroads_33 (regions 403 to 414), where a fall from the ledge ends.
+def s0x (u32(HK_REGION_ID) >= 403 && u32(HK_REGION_ID) <= 414 && abs($py - 2917663) <= 9830 && $px >= 1284506 && $px <= 1481114)
+def s0 ($s0x && u32(HK_WALK_READY) == 1)
+def s1x (u32(HK_REGION_ID) >= 403 && u32(HK_REGION_ID) <= 414 && abs($py - 2581463) <= 9830 && $px >= 1094451 && $px <= 1264845)
+def s1 ($s1x && u32(HK_WALK_READY) == 1)
+def s2x (u32(HK_REGION_ID) >= 403 && u32(HK_REGION_ID) <= 414 && abs($py - 2253783) <= 9830 && $px >= 275251 && $px <= 1251738)
+def s2 ($s2x && u32(HK_WALK_READY) == 1)
+def s3x (u32(HK_REGION_ID) >= 403 && u32(HK_REGION_ID) <= 414 && abs($py - 2188247) <= 9830 && $px >= 1251738 && $px <= 1402470)
+def s3 ($s3x && u32(HK_WALK_READY) == 1)
+# The exit floor on the left (y 39.39) and the arrival in Crossroads_11_alt.
+def wx (u32(HK_REGION_ID) >= 139 && u32(HK_REGION_ID) <= 154 && abs($py - 2581463) <= 9830 && $px <= 675021)
+def w ($wx && u32(HK_WALK_READY) == 1)
+def out (abs($px - 7831552) <= 327680 && abs($py - 812687) <= 196608)
+include crossroads-07-secure.walk
+check upper-ledge y between 37.5 37.7 ; HK_DEATHS == 0
+# The way out: the hop from the ledge to the exit floor and left through the gate. A hit in the air or a step off an edge costs the climb again, never
+# the walk: a pass starts from whatever floor the Knight stands on. The ledge is the platform x 15.76 .. 21.75; the fight stays on it.
+loop c7-exit until expr $out max 8 timeout 90000
+if expr !$w
+include crossroads-07-secure.walk
+end
+if expr $u
+fight 2 15.9 21.6
+guard 2
+end
+if expr $u
+heal
+end
+if expr $u
+hold right until expr $px >= 1086587 || !$ux timeout 500
+hold left until expr $px <= 1099694 || !$ux timeout 500
+hold right until expr $px >= 1058406 || !$ux timeout 500
+hold left until expr $px <= 1071514 || !$ux timeout 500
+end
+if expr $u && abs($px - 1064960) <= 8520
+hold left+cross for 34
+hold left for 22
+wait 6
+wait until HK_WALK_READY == 1 timeout 300
+end
+if expr $w
+fight 4 0.29 9.66
+snipe
+guard 2
+end
+if expr $w
+heal
+end
+if expr $w
+hold left until expr $out || !$wx timeout 900
+wait until HK_GAME_MODE == 1 timeout 1800
+end
+end

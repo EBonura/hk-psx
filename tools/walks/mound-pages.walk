@@ -1,0 +1,6 @@
+# Early Circle speeds up typing. Only a fresh edge after completion advances.
+# Stop within the one-second OPEN wait if the next action is the gate.
+loop shaman-pages until expr u32(HK_SHAMAN_PHASE) != 1 max 32 timeout 960
+press circle rest 20
+wait until expr (u32(HK_SIM_PAD) & 8192) == 0 timeout 60
+end
